@@ -41,4 +41,7 @@ export function codexMcpObservation(summaries: readonly SessionSummary[], unread
 export const CODEX_USAGE_MARKERS: readonly LineMarker[] = [
   { name: "mcp", bytes: Buffer.from('"McpToolCall"', "utf8") },
   { name: "mcp", bytes: Buffer.from('"mcp__', "utf8") },
+  // 도구 출력 줄. 스킬 파일 읽기는 출력의 머리말로 확인하므로, 읽기를 기다리는 동안 버린 출력은 확인하지 못한 것이다(짝 7차)
+  { name: "output", bytes: Buffer.from('"function_call_output"', "utf8") },
+  { name: "output", bytes: Buffer.from('"custom_tool_call_output"', "utf8") },
 ];

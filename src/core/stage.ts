@@ -96,21 +96,35 @@ function usedSkillNamesOf(tool: ToolSetup, cell: DayCell): string[] {
 }
 
 /**
- * Codex 스킬 설치 자리의 열쇠. 스킬 폴더 경로의 끝 셋을 작은 글자로 이은 것의 지문이다('.codex/skills/<이름>', 묶음 폴더 안이면 'skills/<묶음>/<이름>').
- * 해석기가 SKILL.md를 읽는 명령에서 같은 꼴로 남긴다(adapters/codex/parser.ts의 skillFilePlaces). 위쪽에 skills 폴더가 없으면 null이다.
+ * Codex 스킬 설치 자리. 스킬 폴더 경로의 끝 셋을 작은 글자로 이은 것이다('.codex/skills/<이름>', 묶음 폴더 안이면 'skills/<묶음>/<이름>').
+ * 해석기가 SKILL.md를 읽는 명령에서 같은 꼴로 만든다(adapters/codex/parser.ts의 skillFilePlaces). 위쪽에 skills 폴더가 없으면 null이다.
  * 이름만 같은 다른 자리(설치하지 않은 복사본)를 설치의 사용으로 세지 않는다(짝 5·6차)
  */
-export function codexSkillPlaceKey(path: string): string | null {
+export function codexSkillPlace(path: string): string | null {
   const parts = path.split(/[\\/]+/).filter((part) => part !== "");
   if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) return null;
-  return fingerprint64(parts.slice(-3).join("/").toLowerCase());
+  return parts.slice(-3).join("/").toLowerCase();
 }
 
-/** 설치가 기록의 이름과 맞는가. Codex는 설치 자리(또는 연결을 푼 실제 자리)의 열쇠, 그 밖은 이름 꼴이나 폴더 이름이다 */
+/** 스킬 이름의 견주는 꼴. 앞뒤 따옴표와 빈칸을 떼고 빈칸을 하나로 줄여 작은 글자로 바꾼다. adapters/codex/parser.ts의 skillNameForm과 같다(core는 바깥 값을 가져오지 않아 따로 둔다. 시험이 둘을 견준다) */
+export const skillNameForm = (name: string): string => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+
+/** Codex 스킬 읽기 하나의 열쇠. 자리와 출력에 나온 머리말 이름의 짝의 지문이다(adapters/codex/parser.ts의 skillReadKeyText와 같은 글) */
+export const codexReadKey = (place: string, name: string): string => fingerprint64(`${place}|${skillNameForm(name)}`);
+
+/**
+ * 깐 Codex 스킬 하나가 남길 수 있는 읽기 열쇠. 설치 자리(또는 연결을 푼 실제 자리)와 스킬 이름(머리말 이름이나 폴더 이름. 플러그인 접두어는 뗌)의 짝이다.
+ * 한 호출에 여러 스킬의 경로가 있어도, 출력에 머리말이 나온 그 스킬의 이름과 자리가 함께 맞아야 그 스킬을 쓴 것이다(짝 7차)
+ */
+export function codexReadKeys(skill: SkillFact): string[] {
+  const places = [skill.path, skill.realPath].flatMap((path) => (path === null ? [] : [codexSkillPlace(path)])).filter((place): place is string => place !== null);
+  const names = [lastSegment(skill.path), skill.name, ...skill.recordNames].map((name) => name.slice(name.lastIndexOf(":") + 1));
+  return [...new Set(places.flatMap((place) => names.map((name) => codexReadKey(place, name))))];
+}
+
+/** 설치가 기록의 이름과 맞는가. Codex는 설치 자리와 스킬 이름의 짝, 그 밖은 이름 꼴이나 폴더 이름이다 */
 const skillMatches = (tool: ToolSetup["tool"], skill: SkillFact, name: string): boolean =>
-  tool === "codex"
-    ? codexSkillPlaceKey(skill.path) === name || (skill.realPath !== null && codexSkillPlaceKey(skill.realPath) === name)
-    : skill.recordNames.includes(name) || lastSegment(skill.path) === name;
+  tool === "codex" ? codexReadKeys(skill).includes(name) : skill.recordNames.includes(name) || lastSegment(skill.path) === name;
 
 type HookVerdict = "other" | "self" | "ambiguous" | "unknown";
 
@@ -124,7 +138,9 @@ function hookVerdict(fingerprint: string, owners: ReadonlyMap<string, HookComman
   const owner = owners.get(fingerprint);
   if (owner === undefined) return "unknown";
   // 몇 프로젝트에서만 켜진 플러그인은 그 프로젝트의 세션에서만 주인이다(짝 6차)
-  const plugins = [...owner.plugins, ...(root === null ? [] : owner.projectPlugins.filter((plugin) => plugin.roots.includes(root)).map((plugin) => plugin.id))];
+  // 전역에서 켰어도 그 세션의 프로젝트가 끈 플러그인은 빼고, 몇 프로젝트에서만 켜진 플러그인은 그 프로젝트에서만 넣는다(짝 6·7차)
+  const offHere = (id: string): boolean => root !== null && owner.pluginOffRoots.some((plugin) => plugin.id === id && plugin.roots.includes(root));
+  const plugins = [...owner.plugins.filter((id) => !offHere(id)), ...(root === null ? [] : owner.projectPlugins.filter((plugin) => plugin.roots.includes(root)).map((plugin) => plugin.id))];
   const selfOwned = plugins.some((id) => isSelfPlugin(id, ids, self));
   const inScope = owner.inUserSettings || (root !== null && owner.projectRoots.includes(root));
   const otherOwned = inScope || plugins.some((id) => !isSelfPlugin(id, ids, self));
@@ -217,10 +233,15 @@ export function customUse(
 export function useObservationComplete(tool: ToolSetup, input: { complete: { skills: boolean; mcp: boolean }; summaries: readonly SessionSummary[] }): boolean {
   const bad = (status: FileStatus | null): boolean => status === "unparsable" || status === "unreadable";
   if (!input.complete.mcp) return false;
-  if (tool.tool === "gemini") return !bad(tool.setup.settings) && !tool.setup.projects.some((project) => bad(project.settingsStatus)) && input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
+  // Gemini CLI는 작업 폴더 신뢰가 켜져 있으면 신뢰 규칙 파일로 프로젝트 설정을 읽을지 정한다. 그 파일을 풀지 못하면 프로젝트 서버를 몰랐던 것이다(짝 7차)
+  if (tool.tool === "gemini") {
+    const trustUnknown = tool.setup.folderTrust && bad(tool.setup.trustedFolders);
+    return !trustUnknown && !bad(tool.setup.settings) && !tool.setup.projects.some((project) => bad(project.settingsStatus)) && input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
+  }
   const places = tool.setup.unreadableSkillPlaces;
   if (places.user || places.projects.length > 0 || places.plugins.length > 0) return false;
-  if (tool.tool === "codex") return !bad(tool.setup.config) && !tool.setup.projects.some((project) => bad(project.configStatus));
+  // Codex는 스킬 읽기를 출력의 머리말로 확인하므로, 읽기의 출력 줄을 상한 때문에 버렸으면 그 읽기를 확인하지 못한 것이다(짝 7차)
+  if (tool.tool === "codex") return !bad(tool.setup.config) && !tool.setup.projects.some((project) => bad(project.configStatus)) && input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
   const setup = tool.setup;
   if (!input.complete.skills || setup.hooks.unreadableSettings.length > 0 || setup.hooks.unreadablePlugins.length > 0) return false;
   const files = [setup.settings.user, setup.claudeJson, setup.pluginsFile, ...setup.settings.managedParts.map((part) => part.status), ...setup.projects.flatMap((project) => [project.settingsStatus, project.localSettingsStatus, project.mcpJsonStatus])];

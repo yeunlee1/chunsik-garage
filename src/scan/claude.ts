@@ -237,14 +237,14 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     ...allPlugins.flatMap((p) => p.hookEvents.flatMap(hookCommandTexts)),
   ].map(normalizedCommand);
   // 훅 명령의 주인(규칙 2.0.0). 글은 메모리에서 지문으로만 바꾸고 버린다. 모으는 곳은 위의 명령 글과 같다
-  type Owner = { inUserSettings: boolean; projectRoots: Set<string>; inManaged: boolean; plugins: Set<string>; projectPlugins: Map<string, Set<string>> };
+  type Owner = { inUserSettings: boolean; projectRoots: Set<string>; inManaged: boolean; plugins: Set<string>; projectPlugins: Map<string, Set<string>>; pluginOffRoots: Map<string, Set<string>> };
   const owners = new Map<string, Owner>();
   const own = (events: unknown, mark: (owner: Owner) => void): void => {
     for (const command of hookCommandStrings(events)) {
       const fingerprint = hookFingerprint(command);
       if (fingerprint === null) continue;
       let owner = owners.get(fingerprint);
-      if (owner === undefined) owners.set(fingerprint, (owner = { inUserSettings: false, projectRoots: new Set(), inManaged: false, plugins: new Set(), projectPlugins: new Map() }));
+      if (owner === undefined) owners.set(fingerprint, (owner = { inUserSettings: false, projectRoots: new Set(), inManaged: false, plugins: new Set(), projectPlugins: new Map(), pluginOffRoots: new Map() }));
       mark(owner);
     }
   };
@@ -261,10 +261,19 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     if (!forced && enabledIn.length === 0) continue;
     const anywhere = enabledIn.includes(global);
     const roots = enabledIn.flatMap((context) => (rootOfContext.has(context) ? [rootOfContext.get(context)!] : []));
+    // 전역에서 켰어도 프로젝트 설정이 끈 프로젝트에서는 그 플러그인이 돌지 않는다(짝 7차)
+    const offRoots = anywhere ? pluginContexts(plugin).filter((context) => rootOfContext.has(context) && !enabledIn.includes(context)).map((context) => rootOfContext.get(context)!) : [];
     for (const events of plugin.hookEvents) {
       own(events, (owner) => {
         if (forced) owner.inManaged = true;
-        else if (anywhere) owner.plugins.add(plugin.id);
+        else if (anywhere) {
+          owner.plugins.add(plugin.id);
+          if (offRoots.length > 0) {
+            const set = owner.pluginOffRoots.get(plugin.id) ?? new Set<string>();
+            for (const root of offRoots) set.add(root);
+            owner.pluginOffRoots.set(plugin.id, set);
+          }
+        }
         else {
           const set = owner.projectPlugins.get(plugin.id) ?? new Set<string>();
           for (const root of roots) set.add(root);
@@ -282,6 +291,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       inManaged: owner.inManaged,
       plugins: [...owner.plugins].sort(cmp),
       projectPlugins: [...owner.projectPlugins.entries()].sort(([a], [b]) => cmp(a, b)).map(([id, roots]) => ({ id, roots: [...roots].sort(cmp) })),
+      pluginOffRoots: [...owner.pluginOffRoots.entries()].sort(([a], [b]) => cmp(a, b)).map(([id, roots]) => ({ id, roots: [...roots].sort(cmp) })),
     }));
   const mentionedByHook = (skill: SkillFolder): boolean => {
     const fragments = [normalizePath(skill.path), skill.realPath ?? "", `/skills/${skill.dirName}`].filter((f) => f !== "").map((f) => f.toLowerCase());

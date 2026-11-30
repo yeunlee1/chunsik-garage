@@ -172,6 +172,8 @@ export interface HookCommandOwner {
   plugins: string[];
   /** 이 명령을 가진, 몇 프로젝트에서만 켜진 플러그인과 그 프로젝트의 정규화한 뿌리(이름 차례). 그 프로젝트의 세션에서만 그 플러그인의 것이다(짝 6차) */
   projectPlugins: { id: string; roots: string[] }[];
+  /** plugins 가운데 프로젝트 설정이 끈 프로젝트의 정규화한 뿌리(이름 차례). 그 프로젝트의 세션에서는 그 플러그인의 것이 아니다(짝 7차) */
+  pluginOffRoots: { id: string; roots: string[] }[];
 }
 
 /** S3의 재료. 누구의 파일인지를 붙인다. 규칙이 어느 것을 셀지는 설계 11.3 S3가 정한다 */

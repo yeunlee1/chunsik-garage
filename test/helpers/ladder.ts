@@ -4,7 +4,7 @@ import { CODEX_SHELL_TOOLS } from "../../src/adapters/codex/parser.ts";
 import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
 import type { EvaluationInput, ToolInput } from "../../src/core/evaluate.ts";
 import type { SelfIdentity } from "../../src/core/installs/candidates.ts";
-import { codexSkillPlaceKey } from "../../src/core/stage.ts";
+import { codexReadKey, codexSkillPlace } from "../../src/core/stage.ts";
 import { emptyInstructionSet, type InstructionSet } from "../../src/scan/instructions.ts";
 import type { GeminiSetupFacts, HookCommandOwner, McpFact, SkillFact } from "../../src/scan/types.ts";
 import { claudeTool, codexTool, evaluationInput, webTool } from "./evaluation.ts";
@@ -73,10 +73,10 @@ function guide(path: string, blank = false): InstructionSet {
 
 function hookOwners(): HookCommandOwner[] {
   return [
-    { fingerprint: fp(USER_HOOK), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [] },
-    { fingerprint: fp(SELF_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [SELF_PLUGIN], projectPlugins: [] },
-    { fingerprint: fp(LEGACY_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["superpowers@superpowers-marketplace", SELF_PLUGIN], projectPlugins: [] },
-    { fingerprint: fp(MANAGED_HOOK), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [], projectPlugins: [] },
+    { fingerprint: fp(USER_HOOK), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] },
+    { fingerprint: fp(SELF_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [SELF_PLUGIN], projectPlugins: [], pluginOffRoots: [] },
+    { fingerprint: fp(LEGACY_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["superpowers@superpowers-marketplace", SELF_PLUGIN], projectPlugins: [], pluginOffRoots: [] },
+    { fingerprint: fp(MANAGED_HOOK), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [], projectPlugins: [], pluginOffRoots: [] },
   ].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
 }
 
@@ -104,13 +104,13 @@ function dayCell(user: LadderUser, tool: LadderTool, index: number): DayInput {
   };
   if (within(user.mcpDays)) cell.mcpCalls = { ...cell.mcpCalls, ctx: 1 };
   if (within(user.hostMcpDays)) cell.mcpCalls = { ...cell.mcpCalls, ide: 1 };
-  // Codex는 설치 자리의 SKILL.md를 읽은 명령(자리의 지문), Gemini CLI는 activate_skill 성공이다(짝 5차)
+  // Codex는 설치 자리의 SKILL.md를 읽고 출력에 머리말이 나온 명령(자리와 이름의 지문), Gemini CLI는 activate_skill 성공이다(짝 5~7차)
   if (within(user.skillDays)) {
-    if (tool === "codex") cell.skillReads = { [codexSkillPlaceKey(`${CODEX_SKILLS}/helper`)!]: 1 };
+    if (tool === "codex") cell.skillReads = { [codexReadKey(codexSkillPlace(`${CODEX_SKILLS}/helper`)!, "helper")]: 1 };
     else cell.skillSignals = { ...cell.skillSignals, helper: { tool: 1 } };
   }
   if (within(user.selfSkillDays)) {
-    if (tool === "codex") cell.skillReads = { ...cell.skillReads, [codexSkillPlaceKey(SELF_SKILL_PATH)!]: 1 };
+    if (tool === "codex") cell.skillReads = { ...cell.skillReads, [codexReadKey(codexSkillPlace(SELF_SKILL_PATH)!, "aq")]: 1 };
     else cell.skillSignals = { ...cell.skillSignals, [tool === "claude-code" ? "chunsik-garage:aq" : "aq"]: { tool: 1 } };
   }
   if (within(user.hookDays)) cell.hookCommands = { [fp(HOOK_COMMAND[user.hook ?? "user"])]: 1 };

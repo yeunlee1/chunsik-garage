@@ -108,24 +108,33 @@ export function outputTextOf(output: unknown): string {
   return typeof content === "string" ? content : "";
 }
 
+/** 스킬 이름의 견주는 꼴. 앞뒤 따옴표와 빈칸을 떼고 빈칸을 하나로 줄여 작은 글자로 바꾼다. core/stage.ts의 skillNameForm과 같다(시험이 둘을 견준다) */
+export const skillNameForm = (name: string): string => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+
 /**
- * 출력에 스킬 머리말이 나왔는가. 줄 앞의 번호(nl, cat -n, rg -n 꼴)를 뗀 뒤 name: 줄과 description: 줄이 둘 다 있어야 한다.
- * 스킬 파일의 글이 실제로 모델에게 보였다는 근거다. 명령을 글로 찍기만 했거나, 다른 파일에서 경로를 찾기만 했거나, 읽기가 실패한 것은 세지 않는다.
- * 파일의 뒷부분만 읽거나 스킬 안을 검색한 것은 놓친다(그날 머리말까지 읽은 호출이 있으면 그날은 센다)(짝 6차)
+ * 출력에 나온 스킬 머리말의 이름들. 줄 앞의 번호(nl, cat -n, rg -n 꼴)를 뗀 뒤 name: 줄의 값을 모으고, description: 줄이 하나도 없으면 머리말이 아니라 빈 목록이다.
+ * 스킬 파일의 글이 실제로 모델에게 보였다는 근거다. 명령을 글로 찍기만 했거나, 다른 파일에서 경로를 찾기만 했거나, 읽기가 실패한 것은 머리말이 없다(짝 6차).
+ * 이름을 함께 내는 것은 한 호출에 경로가 여럿일 때 어느 스킬의 머리말이 나왔는지 가르기 위해서다(짝 7차).
+ * 파일의 뒷부분만 읽거나 스킬 안을 검색한 것은 놓친다(그날 머리말까지 읽은 호출이 있으면 그날은 센다)
  */
-export function skillHeaderShown(text: string): boolean {
-  let name = false;
+export function skillHeaderNames(text: string): string[] {
+  const names = new Set<string>();
   let description = false;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/^\s*(?:L?\d+[:\t|]\s?)?/, "");
-    if (/^name\s*:\s*\S/.test(line)) name = true;
-    else if (/^description\s*:/.test(line)) description = true;
-    if (name && description) return true;
+    const named = /^name\s*:\s*(\S.*)$/.exec(line);
+    if (named !== null) {
+      const form = skillNameForm(named[1]!);
+      if (form !== "") names.add(form);
+    } else if (/^description\s*:/.test(line)) description = true;
   }
-  return false;
+  return description ? [...names].sort() : [];
 }
 
-export const CODEX_PARSER_VERSION = 6;
+/** 읽은 스킬 파일 하나의 열쇠 글. 자리(끝 셋)와 출력에 나온 머리말 이름을 잇는다. 지문으로만 남긴다 */
+export const skillReadKeyText = (place: string, name: string): string => `${place}|${name}`;
+
+export const CODEX_PARSER_VERSION = 7;
 
 /** 기록 하나의 지문. 항목의 item.id, 호출 층의 call_id, 옛 구간의 누적값, 새 구간의 response_id를 해시로 둔다(원문은 되살릴 수 없다) */
 export interface CodexFingerprints {
@@ -206,6 +215,8 @@ export class CodexSessionParser {
   private tailFragments = 0;
   private tooLongLines = 0;
   private tooLongMcpLines = 0;
+  /** 스킬 파일 읽기의 출력을 기다리는 동안 상한을 넘어 버린 출력 줄. 그 읽기를 확인하지 못했다(짝 7차) */
+  private tooLongSkillLines = 0;
   private undatedLines = 0;
   /** 깨진 줄과 끝 조각의 맨 바깥 종류(온전히 읽히지 않으면 ?)별 수. MCP 호출의 관측이 빠짐없는지 가른다(설계 9.8) */
   private readonly unconfirmedTypes = nameRecord<number>();
@@ -222,7 +233,7 @@ export class CodexSessionParser {
   /** 지금 묶음(턴, 또는 턴 밖)에서 날짜마다 센 호출 층과 실행 층의 도구 수. 날짜를 몰라 세지 못한 줄은 넣지 않는다 */
   private readonly groupCalls = new Map<LocalDate, number>();
   private readonly groupExec = new Map<LocalDate, number>();
-  /** 스킬 파일을 읽는 것으로 보이는 실행 호출(call_id → 그 날짜와 자리의 지문). 출력에 스킬 머리말이 나와야 센다(짝 6차) */
+  /** 스킬 파일을 읽는 것으로 보이는 실행 호출(call_id → 그 날짜와 자리). 출력에 스킬 머리말이 나와야 센다(짝 6차). 자리 글은 메모리에만 있고 요약에는 지문만 남는다 */
   private readonly pendingSkillReads = new Map<string, { date: LocalDate; places: string[] }>();
   private readonly unknownItemTypes = nameRecord<number>();
   private instructionChars: { ascii: number; other: number } | null = null;
@@ -310,11 +321,12 @@ export class CodexSessionParser {
     else this.identityPending = true;
   }
 
-  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 MCP 호출의 표지다(0.3.0) */
+  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 MCP 호출(0.3.0)과 도구 출력(짝 7차)의 표지다 */
   tooLong(found?: ReadonlySet<string>): void {
     this.lines++;
     this.tooLongLines++;
     if (found?.has("mcp")) this.tooLongMcpLines++;
+    if (found?.has("output") && this.pendingSkillReads.size > 0) this.tooLongSkillLines++;
     this.firstLine(null);
   }
 
@@ -387,8 +399,8 @@ export class CodexSessionParser {
         const callName = str(payload.name);
         const text = callName !== null && EXEC_CALLS.has(callName) ? (typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null) : null;
         const places = text === null ? [] : skillFilePlaces(commandTextOf(text));
-        // 스킬 파일을 읽은 것은 그 호출의 출력에 스킬 머리말(name·description 줄)이 나와야 확인된다. 출력이 올 때까지 자리의 지문만 들고 있는다(짝 6차)
-        if (places.length > 0 && callId !== null) this.pendingSkillReads.set(callId, { date, places: places.map(fnv1a64) });
+        // 스킬 파일을 읽은 것은 그 호출의 출력에 스킬 머리말(name·description 줄)이 나와야 확인된다. 출력이 올 때까지 자리를 메모리에만 들고 있는다(짝 6차)
+        if (places.length > 0 && callId !== null) this.pendingSkillReads.set(callId, { date, places });
       }
       return;
     }
@@ -397,10 +409,15 @@ export class CodexSessionParser {
       const pending = callId === null ? undefined : this.pendingSkillReads.get(callId);
       if (pending === undefined) return;
       this.pendingSkillReads.delete(callId!);
-      if (!skillHeaderShown(outputTextOf(payload.output))) return;
-      // 자리의 글은 남기지 않고 지문으로 센다. 평가가 깐 스킬의 설치 자리의 지문과 맞춘다
+      const names = skillHeaderNames(outputTextOf(payload.output));
+      // 자리와 머리말 이름의 짝마다 지문으로 센다(글은 남기지 않음). 평가는 깐 스킬의 설치 자리와 이름의 짝과 맞춘다. 다른 스킬의 머리말은 그 스킬의 이름이라 맞지 않는다(짝 7차)
       const reads = this.day(pending.date).skillReads;
-      for (const place of pending.places) reads[place] = (Object.hasOwn(reads, place) ? reads[place]! : 0) + 1;
+      for (const place of pending.places) {
+        for (const name of names) {
+          const key = fnv1a64(skillReadKeyText(place, name));
+          reads[key] = (Object.hasOwn(reads, key) ? reads[key]! : 0) + 1;
+        }
+      }
       return;
     }
     if (row.type === "event_msg" && payload.type === "item_completed") return this.item(obj(payload.item));
@@ -571,7 +588,7 @@ export class CodexSessionParser {
       instructionChars: this.instructionChars,
       initialSkills: null,
       initialMcpServers: null,
-      missing: { lines: this.lines, brokenLines: this.brokenLines, tailFragments: this.tailFragments, tooLongLines: this.tooLongLines, tooLongMcpLines: this.tooLongMcpLines, unconfirmedTypes: sortedRecord(this.unconfirmedTypes) },
+      missing: { lines: this.lines, brokenLines: this.brokenLines, tailFragments: this.tailFragments, tooLongLines: this.tooLongLines, tooLongSkillLines: this.tooLongSkillLines, tooLongMcpLines: this.tooLongMcpLines, unconfirmedTypes: sortedRecord(this.unconfirmedTypes) },
       firstResponseIdHashes: [],
       notes: { syntheticResponses: 0, responsesWithoutId: 0, undatedLines: this.undatedLines, unknownHookKinds: nameRecord<number>() },
       codex: { recordId: this.ctx.recordId, unknownThreadSource: this.unknownThreadSource, idFallback: this.idFallback, unknownItemTypes: sortedRecord(this.unknownItemTypes), inheritedSkipped: { ...this.inheritedSkipped }, baselineMissing: this.firstCountedOldLine >= 0 && this.firstCountedOldLine < this.lastInheritedLine },

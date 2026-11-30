@@ -1,7 +1,7 @@
 // Codex 세션 해석 2. 도구(실행 층의 이름별 호출·결과·오류, 턴마다 호출 층과 실행 층 가운데 큰 쪽), 정체 모를 항목 종류, 사람 요청, 모델과 추론 강도, 압축, 끊은 턴, MCP 호출, 지침 크기, 시각이 없는 세는 줄을 시험한다(설계 9.6, 9.7)
 import { describe, expect, it } from "vitest";
 import { fnv1a64 } from "../../../src/adapters/common/hash.ts";
-import { CodexSessionParser, outputTextOf, skillHeaderShown } from "../../../src/adapters/codex/parser.ts";
+import { CodexSessionParser, outputTextOf, skillHeaderNames } from "../../../src/adapters/codex/parser.ts";
 
 const TZ = "Asia/Seoul";
 const T = "2026-11-10T01:00:00Z";
@@ -27,27 +27,27 @@ describe("스킬 파일 읽기(규칙 2.0.0)", () => {
   const output = (callId: string, text: unknown) => line("response_item", { type: "function_call_output", call_id: callId, output: text });
   const header = (name: string) => `---\nname: ${name}\ndescription: 시험용 스킬\n---\n\n# ${name}\n`;
   const shown = (callId: string, name = "helper") => output(callId, header(name));
-  // 자리는 스킬 폴더 경로의 끝 셋을 작은 글자로 이은 것의 지문이다. 평가가 깐 스킬의 설치 자리와 맞춘다(짝 5·6차)
-  const place = (text: string) => fnv1a64(text);
+  // 열쇠는 스킬 폴더 경로의 끝 셋(작은 글자)과 출력에 나온 머리말 이름의 짝의 지문이다. 평가가 깐 스킬의 설치 자리·이름과 맞춘다(짝 5~7차)
+  const read = (place: string, name: string) => fnv1a64(`${place}|${name}`);
   it("읽는 명령에 나온 SKILL.md의 자리를, 출력에 스킬 머리말이 나온 호출마다 한 번씩 센다. 경로 구분은 빗금과 역빗금 둘 다다", () => {
     const cell = day([
       meta(),
-      exec("c1", "Get-Content -Raw 'C:/Users/u/.codex/skills/pair-working/SKILL.md'; Get-Content 'C:/Users/u/.agents/skills/orca-cli/SKILL.md'"),
-      shown("c1", "pair-working"),
+      exec("c1", "Get-Content -Raw 'C:/Users/u/.agents/skills/orca-cli/SKILL.md'"),
+      shown("c1", "orca-cli"),
       exec("c2", "cat ~/.codex/skills/pair-working/SKILL.md ~/.codex/skills/pair-working/SKILL.md"),
       shown("c2", "pair-working"),
       line("response_item", { type: "function_call", name: "shell", call_id: "c3", arguments: JSON.stringify({ command: ["powershell", "-c", String.raw`type C:\Users\u\.codex\skills\agent-desktop\SKILL.md`] }) }),
       // 옛 꼴의 출력은 {output, metadata}를 담은 JSON 글이다
       output("c3", JSON.stringify({ output: header("agent-desktop"), metadata: { exit_code: 0 } })),
     ]);
-    expect(cell.skillReads).toEqual({ [place(".codex/skills/agent-desktop")]: 1, [place(".agents/skills/orca-cli")]: 1, [place(".codex/skills/pair-working")]: 2 });
+    expect(cell.skillReads).toEqual({ [read(".codex/skills/agent-desktop", "agent-desktop")]: 1, [read(".agents/skills/orca-cli", "orca-cli")]: 1, [read(".codex/skills/pair-working", "pair-working")]: 1 });
     // 폴더 이름의 글은 요약에 남기지 않는다(짝 4차)
     expect(JSON.stringify(run([meta(), exec("c9", "cat ~/.codex/skills/secret-folder-77/SKILL.md"), shown("c9", "secret-folder-77")]))).not.toContain("secret-folder-77");
   });
   it("실행 명령이 아닌 호출(파일 고치기, 계획, 메모)에 경로가 나오기만 한 것은 세지 않는다(짝 4차)", () => {
     const other = (callId: string, name: string, input: string) => line("response_item", { type: "custom_tool_call", name, call_id: callId, input });
     const cell = day([meta(), other("c1", "apply_patch", "*** Update File: ~/.codex/skills/a/SKILL.md"), shown("c1"), other("c2", "update_plan", "see ~/.codex/skills/b/SKILL.md"), shown("c2"), exec("c3", "cat ~/.codex/skills/c/SKILL.md"), shown("c3", "c")]);
-    expect(cell.skillReads).toEqual({ [place(".codex/skills/c")]: 1 });
+    expect(cell.skillReads).toEqual({ [read(".codex/skills/c", "c")]: 1 });
   });
   it("경로를 찍기만 하거나 다른 파일(.bak)이거나 명령이 아닌 칸(작업 폴더, 사유)에 나온 것은 출력이 어떻든 세지 않는다(짝 5차)", () => {
     const raw = "/home/u/.codex/skills/helper/SKILL.md";
@@ -83,7 +83,7 @@ describe("스킬 파일 읽기(규칙 2.0.0)", () => {
       command("c4", { cmd: "cat ~/.codex/skills/team/review/SKILL.md" }),
       shown("c4", "review"),
     ]);
-    expect(cell.skillReads).toEqual({ [place(".codex/skills/helper")]: 2, [place(".codex/skills/other")]: 1, [place("skills/team/review")]: 1 });
+    expect(cell.skillReads).toEqual({ [read(".codex/skills/helper", "helper")]: 2, [read(".codex/skills/other", "other")]: 1, [read("skills/team/review", "review")]: 1 });
   });
   it("코드 실행 도구의 코드 안 명령은 탈출 글자(\\n)를 풀어 가르고, 파일 읽기 함수(readFile)도 읽는 것으로 본다. 출력이 글 조각의 배열이어도 된다(짝 5·6차)", () => {
     const code = (callId: string, input: string) => line("response_item", { type: "custom_tool_call", name: "exec", call_id: callId, input });
@@ -97,14 +97,36 @@ describe("스킬 파일 읽기(규칙 2.0.0)", () => {
       code("c3", String.raw`await tools.exec_command({cmd:"git add -- .agents/skills/team-style/SKILL.md"}); console.log("done")`),
       pieces("c3", "team-style"),
     ]);
-    expect(cell.skillReads).toEqual({ [place(".agents/skills/team-style")]: 1, [place(".codex/skills/helper")]: 1 });
+    expect(cell.skillReads).toEqual({ [read(".agents/skills/team-style", "team-style")]: 1, [read(".codex/skills/helper", "helper")]: 1 });
   });
   it("SKILL.md가 아닌 파일, skills 폴더가 아닌 곳, 글이 없는 호출은 세지 않는다", () => {
     const cell = day([meta(), exec("c1", "cat ~/.codex/skills/x/README.md ~/notes/SKILL.md"), shown("c1", "x"), line("response_item", { type: "custom_tool_call", name: "exec", call_id: "c2" }), shown("c2")]);
     expect(cell.skillReads).toEqual({});
   });
-  it("머리말은 name 줄과 description 줄이 둘 다 있어야 한다. 줄 앞 번호는 떼고 본다", () => {
-    expect([skillHeaderShown(header("x")), skillHeaderShown("12:name: x\n13:description: y"), skillHeaderShown("name: x"), skillHeaderShown("the name: x\ndescription"), skillHeaderShown("")]).toEqual([true, true, false, false, false]);
+  it("한 호출에 여러 스킬의 경로가 있으면 출력에 머리말이 나온 스킬의 이름과 짝지은 열쇠만 남는다. 다른 스킬의 머리말은 그 이름이라 깐 스킬과 맞지 않는다(짝 7차)", () => {
+    const cell = day([
+      meta(),
+      command("c1", { cmd: "Get-Content /tmp/kit/skills/other/SKILL.md # /home/u/.codex/skills/helper/SKILL.md" }),
+      shown("c1", "other"),
+      command("c2", { cmd: "Get-Content /tmp/kit/skills/other/SKILL.md, /home/u/.codex/skills/helper/SKILL.md | Select-Object -First 4" }),
+      shown("c2", "other"),
+    ]);
+    expect(Object.keys(cell.skillReads).sort()).toEqual([read(".codex/skills/helper", "other"), read("kit/skills/other", "other")].sort());
+    expect(cell.skillReads[read(".codex/skills/helper", "helper")]).toBeUndefined();
+  });
+  it("버린 출력 줄은 스킬 읽기를 기다리는 동안이면 스킬 줄을 버린 것으로 센다(짝 7차)", () => {
+    const parser = new CodexSessionParser({ recordId: "r", timeZone: TZ });
+    for (const text of [meta(), command("c1", { cmd: "cat ~/.codex/skills/helper/SKILL.md" })]) parser.line(text);
+    parser.tooLong(new Set(["output"]));
+    parser.tooLong(new Set(["mcp"]));
+    expect(parser.finish(null, false).missing).toMatchObject({ tooLongLines: 2, tooLongSkillLines: 1, tooLongMcpLines: 1 });
+    const idle = new CodexSessionParser({ recordId: "r", timeZone: TZ });
+    idle.line(meta());
+    idle.tooLong(new Set(["output"]));
+    expect(idle.finish(null, false).missing).toMatchObject({ tooLongSkillLines: 0 });
+  });
+  it("머리말은 description 줄이 있어야 하고 name 줄의 값을 견주는 꼴로 모은다. 줄 앞 번호는 떼고 본다", () => {
+    expect([skillHeaderNames(header("X")), skillHeaderNames('12:name: "Pair  Working"\n13:description: y'), skillHeaderNames("name: x"), skillHeaderNames("the name: x\ndescription: z"), skillHeaderNames("")]).toEqual([["x"], ["pair working"], [], [], []]);
     expect([outputTextOf("plain"), outputTextOf(JSON.stringify({ output: "inner" })), outputTextOf([{ text: "a" }, { text: "b" }]), outputTextOf({ content: "c" }), outputTextOf(3)]).toEqual(["plain", "inner", "a\nb", "c", ""]);
   });
 });

@@ -7,7 +7,8 @@ import { CLAUDE_COVERAGE } from "../../src/adapters/claude/observation.ts";
 import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
 import type { ToolSetup } from "../../src/core/metrics/setup.ts";
 import { projectUsage, projectLookup } from "../../src/core/projects.ts";
-import { cliDays, codexSkillPlaceKey, customUse, gateEfficiency, GEMINI_BUILTIN_SKILLS, instructionFacts, LEGACY_SHARED_HOOK, s6, safeguardFacts, stageOf, useObservationComplete, type StageFacts } from "../../src/core/stage.ts";
+import { cliDays, codexReadKey, codexSkillPlace, customUse, gateEfficiency, GEMINI_BUILTIN_SKILLS, instructionFacts, LEGACY_SHARED_HOOK, s6, safeguardFacts, stageOf, skillNameForm, useObservationComplete, type StageFacts } from "../../src/core/stage.ts";
+import { skillNameForm as parserSkillNameForm } from "../../src/adapters/codex/parser.ts";
 import { stageConditionText } from "../../src/core/copy/next-grade.ts";
 import { globalInstructionPresence } from "../../src/core/metrics/setup.ts";
 import { toolTotals } from "../../src/core/totals.ts";
@@ -44,15 +45,16 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     const use = customUse([claude({ skills }, [on("2026-11-10", { skillSignals: { aq: { tool: 1 } } }), on("2026-11-11", { skillSignals: { helper: { tool: 1 } } })])], windows, SELF);
     expect(use.days.skills).toEqual(["2026-11-11"]);
   });
-  it("Codex는 읽은 SKILL.md의 자리(<위 폴더>/skills/<이름>)를 깐 스킬의 자리와 맞춘다. 이름만 같은 다른 자리와 깔지 않은 이름은 세지 않는다(짝 5차)", () => {
+  it("Codex는 읽은 SKILL.md의 자리와 출력에 나온 머리말 이름의 짝을 깐 스킬의 자리·이름과 맞춘다. 이름만 같은 다른 자리, 다른 스킬의 머리말, 깔지 않은 이름은 세지 않는다(짝 5·7차)", () => {
     const skills = [skill("helper", { path: "/home/u/.codex/skills/helper", recordNames: ["helper-skill"] }), skill("linked", { path: "/home/u/.codex/skills/linked", realPath: "/home/u/dev/kit/skills/linked" })];
-    const key = (path: string) => codexSkillPlaceKey(path)!;
+    const key = (path: string, name: string) => codexReadKey(codexSkillPlace(path)!, name);
     const use = customUse(
       [
         codex({ skills }, [
-          on("2026-11-10", { skillReads: { [key("C:/Users/u/.codex/skills/helper")]: 1 } }),
-          on("2026-11-11", { skillReads: { [key("/uninstalled/skills/helper")]: 2, [key("/home/u/.codex/skills/stranger")]: 3 } }),
-          on("2026-11-12", { skillReads: { [key("D:/dev/kit/skills/linked")]: 1 } }),
+          // 머리말 이름이 폴더 이름과 달라도 깐 스킬의 이름이면 그 스킬이다
+          on("2026-11-10", { skillReads: { [key("C:/Users/u/.codex/skills/helper", "helper-skill")]: 1 } }),
+          on("2026-11-11", { skillReads: { [key("/uninstalled/skills/helper", "helper")]: 2, [key("/home/u/.codex/skills/stranger", "stranger")]: 3, [key("/home/u/.codex/skills/helper", "other")]: 1 } }),
+          on("2026-11-12", { skillReads: { [key("D:/dev/kit/skills/linked", "linked")]: 1 } }),
         ]),
       ],
       windows,
@@ -60,7 +62,11 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     );
     // 자리는 끝 셋만 견준다. 연결로 깐 스킬은 연결을 푼 실제 자리로 읽어도 그 스킬이다
     expect(use.days.skills).toEqual(["2026-11-10", "2026-11-12"]);
-    expect([codexSkillPlaceKey("/home/u/.codex/skills/helper"), codexSkillPlaceKey("/home/u/.codex/helper"), codexSkillPlaceKey("helper")]).toEqual([fnv1a64(".codex/skills/helper"), null, null]);
+    expect([codexSkillPlace("/home/u/.codex/skills/helper"), codexSkillPlace("/home/u/.codex/skills/team/review"), codexSkillPlace("/home/u/.codex/helper"), codexSkillPlace("helper")]).toEqual([".codex/skills/helper", "skills/team/review", null, null]);
+    expect(codexReadKey(".codex/skills/helper", ' "Helper" ')).toBe(fnv1a64(".codex/skills/helper|helper"));
+  });
+  it("스킬 이름의 견주는 꼴은 해석기와 평가가 같다", () => {
+    for (const name of ["helper", ' "Pair  Working" ', "'x'", "  A b  "]) expect(skillNameForm(name)).toBe(parserSkillNameForm(name));
   });
   it("Gemini CLI는 activate_skill 성공을 스킬 사용으로 센다. 내장 스킬과 이 도구의 스킬 이름은 빼고, 설치 목록은 보지 않는다(짝 5차)", () => {
     // customUse가 Gemini CLI에서 보는 것은 도구 이름, 스킬·MCP 사실, 기록뿐이다
@@ -73,7 +79,7 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
   });
   it("프로젝트 설정의 훅과 프로젝트 범위의 MCP 서버는 그 프로젝트의 세션에서만 사용자가 맞춘 것으로 센다(짝 5차)", () => {
     const fp = (command: string) => hookFingerprint(command)!;
-    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("lint-a"), inUserSettings: false, projectRoots: ["/work/a"], inManaged: false, plugins: [], projectPlugins: [] }, { fingerprint: fp("guard-all"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [] }] };
+    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("lint-a"), inUserSettings: false, projectRoots: ["/work/a"], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] }, { fingerprint: fp("guard-all"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] }] };
     const servers = [mcpServer("db", { scope: "project", projectRoot: "/work/a" })];
     const cell = { responses: 1, hookCommands: { [fp("lint-a")]: 1 }, mcpCalls: { db: 1 } };
     const sessions: SummaryInput[] = [
@@ -91,8 +97,21 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
   });
   it("몇 프로젝트에서만 켜진 플러그인의 훅은 그 프로젝트의 세션에서만 그 플러그인의 것이다(짝 6차)", () => {
     const fp = (command: string) => hookFingerprint(command)!;
-    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("plugin-lint"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [{ id: "lint@m", roots: ["/work/a"] }] }] };
+    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("plugin-lint"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [{ id: "lint@m", roots: ["/work/a"] }], pluginOffRoots: [] }] };
     const cell = { responses: 1, hookCommands: { [fp("plugin-lint")]: 1 } };
+    const sessions: SummaryInput[] = [
+      { cwd: "/work/a", days: { "2026-11-10": cell } },
+      { cwd: "/work/b", days: { "2026-11-11": cell } },
+    ];
+    const lookup = (cwd: string | null) => (cwd === "/work/a" || cwd === "/work/b" ? project(cwd) : null);
+    const use = customUse([claude({ hooks }, sessions)], windows, SELF, lookup);
+    expect(use.days.hooks).toEqual(["2026-11-10"]);
+    expect(use.unknownHookRuns).toBe(1);
+  });
+  it("전역에서 켰어도 그 프로젝트가 끈 플러그인의 훅은 그 프로젝트의 세션에서 그 플러그인의 것이 아니다(짝 7차)", () => {
+    const fp = (command: string) => hookFingerprint(command)!;
+    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("plugin-format"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["fmt@m"], projectPlugins: [], pluginOffRoots: [{ id: "fmt@m", roots: ["/work/b"] }] }] };
+    const cell = { responses: 1, hookCommands: { [fp("plugin-format")]: 1 } };
     const sessions: SummaryInput[] = [
       { cwd: "/work/a", days: { "2026-11-10": cell } },
       { cwd: "/work/b", days: { "2026-11-11": cell } },
@@ -219,11 +238,20 @@ describe("쓴 날을 볼 수 있었는가(짝 5·6차)", () => {
     expect(useObservationComplete(codex({ projects: [codexProject("/work/a", { configStatus: "unparsable" })] }).setup, seen())).toBe(false);
   });
   it("Gemini CLI는 설정을 풀지 못했거나 너무 길어 버린 스킬 줄이 있으면 볼 수 없었던 것이다(짝 6차)", () => {
-    const gemini = (settings: "ok" | "unparsable") => ({ tool: "gemini", setup: { settings, projects: [], skills: [], mcpServers: [] } }) as unknown as ToolSetup;
+    const gemini = (settings: "ok" | "unparsable", trust: { folderTrust: boolean; trustedFolders: "ok" | "missing" | "unparsable" } = { folderTrust: true, trustedFolders: "ok" }) =>
+      ({ tool: "gemini", setup: { settings, ...trust, projects: [], skills: [], mcpServers: [] } }) as unknown as ToolSetup;
     const dropped = summary({ missing: { lines: 0, brokenLines: 0, tailFragments: 0, tooLongLines: 1, unconfirmedTypes: {}, tooLongSkillLines: 1, tooLongMcpLines: 0 } });
     expect(useObservationComplete(gemini("ok"), seen())).toBe(true);
     expect(useObservationComplete(gemini("unparsable"), seen())).toBe(false);
     expect(useObservationComplete(gemini("ok"), seen(undefined, [dropped]))).toBe(false);
+    // 작업 폴더 신뢰가 켜져 있는데 신뢰 규칙 파일을 풀지 못하면 프로젝트 설정을 읽었는지 모른다(짝 7차). 신뢰가 꺼져 있으면 그 파일은 상관없다
+    expect(useObservationComplete(gemini("ok", { folderTrust: true, trustedFolders: "unparsable" }), seen())).toBe(false);
+    expect(useObservationComplete(gemini("ok", { folderTrust: false, trustedFolders: "unparsable" }), seen())).toBe(true);
+    expect(useObservationComplete(gemini("ok", { folderTrust: true, trustedFolders: "missing" }), seen())).toBe(true);
+  });
+  it("Codex는 스킬 읽기의 출력 줄을 상한 때문에 버렸으면 볼 수 없었던 것이다(짝 7차)", () => {
+    const dropped = summary({ tool: "codex", missing: { lines: 0, brokenLines: 0, tailFragments: 0, tooLongLines: 1, unconfirmedTypes: {}, tooLongSkillLines: 1, tooLongMcpLines: 0 } });
+    expect(useObservationComplete(codex({}).setup, seen({ skills: false, mcp: true }, [dropped]))).toBe(false);
   });
 });
 

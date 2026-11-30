@@ -52,6 +52,19 @@ describe("도구", () => {
     expect(day.subagentCalls).toBe(1);
     expect(day.skillSignals.review!.tool).toBe(1);
   });
+  it("거절되거나 끊긴 MCP 호출은 서버에 닿지 않아 부른 서버로 세지 않는다. 결과가 온 호출과 결과 없이 끝난 호출은 센다(짝 7차)", () => {
+    const s = parseLines([
+      assistant({ id: "m1", at: at(0), content: [toolUse("a", "mcp__db__query"), toolUse("b", "mcp__db__query"), toolUse("c", "mcp__db__query"), toolUse("d", "mcp__ctx__get"), toolUse("e", "mcp__ctx__get")] }),
+      user({ at: at(1), content: [toolResult("a", true)], extra: { toolDenialKind: "user-rejected" } }),
+      user({ at: at(2), content: [toolResult("b", true)], extra: { toolDenialKind: "permission-rule" } }),
+      user({ at: at(3), content: [toolResult("c", true)], extra: { toolDenialKind: "interrupted" } }),
+      user({ at: at(4), content: [toolResult("d", true)] }),
+    ]);
+    const day = s.days[D1]!;
+    // d는 오류로 끝났지만 서버에 닿았고, e는 결과 줄 없이 끝나 거절이 확인되지 않았다
+    expect(day.mcpCalls).toEqual({ ctx: 2 });
+    expect(day.tools["mcp__db"]).toMatchObject({ calls: 3, deniedByUser: 1, deniedByPermission: 1, interrupted: 1 });
+  });
 });
 
 describe("사람 요청", () => {

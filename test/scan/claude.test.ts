@@ -443,11 +443,11 @@ describe("scanClaudeSetup", () => {
     const claude = join(input.homedir, ".claude");
     const fp = (command: string) => hookFingerprint(command)!;
     const expected = [
-      { fingerprint: fp("node C:/secret/guard-secret.mjs"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [] },
-      { fingerprint: fp(`node ${join(claude, "skills", "hooked", "inject.mjs")}`), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [] },
-      { fingerprint: fp("echo hi"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["pa@m"], projectPlugins: [] },
+      { fingerprint: fp("node C:/secret/guard-secret.mjs"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] },
+      { fingerprint: fp(`node ${join(claude, "skills", "hooked", "inject.mjs")}`), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] },
+      { fingerprint: fp("echo hi"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["pa@m"], projectPlugins: [], pluginOffRoots: [] },
       // 관리 정책이 강제로 켠 플러그인의 명령은 관리 쪽이다(짝 4차)
-      { fingerprint: fp("check.sh"), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [], projectPlugins: [] },
+      { fingerprint: fp("check.sh"), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [], projectPlugins: [], pluginOffRoots: [] },
     ].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
     expect(facts.hooks.commandOwners).toEqual(expected);
   });
@@ -577,7 +577,11 @@ describe("scanClaudeSetup의 플러그인", () => {
     // 사용자 설정에서 켜면 어디서든 그 플러그인의 것이다
     await setEnabled("lint@demo", true);
     const everywhere = await scanClaudeSetup(input);
-    expect(everywhere.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toMatchObject({ plugins: ["lint@demo"], projectPlugins: [] });
+    expect(everywhere.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toMatchObject({ plugins: ["lint@demo"], projectPlugins: [], pluginOffRoots: [] });
+    // 사용자 설정에서 켜고 프로젝트 설정에서 끄면 그 프로젝트는 끈 자리로 적는다(짝 7차)
+    await put(join(proj, ".claude", "settings.json"), json({ enabledPlugins: { "lint@demo": false } }));
+    const offInProject = await scanClaudeSetup(input);
+    expect(offInProject.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toMatchObject({ plugins: ["lint@demo"], projectPlugins: [], pluginOffRoots: [{ id: "lint@demo", roots: [projRoot] }] });
   });
 
   it("집계의 항목은 있는데 시각을 읽을 수 없으면 시각 모름으로 낸다. 이름 꼴 하나라도 그러면 그렇다(설계 11.3 「30일의 경계」)", async () => {

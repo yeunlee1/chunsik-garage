@@ -5,11 +5,13 @@ import type { StageCondition, StageConditionId } from "../stage.ts";
 import { fill } from "./format.ts";
 import type { Lang, Texts } from "./lang.ts";
 
-const COPY: Texts<{ reaches: string; partial: string; step: string; join: string; stage: string; stageOnly: string; thenSteps: string; thenPartial: string }> = {
+const COPY: Texts<{ reaches: string; partial: string; step: string; join: string; stage: string; ceiling: string; noCeiling: string; stageOnly: string; thenSteps: string; thenPartial: string }> = {
   en: {
     reaches: "{need} {need:point|points} to grade {grade}. Fix in this order: {steps}.",
     partial: "{need} {need:point|points} to grade {grade}. Fix in this order: {steps}. These alone reach {last}.",
-    stage: "{need} {need:point|points} to grade {grade}. It needs setup stage {stage} (ceiling {ceiling}): {conditions}.",
+    stage: "{need} {need:point|points} to grade {grade}. It needs setup stage {stage} ({ceiling}): {conditions}.",
+    ceiling: "ceiling {ceiling}",
+    noCeiling: "no ceiling",
     stageOnly: "Your average already reaches it.",
     thenSteps: "Then fix in this order: {steps}.",
     thenPartial: "Then fix in this order: {steps}. These bring your average to {last}.",
@@ -22,7 +24,9 @@ const COPY: Texts<{ reaches: string; partial: string; step: string; join: string
     partial: "{grade}등급까지 {need}점입니다. 고칠 차례: {steps}. 이것만으로는 {last}점입니다.",
     step: "{name}(→ {aq})",
     join: ", ",
-    stage: "{grade}등급까지 {need}점입니다. 셋팅 {stage}단계가 필요합니다(천장 {ceiling}점): {conditions}.",
+    stage: "{grade}등급까지 {need}점입니다. 셋팅 {stage}단계가 필요합니다({ceiling}): {conditions}.",
+    ceiling: "천장 {ceiling}점",
+    noCeiling: "천장 없음",
     stageOnly: "네 기준 평균은 이미 닿았습니다.",
     thenSteps: "그다음 고칠 차례: {steps}.",
     thenPartial: "그다음 고칠 차례: {steps}. 이것으로 평균이 {last}점이 됩니다.",
@@ -74,7 +78,8 @@ export function nextGradeText(next: NextGrade, nameOf: (ruleId: RuleId) => strin
   const steps = next.steps.map((step) => fill(copy.step, { name: nameOf(step.ruleId), aq: step.aq })).join(copy.join);
   if (next.stage === null) return fill(next.reaches ? copy.reaches : copy.partial, { need: next.need, grade: next.grade, steps, last: next.steps.at(-1)!.aq });
   const conditions = next.stage.conditions.map((condition) => stageConditionText(condition, lang)).join(copy.join);
-  const head = fill(copy.stage, { need: next.need, grade: next.grade, stage: next.stage.stage, ceiling: next.stage.ceiling, conditions });
+  const ceiling = next.stage.stage === 4 ? copy.noCeiling : fill(copy.ceiling, { ceiling: next.stage.ceiling });
+  const head = fill(copy.stage, { need: next.need, grade: next.grade, stage: next.stage.stage, ceiling, conditions });
   if (next.steps.length === 0) return head + " " + copy.stageOnly;
   const last = next.steps.at(-1)!;
   return head + " " + fill(next.reaches ? copy.thenSteps : copy.thenPartial, { steps, last: last.mean });

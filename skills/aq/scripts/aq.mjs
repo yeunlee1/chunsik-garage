@@ -2655,7 +2655,9 @@ var COPY2 = {
   en: {
     reaches: "{need} {need:point|points} to grade {grade}. Fix in this order: {steps}.",
     partial: "{need} {need:point|points} to grade {grade}. Fix in this order: {steps}. These alone reach {last}.",
-    stage: "{need} {need:point|points} to grade {grade}. It needs setup stage {stage} (ceiling {ceiling}): {conditions}.",
+    stage: "{need} {need:point|points} to grade {grade}. It needs setup stage {stage} ({ceiling}): {conditions}.",
+    ceiling: "ceiling {ceiling}",
+    noCeiling: "no ceiling",
     stageOnly: "Your average already reaches it.",
     thenSteps: "Then fix in this order: {steps}.",
     thenPartial: "Then fix in this order: {steps}. These bring your average to {last}.",
@@ -2668,7 +2670,9 @@ var COPY2 = {
     partial: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uACE0\uCE60 \uCC28\uB840: {steps}. \uC774\uAC83\uB9CC\uC73C\uB85C\uB294 {last}\uC810\uC785\uB2C8\uB2E4.",
     step: "{name}(\u2192 {aq})",
     join: ", ",
-    stage: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uC14B\uD305 {stage}\uB2E8\uACC4\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4(\uCC9C\uC7A5 {ceiling}\uC810): {conditions}.",
+    stage: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uC14B\uD305 {stage}\uB2E8\uACC4\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4({ceiling}): {conditions}.",
+    ceiling: "\uCC9C\uC7A5 {ceiling}\uC810",
+    noCeiling: "\uCC9C\uC7A5 \uC5C6\uC74C",
     stageOnly: "\uB124 \uAE30\uC900 \uD3C9\uADE0\uC740 \uC774\uBBF8 \uB2FF\uC558\uC2B5\uB2C8\uB2E4.",
     thenSteps: "\uADF8\uB2E4\uC74C \uACE0\uCE60 \uCC28\uB840: {steps}.",
     thenPartial: "\uADF8\uB2E4\uC74C \uACE0\uCE60 \uCC28\uB840: {steps}. \uC774\uAC83\uC73C\uB85C \uD3C9\uADE0\uC774 {last}\uC810\uC774 \uB429\uB2C8\uB2E4."
@@ -2711,7 +2715,8 @@ function nextGradeText(next, nameOf, lang) {
   const steps = next.steps.map((step) => fill(copy2.step, { name: nameOf(step.ruleId), aq: step.aq })).join(copy2.join);
   if (next.stage === null) return fill(next.reaches ? copy2.reaches : copy2.partial, { need: next.need, grade: next.grade, steps, last: next.steps.at(-1).aq });
   const conditions = next.stage.conditions.map((condition) => stageConditionText(condition, lang)).join(copy2.join);
-  const head = fill(copy2.stage, { need: next.need, grade: next.grade, stage: next.stage.stage, ceiling: next.stage.ceiling, conditions });
+  const ceiling = next.stage.stage === 4 ? copy2.noCeiling : fill(copy2.ceiling, { ceiling: next.stage.ceiling });
+  const head = fill(copy2.stage, { need: next.need, grade: next.grade, stage: next.stage.stage, ceiling, conditions });
   if (next.steps.length === 0) return head + " " + copy2.stageOnly;
   const last = next.steps.at(-1);
   return head + " " + fill(next.reaches ? copy2.thenSteps : copy2.thenPartial, { steps, last: last.mean });
@@ -3762,6 +3767,7 @@ var REPORT_COPY = {
   nextLead: { en: "{need} {need:point|points} to grade {grade}. Fix these from the top; each line shows the AQ once everything up to it is fixed.", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uC704\uC5D0\uC11C\uBD80\uD130 \uCC28\uB840\uB85C \uACE0\uCE58\uBA74 \uC904\uB9C8\uB2E4 \uC801\uD78C AQ\uAC00 \uB429\uB2C8\uB2E4." },
   nextShort: { en: "These alone reach {last}.", ko: "\uC774\uAC83\uB9CC\uC73C\uB85C\uB294 {last}\uC810\uC785\uB2C8\uB2E4." },
   nextStageLead: { en: "{need} {need:point|points} to grade {grade}. It needs setup stage {stage} first (ceiling {ceiling}).", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uBA3C\uC800 \uC14B\uD305 {stage}\uB2E8\uACC4(\uCC9C\uC7A5 {ceiling}\uC810)\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4." },
+  nextStageLeadTop: { en: "{need} {need:point|points} to grade {grade}. It needs setup stage 4 first (no ceiling).", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uBA3C\uC800 \uC14B\uD305 4\uB2E8\uACC4(\uCC9C\uC7A5 \uC5C6\uC74C)\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4." },
   nextStageTitle: { en: "Setup stage {stage}", ko: "\uC14B\uD305 {stage}\uB2E8\uACC4 \uC870\uAC74" },
   nextStageMet: { en: "Your average already reaches the grade once the stage is met.", ko: "\uB2E8\uACC4\uB9CC \uCC44\uC6B0\uBA74 \uC9C0\uAE08 \uD3C9\uADE0\uC73C\uB85C \uB2FF\uC2B5\uB2C8\uB2E4." },
   stageLabel: { en: "Setup stage", ko: "\uC14B\uD305 \uB2E8\uACC4" },
@@ -4531,7 +4537,7 @@ function nextPath(view, lang) {
   if (view.score.aq === null || plan === null) return "";
   const last = plan.steps.at(-1);
   const lead = textsOf2(
-    (l) => plan.stage !== null ? fill(REPORT_COPY.nextStageLead[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling }) : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === void 0 ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`)
+    (l) => plan.stage !== null ? fill((plan.stage.stage === 4 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling }) : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === void 0 ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`)
   );
   const need = plan.stage === null ? "" : `<div class="need"><b>${both(copy("nextStageTitle", { stage: plan.stage.stage }))}</b><ul>${plan.stage.conditions.map((condition) => `<li>${both(condition)}</li>`).join("")}</ul>${plan.steps.length === 0 ? `<p>${both(REPORT_COPY.nextStageMet)}</p>` : ""}</div>`;
   const steps = plan.steps.map((step) => {

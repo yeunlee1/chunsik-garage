@@ -19,3 +19,11 @@ describe("셋팅 단계가 막을 때의 문장", () => {
     expect(stageConditionText({ id: "efficiency", met: false, unknown: true, current: null, need: 70 }, "ko")).toBe("관문 효율을 낼 기록 쌓기(셸 밖 도구 결과 50개 이상)");
   });
 });
+
+describe("4단계는 천장이 없다", () => {
+  it("4단계가 필요하면 천장 숫자 대신 천장 없음이라고 적는다", () => {
+    const next = { grade: "S" as const, need: 5, steps: [], reaches: true, stage: { stage: 4 as const, ceiling: 100, conditions: [{ id: "safeguards" as const, met: false, unknown: false, current: null, need: null }] } };
+    expect(nextGradeText(next, nameOf, "ko")).toContain("셋팅 4단계가 필요합니다(천장 없음)");
+    expect(nextGradeText(next, nameOf, "en")).toContain("setup stage 4 (no ceiling)");
+  });
+});

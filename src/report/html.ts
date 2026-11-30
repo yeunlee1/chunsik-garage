@@ -144,7 +144,7 @@ function nextPath(view: ReportView, lang: Lang): string {
   const last = plan.steps.at(-1);
   const lead = textsOf((l) =>
     plan.stage !== null
-      ? fill(REPORT_COPY.nextStageLead[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling })
+      ? fill((plan.stage.stage === 4 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling })
       : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === undefined ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`),
   );
   // 천장이 막으면 채울 셋팅 단계 조건을 먼저 보인다. 규칙 차례가 없으면(평균은 이미 닿음) 그 사실을 한 줄로 적는다(규칙 2.0.0)

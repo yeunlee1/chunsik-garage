@@ -56,6 +56,7 @@ export const REPORT_COPY = {
   nextLead: { en: "{need} {need:point|points} to grade {grade}. Fix these from the top; each line shows the AQ once everything up to it is fixed.", ko: "{grade}등급까지 {need}점입니다. 위에서부터 차례로 고치면 줄마다 적힌 AQ가 됩니다." },
   nextShort: { en: "These alone reach {last}.", ko: "이것만으로는 {last}점입니다." },
   nextStageLead: { en: "{need} {need:point|points} to grade {grade}. It needs setup stage {stage} first (ceiling {ceiling}).", ko: "{grade}등급까지 {need}점입니다. 먼저 셋팅 {stage}단계(천장 {ceiling}점)가 필요합니다." },
+  nextStageLeadTop: { en: "{need} {need:point|points} to grade {grade}. It needs setup stage 4 first (no ceiling).", ko: "{grade}등급까지 {need}점입니다. 먼저 셋팅 4단계(천장 없음)가 필요합니다." },
   nextStageTitle: { en: "Setup stage {stage}", ko: "셋팅 {stage}단계 조건" },
   nextStageMet: { en: "Your average already reaches the grade once the stage is met.", ko: "단계만 채우면 지금 평균으로 닿습니다." },
   stageLabel: { en: "Setup stage", ko: "셋팅 단계" },

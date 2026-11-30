@@ -31,7 +31,7 @@ export interface ToolTotals {
   /** 셸 명령을 뺀 도구 결과와 그 가운데 오류. 거절되거나 끊겨서 끝난 것은 처음부터 결과에 들지 않는다(E2) */
   nonShellResults: number;
   nonShellErrors: number;
-  /** 거절한 도구 실행. 사람이 거절한 것, 훅이 막은 것, 권한 검사가 막은 것을 더한다(E7) */
+  /** 사람이 거절한 도구 실행(E7). 훅이나 권한 규칙이 막은 것은 안전장치가 일한 것이라 세지 않는다(규칙 2.0.0) */
   denied: number;
   interruptedTurns: number;
   lengthStops: number;
@@ -113,7 +113,7 @@ export function toolTotals(summaries: readonly SessionSummary[], windows: Window
       if (summary.kind === "main") totals.humanRequests += cell.humanRequests;
       for (const [name, counts] of Object.entries(cell.tools)) {
         totals.toolCalls += counts.calls;
-        totals.denied += counts.deniedByUser + counts.deniedByHook + counts.deniedByPermission;
+        totals.denied += counts.deniedByUser;
         if (shell.has(name)) continue;
         totals.nonShellResults += counts.results;
         totals.nonShellErrors += counts.errors;

@@ -1,5 +1,6 @@
 // 첨부와 system 줄(실린 이름, 스킬 신호, MCP 연결 실패, 훅, 지침 크기, 압축)을 줄 해석에서 시험한다(설계 9.5, 21.1 반례)
 import { describe, expect, it } from "vitest";
+import { hookFingerprint, NO_HOOK_COMMAND } from "../../../src/adapters/common/hook-fingerprint.ts";
 import { assistant, attachment, parseLines, system, user } from "../../helpers/claude-lines.ts";
 
 const D1 = "2026-11-11";
@@ -180,6 +181,24 @@ describe("MCP 연결 실패와 훅", () => {
     ]);
     expect(s.days[D1]!.hooks).toEqual({ PreToolUse: { runs: 2, failures: 1, unclassifiedBlocks: 1 } });
     expect(s.notes.unknownHookKinds).toEqual({ hook_brand_new: 1 });
+  });
+  it("훅 실행은 명령의 지문별로도 센다. 명령의 글은 남기지 않고, 명령이 없는 실행은 따로 센다(규칙 2.0.0)", () => {
+    const secret = "C:/secret-home/.orca/agent-hooks/hook-9d2c.exe claude";
+    const other = '"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd" session-start';
+    const s = parseLines([
+      attachment(t(D1), { type: "hook_success", hookEvent: "SessionStart", hookName: "SessionStart:startup", command: secret, exitCode: 0 }),
+      attachment(t(D1), { type: "hook_success", hookEvent: "PreToolUse", command: secret, exitCode: 0 }),
+      attachment(t(D1), { type: "hook_non_blocking_error", hookEvent: "PreToolUse", command: secret }),
+      attachment(t(D1), { type: "hook_success", hookEvent: "SessionStart", command: other }),
+      attachment(t(D1), { type: "hook_success", hookEvent: "Stop" }),
+      attachment(t(D1), { type: "hook_additional_context", hookEvent: "PreToolUse", command: other }),
+      attachment(t(D2), { type: "hook_blocking_error", hookEvent: "PreToolUse", blockingError: { blockingError: 'PreToolUse:Bash hook error: [cmd]: failed; blocking because onFailure is "block"', command: other } }),
+      attachment(t(D2), { type: "hook_blocking_error", hookEvent: "PreToolUse", blockingError: { blockingError: "policy says no", command: other } }),
+    ]);
+    expect(s.days[D1]!.hookCommands).toEqual({ [hookFingerprint(secret)!]: 3, [hookFingerprint(other)!]: 1, [NO_HOOK_COMMAND]: 1 });
+    // 실패 표지가 있는 막음은 실행이라 세고, 가릴 수 없는 막음은 실행이 아니라 세지 않는다
+    expect(s.days[D2]!.hookCommands).toEqual({ [hookFingerprint(other)!]: 1 });
+    expect(JSON.stringify(s)).not.toContain("secret-home");
   });
   it("실패 표지가 명령에만 있거나 오류 글이 없는 막음은 가릴 수 없는 막음이고, 오류 글은 요약에 남지 않는다", () => {
     const secret = "unique-hook-text-7f3a9";

@@ -3,7 +3,8 @@ import { basename, join, relative } from "node:path";
 import { claudeHome, normalizePath } from "../adapters/claude/locate.ts";
 import { claudeJsonPath, readClaudeJson, type ClaudeJsonProject } from "./claude-json.ts";
 import { entryInfo, readJson } from "./fs.ts";
-import { hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";
+import { hookFingerprint } from "../adapters/common/hook-fingerprint.ts";
+import { hookCommandStrings, hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";
 import { mcpInstallKey, skillInstallKey } from "./identity.ts";
 import { emptyInstructionSet, readGlobalInstructions, readProjectInstructions } from "./instructions.ts";
 import { definitionHash, mcpAllowed, projectServerApproved, type McpContext } from "./mcp.ts";
@@ -235,6 +236,24 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     ...[...contexts.values()].flatMap((c) => c.ordered.slice(1).flatMap((view) => hookCommandTexts(view.hooks))),
     ...allPlugins.flatMap((p) => p.hookEvents.flatMap(hookCommandTexts)),
   ].map(normalizedCommand);
+  // 훅 명령의 주인(규칙 2.0.0). 글은 메모리에서 지문으로만 바꾸고 버린다. 모으는 곳은 위의 명령 글과 같다
+  const owners = new Map<string, { inSettings: boolean; inManaged: boolean; plugins: Set<string> }>();
+  const own = (events: unknown, mark: (owner: { inSettings: boolean; inManaged: boolean; plugins: Set<string> }) => void): void => {
+    for (const command of hookCommandStrings(events)) {
+      const fingerprint = hookFingerprint(command);
+      if (fingerprint === null) continue;
+      let owner = owners.get(fingerprint);
+      if (owner === undefined) owners.set(fingerprint, (owner = { inSettings: false, inManaged: false, plugins: new Set() }));
+      mark(owner);
+    }
+  };
+  own(userView.hooks, (owner) => (owner.inSettings = true));
+  for (const c of contexts.values()) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => (owner.inSettings = true));
+  for (const { hooks } of managedLayer.hookSources) own(hooks, (owner) => (owner.inManaged = true));
+  for (const plugin of allPlugins) for (const events of plugin.hookEvents) own(events, (owner) => owner.plugins.add(plugin.id));
+  const commandOwners = [...owners.entries()]
+    .sort(([a], [b]) => cmp(a, b))
+    .map(([fingerprint, owner]) => ({ fingerprint, inSettings: owner.inSettings, inManaged: owner.inManaged, plugins: [...owner.plugins].sort(cmp) }));
   const mentionedByHook = (skill: SkillFolder): boolean => {
     const fragments = [normalizePath(skill.path), skill.realPath ?? "", `/skills/${skill.dirName}`].filter((f) => f !== "").map((f) => f.toLowerCase());
     return commandTexts.some((text) => fragments.some((fragment) => text.includes(fragment)));
@@ -513,6 +532,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       managedAllowManagedOnly: managedView.allowManagedHooksOnly,
       unreadablePlugins: unreadablePlugins.sort(),
       unreadableSettings,
+      commandOwners,
     },
     pluginsFile: pluginsScan.file,
     plugins,

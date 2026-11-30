@@ -154,6 +154,20 @@ export interface ClaudeHooksFacts {
    * 가릴 수 없어서 그 파일의 확인 훅은 guards에 넣지 않았다(설계 11.3 ㉠의 「등록돼 있다」)
    */
   unreadableSettings: string[];
+  /** 훅 명령의 지문과 그 명령을 둔 곳(지문 차례). 기록의 훅 실행을 주인에게 잇는다. 명령의 글은 싣지 않는다(규칙 2.0.0) */
+  commandOwners: HookCommandOwner[];
+}
+
+/** 훅 명령 하나의 주인. 같은 글의 명령을 여러 곳이 두면 모두 적는다 */
+export interface HookCommandOwner {
+  /** hookFingerprint(명령 글) */
+  fingerprint: string;
+  /** 사용자·프로젝트·로컬 설정 파일에 있다 */
+  inSettings: boolean;
+  /** 관리 정책 파일에 있다 */
+  inManaged: boolean;
+  /** 이 명령을 가진 깔린 플러그인('<이름>@<마켓>', 이름 차례). 켜짐은 따지지 않는다 */
+  plugins: string[];
 }
 
 /** S3의 재료. 누구의 파일인지를 붙인다. 규칙이 어느 것을 셀지는 설계 11.3 S3가 정한다 */

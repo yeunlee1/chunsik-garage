@@ -1,4 +1,5 @@
 // Claude Code 세션 파일의 줄을 받아 날짜별 세션 요약으로 바꾼다. 파일을 열지 않는 순수 해석부다(설계 9.3, 9.5, 9.8)
+import { hookFingerprint, NO_HOOK_COMMAND } from "../common/hook-fingerprint.ts";
 import { nameRecord, sortedRecord } from "../common/canonical.ts";
 import { localDateOfIso, type LocalDate } from "../common/dates.ts";
 import { fnv1a64 } from "../common/hash.ts";
@@ -22,7 +23,7 @@ import { ResponseTable } from "./responses.ts";
 
 /** 해석 버전. 캐시 열쇠에 들어가, 읽기나 해석이 바뀌어 예전 버전이 넣은 캐시가 틀릴 수 있으면 올린다(설계 9.4).
  *  2: 1~4단계의 줄 읽기는 읽는 동안 줄었다 되돌아온 파일을 온전하다고 보아, 앞부분만 읽은 요약을 온전한 파일의 열쇠로 넣을 수 있었다(5단계 1부 계획 리뷰 17차) */
-export const CLAUDE_PARSER_VERSION = 3;
+export const CLAUDE_PARSER_VERSION = 4;
 
 /** 숫자를 세는 종류. 그 밖의 종류는 풀리는지와 날짜만 본다(설계 9.4) */
 const COUNTED_TYPES: ReadonlySet<string> = new Set(["assistant", "user", "attachment", "system"]);
@@ -490,6 +491,7 @@ export class ClaudeSessionParser {
       const counts = this.hook(day, str(body.hookEvent) ?? UNKNOWN_TOOL);
       counts.runs++;
       if (type === "hook_non_blocking_error") counts.failures++;
+      bump(day.hookCommands, hookFingerprint(body.command) ?? NO_HOOK_COMMAND);
       return;
     }
     if (type === "hook_blocking_error") {
@@ -497,6 +499,7 @@ export class ClaudeSessionParser {
       if (hasFailureMarker(body.blockingError)) {
         counts.runs++;
         counts.failures++;
+        bump(day.hookCommands, hookFingerprint(body.command ?? obj(body.blockingError)?.command) ?? NO_HOOK_COMMAND);
       } else {
         counts.unclassifiedBlocks++;
       }

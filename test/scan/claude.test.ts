@@ -3,6 +3,7 @@ import { mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
+import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import { scanClaudeSetup, type ScanInput } from "../../src/scan/claude.ts";
 import { installKeysOf, mcpInstallKey, skillInstallKey } from "../../src/scan/identity.ts";
 import type { ClaudeSetupFacts } from "../../src/scan/types.ts";
@@ -438,6 +439,17 @@ describe("scanClaudeSetup", () => {
     }
   });
 
+  it("훅 명령의 지문과 그 명령을 둔 곳(설정, 관리 정책, 플러그인)을 모은다. 명령의 글은 싣지 않는다(규칙 2.0.0)", () => {
+    const claude = join(input.homedir, ".claude");
+    const fp = (command: string) => hookFingerprint(command)!;
+    const expected = [
+      { fingerprint: fp("node C:/secret/guard-secret.mjs"), inSettings: true, inManaged: false, plugins: [] },
+      { fingerprint: fp(`node ${join(claude, "skills", "hooked", "inject.mjs")}`), inSettings: true, inManaged: false, plugins: [] },
+      { fingerprint: fp("echo hi"), inSettings: false, inManaged: false, plugins: ["pa@m"] },
+      { fingerprint: fp("check.sh"), inSettings: false, inManaged: false, plugins: ["forced@m"] },
+    ].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
+    expect(facts.hooks.commandOwners).toEqual(expected);
+  });
   it("결과에는 설정의 값, 훅 명령, 권한 규칙, 지침과 스킬의 글, 메일이 남지 않는다", () => {
     const text = JSON.stringify(facts);
     for (const secret of ["TOKEN-VALUE-123", "QUERY-SECRET", "guard-secret", "check.sh", "Bash(rm -rf *)", "시험을 먼저 돌린", "본문 글은", "someone@example.com", "echo hi"]) {

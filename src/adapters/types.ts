@@ -88,6 +88,8 @@ export interface DayCell {
   mcpCalls: Record<string, number>;
   mcpAttributions: Record<string, number>;
   hooks: Record<string, HookCounts>;
+  /** 훅 실행을 명령의 지문(hookFingerprint)별로 센 것. 명령이 없는 실행은 NO_HOOK_COMMAND로 센다. 셋팅 단계의 훅 주인 가리기가 쓴다(규칙 2.0.0) */
+  hookCommands: Record<string, number>;
   loadedSkills: string[];
   loadedMcpServers: string[];
   /** 세션 안에서 실린 목록에서 빠졌다가 이날 다시 실린 이름(설계 9.3, 11.3 ㉱) */
@@ -173,6 +175,7 @@ export function emptyDay(): DayCell {
     mcpCalls: nameRecord(),
     mcpAttributions: nameRecord(),
     hooks: nameRecord(),
+    hookCommands: nameRecord(),
     loadedSkills: [],
     loadedMcpServers: [],
     reloadedSkills: [],
@@ -195,6 +198,7 @@ export function canonicalDay(day: DayCell): DayCell {
     mcpCalls: sortedRecord(day.mcpCalls),
     mcpAttributions: sortedRecord(day.mcpAttributions),
     hooks: sortedRecord(day.hooks),
+    hookCommands: sortedRecord(day.hookCommands),
   };
 }
 
@@ -227,6 +231,7 @@ const DAY_SHAPE: Record<keyof DayCell, Shape> = {
   mcpCalls: "numbers",
   mcpAttributions: "numbers",
   hooks: "hooks",
+  hookCommands: "numbers",
   loadedSkills: "names",
   loadedMcpServers: "names",
   reloadedSkills: "names",

@@ -98,6 +98,20 @@ export function preToolUseGuards(events: unknown, source: HookSource, pluginId: 
   return out;
 }
 
+/** 사건 묶음의 명령 처리기마다 command 글(args는 붙이지 않는다. 기록의 command 칸과 같은 꼴). 지문을 내는 데에만 쓰고 버린다(규칙 2.0.0) */
+export function hookCommandStrings(events: unknown): string[] {
+  if (!isObject(events)) return [];
+  const out: string[] = [];
+  for (const groups of Object.values(events)) {
+    if (!Array.isArray(groups)) continue;
+    for (const group of groups) {
+      if (!isObject(group) || !Array.isArray(group.hooks)) continue;
+      for (const handler of group.hooks) if (isObject(handler) && typeof handler.command === "string") out.push(handler.command);
+    }
+  }
+  return out;
+}
+
 /** 사건 묶음의 모든 처리기가 실행하는 명령의 글(command와 args). 스킬 경로가 나오는지 보는 데에만 쓰고 버린다. */
 export function hookCommandTexts(events: unknown): string[] {
   if (!isObject(events)) return [];

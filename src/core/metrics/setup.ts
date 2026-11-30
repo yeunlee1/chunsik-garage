@@ -24,9 +24,9 @@ export const MIN_GLOBAL_INSTRUCTION_BYTES = 200;
 /** 지침이 있는지. present는 확인된 있음, absent는 다 읽고 확인된 없음, unknown은 모자라는데 읽지 못한 파일이나 폴더가 있어 모르는 것이다(규칙 2.0.0) */
 export type InstructionPresence = "present" | "absent" | "unknown";
 
-/** 전역 지침의 상태. 내용이 있는 파일(공백만 있는 파일은 뺀다)의 크기만 더해 200바이트 이상이면 있다(규칙 2.0.0, 짝 1·2차) */
+/** 전역 지침의 상태. 파일마다 공백을 뺀 내용의 바이트를 더해 200 이상이면 있다. 공백만 있는 파일, 공백으로 채운 파일은 지침이 아니다(규칙 2.0.0, 짝 1~3차) */
 export function globalInstructionPresence(set: InstructionSet): InstructionPresence {
-  const contentBytes = set.files.reduce((sum, file) => sum + (file.hasContent ? file.bytes : 0), 0);
+  const contentBytes = set.files.reduce((sum, file) => sum + file.contentBytes, 0);
   if (contentBytes >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
   return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
 }

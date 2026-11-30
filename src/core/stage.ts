@@ -113,12 +113,13 @@ export const skillNameForm = (name: string): string => name.trim().replace(/^["'
 export const codexReadKey = (place: string, name: string): string => fingerprint64(`${place}|${skillNameForm(name)}`);
 
 /**
- * 깐 Codex 스킬 하나가 남길 수 있는 읽기 열쇠. 설치 자리(또는 연결을 푼 실제 자리)와 스킬 이름(머리말 이름이나 폴더 이름. 플러그인 접두어는 뗌)의 짝이다.
+ * 깐 Codex 스킬 하나가 남길 수 있는 읽기 열쇠. 설치 자리(또는 연결을 푼 실제 자리)와 스킬 이름의 짝이다. 이름은 스캐너가 정한 이름(머리말 이름, 없으면 폴더 이름. 플러그인 접두어는 뗌)이고,
+ * 머리말 이름이 있으면 폴더 이름은 열쇠가 아니다. 머리말이 폴더 이름인 다른 파일을 읽은 것을 그 스킬로 세지 않는다(짝 8차).
  * 한 호출에 여러 스킬의 경로가 있어도, 출력에 머리말이 나온 그 스킬의 이름과 자리가 함께 맞아야 그 스킬을 쓴 것이다(짝 7차)
  */
 export function codexReadKeys(skill: SkillFact): string[] {
   const places = [skill.path, skill.realPath].flatMap((path) => (path === null ? [] : [codexSkillPlace(path)])).filter((place): place is string => place !== null);
-  const names = [lastSegment(skill.path), skill.name, ...skill.recordNames].map((name) => name.slice(name.lastIndexOf(":") + 1));
+  const names = [skill.name, ...skill.recordNames].map((name) => name.slice(name.lastIndexOf(":") + 1));
   return [...new Set(places.flatMap((place) => names.map((name) => codexReadKey(place, name))))];
 }
 

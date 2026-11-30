@@ -65,6 +65,12 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     expect([codexSkillPlace("/home/u/.codex/skills/helper"), codexSkillPlace("/home/u/.codex/skills/team/review"), codexSkillPlace("/home/u/.codex/helper"), codexSkillPlace("helper")]).toEqual([".codex/skills/helper", "skills/team/review", null, null]);
     expect(codexReadKey(".codex/skills/helper", ' "Helper" ')).toBe(fnv1a64(".codex/skills/helper|helper"));
   });
+  it("머리말 이름이 있는 Codex 스킬은 폴더 이름의 머리말을 그 스킬로 보지 않는다(짝 8차)", () => {
+    const skills = [skill("release-notes", { path: "/home/u/.codex/skills/folder-alias", recordNames: ["release-notes"] })];
+    const key = (name: string) => codexReadKey(codexSkillPlace("/home/u/.codex/skills/folder-alias")!, name);
+    const use = customUse([codex({ skills }, [on("2026-11-10", { skillReads: { [key("folder-alias")]: 1 } }), on("2026-11-11", { skillReads: { [key("release-notes")]: 1 } })])], windows, SELF);
+    expect(use.days.skills).toEqual(["2026-11-11"]);
+  });
   it("스킬 이름의 견주는 꼴은 해석기와 평가가 같다", () => {
     for (const name of ["helper", ' "Pair  Working" ', "'x'", "  A b  "]) expect(skillNameForm(name)).toBe(parserSkillNameForm(name));
   });

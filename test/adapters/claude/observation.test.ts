@@ -45,7 +45,20 @@ describe("claudeObservation", () => {
       ["skill", '"invoked_skills"'],
       ["mcp", '"mcp__'],
       ["mcp", '"attributionMcpServer"'],
+      ["result", '"tool_result"'],
     ]);
+  });
+  it("결과를 기다리는 MCP 호출이 있을 때 버린 도구 결과 줄은 MCP 관측의 빈틈으로 센다. 기다리는 호출이 없으면 상관없다(짝 8차)", () => {
+    const waiting = new ClaudeSessionParser({ sessionId: "s1", kind: "main", parentSessionId: null, timeZone: "UTC" });
+    waiting.line(JSON.stringify({ type: "assistant", timestamp: "2026-11-11T01:00:00Z", message: { id: "m1", role: "assistant", content: [{ type: "tool_use", id: "t1", name: "mcp__db__query", input: {} }] } }));
+    waiting.tooLong(new Set(["result"]));
+    const missing = waiting.finish(null, false);
+    expect(missing.missing.tooLongMcpLines).toBe(1);
+    // 결과를 보지 못한 호출은 부른 것으로 세지 않는다
+    expect(missing.days["2026-11-11"]?.mcpCalls ?? {}).toEqual({});
+    const idle = new ClaudeSessionParser({ sessionId: "s2", kind: "main", parentSessionId: null, timeZone: "UTC" });
+    idle.tooLong(new Set(["result"]));
+    expect(idle.finish(null, false).missing.tooLongMcpLines).toBe(0);
   });
   it("긴 줄의 슬래시 명령은 <를 \\u003c로 적어도 찾고, 표지가 없는 긴 줄은 아무 표지도 내지 않는다(짝 3차 필수 1번)", () => {
     const found: string[][] = [];

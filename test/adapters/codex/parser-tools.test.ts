@@ -124,9 +124,23 @@ describe("스킬 파일 읽기(규칙 2.0.0)", () => {
     idle.line(meta());
     idle.tooLong(new Set(["output"]));
     expect(idle.finish(null, false).missing).toMatchObject({ tooLongSkillLines: 0 });
+    // 버린 줄이 다른 호출의 출력이었고 기다리던 스킬 읽기는 제 출력을 받았으면 빈틈이 아니다(짝 8차)
+    const other = new CodexSessionParser({ recordId: "r", timeZone: TZ });
+    for (const text of [meta(), command("c1", { cmd: "cat ~/.codex/skills/helper/SKILL.md" }), command("c2", { cmd: "cat README.md" })]) other.line(text);
+    other.tooLong(new Set(["output"]));
+    other.line(output("c1", "cat: /home/u/.codex/skills/helper/SKILL.md: No such file or directory"));
+    expect(other.finish(null, false).missing).toMatchObject({ tooLongLines: 1, tooLongSkillLines: 0 });
   });
   it("머리말은 description 줄이 있어야 하고 name 줄의 값을 견주는 꼴로 모은다. 줄 앞 번호는 떼고 본다", () => {
-    expect([skillHeaderNames(header("X")), skillHeaderNames('12:name: "Pair  Working"\n13:description: y'), skillHeaderNames("name: x"), skillHeaderNames("the name: x\ndescription: z"), skillHeaderNames("")]).toEqual([["x"], ["pair working"], [], [], []]);
+    expect([skillHeaderNames(header("X")), skillHeaderNames('11:---\n12:name: "Pair  Working" # 보이는 이름\n13:description: y\n14:---'), skillHeaderNames("name: x"), skillHeaderNames("the name: x\ndescription: z"), skillHeaderNames("")]).toEqual([["x"], ["pair working"], [], [], []]);
+  });
+  it("머리말은 들여쓰지 않은 --- 줄로 시작하는 머리말 묶음만 읽는다. 코드 울타리 안이나 머리말 뒤 본문의 예시 이름 줄은 머리말이 아니다(짝 8차)", () => {
+    const other = ["---", "name: other", "description: 다른 스킬", "---", "", "예시:", "name: release-notes", "```yaml", "---", "name: release-notes", "description: 예시", "---", "```"].join("\n");
+    expect(skillHeaderNames(other)).toEqual(["other"]);
+    // 여러 줄 description(접은 글)도 머리말이다
+    expect(skillHeaderNames(["---", "name: folded", "description: >", "  여러 줄", "---"].join("\n"))).toEqual(["folded"]);
+    // 들여쓴 --- 줄로 시작하는 것은 머리말이 아니다
+    expect(skillHeaderNames(["    ---", "    name: indented", "    description: x", "    ---"].join("\n"))).toEqual([]);
     expect([outputTextOf("plain"), outputTextOf(JSON.stringify({ output: "inner" })), outputTextOf([{ text: "a" }, { text: "b" }]), outputTextOf({ content: "c" }), outputTextOf(3)]).toEqual(["plain", "inner", "a\nb", "c", ""]);
   });
 });

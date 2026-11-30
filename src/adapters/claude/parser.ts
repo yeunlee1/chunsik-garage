@@ -23,7 +23,7 @@ import { ResponseTable } from "./responses.ts";
 
 /** 해석 버전. 캐시 열쇠에 들어가, 읽기나 해석이 바뀌어 예전 버전이 넣은 캐시가 틀릴 수 있으면 올린다(설계 9.4).
  *  2: 1~4단계의 줄 읽기는 읽는 동안 줄었다 되돌아온 파일을 온전하다고 보아, 앞부분만 읽은 요약을 온전한 파일의 열쇠로 넣을 수 있었다(5단계 1부 계획 리뷰 17차) */
-export const CLAUDE_PARSER_VERSION = 5;
+export const CLAUDE_PARSER_VERSION = 6;
 
 /** 숫자를 세는 종류. 그 밖의 종류는 풀리는지와 날짜만 본다(설계 9.4) */
 const COUNTED_TYPES: ReadonlySet<string> = new Set(["assistant", "user", "attachment", "system"]);
@@ -108,7 +108,7 @@ export class ClaudeSessionParser {
   private undatedLines = 0;
   private readonly unknownHookKinds = nameRecord<number>();
   private readonly toolNames = new Map<string, string>();
-  /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 결과 줄이 거절이면 부른 것으로 세지 않는다. 결과 없이 끝나면 부른 것으로 센다(짝 7차) */
+  /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 거절이 아닌 결과를 받은 것만 부른 것으로 센다(짝 7·8차) */
   private readonly pendingMcp = new Map<string, { date: LocalDate; server: string }>();
   private pendingCommand: { date: LocalDate; mode: string | null } | null = null;
   private readonly slashCommands: Array<{ name: string; date: LocalDate }> = [];
@@ -136,12 +136,12 @@ export class ClaudeSessionParser {
     else this.accept(parsed);
   }
 
-  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 사용 흔적의 표지다(0.3.0) */
+  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 사용 흔적의 표지다(0.3.0). 결과를 기다리는 MCP 호출이 있을 때 도구 결과 줄을 버렸으면 그 호출이 서버에 닿았는지 모른다(짝 8차) */
   tooLong(found?: ReadonlySet<string>): void {
     this.lines++;
     this.tooLongLines++;
     if (found?.has("skill")) this.tooLongSkillLines++;
-    if (found?.has("mcp")) this.tooLongMcpLines++;
+    if (found?.has("mcp") || (found?.has("result") === true && this.pendingMcp.size > 0)) this.tooLongMcpLines++;
   }
 
   /** 끝 조각을 정리하고 요약을 낸다. 한 번만 부른다. */
@@ -153,8 +153,7 @@ export class ClaudeSessionParser {
       else this.missing(tail, inProgress ? "tail" : "broken");
     }
     const syntheticResponses = this.foldResponses();
-    // 결과 줄 없이 끝난 MCP 호출은 거절이 확인되지 않았으므로 지금까지처럼 부른 것으로 센다
-    for (const { date, server } of this.pendingMcp.values()) bump(this.day(date).mcpCalls, server);
+    // 결과 줄 없이 끝난 MCP 호출은 서버에 닿았는지 확인되지 않아 세지 않는다. 이어받은 다른 기록에 그 결과가 있으면 그 기록이 센다(짝 8차)
     this.pendingMcp.clear();
     for (const command of this.slashCommands) {
       if (this.everLoadedSkills.has(command.name)) this.skillSignal(this.day(command.date), command.name).slash++;

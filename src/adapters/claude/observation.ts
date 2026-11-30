@@ -90,4 +90,6 @@ export const CLAUDE_USAGE_MARKERS: readonly LineMarker[] = [
   marker("skill", '"invoked_skills"'),
   marker("mcp", '"mcp__'),
   marker("mcp", '"attributionMcpServer"'),
+  // 도구 결과 줄. MCP 호출은 결과 줄로 세므로, 결과를 기다리는 동안 버린 결과 줄은 MCP 관측의 빈틈이다(짝 8차)
+  marker("result", '"tool_result"'),
 ];

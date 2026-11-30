@@ -766,6 +766,8 @@ describe("너무 긴 줄의 사용 흔적 표지(0.3.0, 다른 PC 피드백 7번
       ...sampleLines("a"),
       spaced({ type: "assistant", timestamp: "2026-11-11T01:02:00Z", message: { id: "m-2", role: "assistant", content: [{ type: "tool_use", id: "t-2", name: "Skill", input: { skill: "live-skill", note: pad } }] } }),
       spaced({ type: "assistant", timestamp: "2026-11-11T01:03:00Z", message: { id: "m-3", role: "assistant", content: [{ type: "tool_use", id: "t-3", name: "mcp__live-db__query", input: { q: pad } }] } }),
+      // MCP 호출은 결과 줄로 센다(짝 7·8차). 결과 줄은 짧다
+      JSON.stringify({ type: "user", timestamp: "2026-11-11T01:03:30Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t-3", content: "ok" }] } }),
       spaced({ type: "assistant", timestamp: "2026-11-11T01:04:00Z", attributionSkill: "other-skill", attributionMcpServer: "other-db", message: { id: "m-4", role: "assistant", content: [{ type: "text", text: pad }] } }),
       spaced({ type: "attachment", timestamp: "2026-11-11T01:05:00Z", attachment: { type: "invoked_skills", skills: [{ name: "third-skill", note: pad }] } }),
     ];
@@ -798,7 +800,9 @@ describe("너무 긴 줄의 사용 흔적 표지(0.3.0, 다른 PC 피드백 7번
     const mcp = JSON.stringify({ type: "assistant", timestamp: "2026-11-11T01:03:00Z", message: { id: "m-3", role: "assistant", content: [{ type: "tool_use", id: "t-3", name: "mcp__live-db__query", input: { q: pad } }] } }).replace('"mcp__', `"${u("m")}cp__`);
     expect([JSON.parse(skill).message.content[0].name, JSON.parse(mcp).message.content[0].name]).toEqual(["Skill", "mcp__live-db__query"]);
     expect([skill.includes('"Skill"'), mcp.includes('"mcp__')]).toEqual([false, false]);
-    await session("p-escaped", "s1", [...sampleLines("a"), skill, mcp]);
+    // MCP 호출은 결과 줄로 센다(짝 7·8차). 결과 줄은 짧다
+    const result3 = JSON.stringify({ type: "user", timestamp: "2026-11-11T01:03:30Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t-3", content: "ok" }] } });
+    await session("p-escaped", "s1", [...sampleLines("a"), skill, mcp, result3]);
     const realReadLines = linesModule.readLines;
     const spy = vi.spyOn(linesModule, "readLines").mockImplementation((file, nowMs, sink, readOptions) => realReadLines(file, nowMs, sink, { ...readOptions, maxLineBytes: 150 }));
     let result: Awaited<ReturnType<typeof collectClaude>>;

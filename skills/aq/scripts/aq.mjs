@@ -1282,7 +1282,7 @@ var skillNameForm = (name) => name.trim().replace(/^["']+|["']+$/g, "").replace(
 var codexReadKey = (place, name) => fingerprint64(`${place}|${skillNameForm(name)}`);
 function codexReadKeys(skill) {
   const places = [skill.path, skill.realPath].flatMap((path) => path === null ? [] : [codexSkillPlace(path)]).filter((place) => place !== null);
-  const names2 = [lastSegment(skill.path), skill.name, ...skill.recordNames].map((name) => name.slice(name.lastIndexOf(":") + 1));
+  const names2 = [skill.name, ...skill.recordNames].map((name) => name.slice(name.lastIndexOf(":") + 1));
   return [...new Set(places.flatMap((place) => names2.map((name) => codexReadKey(place, name))))];
 }
 var skillMatches = (tool, skill, name) => tool === "codex" ? codexReadKeys(skill).includes(name) : skill.recordNames.includes(name) || lastSegment(skill.path) === name;
@@ -6058,7 +6058,9 @@ var CLAUDE_USAGE_MARKERS = [
   marker("skill", '"attributionSkill"'),
   marker("skill", '"invoked_skills"'),
   marker("mcp", '"mcp__'),
-  marker("mcp", '"attributionMcpServer"')
+  marker("mcp", '"attributionMcpServer"'),
+  // 도구 결과 줄. MCP 호출은 결과 줄로 세므로, 결과를 기다리는 동안 버린 결과 줄은 MCP 관측의 빈틈이다(짝 8차)
+  marker("result", '"tool_result"')
 ];
 
 // src/adapters/common/hook-fingerprint.ts
@@ -6364,7 +6366,7 @@ var ResponseTable = class {
 };
 
 // src/adapters/claude/parser.ts
-var CLAUDE_PARSER_VERSION = 5;
+var CLAUDE_PARSER_VERSION = 6;
 var COUNTED_TYPES = /* @__PURE__ */ new Set(["assistant", "user", "attachment", "system"]);
 var FIRST_RESPONSE_IDS = 20;
 var SHELL_TOOLS = /* @__PURE__ */ new Set(["Bash", "PowerShell"]);
@@ -6423,7 +6425,7 @@ var ClaudeSessionParser = class {
   undatedLines = 0;
   unknownHookKinds = nameRecord();
   toolNames = /* @__PURE__ */ new Map();
-  /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 결과 줄이 거절이면 부른 것으로 세지 않는다. 결과 없이 끝나면 부른 것으로 센다(짝 7차) */
+  /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 거절이 아닌 결과를 받은 것만 부른 것으로 센다(짝 7·8차) */
   pendingMcp = /* @__PURE__ */ new Map();
   pendingCommand = null;
   slashCommands = [];
@@ -6447,12 +6449,12 @@ var ClaudeSessionParser = class {
     if (parsed === null) this.missing(text, "broken");
     else this.accept(parsed);
   }
-  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 사용 흔적의 표지다(0.3.0) */
+  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 사용 흔적의 표지다(0.3.0). 결과를 기다리는 MCP 호출이 있을 때 도구 결과 줄을 버렸으면 그 호출이 서버에 닿았는지 모른다(짝 8차) */
   tooLong(found) {
     this.lines++;
     this.tooLongLines++;
     if (found?.has("skill")) this.tooLongSkillLines++;
-    if (found?.has("mcp")) this.tooLongMcpLines++;
+    if (found?.has("mcp") || found?.has("result") === true && this.pendingMcp.size > 0) this.tooLongMcpLines++;
   }
   /** 끝 조각을 정리하고 요약을 낸다. 한 번만 부른다. */
   finish(tail, inProgress) {
@@ -6463,7 +6465,6 @@ var ClaudeSessionParser = class {
       else this.missing(tail, inProgress ? "tail" : "broken");
     }
     const syntheticResponses = this.foldResponses();
-    for (const { date, server } of this.pendingMcp.values()) bump(this.day(date).mcpCalls, server);
     this.pendingMcp.clear();
     for (const command of this.slashCommands) {
       if (this.everLoadedSkills.has(command.name)) this.skillSignal(this.day(command.date), command.name).slash++;
@@ -6878,6 +6879,305 @@ var CODEX_USAGE_MARKERS = [
   { name: "output", bytes: Buffer.from('"custom_tool_call_output"', "utf8") }
 ];
 
+// src/scan/skills.ts
+import { createHash as createHash5 } from "node:crypto";
+import { lstat as lstat5, readdir as readdir6, readFile as readFile7, realpath as realpath5 } from "node:fs/promises";
+import { basename as basename3, join as join12, relative as relative2 } from "node:path";
+
+// src/scan/fs.ts
+import { lstat as lstat4, readdir as readdir5, readFile as readFile6, realpath as realpath4, stat as stat2 } from "node:fs/promises";
+var isMissing4 = (error) => {
+  const code = error?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+var stripBom = (text) => text.charCodeAt(0) === 65279 ? text.slice(1) : text;
+async function readText(path) {
+  try {
+    return { status: "ok", text: stripBom(await readFile6(path, "utf8")) };
+  } catch (error) {
+    return isMissing4(error) ? { status: "missing" } : { status: "unreadable" };
+  }
+}
+async function readJson(path) {
+  const text = await readText(path);
+  if (text.status !== "ok") return text;
+  try {
+    return { status: "ok", value: JSON.parse(text.text) };
+  } catch {
+    return { status: "unparsable" };
+  }
+}
+async function listDir(path) {
+  try {
+    return { status: "ok", names: (await readdir5(path)).sort() };
+  } catch (error) {
+    return isMissing4(error) ? { status: "missing" } : { status: "unreadable" };
+  }
+}
+function createdMsOf(info) {
+  const ms = info.birthtimeMs;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+var MISSING = { exists: false, isLink: false, isDir: false, isFile: false, createdMs: null, targetCreatedMs: null, dangling: false, realPath: null };
+async function entryInfo(path) {
+  let own;
+  try {
+    own = await lstat4(path);
+  } catch {
+    return MISSING;
+  }
+  const isLink = own.isSymbolicLink();
+  let target = own;
+  if (isLink) {
+    try {
+      target = await stat2(path);
+    } catch {
+      target = null;
+    }
+  }
+  let real = null;
+  try {
+    real = normalizePath(await realpath4(path));
+  } catch {
+    real = null;
+  }
+  return {
+    exists: true,
+    isLink,
+    isDir: target?.isDirectory() ?? false,
+    isFile: target?.isFile() ?? false,
+    createdMs: createdMsOf(own),
+    targetCreatedMs: isLink && target !== null ? createdMsOf(target) : null,
+    dangling: isLink && target === null,
+    realPath: real
+  };
+}
+
+// src/scan/skills.ts
+var CONTENT_HASH_MAX_BYTES = 32 * 1024 * 1024;
+var SIMPLE_ESCAPES2 = {
+  "0": "\0",
+  a: "\x07",
+  b: "\b",
+  t: "	",
+  "	": "	",
+  n: "\n",
+  v: "\v",
+  f: "\f",
+  r: "\r",
+  e: "\x1B",
+  " ": " ",
+  '"': '"',
+  "/": "/",
+  "\\": "\\",
+  N: "\x85",
+  _: "\xA0",
+  L: "\u2028",
+  P: "\u2029"
+};
+var HEX_ESCAPES = { x: 2, u: 4, U: 8 };
+function readScalar(raw) {
+  const s = raw.trim();
+  if (s === "" || s.startsWith("#")) return "";
+  const rest = (from) => {
+    const tail = s.slice(from).trim();
+    return tail === "" || tail.startsWith("#");
+  };
+  if (s[0] === '"') {
+    let out = "";
+    for (let i = 1; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "\\") {
+        const next = s[i + 1];
+        if (next === void 0) return null;
+        if (Object.hasOwn(SIMPLE_ESCAPES2, next)) {
+          out += SIMPLE_ESCAPES2[next];
+          i++;
+          continue;
+        }
+        if (!Object.hasOwn(HEX_ESCAPES, next)) return null;
+        const width = HEX_ESCAPES[next];
+        const hex = s.slice(i + 2, i + 2 + width);
+        if (!/^[0-9A-Fa-f]+$/.test(hex)) return null;
+        const code = Number.parseInt(hex, 16);
+        if (code > 1114111) return null;
+        out += String.fromCodePoint(code);
+        i += 1 + width;
+        continue;
+      }
+      if (ch === '"') return rest(i + 1) ? out : null;
+      out += ch;
+    }
+    return null;
+  }
+  if (s[0] === "'") {
+    let out = "";
+    for (let i = 1; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "'") {
+        if (s[i + 1] === "'") {
+          out += "'";
+          i++;
+          continue;
+        }
+        return rest(i + 1) ? out : null;
+      }
+      out += ch;
+    }
+    return null;
+  }
+  if ("|>[{&*!".includes(s[0])) return null;
+  const comment = s.search(/\s#/);
+  return (comment === -1 ? s : s.slice(0, comment)).trim();
+}
+var YAML_TRUE = /* @__PURE__ */ new Set(["true", "True", "TRUE"]);
+var YAML_FALSE = /* @__PURE__ */ new Set(["false", "False", "FALSE"]);
+function parseFrontmatter(text) {
+  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
+  const none = { present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [] };
+  if (lines[0]?.trim() !== "---") return none;
+  const end = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  if (end === -1) return none;
+  const fields = /* @__PURE__ */ Object.create(null);
+  const unreadable = [];
+  const mark = (key) => {
+    if (!unreadable.includes(key)) unreadable.push(key);
+  };
+  if (lines[end] !== lines[end].trimStart()) mark("name");
+  let previous = null;
+  let nameSeen = false;
+  for (const line of lines.slice(1, end)) {
+    if (line.trim() === "") continue;
+    if (/^\s/.test(line)) {
+      if (line.trimStart().startsWith("#")) continue;
+      if (previous === null) mark("name");
+      if (previous === "name") {
+        mark("name");
+        delete fields.name;
+      }
+      continue;
+    }
+    if (line.startsWith("#")) continue;
+    const match = /^([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(line);
+    if (match === null) {
+      mark("name");
+      previous = null;
+      continue;
+    }
+    previous = match[1];
+    if (previous === "name") {
+      if (nameSeen) {
+        mark("name");
+        delete fields.name;
+        continue;
+      }
+      nameSeen = true;
+    }
+    const value = readScalar(match[2] ?? "");
+    if (value === null) mark(match[1]);
+    else fields[match[1]] = value;
+  }
+  return { present: true, fields, unreadable };
+}
+async function contentHash(dir, maxBytes = CONTENT_HASH_MAX_BYTES) {
+  let base;
+  try {
+    base = await realpath5(dir);
+  } catch {
+    return null;
+  }
+  const entries = [];
+  let total = 0;
+  const walk = async (current) => {
+    let names2;
+    try {
+      names2 = (await readdir6(current)).sort();
+    } catch {
+      return false;
+    }
+    for (const name of names2) {
+      const path = join12(current, name);
+      let info;
+      try {
+        info = await lstat5(path);
+      } catch {
+        return false;
+      }
+      if (info.isSymbolicLink()) return false;
+      if (info.isDirectory()) {
+        if (!await walk(path)) return false;
+        continue;
+      }
+      if (!info.isFile()) return false;
+      total += info.size;
+      if (total > maxBytes) return false;
+      let data;
+      try {
+        data = await readFile7(path);
+      } catch {
+        return false;
+      }
+      const rel = relative2(base, path).replace(/\\/g, "/");
+      entries.push(`${rel}\0${createHash5("sha256").update(data).digest("hex")}`);
+    }
+    return true;
+  };
+  if (!await walk(base)) return null;
+  return createHash5("sha256").update(entries.sort().join("\n")).digest("hex");
+}
+async function readSkillFolder(path, dirName) {
+  const info = await entryInfo(path);
+  if (!info.isDir) return null;
+  const skillMd = await readText(join12(path, "SKILL.md"));
+  if (skillMd.status === "missing") return null;
+  const front = skillMd.status === "ok" ? parseFrontmatter(skillMd.text) : { present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [] };
+  const name = front.fields.name;
+  return {
+    dirName,
+    path,
+    realPath: info.realPath,
+    isLink: info.isLink,
+    createdMs: info.createdMs,
+    targetCreatedMs: info.targetCreatedMs,
+    readable: skillMd.status === "ok",
+    hasFrontmatter: front.present,
+    declaredName: name !== void 0 && name !== "" ? name : null,
+    nameUnreadable: front.unreadable.includes("name"),
+    // 읽지 못한 값은 기본값(모델이 부를 수 있음, 사람이 부를 수 있음)으로 둔다
+    disableModelInvocation: YAML_TRUE.has(front.fields["disable-model-invocation"] ?? ""),
+    userInvocable: !YAML_FALSE.has(front.fields["user-invocable"] ?? ""),
+    contentHash: await contentHash(path)
+  };
+}
+async function scanSkillRoot(dir, options = {}) {
+  const out = { skills: [], danglingLinks: [], unreadableDirs: [], pluginDirs: [] };
+  const listing = await listDir(dir);
+  if (listing.status === "unreadable") out.unreadableDirs.push(dir);
+  if (listing.status !== "ok") return out;
+  for (const name of listing.names) {
+    const path = join12(dir, name);
+    const info = await entryInfo(path);
+    if (info.dangling) {
+      out.danglingLinks.push(path);
+      continue;
+    }
+    if (options.pluginDirs === true && info.isDir && (await entryInfo(join12(path, ".claude-plugin", "plugin.json"))).isFile) {
+      out.pluginDirs.push(path);
+      continue;
+    }
+    const skill = await readSkillFolder(path, name);
+    if (skill !== null) out.skills.push(skill);
+  }
+  return out;
+}
+async function scanSkillPath(path) {
+  if ((await entryInfo(join12(path, "SKILL.md"))).isFile) {
+    const single = await readSkillFolder(path, basename3(path));
+    return { skills: single === null ? [] : [single], danglingLinks: [], unreadableDirs: [], pluginDirs: [] };
+  }
+  return scanSkillRoot(path);
+}
+
 // src/adapters/codex/parser.ts
 var EXEC_TOOLS = /* @__PURE__ */ new Map([
   ["CommandExecution", { name: "shell", status: true }],
@@ -6953,17 +7253,28 @@ function outputTextOf(output) {
 }
 var skillNameForm2 = (name) => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 function skillHeaderNames(text) {
+  const lines = text.split(/\r?\n/).map((line) => line.replace(/^\s*L?\d+(?:[:|]\s?|\t)/, "").replace(/\s+$/, ""));
   const names2 = /* @__PURE__ */ new Set();
-  let description2 = false;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/^\s*(?:L?\d+[:\t|]\s?)?/, "");
-    const named2 = /^name\s*:\s*(\S.*)$/.exec(line);
-    if (named2 !== null) {
-      const form = skillNameForm2(named2[1]);
+  let fence = false;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (/^(?:```|~~~)/.test(line.trimStart())) {
+      fence = !fence;
+      continue;
+    }
+    if (fence || line !== "---") continue;
+    const header2 = parseFrontmatter(lines.slice(index).join("\n"));
+    if (!header2.present) continue;
+    const name = header2.unreadable.includes("name") ? void 0 : header2.fields.name;
+    const described = Object.hasOwn(header2.fields, "description") || header2.unreadable.includes("description");
+    if (name !== void 0 && described) {
+      const form = skillNameForm2(name);
       if (form !== "") names2.add(form);
-    } else if (/^description\s*:/.test(line)) description2 = true;
+    }
+    const close = lines.findIndex((other, at) => at > index && other.trim() === "---");
+    if (close > index) index = close;
   }
-  return description2 ? [...names2].sort() : [];
+  return [...names2].sort();
 }
 var skillReadKeyText = (place, name) => `${place}|${name}`;
 var CODEX_PARSER_VERSION = 7;
@@ -7018,8 +7329,9 @@ var CodexSessionParser = class {
   tailFragments = 0;
   tooLongLines = 0;
   tooLongMcpLines = 0;
-  /** 스킬 파일 읽기의 출력을 기다리는 동안 상한을 넘어 버린 출력 줄. 그 읽기를 확인하지 못했다(짝 7차) */
-  tooLongSkillLines = 0;
+  /** 스킬 파일 읽기의 출력을 기다리는 동안 상한을 넘어 버린 출력 줄의 수와, 그때 기다리던 호출. 그 호출이 끝내 출력을 받지 못하면 버린 줄이 그 출력이었을 수 있다(짝 7·8차) */
+  droppedOutputs = 0;
+  waitingAtDrop = /* @__PURE__ */ new Set();
   undatedLines = 0;
   /** 깨진 줄과 끝 조각의 맨 바깥 종류(온전히 읽히지 않으면 ?)별 수. MCP 호출의 관측이 빠짐없는지 가른다(설계 9.8) */
   unconfirmedTypes = nameRecord();
@@ -7119,7 +7431,10 @@ var CodexSessionParser = class {
     this.lines++;
     this.tooLongLines++;
     if (found?.has("mcp")) this.tooLongMcpLines++;
-    if (found?.has("output") && this.pendingSkillReads.size > 0) this.tooLongSkillLines++;
+    if (found?.has("output") && this.pendingSkillReads.size > 0) {
+      this.droppedOutputs++;
+      for (const callId of this.pendingSkillReads.keys()) this.waitingAtDrop.add(callId);
+    }
     this.firstLine(null);
   }
   day(date) {
@@ -7193,6 +7508,7 @@ var CodexSessionParser = class {
     }
     if (row.type === "response_item" && (payload.type === "function_call_output" || payload.type === "custom_tool_call_output")) {
       const callId = str2(payload.call_id);
+      if (callId !== null) this.waitingAtDrop.delete(callId);
       const pending = callId === null ? void 0 : this.pendingSkillReads.get(callId);
       if (pending === void 0) return;
       this.pendingSkillReads.delete(callId);
@@ -7365,7 +7681,7 @@ var CodexSessionParser = class {
       instructionChars: this.instructionChars,
       initialSkills: null,
       initialMcpServers: null,
-      missing: { lines: this.lines, brokenLines: this.brokenLines, tailFragments: this.tailFragments, tooLongLines: this.tooLongLines, tooLongSkillLines: this.tooLongSkillLines, tooLongMcpLines: this.tooLongMcpLines, unconfirmedTypes: sortedRecord(this.unconfirmedTypes) },
+      missing: { lines: this.lines, brokenLines: this.brokenLines, tailFragments: this.tailFragments, tooLongLines: this.tooLongLines, tooLongSkillLines: this.waitingAtDrop.size > 0 ? this.droppedOutputs : 0, tooLongMcpLines: this.tooLongMcpLines, unconfirmedTypes: sortedRecord(this.unconfirmedTypes) },
       firstResponseIdHashes: [],
       notes: { syntheticResponses: 0, responsesWithoutId: 0, undatedLines: this.undatedLines, unknownHookKinds: nameRecord() },
       codex: { recordId: this.ctx.recordId, unknownThreadSource: this.unknownThreadSource, idFallback: this.idFallback, unknownItemTypes: sortedRecord(this.unknownItemTypes), inheritedSkipped: { ...this.inheritedSkipped }, baselineMissing: this.firstCountedOldLine >= 0 && this.firstCountedOldLine < this.lastInheritedLine }
@@ -7743,10 +8059,10 @@ var GeminiSessionParser = class {
 };
 
 // src/collect/claude.ts
-import { join as join12 } from "node:path";
+import { join as join13 } from "node:path";
 
 // src/adapters/common/lines.ts
-import { open as open3, stat as stat2 } from "node:fs/promises";
+import { open as open3, stat as stat3 } from "node:fs/promises";
 var MAX_LINE_BYTES = 16 * 1024 * 1024;
 var IN_PROGRESS_WINDOW_MS = 2e3;
 function decode(buffer, start, end) {
@@ -7901,7 +8217,7 @@ async function readLines(path, nowMs, sink, options = {}) {
       splitter.push(buffer.subarray(0, bytesRead));
     }
     const tail = splitter.finish();
-    const after = await stat2(path);
+    const after = await stat3(path);
     const inProgress = after.size !== sizeAtOpen || after.mtimeMs !== mtimeMsAtOpen || nowMs - mtimeMsAtOpen < IN_PROGRESS_WINDOW_MS;
     return { sizeAtOpen, mtimeMsAtOpen, bytesRead: position, tail, inProgress: inProgress || position < sizeAtOpen, endedEarly: position < sizeAtOpen };
   } finally {
@@ -7922,7 +8238,7 @@ async function collectClaude(options) {
 }
 async function collectFromList(home, list, options) {
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
-  const cacheDir = options.cacheDir === null ? null : join12(options.cacheDir, "claude-code");
+  const cacheDir = options.cacheDir === null ? null : join13(options.cacheDir, "claude-code");
   const files = [...list.files].sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
   const summaries = [];
   const unreadableFiles = [...list.unreadableFiles];
@@ -8034,20 +8350,20 @@ function overlappingSessions(summaries) {
 }
 
 // src/collect/codex.ts
-import { join as join14 } from "node:path";
+import { join as join15 } from "node:path";
 
 // src/adapters/codex/locate.ts
-import { readdir as readdir5, stat as stat3 } from "node:fs/promises";
-import { join as join13, resolve as resolve2 } from "node:path";
+import { readdir as readdir7, stat as stat4 } from "node:fs/promises";
+import { join as join14, resolve as resolve2 } from "node:path";
 function codexHome(env, homedir2) {
   const fromEnv = env.CODEX_HOME?.trim();
-  return fromEnv ? resolve2(fromEnv) : join13(homedir2, ".codex");
+  return fromEnv ? resolve2(fromEnv) : join14(homedir2, ".codex");
 }
-var isMissing4 = (error) => error?.code === "ENOENT";
+var isMissing5 = (error) => error?.code === "ENOENT";
 var DIGITS = /^\d+$/;
 var ROLLOUT = /^rollout-.*?-(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(\.zst)?$/i;
-async function listCodexFiles(home, minChangedMs, statFile = stat3) {
-  const sessions = join13(home, "sessions");
+async function listCodexFiles(home, minChangedMs, statFile = stat4) {
+  const sessions = join14(home, "sessions");
   const files = [];
   const unreadableDirs = [];
   let olderThanWindow = 0;
@@ -8055,14 +8371,14 @@ async function listCodexFiles(home, minChangedMs, statFile = stat3) {
   const walk = async (dir, depth) => {
     let entries;
     try {
-      entries = await readdir5(dir, { withFileTypes: true });
+      entries = await readdir7(dir, { withFileTypes: true });
     } catch (error) {
-      if (depth === 0 && isMissing4(error)) return false;
-      if (!isMissing4(error)) unreadableDirs.push(dir);
+      if (depth === 0 && isMissing5(error)) return false;
+      if (!isMissing5(error)) unreadableDirs.push(dir);
       return true;
     }
     for (const entry of entries) {
-      const path = join13(dir, entry.name);
+      const path = join14(dir, entry.name);
       if (depth < 3) {
         if (DIGITS.test(entry.name) && !entry.isFile()) await walk(path, depth + 1);
         else if (DIGITS.test(entry.name) && entry.isFile()) unreadableDirs.push(path);
@@ -8202,7 +8518,7 @@ function mergeRecords(records, outside2 = []) {
 
 // src/adapters/codex/zstd.ts
 import { createReadStream } from "node:fs";
-import { open as open4, stat as stat4 } from "node:fs/promises";
+import { open as open4, stat as stat5 } from "node:fs/promises";
 import * as zlib from "node:zlib";
 var ZSTD_MAGIC = 4247762216;
 var SKIPPABLE_MASK = 4294967280;
@@ -8317,7 +8633,7 @@ async function decodeRange(path, start, end, push) {
   }
 }
 async function readZstdLines(path, nowMs, sink, options = {}) {
-  const opened = await stat4(path);
+  const opened = await stat5(path);
   const sizeAtOpen = opened.size;
   const mtimeMsAtOpen = opened.mtimeMs;
   if (options.afterOpen) await options.afterOpen();
@@ -8340,7 +8656,7 @@ async function readZstdLines(path, nowMs, sink, options = {}) {
   }
   if (decodeError === null && frames.status === "invalid" && targets.length === 0) decodeError = "INVALID";
   const tail = splitter.finish();
-  const after = await stat4(path);
+  const after = await stat5(path);
   const inProgress = after.size !== sizeAtOpen || after.mtimeMs !== mtimeMsAtOpen || nowMs - mtimeMsAtOpen < IN_PROGRESS_WINDOW_MS;
   return { sizeAtOpen, mtimeMsAtOpen, bytesRead, decodedBytes, tail, inProgress: inProgress || seen.endedEarly || decodeError === "SHORT_INPUT", endedEarly: seen.endedEarly || decodeError === "SHORT_INPUT", decodeError, frames };
 }
@@ -8418,7 +8734,7 @@ async function collectCodex(options) {
 async function collectCodexFromList(home, list, options) {
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
   const lowerBound = options.rescan ? null : windows.collectStartLowerBoundMs;
-  const cacheDir = options.cacheDir === null ? null : join14(options.cacheDir, "codex");
+  const cacheDir = options.cacheDir === null ? null : join15(options.cacheDir, "codex");
   const zstd = options.zstd ?? zstdAvailable();
   const groups = groupCopies(list.files).map((group) => ({ ...group, copies: [...group.copies] })).sort((a, b) => byPath(a.copies[0], b.copies[0]));
   const inWindow = groups.filter((group) => lowerBound === null || group.copies[0].changedMs === null || group.copies[0].changedMs >= lowerBound);
@@ -8615,56 +8931,56 @@ async function collectCodexFromList(home, list, options) {
 }
 
 // src/collect/gemini.ts
-import { readFile as readFile7 } from "node:fs/promises";
-import { join as join16 } from "node:path";
+import { readFile as readFile9 } from "node:fs/promises";
+import { join as join17 } from "node:path";
 
 // src/adapters/gemini/locate.ts
-import { readdir as readdir6, readFile as readFile6, stat as stat5 } from "node:fs/promises";
-import { join as join15, resolve as resolve3 } from "node:path";
+import { readdir as readdir8, readFile as readFile8, stat as stat6 } from "node:fs/promises";
+import { join as join16, resolve as resolve3 } from "node:path";
 function geminiHome(env, homedir2) {
   const fromEnv = env.GEMINI_CLI_HOME?.trim();
-  return join15(fromEnv ? resolve3(fromEnv) : homedir2, ".gemini");
+  return join16(fromEnv ? resolve3(fromEnv) : homedir2, ".gemini");
 }
 function geminiRecordHomes(env, homedir2) {
   const fromEnv = env.GEMINI_CLI_HOME?.trim();
   const base = fromEnv ? resolve3(fromEnv) : homedir2;
-  return [join15(base, ".gemini"), join15(base, ".cache", ".gemini")];
+  return [join16(base, ".gemini"), join16(base, ".cache", ".gemini")];
 }
-var isMissing5 = (error) => error?.code === "ENOENT";
+var isMissing6 = (error) => error?.code === "ENOENT";
 var MAIN_FILE = /^session-.*\.(jsonl|json)$/;
 var PROJECT_ROOT_FILE = ".project_root";
 var PROJECT_ROOT_MAX = 4096;
 async function projectRootOf(dir) {
   try {
-    const info = await stat5(join15(dir, PROJECT_ROOT_FILE));
+    const info = await stat6(join16(dir, PROJECT_ROOT_FILE));
     if (!info.isFile() || info.size > PROJECT_ROOT_MAX) return null;
-    const text = (await readFile6(join15(dir, PROJECT_ROOT_FILE), "utf8")).trim();
+    const text = (await readFile8(join16(dir, PROJECT_ROOT_FILE), "utf8")).trim();
     return text === "" ? null : text;
   } catch {
     return null;
   }
 }
 async function listGeminiFiles(home, minMtimeMs) {
-  const tmp = join15(home, "tmp");
+  const tmp = join16(home, "tmp");
   const files = [];
   const unreadableDirs = [];
   const unreadableFiles = [];
   let olderThanWindow = 0;
   let projectEntries;
   try {
-    projectEntries = await readdir6(tmp, { withFileTypes: true });
+    projectEntries = await readdir8(tmp, { withFileTypes: true });
   } catch (error) {
-    if (isMissing5(error)) return { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [] };
+    if (isMissing6(error)) return { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [] };
     return { tmpFound: true, files: [], olderThanWindow: 0, unreadableDirs: [tmp], unreadableFiles: [] };
   }
   const consider = async (path, entry) => {
     try {
-      const info = await stat5(path);
+      const info = await stat6(path);
       if (minMtimeMs !== null && info.mtimeMs < minMtimeMs) {
         olderThanWindow++;
         return;
       }
-      const big = await stat5(path, { bigint: true });
+      const big = await stat6(path, { bigint: true });
       const identity = big.ino !== 0n ? `${big.dev}:${big.ino}` : normalizePath(path);
       files.push({ path, normPath: normalizePath(path), size: info.size, mtimeMs: info.mtimeMs, identity, ...entry });
     } catch {
@@ -8673,13 +8989,13 @@ async function listGeminiFiles(home, minMtimeMs) {
   };
   for (const project of projectEntries) {
     if (!project.isDirectory()) continue;
-    const projectDir = join15(tmp, project.name);
-    const chats = join15(projectDir, "chats");
+    const projectDir = join16(tmp, project.name);
+    const chats = join16(projectDir, "chats");
     let entries;
     try {
-      entries = await readdir6(chats, { withFileTypes: true });
+      entries = await readdir8(chats, { withFileTypes: true });
     } catch (error) {
-      if (!isMissing5(error)) unreadableDirs.push(chats);
+      if (!isMissing6(error)) unreadableDirs.push(chats);
       continue;
     }
     const cwd = await projectRootOf(projectDir);
@@ -8688,21 +9004,21 @@ async function listGeminiFiles(home, minMtimeMs) {
       if (entry.isFile() && MAIN_FILE.test(entry.name)) {
         const legacy = entry.name.endsWith(".json");
         if (legacy && names2.has(`${entry.name}l`)) continue;
-        await consider(join15(chats, entry.name), { sessionId: entry.name.slice(0, entry.name.lastIndexOf(".")), kind: "main", parentSessionId: null, cwd, legacy });
+        await consider(join16(chats, entry.name), { sessionId: entry.name.slice(0, entry.name.lastIndexOf(".")), kind: "main", parentSessionId: null, cwd, legacy });
         continue;
       }
       if (!entry.isDirectory()) continue;
-      const subDir = join15(chats, entry.name);
+      const subDir = join16(chats, entry.name);
       let subs;
       try {
-        subs = await readdir6(subDir, { withFileTypes: true });
+        subs = await readdir8(subDir, { withFileTypes: true });
       } catch {
         unreadableDirs.push(subDir);
         continue;
       }
       for (const sub of subs) {
         if (sub.isFile() && sub.name.endsWith(".jsonl")) {
-          await consider(join15(subDir, sub.name), { sessionId: sub.name.slice(0, -".jsonl".length), kind: "sub", parentSessionId: entry.name, cwd, legacy: false });
+          await consider(join16(subDir, sub.name), { sessionId: sub.name.slice(0, -".jsonl".length), kind: "sub", parentSessionId: entry.name, cwd, legacy: false });
         }
       }
     }
@@ -8746,13 +9062,13 @@ async function parseLegacy(file, parser) {
     parser.tooLong();
     return { bytesRead: 0 };
   }
-  const text = await readFile7(file.path, "utf8");
+  const text = await readFile9(file.path, "utf8");
   parser.legacy(text);
   return { bytesRead: Buffer.byteLength(text) };
 }
 async function collectGeminiFromList(home, list, options) {
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
-  const cacheDir = options.cacheDir === null ? null : join16(options.cacheDir, "gemini");
+  const cacheDir = options.cacheDir === null ? null : join17(options.cacheDir, "gemini");
   const files = [...list.files].sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
   const summaries = [];
   const unreadableFiles = [...list.unreadableFiles];
@@ -8832,15 +9148,15 @@ async function collectGeminiFromList(home, list, options) {
 }
 
 // src/collect/web.ts
-import { createHash as createHash5 } from "node:crypto";
-import { mkdir as mkdir7, open as open7, readFile as readFile8, rename as rename6, stat as stat7, writeFile as writeFile6 } from "node:fs/promises";
-import { join as join18 } from "node:path";
+import { createHash as createHash6 } from "node:crypto";
+import { mkdir as mkdir7, open as open7, readFile as readFile10, rename as rename6, stat as stat8, writeFile as writeFile6 } from "node:fs/promises";
+import { join as join19 } from "node:path";
 
 // src/adapters/web/source.ts
 import { createReadStream as createReadStream3 } from "node:fs";
-import { mkdtemp, open as open6, readdir as readdir7, rm as rm5, stat as stat6 } from "node:fs/promises";
+import { mkdtemp, open as open6, readdir as readdir9, rm as rm5, stat as stat7 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename as basename3, join as join17 } from "node:path";
+import { basename as basename4, join as join18 } from "node:path";
 
 // src/adapters/web/chatgpt.ts
 var obj4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -9428,7 +9744,7 @@ async function readArray(name, chunks, collector, timeZone, keepFrom) {
   if (!end.closed) collector.complete = false;
 }
 var byName = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-var baseName2 = (name) => basename3(name.replaceAll("\\", "/"));
+var baseName2 = (name) => basename4(name.replaceAll("\\", "/"));
 async function readZip(source, prefix, collector, timeZone, keepFrom) {
   const entries = await zipEntries(source);
   const files = entries.filter((entry) => CONVERSATION_FILE.test(baseName2(entry.name))).sort(byName);
@@ -9441,9 +9757,9 @@ async function readZip(source, prefix, collector, timeZone, keepFrom) {
       count += await readZip(inner, `${entry.name}/`, collector, timeZone, keepFrom);
       continue;
     }
-    const dir = await mkdtemp(join17(tmpdir(), "aq-web-"));
+    const dir = await mkdtemp(join18(tmpdir(), "aq-web-"));
     try {
-      const path = join17(dir, "inner.zip");
+      const path = join18(dir, "inner.zip");
       const handle = await open6(path, "w");
       try {
         for await (const chunk of zipEntryChunks(source, entry)) await handle.write(chunk);
@@ -9464,7 +9780,7 @@ async function exportFolderFiles(dir, limit = FOLDER_ENTRY_LIMIT) {
   let seen = 0;
   let limited = false;
   const walk = async (path, rel, depth) => {
-    const entries = await readdir7(path, { withFileTypes: true });
+    const entries = await readdir9(path, { withFileTypes: true });
     for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       if (limited) return;
       if (++seen > limit) {
@@ -9472,7 +9788,7 @@ async function exportFolderFiles(dir, limit = FOLDER_ENTRY_LIMIT) {
         return;
       }
       const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
-      const child = join17(path, entry.name);
+      const child = join18(path, entry.name);
       if (entry.isDirectory()) {
         if (depth < FOLDER_DEPTH) await walk(child, childRel, depth + 1);
         continue;
@@ -9480,7 +9796,7 @@ async function exportFolderFiles(dir, limit = FOLDER_ENTRY_LIMIT) {
       if (!entry.isFile()) continue;
       const zip = CONVERSATION_ZIP.test(entry.name);
       if (!zip && !CONVERSATION_FILE.test(entry.name)) continue;
-      const info = await stat6(child);
+      const info = await stat7(child);
       found.push({ rel: childRel, path: child, size: info.size, mtimeMs: info.mtimeMs, zip });
     }
   };
@@ -9498,7 +9814,7 @@ var isZip = async (path) => {
   }
 };
 async function readExport(path, timeZone, keepFrom, folderLimit = FOLDER_ENTRY_LIMIT) {
-  const info = await stat6(path);
+  const info = await stat7(path);
   if (!info.isFile() && !info.isDirectory()) throw new ExportError("not-file");
   const collector = { tool: null, summaries: [], seen: /* @__PURE__ */ new Set(), skipped: { tooLong: 0, broken: 0, unrecognized: 0 }, totals: { requests: 0, responses: 0, firstMs: null, lastMs: null }, files: [], bytesRead: 0, complete: true };
   try {
@@ -9512,7 +9828,7 @@ async function readExport(path, timeZone, keepFrom, folderLimit = FOLDER_ENTRY_L
       }
     } else if (await isZip(path)) {
       if (await readZip(await wholeFile(path), "", collector, timeZone, keepFrom) === 0) throw new ExportError("no-conversations");
-    } else await readArray(basename3(path), createReadStream3(path), collector, timeZone, keepFrom);
+    } else await readArray(basename4(path), createReadStream3(path), collector, timeZone, keepFrom);
   } catch (error) {
     if (error instanceof ZipError) throw new ExportError(`zip-${error.code}`);
     throw error;
@@ -9528,7 +9844,7 @@ var emptyRead = () => ({ files: 0, listedBytes: 0, bytes: 0, fromCache: 0, inPro
 var DATE3 = /^\d{4}-\d{2}-\d{2}$/;
 async function loadWebCached(dir, key, keepFrom, tool) {
   try {
-    const entry = JSON.parse(await readFile8(entryPath(dir, key.normPath), "utf8"));
+    const entry = JSON.parse(await readFile10(entryPath(dir, key.normPath), "utf8"));
     if (entry.key === void 0 || !sameKey(entry.key, key) || typeof entry.keptFrom !== "string" || !DATE3.test(entry.keptFrom) || entry.keptFrom > keepFrom) return null;
     if (!Array.isArray(entry.summaries) || typeof entry.skipped !== "number" || !Number.isSafeInteger(entry.skipped) || entry.skipped < 0 || typeof entry.complete !== "boolean") return null;
     if (entry.lastMs !== null && (typeof entry.lastMs !== "number" || !Number.isFinite(entry.lastMs))) return null;
@@ -9550,7 +9866,7 @@ async function storeWebCached(dir, entry) {
   await writeFile6(temporary, JSON.stringify(entry));
   await rename6(temporary, target);
 }
-var sha2562 = (text) => createHash5("sha256").update(text).digest("hex");
+var sha2562 = (text) => createHash6("sha256").update(text).digest("hex");
 async function readFull(handle, buffer, position) {
   for (let offset = 0; offset < buffer.length; ) {
     const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset);
@@ -9566,13 +9882,13 @@ async function edges(path, size) {
     const head = Buffer.alloc(length);
     const tail = Buffer.alloc(length);
     if (!await readFull(handle, head, 0) || !await readFull(handle, tail, size - length)) return null;
-    return createHash5("sha256").update(head).update(tail).digest("hex");
+    return createHash6("sha256").update(head).update(tail).digest("hex");
   } finally {
     await handle.close();
   }
 }
 async function exportKey(path, timeZone) {
-  const info = await stat7(path);
+  const info = await stat8(path);
   if (info.isFile()) return cacheKeyFor({ path, normPath: normalizePath(path), size: info.size, mtimeMs: info.mtimeMs }, WEB_PARSER_ID, timeZone);
   if (!info.isDirectory()) return null;
   const { files, limited } = await exportFolderFiles(path);
@@ -9604,7 +9920,7 @@ async function collectOne(tool, entry, options) {
   if (entry === void 0) return result([]);
   let info;
   try {
-    info = await stat7(entry.path);
+    info = await stat8(entry.path);
   } catch (error) {
     if (error.code === "ENOENT") state.missing = true;
     else {
@@ -9625,7 +9941,7 @@ async function collectOne(tool, entry, options) {
     return result([]);
   };
   if (!info.isFile() && !isFolder) return fail("not-file");
-  const cacheDir = options.cacheDir === null ? null : join18(options.cacheDir, "web");
+  const cacheDir = options.cacheDir === null ? null : join19(options.cacheDir, "web");
   let key = null;
   try {
     if (cacheDir !== null || isFolder) key = await exportKey(entry.path, options.clock.timeZone);
@@ -9664,7 +9980,7 @@ async function primeWebCache(cacheRoot, path, before, exported, keepFrom, timeZo
     const key = await exportKey(path, timeZone);
     if (key === null || !sameKey(key, before)) return;
     const skipped = exported.skipped.tooLong + exported.skipped.broken + exported.skipped.unrecognized;
-    await storeWebCached(join18(cacheRoot, "web"), { key, keptFrom: keepFrom, summaries: exported.summaries, skipped, complete: exported.complete, lastMs: exported.totals.lastMs });
+    await storeWebCached(join19(cacheRoot, "web"), { key, keptFrom: keepFrom, summaries: exported.summaries, skipped, complete: exported.complete, lastMs: exported.totals.lastMs });
   } catch {
   }
 }
@@ -9678,79 +9994,10 @@ async function collectWeb(entries, options) {
 import { basename as basename7, join as join25, relative as relative3 } from "node:path";
 
 // src/scan/claude-json.ts
-import { join as join20, resolve as resolve5 } from "node:path";
-
-// src/scan/fs.ts
-import { lstat as lstat4, readdir as readdir8, readFile as readFile9, realpath as realpath4, stat as stat8 } from "node:fs/promises";
-var isMissing6 = (error) => {
-  const code = error?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
-};
-var stripBom = (text) => text.charCodeAt(0) === 65279 ? text.slice(1) : text;
-async function readText(path) {
-  try {
-    return { status: "ok", text: stripBom(await readFile9(path, "utf8")) };
-  } catch (error) {
-    return isMissing6(error) ? { status: "missing" } : { status: "unreadable" };
-  }
-}
-async function readJson(path) {
-  const text = await readText(path);
-  if (text.status !== "ok") return text;
-  try {
-    return { status: "ok", value: JSON.parse(text.text) };
-  } catch {
-    return { status: "unparsable" };
-  }
-}
-async function listDir(path) {
-  try {
-    return { status: "ok", names: (await readdir8(path)).sort() };
-  } catch (error) {
-    return isMissing6(error) ? { status: "missing" } : { status: "unreadable" };
-  }
-}
-function createdMsOf(info) {
-  const ms = info.birthtimeMs;
-  return Number.isFinite(ms) && ms > 0 ? ms : null;
-}
-var MISSING = { exists: false, isLink: false, isDir: false, isFile: false, createdMs: null, targetCreatedMs: null, dangling: false, realPath: null };
-async function entryInfo(path) {
-  let own;
-  try {
-    own = await lstat4(path);
-  } catch {
-    return MISSING;
-  }
-  const isLink = own.isSymbolicLink();
-  let target = own;
-  if (isLink) {
-    try {
-      target = await stat8(path);
-    } catch {
-      target = null;
-    }
-  }
-  let real = null;
-  try {
-    real = normalizePath(await realpath4(path));
-  } catch {
-    real = null;
-  }
-  return {
-    exists: true,
-    isLink,
-    isDir: target?.isDirectory() ?? false,
-    isFile: target?.isFile() ?? false,
-    createdMs: createdMsOf(own),
-    targetCreatedMs: isLink && target !== null ? createdMsOf(target) : null,
-    dangling: isLink && target === null,
-    realPath: real
-  };
-}
+import { join as join21, resolve as resolve5 } from "node:path";
 
 // src/scan/plugins.ts
-import { basename as basename4, join as join19, resolve as resolve4 } from "node:path";
+import { basename as basename5, join as join20, resolve as resolve4 } from "node:path";
 
 // src/scan/hooks.ts
 var SHELL_TOOLS2 = ["Bash", "PowerShell"];
@@ -9917,7 +10164,7 @@ function declarationsOf(value) {
 var SKILLS_DIR = "skills-dir";
 async function isIntroEntry(root, name) {
   const lower = name.toLowerCase();
-  const info = await entryInfo(join19(root, name));
+  const info = await entryInfo(join20(root, name));
   if (info.isFile) return INTRO_FILES.test(name) || lower.endsWith(".md") && lower !== "skill.md";
   if (info.isDir) return HELPER_DIRS.has(lower);
   return false;
@@ -9939,7 +10186,7 @@ function mcpMapOf(value) {
 }
 async function readMarketplaceEntries(claudeHome2) {
   const markets = /* @__PURE__ */ new Map();
-  const known2 = await readJson(join19(claudeHome2, "plugins", "known_marketplaces.json"));
+  const known2 = await readJson(join20(claudeHome2, "plugins", "known_marketplaces.json"));
   if (known2.status === "missing") return { file: "missing", markets };
   if (known2.status !== "ok" || !isObject5(known2.value)) return { file: "unreadable", markets };
   for (const [market, info] of Object.entries(known2.value)) {
@@ -9948,7 +10195,7 @@ async function readMarketplaceEntries(claudeHome2) {
       continue;
     }
     const location = info.installLocation;
-    const read = await readJson((await entryInfo(location)).isFile ? location : join19(location, ".claude-plugin", "marketplace.json"));
+    const read = await readJson((await entryInfo(location)).isFile ? location : join20(location, ".claude-plugin", "marketplace.json"));
     if (read.status === "missing") {
       markets.set(market, "missing");
       continue;
@@ -10017,7 +10264,7 @@ async function readPluginInstall(group, markets) {
   if (!plugin.exists) return unknown();
   plugin.installRealPath = installInfo.realPath;
   const listing = await listDir(installPath);
-  const manifestRead = await readJson(join19(installPath, ".claude-plugin", "plugin.json"));
+  const manifestRead = await readJson(join20(installPath, ".claude-plugin", "plugin.json"));
   let manifest = null;
   if (manifestRead.status === "ok" && isObject5(manifestRead.value) && typeof manifestRead.value.name === "string" && manifestRead.value.name !== "") {
     plugin.manifest = "ok";
@@ -10112,7 +10359,7 @@ async function readPluginInstall(group, markets) {
     if (events === null) plugin.hooksUnreadable = true;
     else hookSources.push(events);
   };
-  const defaultHooks = join19(installPath, "hooks", "hooks.json");
+  const defaultHooks = join20(installPath, "hooks", "hooks.json");
   if (await insideRoot(defaultHooks)) await addHookFile(defaultHooks, false);
   else plugin.hooksUnreadable = true;
   if (manifest !== null) {
@@ -10144,7 +10391,7 @@ async function readPluginInstall(group, markets) {
     }
     addMap(read.status === "ok" ? mcpMapOf(read.value) : null);
   };
-  await addMcpFile(join19(installPath, ".mcp.json"), false);
+  await addMcpFile(join20(installPath, ".mcp.json"), false);
   for (const declaration of declarationsOf(base.mcpServers)) {
     if (declaration === null || typeof declaration === "string" && URL_LIKE.test(declaration)) plugin.mcpUnreadable = true;
     else if (typeof declaration === "string") {
@@ -10170,7 +10417,7 @@ async function readPluginInstall(group, markets) {
     if (accepted === null) plugin.unknownEntries.push(`${from}:skills=..`);
     else skillRoots.push(accepted);
   }
-  const defaultSkills = join19(installPath, "skills");
+  const defaultSkills = join20(installPath, "skills");
   const defaultIsRoot = await isPluginRoot(defaultSkills);
   if (defaultIsRoot) plugin.unknownEntries.push("skills=.");
   const entrySkillsOnly = entry.skills !== void 0 && typeof entry.source === "string" && MARKET_ROOT_SOURCES.has(entry.source);
@@ -10181,16 +10428,16 @@ async function readPluginInstall(group, markets) {
 async function readSkillsDirPlugins(refs) {
   const out = [];
   for (const ref of refs) {
-    const read = await readJson(join19(ref.path, ".claude-plugin", "plugin.json"));
+    const read = await readJson(join20(ref.path, ".claude-plugin", "plugin.json"));
     const declared = read.status === "ok" && isObject5(read.value) ? read.value.name : void 0;
-    const name = typeof declared === "string" && declared !== "" ? declared : basename4(ref.path);
+    const name = typeof declared === "string" && declared !== "" ? declared : basename5(ref.path);
     const group = { id: `${name}@${SKILLS_DIR}`, installPath: ref.path, scopes: /* @__PURE__ */ new Set([ref.scope]), projectPaths: new Set(ref.projectRoot === null ? [] : [ref.projectRoot]) };
     out.push(await readPluginInstall(group, { file: "ok", markets: /* @__PURE__ */ new Map() }));
   }
   return out;
 }
 async function scanPlugins(claudeHome2) {
-  const read = await readJson(join19(claudeHome2, "plugins", "installed_plugins.json"));
+  const read = await readJson(join20(claudeHome2, "plugins", "installed_plugins.json"));
   if (read.status !== "ok") return { file: read.status, plugins: [] };
   if (!isObject5(read.value) || !isObject5(read.value.plugins)) return { file: "unparsable", plugins: [] };
   const groups = /* @__PURE__ */ new Map();
@@ -10219,7 +10466,7 @@ async function scanPlugins(claudeHome2) {
 // src/scan/claude-json.ts
 function claudeJsonPath(env, homedir2) {
   const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
-  return fromEnv ? join20(resolve5(fromEnv), ".claude.json") : join20(homedir2, ".claude.json");
+  return fromEnv ? join21(resolve5(fromEnv), ".claude.json") : join21(homedir2, ".claude.json");
 }
 var MAX_DATE_MS = 864e13;
 var isObject6 = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -10275,9 +10522,9 @@ async function readClaudeJson(path) {
 }
 
 // src/scan/instructions.ts
-import { createHash as createHash6 } from "node:crypto";
-import { lstat as lstat5, readlink } from "node:fs/promises";
-import { basename as basename5, dirname as dirname3, isAbsolute, join as join21, parse, resolve as resolve6 } from "node:path";
+import { createHash as createHash7 } from "node:crypto";
+import { lstat as lstat6, readlink } from "node:fs/promises";
+import { basename as basename6, dirname as dirname3, isAbsolute, join as join22, parse, resolve as resolve6 } from "node:path";
 var MIN_LINE_CHARS = 20;
 var RULES_MAX_DEPTH = 8;
 var MAX_IMPORT_HOPS = 4;
@@ -10286,7 +10533,7 @@ function emptyInstructionSet() {
   return { files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [] };
 }
 function lineHash(line) {
-  return createHash6("sha256").update(line).digest("hex").slice(0, 32);
+  return createHash7("sha256").update(line).digest("hex").slice(0, 32);
 }
 function countChars(text) {
   let ascii = 0;
@@ -10313,10 +10560,10 @@ async function markdownFilesUnder(dir) {
     if (listing.status === "unreadable") unreadableDirs.push(current);
     if (listing.status !== "ok") return;
     for (const name of listing.names) {
-      const path = join21(current, name);
+      const path = join22(current, name);
       let info;
       try {
-        info = await lstat5(path);
+        info = await lstat6(path);
       } catch {
         continue;
       }
@@ -10337,7 +10584,7 @@ function countMentions(text, targets) {
   for (const target of targets) {
     const path = target.normRoot.toLowerCase();
     let count = unified.split(path).length - 1;
-    const name = basename5(target.root).toLowerCase();
+    const name = basename6(target.root).toLowerCase();
     if ([...name].length >= 3) {
       const word = new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, "gu");
       const withoutPaths = path.length > 0 ? unified.split(path).join(" ") : unified;
@@ -10395,7 +10642,7 @@ function importsOf(text, style = "claude") {
 var NETWORK_PATH = /^(\\\\|\/\/)/;
 function importTarget(token, from, homedir2) {
   if (NETWORK_PATH.test(token)) return null;
-  const target = token.startsWith("~/") || token.startsWith("~\\") ? join21(homedir2, token.slice(2)) : isAbsolute(token) ? token : resolve6(dirname3(from), token);
+  const target = token.startsWith("~/") || token.startsWith("~\\") ? join22(homedir2, token.slice(2)) : isAbsolute(token) ? token : resolve6(dirname3(from), token);
   return NETWORK_PATH.test(target) ? null : target;
 }
 function geminiImportTarget(token, from) {
@@ -10404,7 +10651,7 @@ function geminiImportTarget(token, from) {
   return NETWORK_PATH.test(target) ? null : target;
 }
 var MAX_LINK_HOPS = 40;
-async function reachesNetwork(path, ops = { lstat: lstat5, readlink }) {
+async function reachesNetwork(path, ops = { lstat: lstat6, readlink }) {
   let pending = resolve6(path);
   for (let hops = 0; hops <= MAX_LINK_HOPS; hops++) {
     if (NETWORK_PATH.test(pending)) return true;
@@ -10413,7 +10660,7 @@ async function reachesNetwork(path, ops = { lstat: lstat5, readlink }) {
     let current = root;
     let followed = false;
     for (let index = 0; index < parts.length && !followed; index++) {
-      current = join21(current, parts[index]);
+      current = join22(current, parts[index]);
       let info;
       try {
         info = await ops.lstat(current);
@@ -10428,7 +10675,7 @@ async function reachesNetwork(path, ops = { lstat: lstat5, readlink }) {
         return false;
       }
       if (NETWORK_PATH.test(target)) return true;
-      pending = join21(resolve6(dirname3(current), target), ...parts.slice(index + 1));
+      pending = join22(resolve6(dirname3(current), target), ...parts.slice(index + 1));
       followed = true;
     }
     if (!followed) return false;
@@ -10490,15 +10737,15 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
   return { set, mentions };
 }
 async function globalInstructionPaths(claudeHome2) {
-  const rules = await markdownFilesUnder(join21(claudeHome2, "rules"));
-  return { paths: [join21(claudeHome2, "CLAUDE.md"), ...rules.paths], unreadableDirs: rules.unreadableDirs };
+  const rules = await markdownFilesUnder(join22(claudeHome2, "rules"));
+  return { paths: [join22(claudeHome2, "CLAUDE.md"), ...rules.paths], unreadableDirs: rules.unreadableDirs };
 }
 async function projectInstructionPaths(root) {
-  const claudeFiles = [join21(root, "CLAUDE.md"), join21(root, ".claude", "CLAUDE.md"), join21(root, "CLAUDE.local.md")];
+  const claudeFiles = [join22(root, "CLAUDE.md"), join22(root, ".claude", "CLAUDE.md"), join22(root, "CLAUDE.local.md")];
   const present = [];
   for (const path of claudeFiles) if ((await entryInfo(path)).isFile) present.push(path);
-  const rules = await markdownFilesUnder(join21(root, ".claude", "rules"));
-  const paths = present.length > 0 ? [...present, ...rules.paths] : [join21(root, "AGENTS.md"), join21(root, ".claude", "AGENTS.md"), ...rules.paths];
+  const rules = await markdownFilesUnder(join22(root, ".claude", "rules"));
+  const paths = present.length > 0 ? [...present, ...rules.paths] : [join22(root, "AGENTS.md"), join22(root, ".claude", "AGENTS.md"), ...rules.paths];
   return { paths, unreadableDirs: rules.unreadableDirs };
 }
 async function readGlobalInstructions(claudeHome2, mentionTargets, options = null) {
@@ -10713,14 +10960,14 @@ function conflictPairs(user, project, local) {
 }
 
 // src/scan/projects.ts
-import { dirname as dirname4, isAbsolute as isAbsolute2, join as join22, parse as parse2, resolve as resolve7 } from "node:path";
+import { dirname as dirname4, isAbsolute as isAbsolute2, join as join23, parse as parse2, resolve as resolve7 } from "node:path";
 async function mainRootFromGitFile(dir, dotGit) {
   const text = await readText(dotGit);
   if (text.status !== "ok") return null;
   const match = /^gitdir:\s*(.+?)\s*$/m.exec(text.text);
   if (match === null) return null;
   const gitDir = isAbsolute2(match[1]) ? match[1] : resolve7(dir, match[1]);
-  const common = await readText(join22(gitDir, "commondir"));
+  const common = await readText(join23(gitDir, "commondir"));
   if (common.status !== "ok") return null;
   const commonDir = resolve7(gitDir, common.text.trim());
   return parse2(commonDir).base.toLowerCase() === ".git" ? dirname4(commonDir) : null;
@@ -10728,7 +10975,7 @@ async function mainRootFromGitFile(dir, dotGit) {
 async function gitRootFrom(start) {
   let dir = start;
   for (; ; ) {
-    const dotGit = join22(dir, ".git");
+    const dotGit = join23(dir, ".git");
     const info = await entryInfo(dotGit);
     if (info.exists && info.isDir) return dir;
     if (info.exists && info.isFile) return await mainRootFromGitFile(dir, dotGit) ?? dir;
@@ -10740,7 +10987,7 @@ async function gitRootFrom(start) {
 var under = (path, base) => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
 function isExcludedFolder(normRoot, normCwd, context) {
   const norm = (path) => normalizePath(path, context.platform);
-  const specials = [context.homedir, join22(context.homedir, "Desktop"), join22(context.homedir, "Documents"), join22(context.homedir, "Downloads")].map(norm);
+  const specials = [context.homedir, join23(context.homedir, "Desktop"), join23(context.homedir, "Documents"), join23(context.homedir, "Downloads")].map(norm);
   const tmp = norm(context.tmpdir);
   const driveRoot = /^[a-z]:\/?$/i.test(normRoot) || normRoot === "/";
   return specials.includes(normRoot) || driveRoot || under(normRoot, tmp) || under(normCwd, tmp);
@@ -10781,7 +11028,7 @@ async function groupProjects(cwds, context) {
 }
 
 // src/scan/settings.ts
-import { join as join23 } from "node:path";
+import { join as join24 } from "node:path";
 var MERGE_MAX_DEPTH = 32;
 function managedSettingsDir(platform) {
   if (platform === "win32") return "C:\\Program Files\\ClaudeCode";
@@ -10883,12 +11130,12 @@ async function readManagedLayer(dir) {
     if (value !== null) merged = mergeSettings(merged ?? {}, sanitizeManagedPart(value));
     if (value !== null && Object.hasOwn(value, "hooks") && value.hooks !== null) hookSources.push({ path, hooks: value.hooks });
   };
-  await take(join23(dir, "managed-settings.json"));
-  const dropIns = await listDir(join23(dir, "managed-settings.d"));
+  await take(join24(dir, "managed-settings.json"));
+  const dropIns = await listDir(join24(dir, "managed-settings.d"));
   if (dropIns.status === "ok") {
-    for (const name of dropIns.names) if (!name.startsWith(".") && name.toLowerCase().endsWith(".json")) await take(join23(dir, "managed-settings.d", name));
+    for (const name of dropIns.names) if (!name.startsWith(".") && name.toLowerCase().endsWith(".json")) await take(join24(dir, "managed-settings.d", name));
   } else if (dropIns.status === "unreadable") {
-    parts.push({ path: join23(dir, "managed-settings.d"), status: "unreadable" });
+    parts.push({ path: join24(dir, "managed-settings.d"), status: "unreadable" });
   }
   return { parts, value: merged, hookSources };
 }
@@ -10935,234 +11182,6 @@ function viewOf(value) {
     disableAllHooks: v.disableAllHooks === true,
     allowManagedHooksOnly: v.allowManagedHooksOnly === true
   };
-}
-
-// src/scan/skills.ts
-import { createHash as createHash7 } from "node:crypto";
-import { lstat as lstat6, readdir as readdir9, readFile as readFile10, realpath as realpath5 } from "node:fs/promises";
-import { basename as basename6, join as join24, relative as relative2 } from "node:path";
-var CONTENT_HASH_MAX_BYTES = 32 * 1024 * 1024;
-var SIMPLE_ESCAPES2 = {
-  "0": "\0",
-  a: "\x07",
-  b: "\b",
-  t: "	",
-  "	": "	",
-  n: "\n",
-  v: "\v",
-  f: "\f",
-  r: "\r",
-  e: "\x1B",
-  " ": " ",
-  '"': '"',
-  "/": "/",
-  "\\": "\\",
-  N: "\x85",
-  _: "\xA0",
-  L: "\u2028",
-  P: "\u2029"
-};
-var HEX_ESCAPES = { x: 2, u: 4, U: 8 };
-function readScalar(raw) {
-  const s = raw.trim();
-  if (s === "" || s.startsWith("#")) return "";
-  const rest = (from) => {
-    const tail = s.slice(from).trim();
-    return tail === "" || tail.startsWith("#");
-  };
-  if (s[0] === '"') {
-    let out = "";
-    for (let i = 1; i < s.length; i++) {
-      const ch = s[i];
-      if (ch === "\\") {
-        const next = s[i + 1];
-        if (next === void 0) return null;
-        if (Object.hasOwn(SIMPLE_ESCAPES2, next)) {
-          out += SIMPLE_ESCAPES2[next];
-          i++;
-          continue;
-        }
-        if (!Object.hasOwn(HEX_ESCAPES, next)) return null;
-        const width = HEX_ESCAPES[next];
-        const hex = s.slice(i + 2, i + 2 + width);
-        if (!/^[0-9A-Fa-f]+$/.test(hex)) return null;
-        const code = Number.parseInt(hex, 16);
-        if (code > 1114111) return null;
-        out += String.fromCodePoint(code);
-        i += 1 + width;
-        continue;
-      }
-      if (ch === '"') return rest(i + 1) ? out : null;
-      out += ch;
-    }
-    return null;
-  }
-  if (s[0] === "'") {
-    let out = "";
-    for (let i = 1; i < s.length; i++) {
-      const ch = s[i];
-      if (ch === "'") {
-        if (s[i + 1] === "'") {
-          out += "'";
-          i++;
-          continue;
-        }
-        return rest(i + 1) ? out : null;
-      }
-      out += ch;
-    }
-    return null;
-  }
-  if ("|>[{&*!".includes(s[0])) return null;
-  const comment = s.search(/\s#/);
-  return (comment === -1 ? s : s.slice(0, comment)).trim();
-}
-var YAML_TRUE = /* @__PURE__ */ new Set(["true", "True", "TRUE"]);
-var YAML_FALSE = /* @__PURE__ */ new Set(["false", "False", "FALSE"]);
-function parseFrontmatter(text) {
-  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
-  const none = { present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [] };
-  if (lines[0]?.trim() !== "---") return none;
-  const end = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
-  if (end === -1) return none;
-  const fields = /* @__PURE__ */ Object.create(null);
-  const unreadable = [];
-  const mark = (key) => {
-    if (!unreadable.includes(key)) unreadable.push(key);
-  };
-  if (lines[end] !== lines[end].trimStart()) mark("name");
-  let previous = null;
-  let nameSeen = false;
-  for (const line of lines.slice(1, end)) {
-    if (line.trim() === "") continue;
-    if (/^\s/.test(line)) {
-      if (line.trimStart().startsWith("#")) continue;
-      if (previous === null) mark("name");
-      if (previous === "name") {
-        mark("name");
-        delete fields.name;
-      }
-      continue;
-    }
-    if (line.startsWith("#")) continue;
-    const match = /^([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(line);
-    if (match === null) {
-      mark("name");
-      previous = null;
-      continue;
-    }
-    previous = match[1];
-    if (previous === "name") {
-      if (nameSeen) {
-        mark("name");
-        delete fields.name;
-        continue;
-      }
-      nameSeen = true;
-    }
-    const value = readScalar(match[2] ?? "");
-    if (value === null) mark(match[1]);
-    else fields[match[1]] = value;
-  }
-  return { present: true, fields, unreadable };
-}
-async function contentHash(dir, maxBytes = CONTENT_HASH_MAX_BYTES) {
-  let base;
-  try {
-    base = await realpath5(dir);
-  } catch {
-    return null;
-  }
-  const entries = [];
-  let total = 0;
-  const walk = async (current) => {
-    let names2;
-    try {
-      names2 = (await readdir9(current)).sort();
-    } catch {
-      return false;
-    }
-    for (const name of names2) {
-      const path = join24(current, name);
-      let info;
-      try {
-        info = await lstat6(path);
-      } catch {
-        return false;
-      }
-      if (info.isSymbolicLink()) return false;
-      if (info.isDirectory()) {
-        if (!await walk(path)) return false;
-        continue;
-      }
-      if (!info.isFile()) return false;
-      total += info.size;
-      if (total > maxBytes) return false;
-      let data;
-      try {
-        data = await readFile10(path);
-      } catch {
-        return false;
-      }
-      const rel = relative2(base, path).replace(/\\/g, "/");
-      entries.push(`${rel}\0${createHash7("sha256").update(data).digest("hex")}`);
-    }
-    return true;
-  };
-  if (!await walk(base)) return null;
-  return createHash7("sha256").update(entries.sort().join("\n")).digest("hex");
-}
-async function readSkillFolder(path, dirName) {
-  const info = await entryInfo(path);
-  if (!info.isDir) return null;
-  const skillMd = await readText(join24(path, "SKILL.md"));
-  if (skillMd.status === "missing") return null;
-  const front = skillMd.status === "ok" ? parseFrontmatter(skillMd.text) : { present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [] };
-  const name = front.fields.name;
-  return {
-    dirName,
-    path,
-    realPath: info.realPath,
-    isLink: info.isLink,
-    createdMs: info.createdMs,
-    targetCreatedMs: info.targetCreatedMs,
-    readable: skillMd.status === "ok",
-    hasFrontmatter: front.present,
-    declaredName: name !== void 0 && name !== "" ? name : null,
-    nameUnreadable: front.unreadable.includes("name"),
-    // 읽지 못한 값은 기본값(모델이 부를 수 있음, 사람이 부를 수 있음)으로 둔다
-    disableModelInvocation: YAML_TRUE.has(front.fields["disable-model-invocation"] ?? ""),
-    userInvocable: !YAML_FALSE.has(front.fields["user-invocable"] ?? ""),
-    contentHash: await contentHash(path)
-  };
-}
-async function scanSkillRoot(dir, options = {}) {
-  const out = { skills: [], danglingLinks: [], unreadableDirs: [], pluginDirs: [] };
-  const listing = await listDir(dir);
-  if (listing.status === "unreadable") out.unreadableDirs.push(dir);
-  if (listing.status !== "ok") return out;
-  for (const name of listing.names) {
-    const path = join24(dir, name);
-    const info = await entryInfo(path);
-    if (info.dangling) {
-      out.danglingLinks.push(path);
-      continue;
-    }
-    if (options.pluginDirs === true && info.isDir && (await entryInfo(join24(path, ".claude-plugin", "plugin.json"))).isFile) {
-      out.pluginDirs.push(path);
-      continue;
-    }
-    const skill = await readSkillFolder(path, name);
-    if (skill !== null) out.skills.push(skill);
-  }
-  return out;
-}
-async function scanSkillPath(path) {
-  if ((await entryInfo(join24(path, "SKILL.md"))).isFile) {
-    const single = await readSkillFolder(path, basename6(path));
-    return { skills: single === null ? [] : [single], danglingLinks: [], unreadableDirs: [], pluginDirs: [] };
-  }
-  return scanSkillRoot(path);
 }
 
 // src/scan/claude.ts

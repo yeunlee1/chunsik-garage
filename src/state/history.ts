@@ -64,20 +64,28 @@ export async function historyCount(stateDir: string): Promise<number> {
   return text.split("\n").filter((line) => line.trim() !== "").length;
 }
 
-/** 최근 점검의 시각과 AQ(오래된 것부터, 많아야 limit개). 깨진 줄은 건너뛰고, 파일이 없거나 읽지 못하면 빈 목록이다(결과 화면의 점검 이력 그래프, 설계 13.1, 18.1) */
-export async function recentAq(stateDir: string, limit = 12): Promise<{ at: string; aq: number | null }[]> {
+/** 이력 한 줄의 시각, AQ, 규칙 버전. 버전이 없는 옛 줄은 1.0.0, 글이 아닌 버전은 unknown이다(규칙 2.0.0) */
+export interface HistoryPoint {
+  at: string;
+  aq: number | null;
+  rulesVersion: string;
+}
+
+/** 최근 점검의 시각, AQ, 규칙 버전(오래된 것부터, 많아야 limit개). 깨진 줄은 건너뛰고, 파일이 없거나 읽지 못하면 빈 목록이다(결과 화면의 점검 이력 그래프, 설계 13.1, 18.1) */
+export async function recentAq(stateDir: string, limit = 12): Promise<HistoryPoint[]> {
   let text: string;
   try {
     text = await readFile(join(stateDir, HISTORY_FILE), "utf8");
   } catch {
     return [];
   }
-  const entries: { at: string; aq: number | null }[] = [];
+  const entries: HistoryPoint[] = [];
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;
     try {
-      const value = JSON.parse(line) as { at?: unknown; aq?: unknown };
-      if (typeof value.at === "string" && (value.aq === null || typeof value.aq === "number")) entries.push({ at: value.at, aq: value.aq });
+      const value = JSON.parse(line) as { at?: unknown; aq?: unknown; rulesVersion?: unknown };
+      const rulesVersion = value.rulesVersion === undefined ? "1.0.0" : typeof value.rulesVersion === "string" ? value.rulesVersion : "unknown";
+      if (typeof value.at === "string" && (value.aq === null || typeof value.aq === "number")) entries.push({ at: value.at, aq: value.aq, rulesVersion });
     } catch {
       // 깨진 줄은 건너뛴다
     }

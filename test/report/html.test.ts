@@ -320,9 +320,9 @@ const pairOf = (texts: { en: string; ko: string }): string => `<span lang="en" d
 
 describe("점검 이력 그래프(7단계)", () => {
   const history = [
-    { at: "2026-11-01T00:00:00.000Z", aq: 50 },
-    { at: "2026-11-03T00:00:00.000Z", aq: null },
-    { at: "2026-11-04T00:00:00.000Z", aq: 61 },
+    { at: "2026-11-01T00:00:00.000Z", aq: 50, rulesVersion: "2.0.0" },
+    { at: "2026-11-03T00:00:00.000Z", aq: null, rulesVersion: "2.0.0" },
+    { at: "2026-11-04T00:00:00.000Z", aq: 61, rulesVersion: "2.0.0" },
   ];
   it("AQ가 있는 저장한 점검이 둘 이상이면 선 그래프와 지난 점검과의 차이를 그리고, 같은 수를 읽기 도구용 글로 둔다", () => {
     const html = reportHtml(viewOf(result(), { saved: true, round: 3, history }), art);
@@ -484,5 +484,36 @@ describe("셋팅 단계(규칙 2.0.0)", () => {
     expect(count(section, '<tr><th scope="row" class="n">')).toBe(5);
     for (const ceiling of [49, 64, 79, 89]) expect(section).toContain(`<td class="n">${ceiling}</td>`);
     expect(section).toContain(esc("셋팅 단계와 천장"));
+  });
+});
+
+describe("점검 이력 그래프의 규칙 버전(규칙 2.0.0)", () => {
+  const chart = (history: { at: string; aq: number | null; rulesVersion: string }[]): string => between(reportHtml(viewOf(result(), { saved: true, round: history.length, history }), art), '<div class="hist">', "</div>");
+  it("규칙 버전이 바뀌는 곳에서 선을 끊고, 지난번과의 차이는 같은 버전이 이어질 때만 낸다", () => {
+    const html = chart([
+      { at: "2026-11-01T00:00:00.000Z", aq: 80, rulesVersion: "1.0.0" },
+      { at: "2026-11-02T00:00:00.000Z", aq: 85, rulesVersion: "1.0.0" },
+      { at: "2026-11-03T00:00:00.000Z", aq: 60, rulesVersion: "2.0.0" },
+      { at: "2026-11-04T00:00:00.000Z", aq: 62, rulesVersion: "2.0.0" },
+    ]);
+    expect(count(html, "<polyline")).toBe(2);
+    expect(html).toContain(esc("지난 점검보다 +2"));
+    expect(html).not.toContain(esc("지난 점검보다 -23"));
+  });
+  it("보류 점수를 빼기 전에 버전 구간을 나눈다. 1.0.0 87, 2.0.0 보류, 1.0.0 90은 선도 +3도 없다(짝 3차)", () => {
+    const html = chart([
+      { at: "2026-11-01T00:00:00.000Z", aq: 87, rulesVersion: "1.0.0" },
+      { at: "2026-11-02T00:00:00.000Z", aq: null, rulesVersion: "2.0.0" },
+      { at: "2026-11-03T00:00:00.000Z", aq: 90, rulesVersion: "1.0.0" },
+    ]);
+    expect(count(html, "<polyline")).toBe(0);
+    expect(html).not.toContain("+3");
+  });
+  it("읽기 보조 목록에 점마다 규칙 버전을 적는다", () => {
+    const html = chart([
+      { at: "2026-11-01T00:00:00.000Z", aq: 87, rulesVersion: "1.0.0" },
+      { at: "2026-11-02T00:00:00.000Z", aq: 64, rulesVersion: "2.0.0" },
+    ]);
+    expect(html).toContain(esc("87(규칙 1.0.0), 64(규칙 2.0.0)"));
   });
 });

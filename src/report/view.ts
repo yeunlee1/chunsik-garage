@@ -57,7 +57,8 @@ export interface ReportView {
   /** 저장한 점검의 회차(이력의 줄 수). 저장하지 않았거나 이력을 세지 못했으면 null이다 */
   round: number | null;
   /** 최근 점검의 시각과 AQ(오래된 것부터). 저장하지 않았으면 비어 있다(점검 이력 그래프) */
-  history: { at: string; aq: number | null }[];
+  /** rulesVersion이 바뀌는 곳에서 그래프의 선과 차이를 끊는다(규칙 2.0.0) */
+  history: { at: string; aq: number | null; rulesVersion: string }[];
   /** mean은 네 기준 평균, stage와 ceiling은 셋팅 단계와 천장(규칙 2.0.0). AQ를 내지 않았으면 null이다 */
   score: { aq: number | null; grade: string | null; tier: number | null; withheld: Withheld[]; mean: number | null; stage: number | null; ceiling: number | null };
   /** AQ를 내지 않았다는 알림의 문장. AQ를 냈으면 null이다 */
@@ -96,7 +97,7 @@ export interface ReportRun {
   saved: boolean;
   round: number | null;
   /** 이력의 최근 점검(이 점검을 넣은 것). 주지 않으면 없다 */
-  history?: readonly { at: string; aq: number | null }[];
+  history?: readonly { at: string; aq: number | null; rulesVersion: string }[];
 }
 
 export function reportView(result: CheckupResult, run: ReportRun): ReportView {

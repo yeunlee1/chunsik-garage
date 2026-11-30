@@ -367,16 +367,33 @@ function tools(view: ReportView): { chart: string; table: string } {
 
 /** 점검 이력 그래프와 지난 점검과의 차이. AQ가 있는 저장한 점검이 둘 이상일 때만 그린다. 그림은 읽기 도구에 숨기고 같은 수를 글로 둔다(설계 13.1, 18.1) */
 function historyChart(view: ReportView): string {
-  const points = view.history.flatMap((entry) => (entry.aq === null ? [] : [{ at: entry.at, aq: Math.max(0, Math.min(100, entry.aq)) }]));
+  // 규칙 버전이 이어지는 구간은 보류 점수를 빼기 전에 나눈다. 그래야 다른 버전의 보류를 사이에 둔 같은 버전 둘을 잇지 않는다(규칙 2.0.0, 짝 3차)
+  let segment = -1;
+  let previous: string | null = null;
+  const points: { aq: number; rulesVersion: string; segment: number }[] = [];
+  for (const entry of view.history) {
+    if (entry.rulesVersion !== previous) segment++;
+    previous = entry.rulesVersion;
+    if (entry.aq !== null) points.push({ aq: Math.max(0, Math.min(100, entry.aq)), rulesVersion: entry.rulesVersion, segment });
+  }
   if (points.length < 2) return "";
   const [width, height, pad] = [320, 80, 6];
   const x = (index: number): string => (pad + (index * (width - 2 * pad)) / (points.length - 1)).toFixed(1);
   const y = (aq: number): string => (height - pad - (aq / 100) * (height - 2 * pad)).toFixed(1);
-  const line = points.map((point, index) => `${x(index)},${y(point.aq)}`).join(" ");
+  const lines = [...new Set(points.map((point) => point.segment))]
+    .map((id) => points.flatMap((point, index) => (point.segment === id ? [`${x(index)},${y(point.aq)}`] : [])))
+    .filter((coords) => coords.length >= 2)
+    .map((coords) => `<polyline points="${coords.join(" ")}"/>`)
+    .join("");
   const dots = points.map((point, index) => `<circle cx="${x(index)}" cy="${y(point.aq)}" r="2.5"/>`).join("");
-  const delta = points[points.length - 1]!.aq - points[points.length - 2]!.aq;
-  const d = delta > 0 ? `+${delta}` : String(delta);
-  return `<div class="hist"><p class="sub">${both(REPORT_COPY.hist)}</p><svg class="histsvg" viewBox="0 0 ${width} ${height}" aria-hidden="true"><polyline points="${line}"/>${dots}</svg><p class="histd">${both(copy("histDelta", { d }))}</p><p class="sr">${both(copy("histList", { list: points.map((point) => point.aq).join(", ") }))}</p></div>`;
+  const [before, last] = [points[points.length - 2]!, points[points.length - 1]!];
+  const delta = before.segment === last.segment ? last.aq - before.aq : null;
+  const d = delta === null ? "" : delta > 0 ? `+${delta}` : String(delta);
+  const deltaLine = delta === null ? `<p class="histd">${both(REPORT_COPY.histNewRules)}</p>` : `<p class="histd">${both(copy("histDelta", { d }))}</p>`;
+  const many = new Set(points.map((point) => point.rulesVersion)).size > 1;
+  const list = points.map((point) => (many ? fill(REPORT_COPY.histPoint.ko, { aq: point.aq, v: point.rulesVersion }) : String(point.aq))).join(", ");
+  const listEn = points.map((point) => (many ? fill(REPORT_COPY.histPoint.en, { aq: point.aq, v: point.rulesVersion }) : String(point.aq))).join(", ");
+  return `<div class="hist"><p class="sub">${both(REPORT_COPY.hist)}</p><svg class="histsvg" viewBox="0 0 ${width} ${height}" aria-hidden="true">${lines}${dots}</svg>${deltaLine}<p class="sr">${both({ en: fill(REPORT_COPY.histList.en, { list: listEn }), ko: fill(REPORT_COPY.histList.ko, { list }) })}</p></div>`;
 }
 
 /** 03 사용 기록. 숫자 넷, 달력, 도구별 나눔, 셸 명령 몫, 점검 이력 그래프다(설계 13.1) */

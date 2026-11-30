@@ -82,14 +82,21 @@ describe("최근 점검의 AQ(7단계, 점검 이력 그래프)", () => {
     await mkdir(dir, { recursive: true });
     const lines = ['{"at":"2026-11-01T00:00:00.000Z","aq":50}', "{broken", '{"at":"2026-11-02T00:00:00.000Z","aq":"x"}', '{"at":"2026-11-03T00:00:00.000Z","aq":null}', '{"at":"2026-11-04T00:00:00.000Z","aq":61}'];
     await writeFile(join(dir, HISTORY_FILE), `${lines.join("\n")}\n`);
+    // 규칙 버전이 없는 옛 줄은 1.0.0이다(규칙 2.0.0)
     expect(await recentAq(dir)).toEqual([
-      { at: "2026-11-01T00:00:00.000Z", aq: 50 },
-      { at: "2026-11-03T00:00:00.000Z", aq: null },
-      { at: "2026-11-04T00:00:00.000Z", aq: 61 },
+      { at: "2026-11-01T00:00:00.000Z", aq: 50, rulesVersion: "1.0.0" },
+      { at: "2026-11-03T00:00:00.000Z", aq: null, rulesVersion: "1.0.0" },
+      { at: "2026-11-04T00:00:00.000Z", aq: 61, rulesVersion: "1.0.0" },
     ]);
     expect(await recentAq(dir, 2)).toEqual([
-      { at: "2026-11-03T00:00:00.000Z", aq: null },
-      { at: "2026-11-04T00:00:00.000Z", aq: 61 },
+      { at: "2026-11-03T00:00:00.000Z", aq: null, rulesVersion: "1.0.0" },
+      { at: "2026-11-04T00:00:00.000Z", aq: 61, rulesVersion: "1.0.0" },
     ]);
+  });
+  it("줄마다 규칙 버전을 돌려준다. 글이 아닌 버전은 unknown이다(규칙 2.0.0)", async () => {
+    await mkdir(dir, { recursive: true });
+    const lines = ['{"at":"2026-11-01T00:00:00.000Z","aq":87,"rulesVersion":"1.0.0"}', '{"at":"2026-11-02T00:00:00.000Z","aq":64,"rulesVersion":"2.0.0"}', '{"at":"2026-11-03T00:00:00.000Z","aq":70,"rulesVersion":7}'];
+    await writeFile(join(dir, HISTORY_FILE), `${lines.join("\n")}\n`);
+    expect((await recentAq(dir)).map((entry) => entry.rulesVersion)).toEqual(["1.0.0", "2.0.0", "unknown"]);
   });
 });

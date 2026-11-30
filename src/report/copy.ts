@@ -109,6 +109,8 @@ export const REPORT_COPY = {
   hist: { en: "Checkup history", ko: "점검 이력" },
   histDelta: { en: "{d} since the last checkup", ko: "지난 점검보다 {d}" },
   histList: { en: "AQ of recent checkups: {list}.", ko: "최근 점검의 AQ는 {list}입니다." },
+  histPoint: { en: "{aq} (rules {v})", ko: "{aq}(규칙 {v})" },
+  histNewRules: { en: "Scoring rules changed since the last checkup, so the two are not compared", ko: "지난 점검과 규칙 버전이 달라 견주지 않음" },
   cal: { en: "Replies per day", ko: "날짜별 응답 수" },
   calAria: { en: "Replies per day from {from} to {to}. {u} {u:day|days} used, {n} not used, {x} with no records kept. Busiest day: {max} {max:reply|replies}.", ko: "{from}부터 {to}까지 날짜별 응답 수. 쓴 날 {u}일, 안 쓴 날 {n}일, 기록이 남아 있지 않은 날 {x}일, 가장 많은 날 {max}개" },
   toolsTable: { en: "Main sessions and output tokens by tool", ko: "도구별 주 세션과 출력 토큰" },

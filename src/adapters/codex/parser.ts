@@ -31,6 +31,9 @@ const CALL_TYPES: ReadonlySet<string> = new Set(["function_call", "custom_tool_c
 /** 호출 글에서 skills/<이름>/SKILL.md를 찾는다. 경로 구분은 빗금과 역빗금(JSON에 겹쳐 적힌 것도), 이름은 경로·따옴표·공백·변수 글자가 아닌 글자다(규칙 2.0.0) */
 const SKILL_FILE = /[\\/]+skills[\\/]+([^\\/:*?"<>|'`$\s]+)[\\/]+SKILL\.md/gi;
 
+/** 스킬 파일을 여는 것으로 보는 실행 명령 호출의 이름. 파일 고치기·계획·메모 같은 호출에 경로가 나온 것은 세지 않는다(짝 4차) */
+const EXEC_CALLS: ReadonlySet<string> = new Set(["exec", "shell", "exec_command", "local_shell", "unified_exec"]);
+
 /** 호출 하나의 글(custom_tool_call의 input, function_call의 arguments)에 나온 스킬 이름. 한 호출에 같은 이름이 여럿이어도 한 번이다 */
 export function skillFileNames(text: string): string[] {
   if (!text.includes("SKILL.md")) return [];
@@ -39,7 +42,7 @@ export function skillFileNames(text: string): string[] {
   return [...names];
 }
 
-export const CODEX_PARSER_VERSION = 3;
+export const CODEX_PARSER_VERSION = 4;
 
 /** 기록 하나의 지문. 항목의 item.id, 호출 층의 call_id, 옛 구간의 누적값, 새 구간의 response_id를 해시로 둔다(원문은 되살릴 수 없다) */
 export interface CodexFingerprints {
@@ -296,11 +299,13 @@ export class CodexSessionParser {
       const date = this.dateOf();
       if (date !== null) {
         this.groupCalls.set(date, (this.groupCalls.get(date) ?? 0) + 1);
-        const text = typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null;
+        const callName = str(payload.name);
+        const text = callName !== null && EXEC_CALLS.has(callName) ? (typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null) : null;
         const names = text === null ? [] : skillFileNames(text);
         if (names.length > 0) {
+          // 폴더 이름의 글은 남기지 않고 지문으로 센다. 평가가 깐 스킬의 폴더 이름의 지문과 맞춘다
           const reads = this.day(date).skillReads;
-          for (const name of names) reads[name] = (Object.hasOwn(reads, name) ? reads[name]! : 0) + 1;
+          for (const name of names.map(fnv1a64)) reads[name] = (Object.hasOwn(reads, name) ? reads[name]! : 0) + 1;
         }
       }
       return;

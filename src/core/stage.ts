@@ -4,6 +4,7 @@ import type { DayCell, SessionSummary } from "../adapters/types.ts";
 import type { InstructionSet } from "../scan/instructions.ts";
 import type { HookCommandOwner, SkillFact } from "../scan/types.ts";
 import type { SelfIdentity } from "./installs/candidates.ts";
+import { fingerprint64 } from "./fingerprint.ts";
 import { anyIn } from "./installs/signals.ts";
 import { scored, unmeasured, type Measurement } from "./measure.ts";
 import { toolProjects } from "./metrics/fit.ts";
@@ -85,8 +86,9 @@ function usedSkillNamesOf(tool: ToolSetup, cell: DayCell): string[] {
   return [];
 }
 
-/** 설치의 이름 꼴이나 폴더 이름이 기록의 이름과 같은가 */
-const skillMatches = (skill: SkillFact, name: string): boolean => skill.recordNames.includes(name) || lastSegment(skill.path) === name;
+/** 설치의 이름 꼴이나 폴더 이름이 기록의 이름과 같은가. Codex의 기록은 폴더 이름의 지문(fnv1a64와 같은 값)이다 */
+const skillMatches = (tool: ToolSetup["tool"], skill: SkillFact, name: string): boolean =>
+  tool === "codex" ? fingerprint64(lastSegment(skill.path)) === name || skill.recordNames.some((record) => fingerprint64(record) === name) : skill.recordNames.includes(name) || lastSegment(skill.path) === name;
 
 type HookVerdict = "other" | "self" | "ambiguous" | "unknown";
 
@@ -134,8 +136,8 @@ export function customUse(tools: readonly { setup: ToolSetup; summaries: readonl
         let clean = false;
         let mixed = false;
         for (const name of usedSkillNamesOf(tool, cell)) {
-          if (!otherSkills.some((skill) => skillMatches(skill, name))) continue;
-          if (selfSkills.some((skill) => skillMatches(skill, name))) mixed = true;
+          if (!otherSkills.some((skill) => skillMatches(tool.tool, skill, name))) continue;
+          if (selfSkills.some((skill) => skillMatches(tool.tool, skill, name))) mixed = true;
           else clean = true;
         }
         if (clean) days.skills.add(date);

@@ -1,5 +1,6 @@
 // 셋팅 단계의 재료를 하나씩 시험한다. 사용자가 맞춘 도구를 쓴 날의 주인 가리기, S6, 지침 사실, 안전장치, 관문 효율, CLI 사용일(규칙 2.0.0, 짝 3·4차)
 import { describe, expect, it } from "vitest";
+import { fnv1a64 } from "../../src/adapters/common/hash.ts";
 import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import { makeWindows } from "../../src/adapters/common/dates.ts";
 import { CLAUDE_COVERAGE } from "../../src/adapters/claude/observation.ts";
@@ -43,7 +44,7 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
   });
   it("Codex는 연 SKILL.md의 폴더 이름을 깐 스킬의 폴더 이름과 맞춘다. 깔지 않은 이름은 세지 않는다", () => {
     const skills = [skill("helper", { path: "/home/u/.codex/skills/helper", recordNames: ["helper-skill"] })];
-    const use = customUse([codex({ skills }, [on("2026-11-10", { skillReads: { helper: 1 } }), on("2026-11-11", { skillReads: { stranger: 3 } })])], windows, SELF);
+    const use = customUse([codex({ skills }, [on("2026-11-10", { skillReads: { [fnv1a64("helper")]: 1 } }), on("2026-11-11", { skillReads: { [fnv1a64("stranger")]: 3 } })])], windows, SELF);
     expect(use.days.skills).toEqual(["2026-11-10"]);
   });
   it("점수 구간 밖의 날은 세지 않는다", () => {

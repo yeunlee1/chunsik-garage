@@ -1,4 +1,5 @@
 // 등급표 기준 사용자를 짓는 도구(규칙 2.0.0). 쓰는 양, 지침, 날마다의 셋팅 사용을 따로 정해 평가 입력 묶음을 만든다
+import { fnv1a64 } from "../../src/adapters/common/hash.ts";
 import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import { CODEX_SHELL_TOOLS } from "../../src/adapters/codex/parser.ts";
 import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
@@ -105,11 +106,11 @@ function dayCell(user: LadderUser, tool: LadderTool, index: number): DayInput {
   if (within(user.hostMcpDays)) cell.mcpCalls = { ...cell.mcpCalls, ide: 1 };
   if (within(user.skillDays)) {
     if (tool === "claude-code") cell.skillSignals = { ...cell.skillSignals, helper: { tool: 1 } };
-    else cell.skillReads = { helper: 1 };
+    else cell.skillReads = { [fnv1a64("helper")]: 1 };
   }
   if (within(user.selfSkillDays)) {
     if (tool === "claude-code") cell.skillSignals = { ...cell.skillSignals, "chunsik-garage:aq": { tool: 1 } };
-    else cell.skillReads = { ...cell.skillReads, aq: 1 };
+    else cell.skillReads = { ...cell.skillReads, [fnv1a64("aq")]: 1 };
   }
   if (within(user.hookDays)) cell.hookCommands = { [fp(HOOK_COMMAND[user.hook ?? "user"])]: 1 };
   return cell;

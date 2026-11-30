@@ -1,5 +1,6 @@
 // Codex 세션 해석 2. 도구(실행 층의 이름별 호출·결과·오류, 턴마다 호출 층과 실행 층 가운데 큰 쪽), 정체 모를 항목 종류, 사람 요청, 모델과 추론 강도, 압축, 끊은 턴, MCP 호출, 지침 크기, 시각이 없는 세는 줄을 시험한다(설계 9.6, 9.7)
 import { describe, expect, it } from "vitest";
+import { fnv1a64 } from "../../../src/adapters/common/hash.ts";
 import { CodexSessionParser } from "../../../src/adapters/codex/parser.ts";
 
 const TZ = "Asia/Seoul";
@@ -20,7 +21,7 @@ function run(lines: string[]) {
 const day = (lines: string[]) => run(lines).days["2026-11-10"]!;
 
 describe("스킬 파일 읽기(규칙 2.0.0)", () => {
-  // Codex는 스킬을 쓸 때 SKILL.md를 여는 명령을 남긴다. 그 경로의 폴더 이름을 날마다 센다. 셋팅 단계의 스킬 종류가 쓴다
+  // Codex는 스킬을 쓸 때 SKILL.md를 여는 명령을 남긴다. 실행 명령에 나온 그 경로의 폴더 이름을 지문으로 날마다 센다. 셋팅 단계의 스킬 종류가 쓴다
   const exec = (callId: string, input: string, timestamp = T) => line("response_item", { type: "custom_tool_call", name: "exec", call_id: callId, input }, timestamp);
   it("호출 글에 나온 skills/<이름>/SKILL.md의 이름을 호출마다 한 번씩 센다. 경로 구분은 빗금과 역빗금 둘 다다", () => {
     const cell = day([
@@ -29,7 +30,14 @@ describe("스킬 파일 읽기(규칙 2.0.0)", () => {
       exec("c2", "cat ~/.codex/skills/pair-working/SKILL.md ~/.codex/skills/pair-working/SKILL.md"),
       line("response_item", { type: "function_call", name: "shell", call_id: "c3", arguments: JSON.stringify({ command: ["powershell", "-c", String.raw`type C:\Users\u\.codex\skills\agent-desktop\SKILL.md`] }) }),
     ]);
-    expect(cell.skillReads).toEqual({ "agent-desktop": 1, "orca-cli": 1, "pair-working": 2 });
+    expect(cell.skillReads).toEqual({ [fnv1a64("agent-desktop")]: 1, [fnv1a64("orca-cli")]: 1, [fnv1a64("pair-working")]: 2 });
+    // 폴더 이름의 글은 요약에 남기지 않는다(짝 4차)
+    expect(JSON.stringify(run([meta(), exec("c9", "cat ~/.codex/skills/secret-folder-77/SKILL.md")]))).not.toContain("secret-folder-77");
+  });
+  it("실행 명령이 아닌 호출(파일 고치기, 계획, 메모)에 경로가 나오기만 한 것은 세지 않는다(짝 4차)", () => {
+    const other = (callId: string, name: string, input: string) => line("response_item", { type: "custom_tool_call", name, call_id: callId, input });
+    const cell = day([meta(), other("c1", "apply_patch", "*** Update File: ~/.codex/skills/a/SKILL.md"), other("c2", "update_plan", "see ~/.codex/skills/b/SKILL.md"), exec("c3", "cat ~/.codex/skills/c/SKILL.md")]);
+    expect(cell.skillReads).toEqual({ [fnv1a64("c")]: 1 });
   });
   it("SKILL.md가 아닌 파일, skills 폴더가 아닌 곳, 글이 없는 호출은 세지 않는다", () => {
     const cell = day([meta(), exec("c1", "cat ~/.codex/skills/x/README.md ~/notes/SKILL.md"), line("response_item", { type: "custom_tool_call", name: "exec", call_id: "c2" })]);

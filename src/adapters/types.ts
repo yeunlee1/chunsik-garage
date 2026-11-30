@@ -90,7 +90,7 @@ export interface DayCell {
   hooks: Record<string, HookCounts>;
   /** 훅 실행을 명령의 지문(hookFingerprint)별로 센 것. 명령이 없는 실행은 NO_HOOK_COMMAND로 센다. 셋팅 단계의 훅 주인 가리기가 쓴다(규칙 2.0.0) */
   hookCommands: Record<string, number>;
-  /** Codex 호출 글에 나온 skills/<이름>/SKILL.md의 이름과 그것을 연 호출의 수. Codex는 스킬을 쓸 때 그 파일을 연다. 셋팅 단계의 스킬 종류가 쓴다(규칙 2.0.0) */
+  /** Codex 실행 명령 호출에 나온 skills/<이름>/SKILL.md의 이름의 지문(fnv1a64)과 그것을 연 호출의 수. Codex는 스킬을 쓸 때 그 파일을 연다. 셋팅 단계의 스킬 종류가 쓴다(규칙 2.0.0) */
   skillReads: Record<string, number>;
   loadedSkills: string[];
   loadedMcpServers: string[];

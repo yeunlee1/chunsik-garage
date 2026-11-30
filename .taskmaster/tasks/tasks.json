@@ -908,11 +908,22 @@
         "subtasks": [],
         "dependencies": [],
         "id": 68,
-        "status": "in-progress",
+        "status": "done",
         "title": "awesome-codex-plugins 목록 등록 준비",
         "description": "awesome-codex-plugins 목록 등록 준비",
         "testStrategy": "그쪽 규칙과 점수 검사를 직접 읽고 돌려 봄, 내기 직전에 사용자 확인",
-        "details": "사용자 지시(2026-11-18) 「6번에 나,다도 진행해보자」. 막던 조건(SECURITY.md)은 0.3.1에서 풀렸다. 그쪽 기여 규칙, 점수 검사(75점), 가져가는 브랜치를 확인하고 넣을 한 줄을 준비한다. 남의 저장소에 요청을 내는 일이라 내기 직전에 사용자에게 확인받는다.\n2026-11-18 진행: 대상은 hashgraph-online/awesome-codex-plugins. 0.4.0 main은 Codex 한정 70점·verify 4 실패. 공식 문서의 Codex 필수 칸(author·homepage·repository·license, interface의 longDescription·category·capabilities·composerIcon·logo)과 마켓 목록의 source 객체·policy·category를 1232fbe로 채움. 짝 Codex 1 확인: 자동 감지 96점, Codex 한정 93점, verify 16개 통과, Codex·Claude 임시 설치 통과. 등록 요청은 배포 뒤 사용자 확인을 받고 낸다.\n2026-11-18 사용자 승인(「내 줘」)으로 yeunlee1 계정에 포크를 만들고 hashgraph-online/awesome-codex-plugins#741(README 한 줄, Development & Workflow)을 열었다. 한 줄은 짝 Codex 1의 문구 확인을 반영했다(정비 대상을 Claude Code·Codex로, 승인과 되돌리기). 그쪽 자동 검사 다섯 개가 통과했다(중앙 점수 기준 75 충족). 최종 main e999ba3 산출물로 주 세션이 네트워크 없이 다시 잰 점수도 자동 96·Codex 93·verify 16/16으로 요청 본문과 같다. 관리자 검토를 기다린다."
+        "details": "사용자 지시(2026-11-18) 「6번에 나,다도 진행해보자」. 막던 조건(SECURITY.md)은 0.3.1에서 풀렸다. 그쪽 기여 규칙, 점수 검사(75점), 가져가는 브랜치를 확인하고 넣을 한 줄을 준비한다. 남의 저장소에 요청을 내는 일이라 내기 직전에 사용자에게 확인받는다.\n2026-11-18 진행: 대상은 hashgraph-online/awesome-codex-plugins. 0.4.0 main은 Codex 한정 70점·verify 4 실패. 공식 문서의 Codex 필수 칸(author·homepage·repository·license, interface의 longDescription·category·capabilities·composerIcon·logo)과 마켓 목록의 source 객체·policy·category를 1232fbe로 채움. 짝 Codex 1 확인: 자동 감지 96점, Codex 한정 93점, verify 16개 통과, Codex·Claude 임시 설치 통과. 등록 요청은 배포 뒤 사용자 확인을 받고 낸다.\n2026-11-18 사용자 승인(「내 줘」)으로 yeunlee1 계정에 포크를 만들고 hashgraph-online/awesome-codex-plugins#741(README 한 줄, Development & Workflow)을 열었다. 한 줄은 짝 Codex 1의 문구 확인을 반영했다(정비 대상을 Claude Code·Codex로, 승인과 되돌리기). 그쪽 자동 검사 다섯 개가 통과했다(중앙 점수 기준 75 충족). 최종 main e999ba3 산출물로 주 세션이 네트워크 없이 다시 잰 점수도 자동 96·Codex 93·verify 16/16으로 요청 본문과 같다. 관리자 검토를 기다린다.\n2026-11-30 확인: #741은 2026-11-18에 병합돼 HOL Registry 목록에 올라갔다. 봇이 소유권 확인(claim)을 권하는 알림을 두 번 남겼는데, 사용자 결정(「그냥 두자」)으로 하지 않는다."
+      },
+      {
+        "priority": "high",
+        "subtasks": [],
+        "dependencies": [],
+        "id": 69,
+        "status": "in-progress",
+        "title": "점수 매기는 법을 분별력 있게 다시 맞추기",
+        "description": "셋팅을 거의 안 한 사람과 잘 셋팅해 쓰는 사람이 같은 등급을 받지 않게 규칙과 점수 계산을 다시 맞춘다",
+        "testStrategy": "기준 사용자(기본 상태, 지침 파일만, 실제로 쓰는 셋팅이 있음, 낭비 적게 잘 굴림, 다 갖춤)를 시험으로 먼저 만들고 각자 목표 등급을 받는지 본다. 이 PC 실제 점검은 --no-save로만. 병합 전 짝 검증 한 번",
+        "details": "사용자 지시(2026-11-30) 「이거를 좀 더 분별력있도록 점수매기는법을 다시 기준을가지고 수정을해볼까싶은데」. 지인이 87점을 받은 것이 계기다.\n2026-11-30 진단: 가상 사용자로 재 보니 아무 셋팅 없는 기본 상태가 쓰는 양에 따라 49~71점, 전역·프로젝트 지침 파일만 넣으면 보통 사용량에서 87점, 많이 쓰면 99점이다. 까닭은 셋이다. 효율의 캐시 적중과 도구 오류는 도구가 알아서 만점 가까이 만든다. 훅·스킬·MCP가 없으면 그 규칙들이 계산에서 빠져 깔린 것이 적을수록 깎일 데가 없다. 지침 크기, 자동 압축, 높은 추론 강도 규칙은 많이 쓰는 사람을 깎는다. 설계 26절 위험 표의 「기준값이 작성자 PC 한 대에 맞춰져 있다」에 적은 다시 맞추기는 아직 하지 않았다.\n진행 순서: 목표 등급(기준) 정하기 → 규칙과 계산의 설계 결정을 설계 문서에 짧게 적기 → 기준 사용자 시험 먼저 → 규칙·점수·문구(한국어·영어) 구현 → 결과 화면과 README의 점수 매기는 법 → 짝 검증과 develop 병합 → 배포(사용자 승인 뒤)."
       }
     ],
     "metadata": {

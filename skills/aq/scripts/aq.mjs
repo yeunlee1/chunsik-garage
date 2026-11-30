@@ -117,31 +117,32 @@ function ruleReason(toolReasons) {
 }
 
 // src/core/rules.ts
-var RULES_VERSION = "1.0.0";
-var rule = (id, axis, kind, zeroAt, fullAt, weight, unit, tunable = false) => ({ id, axis, kind, zeroAt, fullAt, weight, unit, tunable });
+var RULES_VERSION = "2.0.0";
+var rule = (id, axis, kind, zeroAt, fullAt, weight, unit, role, tunable = false) => ({ id, axis, kind, zeroAt, fullAt, weight, unit, role, tunable });
 var RULES = [
-  rule("S1", "setup", "share", 0, 1, 3, "merged"),
-  rule("S2", "setup", "share", 0, 1, 3, "merged"),
-  rule("S3", "setup", "count", 3, 0, 2, "merged"),
-  rule("S4", "setup", "share", 0.1, 0.01, 2, "perTool"),
-  rule("S5", "setup", "share", 0.3, 0.02, 2, "perTool"),
-  rule("E1", "efficiency", "share", 0.5, 0.9, 3, "perTool"),
-  rule("E2", "efficiency", "share", 0.12, 0.02, 3, "perTool"),
-  rule("E3", "efficiency", "rate", 3, 0.2, 3, "perTool"),
-  rule("E4", "efficiency", "amount", 16e3, 4e3, 2, "perTool"),
-  rule("E5", "efficiency", "share", 0.8, 0.2, 2, "perTool", true),
-  rule("E6", "efficiency", "share", 0.7, 0.1, 2, "perTool", true),
-  rule("E7", "efficiency", "rate", 0.15, 0.02, 1, "perTool"),
-  rule("F1", "fit", "share", 0.95, 0.6, 1, "perTool"),
-  rule("F2", "fit", "share", 0.1, 0.6, 1, "perTool"),
-  rule("F3", "fit", "share", 0.2, 0.8, 3, "merged"),
-  rule("F4", "fit", "share", 0.25, 0.02, 2, "merged"),
-  rule("F5", "fit", "rate", 0.4, 0, 2, "perTool"),
-  rule("F6", "fit", "count", 3, 0, 2, "merged"),
-  rule("I1", "intensity", "count", 2, 20, 3, "merged"),
-  rule("I2", "intensity", "rate", 3, 40, 3, "merged"),
-  rule("I3", "intensity", "rate", 1, 8, 2, "merged"),
-  rule("I4", "intensity", "count", 1, 4, 1, "merged")
+  rule("S1", "setup", "share", 0, 1, 3, "merged", "earn"),
+  rule("S2", "setup", "share", 0, 1, 3, "merged", "hygiene"),
+  rule("S3", "setup", "count", 3, 0, 2, "merged", "hygiene"),
+  rule("S4", "setup", "share", 0.1, 0.01, 2, "perTool", "hygiene"),
+  rule("S5", "setup", "share", 0.3, 0.02, 2, "perTool", "hygiene"),
+  rule("S6", "setup", "count", 0, 2, 3, "merged", "earn"),
+  rule("E1", "efficiency", "share", 0.5, 0.9, 3, "perTool", "hygiene"),
+  rule("E2", "efficiency", "share", 0.12, 0.02, 3, "perTool", "hygiene"),
+  rule("E3", "efficiency", "rate", 3, 0.2, 3, "perTool", "hygiene"),
+  rule("E4", "efficiency", "amount", 16e3, 4e3, 2, "perTool", "hygiene"),
+  rule("E5", "efficiency", "share", 0.8, 0.2, 2, "perTool", "hygiene", true),
+  rule("E6", "efficiency", "share", 0.7, 0.1, 2, "perTool", "hygiene", true),
+  rule("E7", "efficiency", "rate", 0.15, 0.02, 1, "perTool", "hygiene"),
+  rule("F1", "fit", "share", 0.95, 0.6, 1, "perTool", "hygiene"),
+  rule("F2", "fit", "share", 0.1, 0.6, 1, "perTool", "earn"),
+  rule("F3", "fit", "share", 0.2, 0.8, 3, "merged", "earn"),
+  rule("F4", "fit", "share", 0.25, 0.02, 2, "merged", "hygiene"),
+  rule("F5", "fit", "rate", 0.4, 0, 2, "perTool", "hygiene"),
+  rule("F6", "fit", "count", 3, 0, 2, "merged", "hygiene"),
+  rule("I1", "intensity", "count", 2, 20, 3, "merged", "earn"),
+  rule("I2", "intensity", "rate", 3, 40, 3, "merged", "earn"),
+  rule("I3", "intensity", "rate", 1, 8, 2, "merged", "earn"),
+  rule("I4", "intensity", "count", 1, 4, 1, "merged", "earn")
 ];
 function ruleSpec(id) {
   const found = RULES.find((spec) => spec.id === id);
@@ -190,11 +191,22 @@ function severityOf(category, rawScore, weight) {
   if (score < 0.3 && weight === 3) return "critical";
   return score < 0.6 && weight >= 2 ? "caution" : "info";
 }
-function axisScore(rules) {
-  const measured2 = rules.filter((rule2) => rule2.score !== null);
-  if (measured2.length === 0) return null;
-  const weight = measured2.reduce((sum2, rule2) => sum2 + rule2.weight, 0);
-  return roundHalfUp(measured2.reduce((sum2, rule2) => sum2 + rule2.weight * rule2.score, 0) / weight * 100);
+function axisValue(parts) {
+  const mean = (role) => {
+    const measured2 = parts.filter((part) => part.role === role && part.score !== null);
+    if (measured2.length === 0) return null;
+    return measured2.reduce((sum2, part) => sum2 + part.weight * part.score, 0) / measured2.reduce((sum2, part) => sum2 + part.weight, 0);
+  };
+  const hasEarn = parts.some((part) => part.role === "earn");
+  const hasHygiene = parts.some((part) => part.role === "hygiene");
+  const earn = mean("earn");
+  const hygiene = mean("hygiene");
+  if (hasEarn && hasHygiene) return earn === null ? null : earn * (hygiene ?? 1);
+  return hasEarn ? earn : hygiene;
+}
+function axisScore(parts) {
+  const value = axisValue(parts);
+  return value === null ? null : roundHalfUp(value * 100);
 }
 function compareFindings(a, b, order) {
   const byTable = order.get(a.ruleId) - order.get(b.ruleId);
@@ -210,12 +222,12 @@ function compareFindings(a, b, order) {
 function scoreboard(measured2) {
   const tools2 = [...measured2.tools].sort((a, b) => byText(a.tool, b.tool));
   const rated = new Map(RULES.map((spec) => [spec.id, isMerged(spec.id) ? rateMerged(spec, measured2.merged[spec.id]) : rateTools(spec, spec.id, tools2)]));
-  const scores = new Map(AXES.map((axis) => [axis, axisScore(RULES.filter((spec) => spec.axis === axis).map((spec) => ({ weight: spec.weight, score: rated.get(spec.id).score })))]));
+  const scores = new Map(AXES.map((axis) => [axis, axisScore(RULES.filter((spec) => spec.axis === axis).map((spec) => ({ weight: spec.weight, score: rated.get(spec.id).score, role: spec.role })))]));
   const findings = RULES.map((spec) => {
     const rule2 = rated.get(spec.id);
     const candidates = rule2.tools.flatMap((tool) => tool.candidates);
     const category = categoryOf(spec, rule2, candidates);
-    const raised = RULES.filter((other) => other.axis === spec.axis).map((other) => ({ weight: other.weight, score: other.id === spec.id ? 1 : rated.get(other.id).score }));
+    const raised = RULES.filter((other) => other.axis === spec.axis).map((other) => ({ weight: other.weight, score: other.id === spec.id ? 1 : rated.get(other.id).score, role: other.role }));
     const gain = rule2.score !== null && settleScore(rule2.score) < 1 ? axisScore(raised) - scores.get(spec.axis) : null;
     return { ruleId: spec.id, axis: spec.axis, kind: spec.kind, weight: spec.weight, status: rule2.status, reason: rule2.reason, value: rule2.value, score: rule2.score, category, severity: severityOf(category, rule2.score, spec.weight), gain, evidence: rule2.evidence, tools: rule2.tools, candidates };
   });
@@ -231,7 +243,7 @@ var MIN_DAYS_FOR_AQ = 3;
 function aqOfAxes(scores) {
   return roundHalfUp(scores.reduce((sum2, score) => sum2 + score, 0) / scores.length);
 }
-function overall(axes, humanRequests, activeDays2, webOnly = false) {
+function overall(axes, humanRequests, activeDays2, webOnly = false, stage = { stage: 4, ceiling: 100 }) {
   const measured2 = axes.flatMap((axis) => axis.score === null ? [] : [axis.score]);
   const missingAxes = axes.filter((axis) => axis.score === null).map((axis) => axis.axis);
   const withheld = [];
@@ -239,9 +251,10 @@ function overall(axes, humanRequests, activeDays2, webOnly = false) {
   if (activeDays2 < MIN_DAYS_FOR_AQ) withheld.push("too_few_days");
   if (measured2.length === 0) withheld.push("no_axes");
   if (webOnly) withheld.push("no_setup_tools");
-  if (withheld.length > 0) return { aq: null, grade: null, tier: null, withheld, missingAxes };
-  const aq = aqOfAxes(measured2);
-  return { aq, ...gradeOf(aq), withheld, missingAxes };
+  if (withheld.length > 0) return { aq: null, grade: null, tier: null, withheld, missingAxes, mean: null, stage: null, ceiling: null };
+  const mean = aqOfAxes(measured2);
+  const aq = Math.min(mean, stage.ceiling);
+  return { aq, ...gradeOf(aq), withheld, missingAxes, mean, stage: stage.stage, ceiling: stage.ceiling };
 }
 
 // src/state/history.ts
@@ -298,7 +311,8 @@ async function recentAq(stateDir2, limit = 12) {
     if (line.trim() === "") continue;
     try {
       const value = JSON.parse(line);
-      if (typeof value.at === "string" && (value.aq === null || typeof value.aq === "number")) entries.push({ at: value.at, aq: value.aq });
+      const rulesVersion = value.rulesVersion === void 0 ? "1.0.0" : typeof value.rulesVersion === "string" ? value.rulesVersion : "unknown";
+      if (typeof value.at === "string" && (value.aq === null || typeof value.aq === "number")) entries.push({ at: value.at, aq: value.aq, rulesVersion });
     } catch {
     }
   }
@@ -773,7 +787,7 @@ function judgeSkills(tool, context) {
 }
 
 // src/core/metrics/fit.ts
-var FREQUENT_SESSIONS = 3;
+var FREQUENT_DAYS = 3;
 var byText5 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 var scanned = (project) => project.exists && !project.excluded;
 function toolProjects(tool) {
@@ -786,23 +800,32 @@ function hasInstructionFiles(set) {
 var treatedAsProject = (project) => hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings;
 var hasInstructions = (project) => project?.instructions.files.some((file) => file.hasContent) ?? false;
 function mainTools(use) {
-  const most = Math.max(...Object.values(use.sessions));
-  return Object.keys(use.sessions).filter((tool) => use.sessions[tool] >= FREQUENT_SESSIONS || use.sessions[tool] === most);
+  const most = Math.max(...Object.values(use.days).map((dates) => dates.length));
+  return Object.keys(use.days).filter((tool) => use.days[tool].length >= FREQUENT_DAYS || use.days[tool].length === most);
 }
 function f3(tools2, usage2) {
   const byId = new Map(tools2.map((tool) => [tool.tool, new Map(toolProjects(tool).map((project) => [project.normRoot, project]))]));
   const missing = [];
   let targets = 0;
+  let unreadTargets = 0;
   for (const use of usage2.projects) {
     const { project } = use;
-    if (use.total < FREQUENT_SESSIONS || !scanned(project)) continue;
+    if (use.dayCount < FREQUENT_DAYS || !scanned(project)) continue;
     if (project.kind !== "git" && !treatedAsProject(project) && ![...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)) continue;
-    targets++;
     const without = mainTools(use).filter((tool) => !hasInstructions(byId.get(tool)?.get(project.normRoot)));
+    if (without.length > 0 && without.every((tool) => {
+      const instructions = byId.get(tool)?.get(project.normRoot)?.instructions;
+      return instructions !== void 0 && instructionsUnread(instructions);
+    })) {
+      unreadTargets++;
+      continue;
+    }
+    targets++;
     if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without });
   }
   const withInstructions = targets - missing.length;
-  const evidence = { targets, withInstructions };
+  const evidence = { targets, withInstructions, unreadTargets };
+  if (targets === 0 && unreadTargets > 0) return { measurement: unmeasured("unreadable", evidence), missing };
   return { measurement: targets === 0 ? unmeasured("not_applicable", evidence) : scored(withInstructions / targets, evidence), missing };
 }
 var instructionsUnread = (set) => set.unreadable.length > 0 || set.unreadableDirs.length > 0;
@@ -900,9 +923,13 @@ function s4(totals2, coverage) {
   const evidence = { failures: totals2.hookFailures, runs: totals2.hookRuns, unclassifiedBlocks: totals2.hookUnclassified };
   return countGate(sees(coverage, "mcpFailuresAndHooks"), totals2.hookRuns, MIN_HOOK_RUNS, evidence) ?? scored(totals2.hookFailures / totals2.hookRuns, evidence);
 }
+function cacheParts(totals2, tool) {
+  const { input, cacheRead, cacheWrite } = totals2.tokens;
+  return { cacheRead, all: tool === "codex" || tool === "gemini" ? input : input + cacheRead + cacheWrite };
+}
 function e1(totals2, coverage, tool) {
   const { input, cacheRead, cacheWrite } = totals2.tokens;
-  const all = tool === "codex" || tool === "gemini" ? input : input + cacheRead + cacheWrite;
+  const { all } = cacheParts(totals2, tool);
   const evidence = { cacheRead, cacheWrite, input };
   return countGate(sees(coverage, "responsesAndTokens"), all, 1, evidence) ?? scored(cacheRead / all, evidence);
 }
@@ -1020,6 +1047,11 @@ function maxVersion(values) {
 
 // src/core/metrics/setup.ts
 var MIN_GLOBAL_INSTRUCTION_BYTES = 200;
+function globalInstructionPresence(set) {
+  const contentBytes = set.files.reduce((sum2, file) => sum2 + file.contentBytes, 0);
+  if (contentBytes >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
+}
 var PROJECT_BYPASS_IGNORED_FROM = [2, 1, 257];
 function highestMainVersion(summaries) {
   return maxVersion(summaries.filter((summary) => summary.kind === "main").map((summary) => summary.version));
@@ -1059,9 +1091,12 @@ function safeguardOf(tool) {
   return { tool: tool.tool, guardHook, permissionChecks: !bypass };
 }
 function s1(tools2) {
-  const withInstructions = tools2.filter((tool) => tool.setup.globalInstructions.bytes >= MIN_GLOBAL_INSTRUCTION_BYTES).length;
-  const evidence = { tools: tools2.length, withInstructions };
-  return countGate(true, tools2.length, 1, evidence) ?? scored(withInstructions / tools2.length, evidence);
+  const presence = tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions));
+  const known2 = presence.filter((state) => state !== "unknown").length;
+  const withInstructions = presence.filter((state) => state === "present").length;
+  const evidence = { tools: known2, withInstructions, unreadTools: tools2.length - known2 };
+  if (known2 === 0 && tools2.length > 0) return unmeasured("unreadable", evidence);
+  return countGate(true, known2, 1, evidence) ?? scored(withInstructions / known2, evidence);
 }
 function s2(safeguards) {
   const readable = safeguards.filter((safeguard) => safeguard.permissionChecks !== null);
@@ -1136,21 +1171,254 @@ function projectUsage(tools2, lookup) {
         continue;
       }
       let entry = counts.get(project.normRoot);
-      if (entry === void 0) counts.set(project.normRoot, entry = { project, byTool: /* @__PURE__ */ new Map() });
+      if (entry === void 0) counts.set(project.normRoot, entry = { project, byTool: /* @__PURE__ */ new Map(), datesByTool: /* @__PURE__ */ new Map() });
       entry.byTool.set(tool, (entry.byTool.get(tool) ?? 0) + 1);
+      let dates = entry.datesByTool.get(tool);
+      if (dates === void 0) entry.datesByTool.set(tool, dates = /* @__PURE__ */ new Set());
+      for (const date of session.activeDates) dates.add(date);
     }
   }
   const projects = [...counts.keys()].sort(byText6).map((normRoot) => {
-    const { project, byTool } = counts.get(normRoot);
+    const { project, byTool, datesByTool } = counts.get(normRoot);
     const sessions = {};
+    const days = {};
+    const allDates = /* @__PURE__ */ new Set();
     let total = 0;
     for (const tool of [...byTool.keys()].sort(byText6)) {
       sessions[tool] = byTool.get(tool);
       total += byTool.get(tool);
+      days[tool] = [...datesByTool.get(tool)].sort(byText6);
+      for (const date of days[tool]) allDates.add(date);
     }
-    return { project, sessions, total };
+    return { project, sessions, total, days, dayCount: allDates.size };
   });
   return { projects, unlinkedSessions };
+}
+
+// src/core/fingerprint.ts
+var OFFSET = 0xcbf29ce484222325n;
+var PRIME = 0x100000001b3n;
+var MASK = 0xffffffffffffffffn;
+function utf8Bytes(text) {
+  const bytes = [];
+  for (const char of text) {
+    let code = char.codePointAt(0);
+    if (code >= 55296 && code <= 57343) code = 65533;
+    if (code < 128) bytes.push(code);
+    else if (code < 2048) bytes.push(192 | code >> 6, 128 | code & 63);
+    else if (code < 65536) bytes.push(224 | code >> 12, 128 | code >> 6 & 63, 128 | code & 63);
+    else bytes.push(240 | code >> 18, 128 | code >> 12 & 63, 128 | code >> 6 & 63, 128 | code & 63);
+  }
+  return bytes;
+}
+function fingerprint64(text) {
+  let hash = OFFSET;
+  for (const byte of utf8Bytes(text)) {
+    hash ^= BigInt(byte);
+    hash = hash * PRIME & MASK;
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+// src/core/stage.ts
+var LEGACY_SHARED_HOOK = "12d079e1117bd6db";
+var NO_COMMAND = "-";
+var CEILINGS = [49, 64, 79, 89, 100];
+var STEADY_DAYS = 2;
+var STEADY_CLI_DAYS = 12;
+var SETUP_DAYS_FOR_TOP = 12;
+var GATE_EFFICIENCY = 70;
+var GATE_INTENSITY = 60;
+var CUSTOM_KINDS = ["hooks", "skills", "mcp"];
+var byText7 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+var lastSegment = (path) => {
+  const parts = path.split(/[\\/]+/).filter((part) => part !== "");
+  return parts[parts.length - 1] ?? "";
+};
+var positiveNames = (record) => Object.keys(record).filter((name) => record[name] > 0);
+function selfPluginIds(tool, self) {
+  const ids = /* @__PURE__ */ new Set();
+  if (tool.tool === "claude-code") {
+    for (const plugin of tool.setup.plugins) if (self.pluginNames.includes(plugin.entryName) || self.pluginNames.includes(plugin.name)) ids.add(plugin.id);
+  }
+  if (tool.tool === "codex") {
+    for (const plugin of tool.setup.plugins) if (self.pluginNames.includes(plugin.id.split("@")[0])) ids.add(plugin.id);
+  }
+  return ids;
+}
+var isSelfPlugin = (id, ids, self) => ids.has(id) || self.pluginNames.includes(id.split("@")[0]);
+function isSelfSkill(skill, ids, self) {
+  return skill.realPath !== null && self.skillRealPaths.includes(skill.realPath) || skill.recordNames.some((name) => self.skillNames.includes(name)) || skill.pluginId !== null && isSelfPlugin(skill.pluginId, ids, self);
+}
+function usedSkillNamesOf(tool, cell) {
+  if (tool.tool === "claude-code") {
+    return Object.keys(cell.skillSignals).filter((name) => {
+      const counts = cell.skillSignals[name];
+      return counts.tool + counts.attribution + counts.slash + counts.injected > 0;
+    });
+  }
+  if (tool.tool === "codex") return positiveNames(cell.skillReads);
+  return [];
+}
+var skillMatches = (tool, skill, name) => tool === "codex" ? fingerprint64(lastSegment(skill.path)) === name || skill.recordNames.some((record) => fingerprint64(record) === name) : skill.recordNames.includes(name) || lastSegment(skill.path) === name;
+function hookVerdict(fingerprint, owners, ids, self) {
+  if (fingerprint === NO_COMMAND) return "unknown";
+  if (fingerprint === LEGACY_SHARED_HOOK) return "ambiguous";
+  const owner = owners.get(fingerprint);
+  if (owner === void 0) return "unknown";
+  const selfOwned = owner.plugins.some((id) => isSelfPlugin(id, ids, self));
+  const otherOwned = owner.inSettings || owner.plugins.some((id) => !isSelfPlugin(id, ids, self));
+  if (owner.inManaged || selfOwned && otherOwned) return "ambiguous";
+  return otherOwned ? "other" : "self";
+}
+function customUse(tools2, windows, self) {
+  const score = new Set(windows.scoreDates);
+  const days = { hooks: /* @__PURE__ */ new Set(), skills: /* @__PURE__ */ new Set(), mcp: /* @__PURE__ */ new Set() };
+  const ambiguousSkill = /* @__PURE__ */ new Set();
+  let ambiguousHookRuns = 0;
+  let unknownHookRuns = 0;
+  const observable = { hooks: false, skills: false, mcp: false };
+  for (const { setup: tool, summaries } of tools2) {
+    const ids = selfPluginIds(tool, self);
+    const owners = new Map(tool.tool === "claude-code" ? tool.setup.hooks.commandOwners.map((owner) => [owner.fingerprint, owner]) : []);
+    const installed = tool.setup.skills.filter((skill) => skill.enabled);
+    const selfSkills = installed.filter((skill) => isSelfSkill(skill, ids, self));
+    const otherSkills = installed.filter((skill) => !isSelfSkill(skill, ids, self));
+    if (tool.tool === "claude-code") observable.hooks = true;
+    if (tool.tool === "claude-code" || tool.tool === "codex") observable.skills = true;
+    observable.mcp = true;
+    for (const summary of summaries) {
+      for (const [date, cell] of Object.entries(summary.days)) {
+        if (!score.has(date)) continue;
+        if (tool.tool === "claude-code") {
+          for (const [fingerprint, runs] of Object.entries(cell.hookCommands)) {
+            if (runs <= 0) continue;
+            const verdict = hookVerdict(fingerprint, owners, ids, self);
+            if (verdict === "other") days.hooks.add(date);
+            else if (verdict === "ambiguous") ambiguousHookRuns += runs;
+            else if (verdict === "unknown") unknownHookRuns += runs;
+          }
+        }
+        let clean2 = false;
+        let mixed = false;
+        for (const name of usedSkillNamesOf(tool, cell)) {
+          if (!otherSkills.some((skill) => skillMatches(tool.tool, skill, name))) continue;
+          if (selfSkills.some((skill) => skillMatches(tool.tool, skill, name))) mixed = true;
+          else clean2 = true;
+        }
+        if (clean2) days.skills.add(date);
+        else if (mixed) ambiguousSkill.add(date);
+        const called = /* @__PURE__ */ new Set([...positiveNames(cell.mcpCalls), ...positiveNames(cell.mcpAttributions)]);
+        if (called.size > 0 && tool.setup.mcpServers.some((server) => server.scope !== "claude-ai" && anyIn(server.recordNames, called))) days.mcp.add(date);
+      }
+    }
+  }
+  const sorted = (set) => [...set].sort(byText7);
+  return {
+    days: { hooks: sorted(days.hooks), skills: sorted(days.skills), mcp: sorted(days.mcp) },
+    observable,
+    ambiguousHookRuns,
+    unknownHookRuns,
+    ambiguousSkillDays: [...ambiguousSkill].filter((date) => !days.skills.has(date)).length
+  };
+}
+function steadiness(use) {
+  const steadyKinds = CUSTOM_KINDS.filter((kind) => use.days[kind].length >= STEADY_DAYS).length;
+  const setupDays = new Set(CUSTOM_KINDS.flatMap((kind) => use.days[kind])).size;
+  return { steadyKinds, setupDays };
+}
+function s6(tools2, use, complete = true) {
+  const { steadyKinds, setupDays } = steadiness(use);
+  const evidence = { hookDays: use.days.hooks.length, skillDays: use.days.skills.length, mcpDays: use.days.mcp.length, setupDays, steadyKinds, ambiguousHookRuns: use.ambiguousHookRuns, unknownHookRuns: use.unknownHookRuns };
+  if (tools2 === 0) return unmeasured("no_data", evidence);
+  const value = Math.min(2, steadyKinds + (setupDays >= SETUP_DAYS_FOR_TOP ? 1 : 0));
+  if (!complete && value < 2) return unmeasured("incomplete", evidence);
+  return scored(value, evidence);
+}
+var mergePresence = (states) => states.includes("present") ? "present" : states.includes("unknown") ? "unknown" : "absent";
+function projectPresence(set, globalRealPaths) {
+  const own = set.files.filter((file) => !file.sameAsGlobal && !(file.realPath !== null && globalRealPaths.has(file.realPath)));
+  if (own.reduce((sum2, file) => sum2 + file.contentBytes, 0) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
+}
+function instructionFacts(tools2, usage2) {
+  const global = mergePresence(tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions)));
+  const states = [];
+  for (const tool of tools2) {
+    const realPaths2 = new Set(tool.setup.globalInstructions.files.flatMap((file) => file.realPath === null ? [] : [file.realPath]));
+    const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
+    for (const use of usage2.projects) {
+      if (!(tool.tool in use.sessions)) continue;
+      const project = projects.get(use.project.normRoot);
+      if (project !== void 0) states.push(projectPresence(project.instructions, realPaths2));
+    }
+  }
+  return { global, project: mergePresence(states) };
+}
+var atLeast = (id, current, need) => ({ id, met: current !== null && current >= need, unknown: current === null, current, need });
+var flag = (id, met, unknown = false) => ({ id, met, unknown: !met && unknown, current: null, need: null });
+function stageOf(facts) {
+  const instructed = facts.instructions.global === "present" || facts.instructions.project === "present";
+  const instructionsUnknown = !instructed && (facts.instructions.global === "unknown" || facts.instructions.project === "unknown");
+  const conditions = {
+    1: [flag("instructions_or_tool", instructed || facts.steadyKinds >= 1, instructionsUnknown)],
+    2: [flag("instructions", instructed, instructionsUnknown), atLeast("steady_tool", facts.steadyKinds, 1)],
+    3: [atLeast("efficiency", facts.gateEfficiency, GATE_EFFICIENCY), atLeast("cli_days", facts.cliDays, STEADY_CLI_DAYS), atLeast("intensity", facts.gateIntensity, GATE_INTENSITY)],
+    4: [
+      flag("global_instructions", facts.instructions.global === "present", facts.instructions.global === "unknown"),
+      flag("project_instructions", facts.instructions.project === "present", facts.instructions.project === "unknown"),
+      atLeast("setup_days", facts.setupDays, SETUP_DAYS_FOR_TOP),
+      flag("safeguards", facts.safeguardsConfirmed, facts.safeguardsUnknown),
+      flag("all_axes", facts.allAxesMeasured)
+    ]
+  };
+  let stage = 0;
+  for (const next of [1, 2, 3, 4]) {
+    if (!conditions[next].every((condition) => condition.met)) break;
+    stage = next;
+  }
+  return { stage, ceiling: CEILINGS[stage], facts, conditions };
+}
+function safeguardFacts(safeguards) {
+  const unknown = safeguards.some((safeguard) => safeguard.permissionChecks === null && safeguard.guardHook !== true);
+  const confirmed = safeguards.length > 0 && safeguards.every((safeguard) => safeguard.guardHook === true || safeguard.permissionChecks === true);
+  return { confirmed, unknown };
+}
+function gateEfficiency(tools2) {
+  let cacheRead = 0;
+  let all = 0;
+  let results = 0;
+  let errors = 0;
+  for (const tool of tools2) {
+    if (tool.coverage.responsesAndTokens !== "unsupported") {
+      const parts = cacheParts(tool.totals, tool.tool);
+      cacheRead += parts.cacheRead;
+      all += parts.all;
+    }
+    if (tool.coverage.toolErrors !== "unsupported") {
+      results += tool.totals.nonShellResults;
+      errors += tool.totals.nonShellErrors;
+    }
+  }
+  const cacheShare = all > 0 ? cacheRead / all : null;
+  const errorShare = results >= MIN_TOOL_RESULTS ? errors / results : null;
+  if (cacheShare === null || errorShare === null) return { value: null, cacheShare, errorShare, results };
+  const e12 = ruleSpec("E1");
+  const e22 = ruleSpec("E2");
+  const value = roundHalfUp((ruleScore(cacheShare, e12.zeroAt, e12.fullAt) + ruleScore(errorShare, e22.zeroAt, e22.fullAt)) / 2 * 100);
+  return { value, cacheShare, errorShare, results };
+}
+function cliDays(tools2) {
+  return new Set(tools2.flatMap((tool) => tool.totals.mainSessions.flatMap((session) => session.activeDates))).size;
+}
+function gateIntensity(rules) {
+  return axisScore(
+    ["I1", "I2", "I3", "I4"].map((id) => {
+      const spec = ruleSpec(id);
+      const m = rules[id];
+      return { weight: spec.weight, score: m.status === "scored" ? ruleScore(m.value, spec.zeroAt, spec.fullAt) : null, role: spec.role };
+    })
+  );
 }
 
 // src/core/totals.ts
@@ -1191,8 +1459,10 @@ function toolTotals(summaries, windows, shellTools) {
       subagentCalls: 0,
       mcpConnectionFailure: false,
       mcpFailedServers: [],
-      instructionTokens: instructionTokens(summary.instructionChars)
+      instructionTokens: instructionTokens(summary.instructionChars),
+      activeDates: []
     };
+    const sessionDates = /* @__PURE__ */ new Set();
     const failedServers = /* @__PURE__ */ new Set();
     let sessionResponses = 0;
     for (const [date, cell] of Object.entries(summary.days)) {
@@ -1200,7 +1470,10 @@ function toolTotals(summaries, windows, shellTools) {
       if (!score.has(date)) continue;
       totals2.responses += cell.responses;
       sessionResponses += cell.responses;
-      if (cell.responses > 0) active.add(date);
+      if (cell.responses > 0) {
+        active.add(date);
+        sessionDates.add(date);
+      }
       totals2.tokens.input += cell.tokens.input;
       totals2.tokens.cacheRead += cell.tokens.cacheRead;
       totals2.tokens.cacheWrite += cell.tokens.cacheWrite;
@@ -1209,7 +1482,7 @@ function toolTotals(summaries, windows, shellTools) {
       if (summary.kind === "main") totals2.humanRequests += cell.humanRequests;
       for (const [name, counts] of Object.entries(cell.tools)) {
         totals2.toolCalls += counts.calls;
-        totals2.denied += counts.deniedByUser + counts.deniedByHook + counts.deniedByPermission;
+        totals2.denied += counts.deniedByUser;
         if (shell.has(name)) continue;
         totals2.nonShellResults += counts.results;
         totals2.nonShellErrors += counts.errors;
@@ -1229,6 +1502,7 @@ function toolTotals(summaries, windows, shellTools) {
       for (const name of Object.keys(cell.mcpFailedServers)) failedServers.add(name);
     }
     session.mcpFailedServers = [...failedServers].sort();
+    session.activeDates = [...sessionDates].sort();
     if (summary.kind === "main" && sessionResponses > 0) totals2.mainSessions.push(session);
   }
   for (const name of [...efforts.keys()].sort()) totals2.efforts[name] = efforts.get(name);
@@ -1239,7 +1513,7 @@ function toolTotals(summaries, windows, shellTools) {
 
 // src/core/evaluate.ts
 var setupTools = (tools2) => tools2.filter((tool) => tool.setup !== null);
-var byText7 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+var byText8 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function webToolRules(tool) {
   const install = unmeasured("unsupported", blank(BLANK_INSTALL_EVIDENCE));
   return {
@@ -1256,7 +1530,7 @@ function evaluate(input) {
   const day = { today: windows.today, timeZone: input.clock.timeZone };
   const lookup = projectLookup(input.projects, input.normalizedCwds);
   const records = recordMap(input.installs);
-  const all = [...input.tools].sort((a, b) => byText7(a.tool, b.tool)).map((tool) => ({ input: tool, totals: toolTotals(tool.summaries, windows, tool.shellTools) }));
+  const all = [...input.tools].sort((a, b) => byText8(a.tool, b.tool)).map((tool) => ({ input: tool, totals: toolTotals(tool.summaries, windows, tool.shellTools) }));
   const scored2 = all.filter((tool) => tool.totals.responses > 0);
   const withSetup = scored2.filter((tool) => tool.input.setup !== null);
   const setups = withSetup.map(({ input: tool, totals: totals2 }) => {
@@ -1285,8 +1559,21 @@ function evaluate(input) {
   const usages = scored2.map(({ input: tool, totals: totals2 }) => ({ tool: tool.tool, totals: totals2, coverage: tool.coverage }));
   const { S1, S2, S3, safeguards, setupProblems } = mergedSetupRules(setups);
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage2, input.projects);
-  const measuredTools = [...judged.map((tool) => tool.measured), ...web].sort((a, b) => byText7(a.tool, b.tool));
-  const board = scoreboard({ merged: { S1, S2, S3, F3, F4, F6, ...intensityRules(usages, usage2) }, tools: measuredTools });
+  const use = customUse(withSetup.map((tool, index) => ({ setup: setups[index], summaries: tool.input.summaries })), windows, input.self);
+  const S6 = s6(setups.length, use, withSetup.every((tool) => tool.input.complete.mcp && (tool.input.tool !== "claude-code" || tool.input.complete.skills)));
+  const measuredTools = [...judged.map((tool) => tool.measured), ...web].sort((a, b) => byText8(a.tool, b.tool));
+  const board = scoreboard({ merged: { S1, S2, S3, S6, F3, F4, F6, ...intensityRules(usages, usage2) }, tools: measuredTools });
+  const guard = safeguardFacts(safeguards);
+  const stage = stageOf({
+    instructions: instructionFacts(setups, usage2),
+    ...steadiness(use),
+    cliDays: cliDays(setups),
+    gateEfficiency: gateEfficiency(setups).value,
+    gateIntensity: gateIntensity(intensityRules(setups.map((tool) => ({ tool: tool.tool, totals: tool.totals, coverage: tool.coverage })), usage2)),
+    safeguardsConfirmed: guard.confirmed,
+    safeguardsUnknown: guard.unknown,
+    allAxesMeasured: board.axes.every((axis) => axis.score !== null)
+  });
   const humanRequests = scored2.reduce((sum2, tool) => sum2 + tool.totals.humanRequests, 0);
   const activeDays2 = new Set(scored2.flatMap((tool) => tool.totals.activeDates)).size;
   const judgedByTool = new Map(judged.map((tool) => [tool.tool, tool]));
@@ -1297,7 +1584,7 @@ function evaluate(input) {
       const own = judgedByTool.get(tool.input.tool);
       return { tool: tool.input.tool, scored: tool.totals.responses > 0, inCalendar: tool.totals.collectResponses > 0, totals: tool.totals, skills: own?.skills ?? [], servers: own?.servers ?? [] };
     }),
-    score: overall(board.axes, humanRequests, activeDays2, scored2.length > 0 && withSetup.length === 0),
+    score: overall(board.axes, humanRequests, activeDays2, scored2.length > 0 && withSetup.length === 0, stage),
     axes: board.axes,
     findings: board.findings,
     candidates: judged.flatMap((tool) => tool.candidates),
@@ -1305,7 +1592,8 @@ function evaluate(input) {
     missingInstructions,
     worstOverlap,
     setupProblems,
-    projects: usage2
+    projects: usage2,
+    stage
   };
 }
 
@@ -1324,8 +1612,8 @@ var AXIS_NAMES = {
   intensity: { en: "Intensity", ko: "\uAC15\uB3C4" }
 };
 var SUMMARY_COPY = {
-  en: { credentials: "{count} {count:place in your settings has|places in your settings have} an API key or token written as it is. See where in the report page and move {count:it|them} into environment variables.", best: "{name} {value}", gain: "{axis} up to +{gain}", gainBelow: "{axis} up to +{gain} \xB7 now {now}, rises only below {start}", gainAbove: "{axis} up to +{gain} \xB7 now {now}, rises only above {start}", gainBelowTools: "{axis} up to +{gain} \xB7 now {now}, each rises only below {start}", gainAboveTools: "{axis} up to +{gain} \xB7 now {now}, each rises only above {start}", toolJoin: " and ", unmeasured: "{candidates} to clean up \xB7 share not measured", otherTools: "{candidates} to clean up \xB7 share for {tools} not measured", candidates: "{candidates} to clean up" },
-  ko: { credentials: "\uC124\uC815 {count}\uACF3\uC5D0 API \uD0A4\uB098 \uD1A0\uD070\uC774 \uADF8\uB300\uB85C \uC801\uD600 \uC788\uC2B5\uB2C8\uB2E4. \uACB0\uACFC \uD654\uBA74\uC5D0\uC11C \uC704\uCE58\uB97C \uBCF4\uACE0 \uD658\uACBD \uBCC0\uC218\uB85C \uC62E\uAE30\uC138\uC694.", best: "{name} {value}", gain: "{axis} \uCD5C\uB300 +{gain}", gainBelow: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAbove: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainBelowTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAboveTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", toolJoin: "\xB7", unmeasured: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", otherTools: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 {tools}\uC758 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", candidates: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C" }
+  en: { credentials: "{count} {count:place in your settings has|places in your settings have} an API key or token written as it is. See where in the report page and move {count:it|them} into environment variables.", best: "{name} {value}", gain: "{axis} up to +{gain}", gainBelow: "{axis} up to +{gain} \xB7 now {now}, rises only below {start}", gainAbove: "{axis} up to +{gain} \xB7 now {now}, rises only above {start}", gainBelowTools: "{axis} up to +{gain} \xB7 now {now}, each rises only below {start}", gainAboveTools: "{axis} up to +{gain} \xB7 now {now}, each rises only above {start}", toolJoin: " and ", unmeasured: "{candidates} to clean up \xB7 share not measured", otherTools: "{candidates} to clean up \xB7 share for {tools} not measured", candidates: "{candidates} to clean up", stage: "setup stage {stage} (ceiling {ceiling})", stageTop: "setup stage 4 (no ceiling)", stageCapped: "{base}, average {mean} held at the ceiling" },
+  ko: { credentials: "\uC124\uC815 {count}\uACF3\uC5D0 API \uD0A4\uB098 \uD1A0\uD070\uC774 \uADF8\uB300\uB85C \uC801\uD600 \uC788\uC2B5\uB2C8\uB2E4. \uACB0\uACFC \uD654\uBA74\uC5D0\uC11C \uC704\uCE58\uB97C \uBCF4\uACE0 \uD658\uACBD \uBCC0\uC218\uB85C \uC62E\uAE30\uC138\uC694.", best: "{name} {value}", gain: "{axis} \uCD5C\uB300 +{gain}", gainBelow: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAbove: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainBelowTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAboveTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", toolJoin: "\xB7", unmeasured: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", otherTools: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 {tools}\uC758 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", candidates: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C", stage: "\uC14B\uD305 {stage}\uB2E8\uACC4(\uCC9C\uC7A5 {ceiling}\uC810)", stageTop: "\uC14B\uD305 4\uB2E8\uACC4(\uCC9C\uC7A5 \uC5C6\uC74C)", stageCapped: "{base}, \uD3C9\uADE0 {mean}\uC810\uC774 \uCC9C\uC7A5\uC5D0 \uAC78\uB9BC" }
 };
 var REASON_COPY = {
   unsupported: {
@@ -1676,12 +1964,12 @@ var EFFICIENCY_COPY = {
     en: {
       name: "Stopped work",
       good: "Work rarely stops midway",
-      why: "A denied tool call, an interrupted turn, or a reply cut off by the length limit stops work that was underway, and it has to be picked up again.",
+      why: "A tool call you denied, an interrupted turn, or a reply cut off by the length limit stops work that was underway, and it has to be picked up again.",
       fix: "Reduce stopped work",
       problem: "Recorded stops averaged {value}.",
       prescription: "If you often deny the same safe command, allow it with a rule in /permissions, such as Bash(npm run test *). If replies get cut off by the length limit, ask for smaller pieces of work.",
-      method: "Denied tool calls, interrupted turns, and replies cut off by the length limit, divided by requests from you. Denials include those by you, by hooks, and by permission checks.",
-      evidence: "Denied {denied} \xB7 interrupted turns {interruptedTurns} \xB7 cut off by length {lengthStops} \xB7 requests from you {humanRequests}",
+      method: "Tool calls you denied, interrupted turns, and replies cut off by the length limit, divided by requests from you. Calls blocked by hooks or permission rules are safeguards doing their job and are not counted.",
+      evidence: "Denied by you {denied} \xB7 interrupted turns {interruptedTurns} \xB7 cut off by length {lengthStops} \xB7 requests from you {humanRequests}",
       unit: "{value:stop|stops} per request",
       reasons: {
         no_data: { text: "There were no requests from you in the scoring window." },
@@ -1691,12 +1979,12 @@ var EFFICIENCY_COPY = {
     ko: {
       name: "\uBA48\uCD98 \uC77C",
       good: "\uC77C\uC774 \uC911\uAC04\uC5D0 \uC798 \uBA48\uCD94\uC9C0 \uC54A\uC74C",
-      why: "\uAC70\uC808\uD55C \uB3C4\uAD6C \uC2E4\uD589, \uB04A\uC740 \uD134, \uAE38\uC774 \uC81C\uD55C\uC73C\uB85C \uB04A\uAE34 \uC751\uB2F5\uC740 \uD558\uB358 \uC77C\uC744 \uBA48\uCD94\uAC8C \uD558\uACE0 \uB2E4\uC2DC \uC774\uC5B4 \uAC00\uC57C \uD569\uB2C8\uB2E4.",
+      why: "\uC0AC\uB78C\uC774 \uAC70\uC808\uD55C \uB3C4\uAD6C \uC2E4\uD589, \uB04A\uC740 \uD134, \uAE38\uC774 \uC81C\uD55C\uC73C\uB85C \uB04A\uAE34 \uC751\uB2F5\uC740 \uD558\uB358 \uC77C\uC744 \uBA48\uCD94\uAC8C \uD558\uACE0 \uB2E4\uC2DC \uC774\uC5B4 \uAC00\uC57C \uD569\uB2C8\uB2E4.",
       fix: "\uBA48\uCD94\uB294 \uC77C \uC904\uC774\uAE30",
       problem: "\uC77C\uC774 \uBA48\uCD98 \uD69F\uC218\uAC00 \uD3C9\uADE0 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uAC19\uC740 \uC548\uC804\uD55C \uBA85\uB839\uC744 \uC790\uC8FC \uAC70\uC808\uD55C\uB2E4\uBA74 /permissions\uC5D0\uC11C Bash(npm run test *) \uAC19\uC740 \uD5C8\uC6A9 \uADDC\uCE59\uC73C\uB85C \uB354\uD558\uC138\uC694. \uC751\uB2F5\uC774 \uAE38\uC774 \uC81C\uD55C\uC73C\uB85C \uB04A\uAE30\uBA74 \uC77C\uC744 \uC791\uAC8C \uB098\uB220 \uB9E1\uAE30\uC138\uC694.",
-      method: "\uAC70\uC808\uD55C \uB3C4\uAD6C \uC2E4\uD589, \uB04A\uC740 \uD134, \uAE38\uC774 \uC81C\uD55C\uC73C\uB85C \uB04A\uAE34 \uC751\uB2F5\uC744 \uB354\uD574 \uC0AC\uB78C \uC694\uCCAD \uC218\uB85C \uB098\uB208 \uAC12\uC785\uB2C8\uB2E4. \uAC70\uC808\uC5D0\uB294 \uC0AC\uB78C\uC774 \uAC70\uC808\uD55C \uAC83, \uD6C5\uC774 \uB9C9\uC740 \uAC83, \uAD8C\uD55C \uAC80\uC0AC\uAC00 \uB9C9\uC740 \uAC83\uC774 \uBAA8\uB450 \uB4ED\uB2C8\uB2E4.",
-      evidence: "\uAC70\uC808 {denied} \xB7 \uB04A\uC740 \uD134 {interruptedTurns} \xB7 \uAE38\uC774 \uC81C\uD55C\uC73C\uB85C \uB04A\uAE40 {lengthStops} \xB7 \uC0AC\uB78C \uC694\uCCAD {humanRequests}",
+      method: "\uC0AC\uB78C\uC774 \uAC70\uC808\uD55C \uB3C4\uAD6C \uC2E4\uD589, \uB04A\uC740 \uD134, \uAE38\uC774 \uC81C\uD55C\uC73C\uB85C \uB04A\uAE34 \uC751\uB2F5\uC744 \uB354\uD574 \uC0AC\uB78C \uC694\uCCAD \uC218\uB85C \uB098\uB208 \uAC12\uC785\uB2C8\uB2E4. \uD6C5\uC774\uB098 \uAD8C\uD55C \uADDC\uCE59\uC774 \uB9C9\uC740 \uAC83\uC740 \uC548\uC804\uC7A5\uCE58\uAC00 \uC77C\uD55C \uAC83\uC774\uB77C \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      evidence: "\uC0AC\uB78C\uC774 \uAC70\uC808 {denied} \xB7 \uB04A\uC740 \uD134 {interruptedTurns} \xB7 \uAE38\uC774 \uC81C\uD55C\uC73C\uB85C \uB04A\uAE40 {lengthStops} \xB7 \uC0AC\uB78C \uC694\uCCAD {humanRequests}",
       unit: "\uD68C/\uC694\uCCAD",
       reasons: {
         no_data: { text: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC0AC\uB78C \uC694\uCCAD\uC774 \uC5C6\uC2B5\uB2C8\uB2E4." },
@@ -1780,10 +2068,13 @@ var FIT_COPY = {
       fix: "Add instructions to projects you use often",
       problem: "{value} of the projects you use often have project instructions.",
       prescription: "In a project you use often, run /init to create a CLAUDE.md, then keep only what that project needs.",
-      method: "Among target projects with 3 or more main sessions in the scoring window, the share that have project instructions for each tool mainly used there. Targets are folders on this PC that are Git repositories or have project instructions or settings. Folders not treated as projects, such as the home folder, are left out.",
-      evidence: "Projects with instructions {withInstructions} \xB7 projects used often {targets}",
+      method: "Among target projects worked in on 3 or more days in the scoring window, the share that have project instructions for each tool mainly used there (a tool used there on 3 or more days, or on the most days). Targets are folders on this PC that are Git repositories or have project instructions or settings. Folders not treated as projects, such as the home folder, are left out.",
+      evidence: "Projects with instructions {withInstructions} \xB7 projects used often {targets} \xB7 left out with unreadable instructions {unreadTargets}",
       unit: "%",
-      reasons: { not_applicable: { text: "No target project had 3 or more main sessions in the scoring window. Folders that are gone or not treated as projects are not targets." } }
+      reasons: {
+        not_applicable: { text: "No target project was worked in on 3 or more days in the scoring window. Folders that are gone or not treated as projects are not targets." },
+        unreadable: { text: "The instruction files of the projects used often could not be read, so this was not measured." }
+      }
     },
     ko: {
       name: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68",
@@ -1792,10 +2083,13 @@ var FIT_COPY = {
       fix: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uC9C0\uCE68 \uB450\uAE30",
       problem: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8 \uAC00\uC6B4\uB370 \uC9C0\uCE68\uC774 \uC788\uB294 \uD504\uB85C\uC81D\uD2B8\uB294 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C /init\uC73C\uB85C CLAUDE.md\uB97C \uB9CC\uB4E4\uACE0 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694.",
-      method: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC8FC \uC138\uC158\uC774 3\uAC1C \uC774\uC0C1\uC778 \uB300\uC0C1 \uD504\uB85C\uC81D\uD2B8 \uAC00\uC6B4\uB370, \uAC70\uAE30\uC11C \uC8FC\uB85C \uC4F4 \uB3C4\uAD6C\uB9C8\uB2E4 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC774 \uC788\uB294 \uD504\uB85C\uC81D\uD2B8\uC758 \uBAAB\uC785\uB2C8\uB2E4. \uB300\uC0C1\uC740 \uC9C0\uAE08 \uC774 PC\uC5D0 \uC788\uACE0 \uAE43 \uC800\uC7A5\uC18C\uC774\uAC70\uB098 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\xB7\uC124\uC815\uC774 \uC788\uB294 \uD3F4\uB354\uC785\uB2C8\uB2E4. \uD648 \uD3F4\uB354\uCC98\uB7FC \uD504\uB85C\uC81D\uD2B8\uB85C \uBCF4\uC9C0 \uC54A\uB294 \uD3F4\uB354\uB294 \uBE8D\uB2C8\uB2E4.",
-      evidence: "\uC9C0\uCE68\uC774 \uC788\uB294 \uD504\uB85C\uC81D\uD2B8 {withInstructions} \xB7 \uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8 {targets}",
+      method: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC0AC\uD758 \uC774\uC0C1 \uC77C\uD55C \uB300\uC0C1 \uD504\uB85C\uC81D\uD2B8 \uAC00\uC6B4\uB370, \uAC70\uAE30\uC11C \uC8FC\uB85C \uC4F4 \uB3C4\uAD6C(\uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC0AC\uD758 \uC774\uC0C1, \uB610\uB294 \uAC00\uC7A5 \uB9CE\uC740 \uB0A0 \uC4F4 \uB3C4\uAD6C)\uB9C8\uB2E4 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC774 \uC788\uB294 \uD504\uB85C\uC81D\uD2B8\uC758 \uBAAB\uC785\uB2C8\uB2E4. \uB300\uC0C1\uC740 \uC9C0\uAE08 \uC774 PC\uC5D0 \uC788\uACE0 \uAE43 \uC800\uC7A5\uC18C\uC774\uAC70\uB098 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\xB7\uC124\uC815\uC774 \uC788\uB294 \uD3F4\uB354\uC785\uB2C8\uB2E4. \uD648 \uD3F4\uB354\uCC98\uB7FC \uD504\uB85C\uC81D\uD2B8\uB85C \uBCF4\uC9C0 \uC54A\uB294 \uD3F4\uB354\uB294 \uBE8D\uB2C8\uB2E4.",
+      evidence: "\uC9C0\uCE68\uC774 \uC788\uB294 \uD504\uB85C\uC81D\uD2B8 {withInstructions} \xB7 \uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8 {targets} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uD504\uB85C\uC81D\uD2B8 {unreadTargets}",
       unit: "%",
-      reasons: { not_applicable: { text: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC8FC \uC138\uC158\uC774 3\uAC1C \uC774\uC0C1\uC778 \uB300\uC0C1 \uD504\uB85C\uC81D\uD2B8\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. \uC791\uC5C5 \uD3F4\uB354\uAC00 \uC9C0\uAE08 \uC5C6\uAC70\uB098 \uD504\uB85C\uC81D\uD2B8\uB85C \uBCF4\uC9C0 \uC54A\uB294 \uD3F4\uB354\uB294 \uB300\uC0C1\uC5D0\uC11C \uBE8D\uB2C8\uB2E4." } }
+      reasons: {
+        not_applicable: { text: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC0AC\uD758 \uC774\uC0C1 \uC77C\uD55C \uB300\uC0C1 \uD504\uB85C\uC81D\uD2B8\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. \uC791\uC5C5 \uD3F4\uB354\uAC00 \uC9C0\uAE08 \uC5C6\uAC70\uB098 \uD504\uB85C\uC81D\uD2B8\uB85C \uBCF4\uC9C0 \uC54A\uB294 \uD3F4\uB354\uB294 \uB300\uC0C1\uC5D0\uC11C \uBE8D\uB2C8\uB2E4." },
+        unreadable: { text: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC758 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." }
+      }
     }
   },
   F4: {
@@ -2022,10 +2316,10 @@ var SETUP_COPY = {
       fix: "Write global instructions",
       problem: "{value} of the tools you use have global instructions.",
       prescription: "For Claude Code, write at least 200 bytes in CLAUDE.md in its config folder (~/.claude by default). A few lines on how you work and what to avoid are enough.",
-      method: "Share of the tools you use that have global instructions (instruction files totaling 200 bytes or more).",
-      evidence: "Tools with global instructions {withInstructions} \xB7 tools in use {tools}",
+      method: "Share of the tools you use that have global instructions (200 bytes or more of instruction text, not counting blank space). A tool whose instructions could not be read, with less than that confirmed, is left out.",
+      evidence: "Tools with global instructions {withInstructions} \xB7 tools measured {tools} \xB7 tools left out with unreadable instructions {unreadTools}",
       unit: "%",
-      reasons: { no_data: NO_TOOL.en }
+      reasons: { no_data: NO_TOOL.en, unreadable: { text: "Global instruction files could not be read, so this was not measured." } }
     },
     ko: {
       name: "\uC804\uC5ED \uC9C0\uCE68",
@@ -2034,10 +2328,10 @@ var SETUP_COPY = {
       fix: "\uC804\uC5ED \uC9C0\uCE68 \uC4F0\uAE30",
       problem: "\uC4F0\uB294 \uB3C4\uAD6C \uAC00\uC6B4\uB370 \uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C\uB294 {value}\uC785\uB2C8\uB2E4.",
       prescription: "Claude Code\uB294 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.claude)\uC758 CLAUDE.md\uC5D0 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC2B5\uB2C8\uB2E4. \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 \uBA87 \uC904 \uC801\uC73C\uBA74 \uB429\uB2C8\uB2E4.",
-      method: "\uC4F0\uB294 \uB3C4\uAD6C \uAC00\uC6B4\uB370 \uC804\uC5ED \uC9C0\uCE68(\uC9C0\uCE68 \uD30C\uC77C\uC758 \uD06C\uAE30\uB97C \uD569\uCCD0 200\uBC14\uC774\uD2B8 \uC774\uC0C1)\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBAAB\uC785\uB2C8\uB2E4.",
-      evidence: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C {withInstructions} \xB7 \uC4F0\uB294 \uB3C4\uAD6C {tools}",
+      method: "\uC4F0\uB294 \uB3C4\uAD6C \uAC00\uC6B4\uB370 \uC804\uC5ED \uC9C0\uCE68(\uACF5\uBC31\uC744 \uBE80 \uC9C0\uCE68 \uAE00\uC774 200\uBC14\uC774\uD2B8 \uC774\uC0C1)\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBAAB\uC785\uB2C8\uB2E4. \uD655\uC778\uB41C \uC9C0\uCE68\uC774 \uBAA8\uC790\uB77C\uB294\uB370 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD55C \uB3C4\uAD6C\uB294 \uBE8D\uB2C8\uB2E4.",
+      evidence: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C {withInstructions} \xB7 \uC7B0 \uB3C4\uAD6C {tools} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uB3C4\uAD6C {unreadTools}",
       unit: "%",
-      reasons: { no_data: NO_TOOL.ko }
+      reasons: { no_data: NO_TOOL.ko, unreadable: { text: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." } }
     }
   },
   S2: {
@@ -2170,6 +2464,32 @@ var SETUP_COPY = {
         unreadable: { text: "\uC11C\uBC84\uC758 \uCF1C\uC9D0\uC744 \uC815\uD558\uB294 \uC124\uC815 \uD30C\uC77C\uC774\uB098 \uC11C\uBC84\uB97C \uCC3E\uB294 \uACF3 \uAC00\uC6B4\uB370 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC2B5\uB2C8\uB2E4." },
         no_data: { text: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC751\uB2F5\uC774 \uC788\uB294 \uC8FC \uC138\uC158\uC774 \uC5C6\uC2B5\uB2C8\uB2E4." }
       }
+    }
+  },
+  S6: {
+    en: {
+      name: "Your own tools in steady use",
+      good: "Uses the tools it set up, on many days",
+      why: "This looks at whether the hooks, skills, and MCP servers you set up are actually used, on more than one day. Installing alone does not count. This tool's own skill and hook, and anything the host adds by itself, do not count either.",
+      fix: "Use the tools you set up on more days",
+      problem: "The tools you set up add up to {value}.",
+      prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on most days, or two kinds on two or more days each, reaches full marks.",
+      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 1 if they were used on 12 or more days in all, up to 2. Claude Code shows all three kinds. Codex shows skills by the skill files it opened (it has no other sign of a skill in use, so a file opened only to read it also counts) and MCP servers. Gemini CLI shows MCP servers. Hooks whose owner cannot be told, and MCP servers that are not in your settings, are not counted.",
+      evidence: "Days with hooks {hookDays} \xB7 days with skills {skillDays} \xB7 days with MCP servers {mcpDays} \xB7 days with any of them {setupDays} \xB7 kinds used on 2 or more days {steadyKinds} \xB7 hook runs with an unclear owner {ambiguousHookRuns} \xB7 hook runs with an unknown owner {unknownHookRuns}",
+      unit: "{value:point|points} of 2",
+      reasons: { no_data: NO_TOOL.en }
+    },
+    ko: {
+      name: "\uC190\uC5D0 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uAFB8\uC900\uD788 \uC500",
+      good: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC5EC\uB7EC \uB0A0 \uC500",
+      why: "\uC9C1\uC811 \uB9DE\uCD98 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uC2E4\uC81C\uB85C, \uD558\uB8E8\uAC00 \uC544\uB2C8\uB77C \uC5EC\uB7EC \uB0A0 \uC4F0\uB294\uC9C0 \uBD05\uB2C8\uB2E4. \uAE54\uC544\uB9CC \uB454 \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC774 \uB3C4\uAD6C \uC790\uC2E0\uC758 \uC2A4\uD0AC\uACFC \uD6C5, \uD504\uB85C\uADF8\uB7A8\uC774 \uC2A4\uC2A4\uB85C \uBD99\uC778 \uAC83\uB3C4 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      fix: "\uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uB354 \uC5EC\uB7EC \uB0A0 \uC4F0\uAE30",
+      problem: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uC758 \uC810\uC218\uAC00 {value}\uC785\uB2C8\uB2E4.",
+      prescription: "\uC77C\uC5D0 \uB9DE\uB294 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uB9DE\uCD94\uACE0 \uC5EC\uB7EC \uB0A0 \uC4F0\uC138\uC694. \uD55C \uC885\uB958\uB97C \uAC70\uC758 \uB9E4\uC77C \uC4F0\uAC70\uB098, \uB450 \uC885\uB958\uB97C \uAC01\uAC01 \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uBA74 \uB9CC\uC810\uC785\uB2C8\uB2E4.",
+      method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 12\uC77C \uC774\uC0C1\uC774\uBA74 1\uC744 \uB354\uD55C \uAC12\uC785\uB2C8\uB2E4(2\uC5D0\uC11C \uC790\uB984). Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uC5F0 \uC2A4\uD0AC \uD30C\uC77C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5\uACFC \uC124\uC815\uC5D0 \uC5C6\uB294 MCP \uC11C\uBC84\uB294 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      evidence: "\uD6C5\uC744 \uC4F4 \uB0A0 {hookDays} \xB7 \uC2A4\uD0AC\uC744 \uC4F4 \uB0A0 {skillDays} \xB7 MCP \uC11C\uBC84\uB97C \uC4F4 \uB0A0 {mcpDays} \xB7 \uD558\uB098\uB77C\uB3C4 \uC4F4 \uB0A0 {setupDays} \xB7 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958 {steadyKinds} \xB7 \uC8FC\uC778\uC774 \uBAA8\uD638\uD55C \uD6C5 \uC2E4\uD589 {ambiguousHookRuns} \xB7 \uC8FC\uC778\uC744 \uBAA8\uB974\uB294 \uD6C5 \uC2E4\uD589 {unknownHookRuns}",
+      unit: "\uC810/2",
+      reasons: { no_data: NO_TOOL.ko }
     }
   }
 };
@@ -2335,6 +2655,10 @@ var COPY2 = {
   en: {
     reaches: "{need} {need:point|points} to grade {grade}. Fix in this order: {steps}.",
     partial: "{need} {need:point|points} to grade {grade}. Fix in this order: {steps}. These alone reach {last}.",
+    stage: "{need} {need:point|points} to grade {grade}. It needs setup stage {stage} (ceiling {ceiling}): {conditions}.",
+    stageOnly: "Your average already reaches it.",
+    thenSteps: "Then fix in this order: {steps}.",
+    thenPartial: "Then fix in this order: {steps}. These bring your average to {last}.",
     // 화살표와 숫자 사이는 보통 빈칸이다. 모델이 그대로 옮기기 쉽게 하고, 결과 화면이 둘을 묶어 떨어지지 않게 한다(0.3.0)
     step: "{name} (\u2192 {aq})",
     join: ", "
@@ -2343,13 +2667,54 @@ var COPY2 = {
     reaches: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uACE0\uCE60 \uCC28\uB840: {steps}.",
     partial: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uACE0\uCE60 \uCC28\uB840: {steps}. \uC774\uAC83\uB9CC\uC73C\uB85C\uB294 {last}\uC810\uC785\uB2C8\uB2E4.",
     step: "{name}(\u2192 {aq})",
-    join: ", "
+    join: ", ",
+    stage: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uC14B\uD305 {stage}\uB2E8\uACC4\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4(\uCC9C\uC7A5 {ceiling}\uC810): {conditions}.",
+    stageOnly: "\uB124 \uAE30\uC900 \uD3C9\uADE0\uC740 \uC774\uBBF8 \uB2FF\uC558\uC2B5\uB2C8\uB2E4.",
+    thenSteps: "\uADF8\uB2E4\uC74C \uACE0\uCE60 \uCC28\uB840: {steps}.",
+    thenPartial: "\uADF8\uB2E4\uC74C \uACE0\uCE60 \uCC28\uB840: {steps}. \uC774\uAC83\uC73C\uB85C \uD3C9\uADE0\uC774 {last}\uC810\uC774 \uB429\uB2C8\uB2E4."
   }
 };
+var STAGE_CONDITION_COPY = {
+  en: {
+    instructions_or_tool: { todo: "write an instruction file, or use a tool you set up (hook, skill, MCP server) on 2 or more days", unknown: "make the instruction files readable, or use a tool you set up on 2 or more days" },
+    instructions: { todo: "write a global or project instruction file (200 bytes or more, not counting blank space)", unknown: "make the instruction files readable" },
+    steady_tool: { todo: "use a tool you set up (hook, skill, MCP server) on 2 or more days" },
+    efficiency: { todo: "raise the gate efficiency (cache hits and tool errors) to {need} (now {current})", unknown: "build up records for the gate efficiency (50 or more non-shell tool results)" },
+    cli_days: { todo: "use the CLI tools on {need} or more days in 30 (now {current})" },
+    intensity: { todo: "raise the CLI intensity to {need} (now {current})", unknown: "use the CLI tools enough to measure intensity" },
+    global_instructions: { todo: "write global instructions (200 bytes or more, not counting blank space)", unknown: "make the global instruction files readable" },
+    project_instructions: { todo: "write project instructions in a project you work in (200 bytes or more, separate from the global file)", unknown: "make the project instruction files readable" },
+    setup_days: { todo: "use the tools you set up on {need} or more days in 30 (now {current})" },
+    safeguards: { todo: "keep a safeguard in every tool (no bypass mode, no full access without approval)", unknown: "make every tool's safety settings readable" },
+    all_axes: { todo: "use the tools enough for all four dimensions to be measured" }
+  },
+  ko: {
+    instructions_or_tool: { todo: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uB9CC\uB4E4\uAC70\uB098, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30", unknown: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAC70\uB098, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30" },
+    instructions: { todo: "\uC804\uC5ED\uC774\uB098 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
+    steady_tool: { todo: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30" },
+    efficiency: { todo: "\uAD00\uBB38 \uD6A8\uC728(\uCE90\uC2DC \uC801\uC911\uACFC \uB3C4\uAD6C \uC624\uB958)\uC744 {need} \uC774\uC0C1\uC73C\uB85C(\uC9C0\uAE08 {current})", unknown: "\uAD00\uBB38 \uD6A8\uC728\uC744 \uB0BC \uAE30\uB85D \uC313\uAE30(\uC178 \uBC16 \uB3C4\uAD6C \uACB0\uACFC 50\uAC1C \uC774\uC0C1)" },
+    cli_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 CLI\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)" },
+    intensity: { todo: "CLI \uAC15\uB3C4\uB97C {need} \uC774\uC0C1\uC73C\uB85C(\uC9C0\uAE08 {current})", unknown: "\uAC15\uB3C4\uB97C \uC7B4 \uB9CC\uD07C CLI \uC4F0\uAE30" },
+    global_instructions: { todo: "\uC804\uC5ED \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
+    project_instructions: { todo: "\uC77C\uD558\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1, \uC804\uC5ED \uD30C\uC77C\uACFC \uB530\uB85C)", unknown: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
+    setup_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)" },
+    safeguards: { todo: "\uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804\uC7A5\uCE58 \uB450\uAE30(\uAD8C\uD55C \uC6B0\uD68C \uBAA8\uB4DC, \uC2B9\uC778 \uC5C6\uB294 \uC804\uBA74 \uD5C8\uC6A9\uC744 \uC4F0\uC9C0 \uC54A\uAE30)", unknown: "\uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804 \uC124\uC815\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
+    all_axes: { todo: "\uB124 \uAE30\uC900\uC744 \uBAA8\uB450 \uC7B4 \uB9CC\uD07C \uC4F0\uAE30" }
+  }
+};
+function stageConditionText(condition, lang) {
+  const copy2 = STAGE_CONDITION_COPY[lang][condition.id];
+  return fill(condition.unknown && copy2.unknown !== void 0 ? copy2.unknown : copy2.todo, { need: condition.need ?? 0, current: condition.current ?? 0 });
+}
 function nextGradeText(next, nameOf, lang) {
   const copy2 = COPY2[lang];
   const steps = next.steps.map((step) => fill(copy2.step, { name: nameOf(step.ruleId), aq: step.aq })).join(copy2.join);
-  return fill(next.reaches ? copy2.reaches : copy2.partial, { need: next.need, grade: next.grade, steps, last: next.steps.at(-1).aq });
+  if (next.stage === null) return fill(next.reaches ? copy2.reaches : copy2.partial, { need: next.need, grade: next.grade, steps, last: next.steps.at(-1).aq });
+  const conditions = next.stage.conditions.map((condition) => stageConditionText(condition, lang)).join(copy2.join);
+  const head = fill(copy2.stage, { need: next.need, grade: next.grade, stage: next.stage.stage, ceiling: next.stage.ceiling, conditions });
+  if (next.steps.length === 0) return head + " " + copy2.stageOnly;
+  const last = next.steps.at(-1);
+  return head + " " + fill(next.reaches ? copy2.thenSteps : copy2.thenPartial, { steps, last: last.mean });
 }
 
 // src/core/copy/notices.ts
@@ -2557,22 +2922,30 @@ function totals(rules, fixed2) {
   const rounded = [];
   let raw = 0;
   for (const axis of AXES) {
-    const own = rules.filter((rule2) => rule2.axis === axis).map((rule2) => ({ weight: rule2.weight, score: fixed2.has(rule2.ruleId) ? 1 : rule2.score }));
+    const own = rules.filter((rule2) => rule2.axis === axis).map((rule2) => ({ weight: rule2.weight, score: fixed2.has(rule2.ruleId) ? 1 : rule2.score, role: ruleSpec(rule2.ruleId).role }));
     const score = axisScore(own);
     if (score === null) continue;
     rounded.push(score);
-    const measured2 = own.filter((rule2) => rule2.score !== null);
-    raw += measured2.reduce((sum2, rule2) => sum2 + rule2.weight * rule2.score, 0) / measured2.reduce((sum2, rule2) => sum2 + rule2.weight, 0) * 100;
+    raw += axisValue(own) * 100;
   }
   return { rounded, raw };
 }
-function nextGrade(rules, score, exclude = /* @__PURE__ */ new Set()) {
+function nextGrade(rules, score, exclude = /* @__PURE__ */ new Set(), stages = null) {
   if (score.aq === null || score.grade === null || score.grade === "S") return null;
   const target = NEXT[score.grade];
+  const mean = score.mean ?? score.aq;
+  const current = score.stage ?? 4;
+  let stage = null;
+  if ((score.ceiling ?? 100) < target.at && stages !== null) {
+    const goal = [1, 2, 3, 4].find((s) => s > current && CEILINGS[s] >= target.at);
+    const conditions = [1, 2, 3, 4].filter((s) => s > current && s <= goal).flatMap((s) => stages.conditions[s].filter((condition) => !condition.met));
+    stage = { stage: goal, ceiling: CEILINGS[goal], conditions };
+  }
+  const ceiling = stage?.ceiling ?? score.ceiling ?? 100;
   const candidates = rules.filter((rule2) => rule2.score !== null && settleScore(rule2.score) < 1 && !exclude.has(rule2.ruleId));
   const fixed2 = /* @__PURE__ */ new Set();
   const steps = [];
-  while (steps.length < NEXT_GRADE_STEPS && (steps.at(-1)?.aq ?? score.aq) < target.at) {
+  while (steps.length < NEXT_GRADE_STEPS && (steps.at(-1)?.mean ?? mean) < target.at) {
     let best = null;
     for (const rule2 of candidates) {
       if (fixed2.has(rule2.ruleId)) continue;
@@ -2583,11 +2956,12 @@ function nextGrade(rules, score, exclude = /* @__PURE__ */ new Set()) {
     }
     if (best === null) break;
     fixed2.add(best.rule.ruleId);
-    const aq = aqOfAxes(totals(rules, fixed2).rounded);
-    steps.push({ ruleId: best.rule.ruleId, axis: best.rule.axis, aq, grade: gradeOf(aq).grade });
+    const stepMean = aqOfAxes(totals(rules, fixed2).rounded);
+    const aq = Math.min(stepMean, ceiling);
+    steps.push({ ruleId: best.rule.ruleId, axis: best.rule.axis, aq, grade: gradeOf(aq).grade, mean: stepMean });
   }
-  if (steps.length === 0) return null;
-  return { grade: target.grade, need: target.at - score.aq, steps, reaches: steps.at(-1).aq >= target.at };
+  if (steps.length === 0 && stage === null) return null;
+  return { grade: target.grade, need: target.at - score.aq, steps, reaches: (steps.at(-1)?.mean ?? mean) >= target.at && Math.min(steps.at(-1)?.mean ?? mean, ceiling) >= target.at, stage };
 }
 
 // src/core/result/coverage.ts
@@ -2634,7 +3008,7 @@ function resultCoverage(input, collected) {
 var MENTION_HINT_MIN = 3;
 var REPEATED_LINES_HINT_MIN = 3;
 var LARGE_GLOBAL_TOKENS = ruleSpec("E4").fullAt;
-var byText8 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+var byText9 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function hintSetup(tool, input) {
   if (tool.tool === "claude-code") {
     const { setup: setup2 } = tool;
@@ -2656,7 +3030,7 @@ function hintSetup(tool, input) {
 }
 function toolHints(tool, setup) {
   const hints = [];
-  const mentioned = Object.entries(setup.globalMentions).filter(([, count]) => count >= MENTION_HINT_MIN).map(([normRoot, count]) => ({ root: setup.rootOf.get(normRoot) ?? normRoot, mentions: count })).sort((a, b) => byText8(a.root, b.root));
+  const mentioned = Object.entries(setup.globalMentions).filter(([, count]) => count >= MENTION_HINT_MIN).map(([normRoot, count]) => ({ root: setup.rootOf.get(normRoot) ?? normRoot, mentions: count })).sort((a, b) => byText9(a.root, b.root));
   if (mentioned.length > 0) hints.push({ kind: "global_mentions_project", tool, projects: mentioned });
   const global = new Set(setup.globalInstructions.lineHashes);
   const seen = /* @__PURE__ */ new Map();
@@ -2667,7 +3041,7 @@ function toolHints(tool, setup) {
     }
   }
   const repeated = [...seen.values()].filter((roots) => roots.length >= 2);
-  if (repeated.length >= REPEATED_LINES_HINT_MIN) hints.push({ kind: "repeated_project_lines", tool, lines: repeated.length, projects: [...new Set(repeated.flat())].sort(byText8) });
+  if (repeated.length >= REPEATED_LINES_HINT_MIN) hints.push({ kind: "repeated_project_lines", tool, lines: repeated.length, projects: [...new Set(repeated.flat())].sort(byText9) });
   const { ascii, other } = setup.globalInstructions.chars;
   const tokens = ascii / 4 + other;
   if (tokens > LARGE_GLOBAL_TOKENS) hints.push({ kind: "large_global_instructions", tool, tokens });
@@ -2683,7 +3057,7 @@ function toolsDiffer(claude, codex) {
   return shared * 2 < fewer ? { kind: "tools_instructions_differ", shared, lines: { "claude-code": claude.lineHashes.length, codex: codex.lineHashes.length } } : null;
 }
 function deepHints(input) {
-  const tools2 = setupTools(input.tools).sort((a, b) => byText8(a.tool, b.tool));
+  const tools2 = setupTools(input.tools).sort((a, b) => byText9(a.tool, b.tool));
   const hints = tools2.flatMap((tool) => toolHints(tool.tool, hintSetup(tool, input)));
   const claude = tools2.find((tool) => tool.tool === "claude-code");
   const codex = tools2.find((tool) => tool.tool === "codex");
@@ -2700,7 +3074,7 @@ function deepFiles(input) {
     seen.add(key);
     files.push({ ...entry, path: file.path, bytes: file.bytes });
   };
-  for (const tool of setupTools(input.tools).sort((a, b) => byText8(a.tool, b.tool))) {
+  for (const tool of setupTools(input.tools).sort((a, b) => byText9(a.tool, b.tool))) {
     const setup = hintSetup(tool, input);
     for (const file of setup.globalInstructions.files) add(file, { tool: tool.tool, scope: "global", project: null, selected: true });
     for (const project of setup.projects) for (const file of project.instructions.files) if (!file.sameAsGlobal) add(file, { tool: tool.tool, scope: "project", project: project.root, selected: false });
@@ -2748,17 +3122,17 @@ var NOTICE_KINDS = [
   "skipped_copies",
   "unnamed_files"
 ];
-var byText9 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+var byText10 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 var inRange = (date, range) => date >= range.from && date <= range.to;
 var toolOf = (notice) => "tool" in notice ? notice.tool : "";
 function sortNotices(notices2) {
-  return notices2.map((notice, index) => ({ notice, index })).sort((a, b) => NOTICE_KINDS.indexOf(a.notice.kind) - NOTICE_KINDS.indexOf(b.notice.kind) || byText9(toolOf(a.notice), toolOf(b.notice)) || a.index - b.index).map((item2) => item2.notice);
+  return notices2.map((notice, index) => ({ notice, index })).sort((a, b) => NOTICE_KINDS.indexOf(a.notice.kind) - NOTICE_KINDS.indexOf(b.notice.kind) || byText10(toolOf(a.notice), toolOf(b.notice)) || a.index - b.index).map((item2) => item2.notice);
 }
 var unread2 = (status) => status === "unparsable" || status === "unreadable";
-var sortedUnique = (values) => [...new Set(values)].sort(byText9);
+var sortedUnique = (values) => [...new Set(values)].sort(byText10);
 function unscoredProblems(tool, problems) {
   const unscored = problems.filter((problem) => problem.owner === "plugin" || problem.owner === "managed").map((problem) => ({ kind: problem.kind, path: problem.path }));
-  return unscored.length > 0 ? [{ kind: "setup_problems_unscored", tool, problems: unscored.sort((a, b) => byText9(a.path, b.path) || byText9(a.kind, b.kind)) }] : [];
+  return unscored.length > 0 ? [{ kind: "setup_problems_unscored", tool, problems: unscored.sort((a, b) => byText10(a.path, b.path) || byText10(a.kind, b.kind)) }] : [];
 }
 function codexSetupNotices(setup, projects) {
   const notices2 = [];
@@ -2865,10 +3239,10 @@ function webRecordNotices(tool, state, today) {
 }
 function codexRecordNotices(tool, codex) {
   const notices2 = [];
-  if (codex.skippedFiles.length > 0) notices2.push({ kind: "record_skipped", tool, files: [...codex.skippedFiles].sort(byText9) });
-  if (codex.partialFiles.length > 0) notices2.push({ kind: "record_partial", tool, files: [...codex.partialFiles].sort(byText9) });
+  if (codex.skippedFiles.length > 0) notices2.push({ kind: "record_skipped", tool, files: [...codex.skippedFiles].sort(byText10) });
+  if (codex.partialFiles.length > 0) notices2.push({ kind: "record_partial", tool, files: [...codex.partialFiles].sort(byText10) });
   if (codex.unverifiedInheritance > 0) notices2.push({ kind: "unverified_inheritance", tool, sessions: codex.unverifiedInheritance });
-  const fallbacks = Object.entries(codex.idFallbacks).filter(([, count]) => count > 0).sort((a, b) => byText9(a[0], b[0])).map(([why, count]) => ({ why, count }));
+  const fallbacks = Object.entries(codex.idFallbacks).filter(([, count]) => count > 0).sort((a, b) => byText10(a[0], b[0])).map(([why, count]) => ({ why, count }));
   if (fallbacks.length > 0) notices2.push({ kind: "id_fallbacks", tool, counts: fallbacks });
   if (codex.parentRecordMissing > 0) notices2.push({ kind: "parent_record_missing", tool, sessions: codex.parentRecordMissing });
   if (codex.mergedSessions > 0) notices2.push({ kind: "merged_sessions", tool, sessions: codex.mergedSessions });
@@ -2884,7 +3258,7 @@ function recordNotices(input, evaluation, collected) {
     const found = collected.find((item2) => item2.tool === id);
     if (found !== void 0) {
       const { unreadableFiles, unreadableDirs } = found.read;
-      if (unreadableFiles.length > 0 || unreadableDirs.length > 0) notices2.push({ kind: "record_unreadable", tool: id, files: [...unreadableFiles].sort(byText9), dirs: [...unreadableDirs].sort(byText9) });
+      if (unreadableFiles.length > 0 || unreadableDirs.length > 0) notices2.push({ kind: "record_unreadable", tool: id, files: [...unreadableFiles].sort(byText10), dirs: [...unreadableDirs].sort(byText10) });
       for (const metric of ["skills", "mcp"]) {
         const observation = found.observation[metric];
         if (!observation.complete && !observation.reasons.includes("not-recorded")) notices2.push({ kind: "observation_incomplete", tool: id, metric, reasons: [...observation.reasons] });
@@ -2928,7 +3302,7 @@ function recordNotices(input, evaluation, collected) {
         add("compaction", day.unknownCompactions);
       }
     }
-    if (counts.size > 0) notices2.push({ kind: "unclassified", tool: id, counts: [...counts].sort((a, b) => byText9(a[0], b[0])).map(([what, count]) => ({ what, count })) });
+    if (counts.size > 0) notices2.push({ kind: "unclassified", tool: id, counts: [...counts].sort((a, b) => byText10(a[0], b[0])).map(([what, count]) => ({ what, count })) });
     const orphans = tool.summaries.filter((summary) => summary.kind === "sub" && summary.parentSessionId === null).length;
     if (orphans > 0) notices2.push({ kind: "orphan_subsessions", tool: id, sessions: orphans });
   }
@@ -3053,7 +3427,7 @@ function resultUsage(input, evaluation, collected) {
 
 // src/core/result/assemble.ts
 var RESULT_SCHEMA = 1;
-var byText10 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+var byText11 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 var textsOf = (make2) => ({ en: make2("en"), ko: make2("ko") });
 var SCOPE_ORDER3 = ["user", "local", "project", "plugin", "claude-ai"];
 function unjudgedServers(input, evaluation) {
@@ -3071,18 +3445,18 @@ function unjudgedServers(input, evaluation) {
       servers.push({ tool: tool.tool, name: server.name, scope: server.scope, projectRoot: server.projectRoot, projectName, pluginId: server.pluginId, why, judgeFrom: why === "not_established" ? judged.judgeFrom : null });
     }
   }
-  return servers.sort((a, b) => byText10(a.name, b.name) || SCOPE_ORDER3.indexOf(a.scope) - SCOPE_ORDER3.indexOf(b.scope) || byText10(a.projectRoot ?? "", b.projectRoot ?? "") || byText10(a.pluginId ?? "", b.pluginId ?? "") || byText10(a.tool, b.tool));
+  return servers.sort((a, b) => byText11(a.name, b.name) || SCOPE_ORDER3.indexOf(a.scope) - SCOPE_ORDER3.indexOf(b.scope) || byText11(a.projectRoot ?? "", b.projectRoot ?? "") || byText11(a.pluginId ?? "", b.pluginId ?? "") || byText11(a.tool, b.tool));
 }
 function failedMcpServers(evaluation) {
   return evaluation.tools.filter((tool) => tool.scored).flatMap((tool) => {
     const sessions = /* @__PURE__ */ new Map();
     for (const session of tool.totals.mainSessions) for (const name of session.mcpFailedServers) sessions.set(name, (sessions.get(name) ?? 0) + 1);
     return [...sessions].map(([name, count]) => ({ tool: tool.tool, name, sessions: count }));
-  }).sort((a, b) => b.sessions - a.sessions || byText10(a.tool, b.tool) || byText10(a.name, b.name));
+  }).sort((a, b) => b.sessions - a.sessions || byText11(a.tool, b.tool) || byText11(a.name, b.name));
 }
 function credentialPlaces(input) {
   const names2 = new Map(input.projects.map((project) => [project.normRoot, project.name]));
-  return setupTools(input.tools).sort((a, b) => byText10(a.tool, b.tool)).flatMap((tool) => tool.setup.secrets.map((secret) => ({ tool: tool.tool, scope: secret.scope, server: secret.server, projectName: secret.projectRoot === null ? null : names2.get(secret.projectRoot) ?? null, field: secret.field, key: secret.key, ...secret.copy === void 0 ? {} : { copy: secret.copy } })));
+  return setupTools(input.tools).sort((a, b) => byText11(a.tool, b.tool)).flatMap((tool) => tool.setup.secrets.map((secret) => ({ tool: tool.tool, scope: secret.scope, server: secret.server, projectName: secret.projectRoot === null ? null : names2.get(secret.projectRoot) ?? null, field: secret.field, key: secret.key, ...secret.copy === void 0 ? {} : { copy: secret.copy } })));
 }
 function checkupResult(source) {
   const { input, evaluation, collected } = source;
@@ -3097,7 +3471,7 @@ function checkupResult(source) {
   const notices2 = sortNotices([...recordNotices(input, evaluation, collected), ...setupNotices(input, evaluation, source.run)]);
   const categories = findings.map((finding) => finding.category);
   const ignored = [...source.ignored ?? []];
-  const next = nextGrade(evaluation.findings.map((finding) => ({ ruleId: finding.ruleId, axis: finding.axis, weight: finding.weight, score: finding.score, gain: finding.gain })), evaluation.score, new Set(ignored));
+  const next = nextGrade(evaluation.findings.map((finding) => ({ ruleId: finding.ruleId, axis: finding.axis, weight: finding.weight, score: finding.score, gain: finding.gain })), evaluation.score, new Set(ignored), evaluation.stage);
   const nameOf = (lang) => (ruleId) => findings.find((finding) => finding.ruleId === ruleId).text[lang].name;
   return {
     schema: RESULT_SCHEMA,
@@ -3125,6 +3499,12 @@ function checkupResult(source) {
 
 // src/core/result/summary.ts
 var FIX_FIRST_LIMIT = 3;
+function stageText(score, lang) {
+  if (score.aq === null || score.stage === null || score.stage === void 0 || score.ceiling === null || score.ceiling === void 0) return null;
+  const copy2 = SUMMARY_COPY[lang];
+  const base = score.stage === 4 ? fill(copy2.stageTop, {}) : fill(copy2.stage, { stage: score.stage, ceiling: score.ceiling });
+  return score.mean !== null && score.mean !== void 0 && score.mean > score.aq ? fill(copy2.stageCapped, { base, mean: score.mean }) : base;
+}
 function summaryNotice(notice) {
   const tool = "tool" in notice ? notice.tool : null;
   switch (notice.kind) {
@@ -3241,10 +3621,13 @@ function checkupSummary(result, reportPath) {
     grade: result.score.grade,
     tier: result.score.tier,
     withheld: [...result.score.withheld],
+    mean: result.score.mean ?? null,
+    stage: result.score.stage ?? null,
+    ceiling: result.score.ceiling ?? null,
     axes: result.axes.map((axis) => ({ axis: axis.axis, score: axis.score })),
     best: strength === null ? null : { ruleId: strength.ruleId, axis: strength.axis, kind: strength.kind, value: strength.value },
     fixFirst,
-    nextGrade: result.nextGrade === null ? null : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, steps: result.nextGrade.steps.map((step) => ({ ...step })) },
+    nextGrade: result.nextGrade === null ? null : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, steps: result.nextGrade.steps.map((step) => ({ ...step })), stage: result.nextGrade.stage === null ? null : { ...result.nextGrade.stage, conditions: result.nextGrade.stage.conditions.map((condition) => ({ ...condition })) } },
     notices: result.notices.map(summaryNotice),
     credentialPlaces: result.details.credentialPlaces.map((place) => ({ ...place })),
     ignored: [...result.ignored],
@@ -3258,6 +3641,7 @@ function checkupSummary(result, reportPath) {
       fixFirst: repairs.map((finding, index) => ({ title: finding.text[lang].title, detail: fixDetail(fixFirst[index], lang) })),
       noFixFirst: result.text[lang].noRepairs,
       nextGrade: result.nextGrade?.text[lang] ?? null,
+      stage: stageText(result.score, lang),
       credentials: secretCount === 0 ? null : fill(SUMMARY_COPY[lang].credentials, { count: secretCount }),
       notices: result.notices.map((notice) => notice.text[lang])
     }
@@ -3319,8 +3703,8 @@ function supportedLang(tag) {
   const primary = tag.trim().toLowerCase().split(/[-_.@]/)[0];
   return LANGS.find((lang) => lang === primary) ?? null;
 }
-function pickLang(flag, osLocale) {
-  return supportedLang(flag) ?? supportedLang(osLocale) ?? "en";
+function pickLang(flag2, osLocale) {
+  return supportedLang(flag2) ?? supportedLang(osLocale) ?? "en";
 }
 
 // src/report/copy.ts
@@ -3377,14 +3761,31 @@ var REPORT_COPY = {
   kept: { en: "Kept as you chose", ko: "\uADF8\uB300\uB85C \uB450\uAE30\uB85C \uD568" },
   nextLead: { en: "{need} {need:point|points} to grade {grade}. Fix these from the top; each line shows the AQ once everything up to it is fixed.", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uC704\uC5D0\uC11C\uBD80\uD130 \uCC28\uB840\uB85C \uACE0\uCE58\uBA74 \uC904\uB9C8\uB2E4 \uC801\uD78C AQ\uAC00 \uB429\uB2C8\uB2E4." },
   nextShort: { en: "These alone reach {last}.", ko: "\uC774\uAC83\uB9CC\uC73C\uB85C\uB294 {last}\uC810\uC785\uB2C8\uB2E4." },
+  nextStageLead: { en: "{need} {need:point|points} to grade {grade}. It needs setup stage {stage} first (ceiling {ceiling}).", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uBA3C\uC800 \uC14B\uD305 {stage}\uB2E8\uACC4(\uCC9C\uC7A5 {ceiling}\uC810)\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4." },
+  nextStageTitle: { en: "Setup stage {stage}", ko: "\uC14B\uD305 {stage}\uB2E8\uACC4 \uC870\uAC74" },
+  nextStageMet: { en: "Your average already reaches the grade once the stage is met.", ko: "\uB2E8\uACC4\uB9CC \uCC44\uC6B0\uBA74 \uC9C0\uAE08 \uD3C9\uADE0\uC73C\uB85C \uB2FF\uC2B5\uB2C8\uB2E4." },
+  stageLabel: { en: "Setup stage", ko: "\uC14B\uD305 \uB2E8\uACC4" },
+  stageLine: { en: "Stage {stage} of 4 \xB7 ceiling {ceiling}", ko: "{stage}\uB2E8\uACC4(4\uB2E8\uACC4 \uC911) \xB7 \uCC9C\uC7A5 {ceiling}\uC810" },
+  stageTop: { en: "Stage 4 of 4 \xB7 no ceiling", ko: "4\uB2E8\uACC4(4\uB2E8\uACC4 \uC911) \xB7 \uCC9C\uC7A5 \uC5C6\uC74C" },
+  stageCapped: { en: "average {mean} held at the ceiling", ko: "\uD3C9\uADE0 {mean}\uC810\uC774 \uCC9C\uC7A5\uC5D0 \uAC78\uB9BC" },
   nextNow: { en: "Now {now} \u2192 aim for {target}", ko: "\uC9C0\uAE08 {now} \u2192 \uBAA9\uD45C {target}" },
   nextNowTool: { en: "{tool}: now {now} \u2192 aim for {target}", ko: "{tool} \uC9C0\uAE08 {now} \u2192 \uBAA9\uD45C {target}" },
   nextBelow: { en: "The score starts to rise below {start}.", ko: "{start}\uBCF4\uB2E4 \uC904\uC5EC\uC57C \uC810\uC218\uAC00 \uC624\uB974\uAE30 \uC2DC\uC791\uD569\uB2C8\uB2E4." },
   nextAbove: { en: "The score starts to rise above {start}.", ko: "{start}\uBCF4\uB2E4 \uB298\uB824\uC57C \uC810\uC218\uAC00 \uC624\uB974\uAE30 \uC2DC\uC791\uD569\uB2C8\uB2E4." },
   nextAfter: { en: "AQ {aq} once fixed up to here", ko: "\uC5EC\uAE30\uAE4C\uC9C0 \uACE0\uCE58\uBA74 AQ {aq}" },
   howTitle: { en: "How the score works", ko: "\uC810\uC218 \uB9E4\uAE30\uB294 \uBC95" },
-  howAq: { en: "AQ is the average of the four dimension scores (Setup, Efficiency, Fit, Intensity), rounded. A dimension that could not be measured is left out.", ko: "AQ\uB294 \uB124 \uAE30\uC900(\uC14B\uD305, \uD6A8\uC728, \uC0C1\uD669 \uC801\uD569, \uAC15\uB3C4) \uC810\uC218\uC758 \uD3C9\uADE0\uC744 \uBC18\uC62C\uB9BC\uD55C \uAC12\uC785\uB2C8\uB2E4. \uC7AC\uC9C0 \uBABB\uD55C \uAE30\uC900\uC740 \uBE7C\uACE0 \uD3C9\uADE0\uD569\uB2C8\uB2E4." },
-  howAxis: { en: "A dimension score is the weighted average of its rule scores on a scale of 100, rounded. A rule that could not be measured is left out.", ko: "\uAE30\uC900 \uC810\uC218\uB294 \uADF8 \uAE30\uC900\uC5D0 \uB4E0 \uADDC\uCE59 \uC810\uC218\uB97C \uBB34\uAC8C\uB85C \uD3C9\uADE0\uD574 100\uC810 \uB9CC\uC810\uC73C\uB85C \uBC14\uAFB8\uACE0 \uBC18\uC62C\uB9BC\uD55C \uAC12\uC785\uB2C8\uB2E4. \uC7AC\uC9C0 \uBABB\uD55C \uADDC\uCE59\uC740 \uBE8D\uB2C8\uB2E4." },
+  howAq: { en: "AQ is the average of the four dimension scores (Setup, Efficiency, Fit, Intensity), rounded, and it cannot go above the ceiling of your setup stage. A dimension that could not be measured is left out.", ko: "AQ\uB294 \uB124 \uAE30\uC900(\uC14B\uD305, \uD6A8\uC728, \uC0C1\uD669 \uC801\uD569, \uAC15\uB3C4) \uC810\uC218\uC758 \uD3C9\uADE0\uC744 \uBC18\uC62C\uB9BC\uD55C \uAC12\uC774\uACE0, \uC14B\uD305 \uB2E8\uACC4\uC758 \uCC9C\uC7A5\uC744 \uB118\uC9C0 \uBABB\uD569\uB2C8\uB2E4. \uC7AC\uC9C0 \uBABB\uD55C \uAE30\uC900\uC740 \uBE7C\uACE0 \uD3C9\uADE0\uD569\uB2C8\uB2E4." },
+  howAxis: { en: "Efficiency and Intensity are the weighted average of their rule scores. Setup and Fit multiply the average of what you did (earning rules) by the average of having no problems (hygiene rules), so doing nothing scores 0 even without problems. Each is put on a scale of 100 and rounded. A rule that could not be measured is left out.", ko: "\uD6A8\uC728\uACFC \uAC15\uB3C4\uB294 \uADDC\uCE59 \uC810\uC218\uB97C \uBB34\uAC8C\uB85C \uD3C9\uADE0\uD55C \uAC12\uC785\uB2C8\uB2E4. \uC14B\uD305\uACFC \uC0C1\uD669 \uC801\uD569\uC740 \uD55C \uAC83(\uB4DD\uC810 \uADDC\uCE59)\uC758 \uD3C9\uADE0\uC5D0 \uBB38\uC81C\uAC00 \uC5C6\uB294 \uC815\uB3C4(\uC704\uC0DD \uADDC\uCE59)\uC758 \uD3C9\uADE0\uC744 \uACF1\uD55C \uAC12\uC774\uB77C, \uC544\uBB34\uAC83\uB3C4 \uD558\uC9C0 \uC54A\uC73C\uBA74 \uBB38\uC81C\uAC00 \uC5C6\uC5B4\uB3C4 0\uC785\uB2C8\uB2E4. 100\uC810 \uB9CC\uC810\uC73C\uB85C \uBC14\uAFB8\uACE0 \uBC18\uC62C\uB9BC\uD569\uB2C8\uB2E4. \uC7AC\uC9C0 \uBABB\uD55C \uADDC\uCE59\uC740 \uBE8D\uB2C8\uB2E4." },
+  howStages: { en: "Setup stages and ceilings", ko: "\uC14B\uD305 \uB2E8\uACC4\uC640 \uCC9C\uC7A5" },
+  thStage: { en: "Stage", ko: "\uB2E8\uACC4" },
+  thStageNeed: { en: "What it takes (all confirmed in your records and settings)", ko: "\uC870\uAC74(\uAE30\uB85D\uACFC \uC14B\uD305\uC73C\uB85C \uD655\uC778\uB41C \uAC83\uB9CC)" },
+  thCeiling: { en: "Ceiling", ko: "\uCC9C\uC7A5" },
+  stage0: { en: "No setup", ko: "\uC544\uBB34 \uC14B\uD305 \uC5C6\uC74C" },
+  stage1: { en: "Instructions, or a tool you set up (hook, skill, MCP server) used on 2 or more days", ko: "\uC9C0\uCE68, \uB610\uB294 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC500" },
+  stage2: { en: "Instructions and a tool you set up used on 2 or more days", ko: "\uC9C0\uCE68\uACFC \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC500" },
+  stage3: { en: "Stage 2, plus gate efficiency 70 or more, CLI use on 12 or more days, and CLI intensity 60 or more", ko: "2\uB2E8\uACC4\uC5D0 \uB354\uD574 \uAD00\uBB38 \uD6A8\uC728 70 \uC774\uC0C1, CLI\uB97C \uC4F4 \uB0A0 12\uC77C \uC774\uC0C1, CLI \uAC15\uB3C4 60 \uC774\uC0C1" },
+  stage4: { en: "Stage 3, plus global and project instructions, your tools used on 12 or more days, a safeguard in every tool, and all four dimensions measured", ko: "3\uB2E8\uACC4\uC5D0 \uB354\uD574 \uC804\uC5ED\xB7\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 12\uC77C \uC774\uC0C1, \uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804\uC7A5\uCE58, \uB124 \uAE30\uC900\uC744 \uBAA8\uB450 \uC7BC" },
+  noCeiling: { en: "None", ko: "\uC5C6\uC74C" },
   howRule: { en: "A rule scores 0 at its zero mark and 1 at its full mark, in proportion in between. A rule measured per tool is scored for each tool, then averaged by the number of responses.", ko: "\uADDC\uCE59 \uC810\uC218\uB294 \uC7B0 \uAC12\uC774 0\uC810 \uAE30\uC900\uC774\uBA74 0, \uB9CC\uC810 \uAE30\uC900\uC774\uBA74 1\uC774\uACE0, \uADF8 \uC0AC\uC774\uB294 \uAC70\uB9AC\uC5D0 \uBE44\uB840\uD569\uB2C8\uB2E4. \uB3C4\uAD6C\uB9C8\uB2E4 \uC7AC\uB294 \uADDC\uCE59\uC740 \uB3C4\uAD6C\uB9C8\uB2E4 \uC810\uC218\uB97C \uB0B8 \uB4A4 \uC751\uB2F5 \uC218\uB85C \uD3C9\uADE0\uD569\uB2C8\uB2E4." },
   howRounded: { en: "Measured values on this page are rounded for display; rule scores use the unrounded values.", ko: "\uD654\uBA74\uC758 \uC7B0 \uAC12\uC740 \uBC18\uC62C\uB9BC\uD574 \uBCF4\uC774\uACE0, \uADDC\uCE59 \uC810\uC218\uB294 \uBC18\uC62C\uB9BC\uD558\uAE30 \uC804 \uAC12\uC73C\uB85C \uACC4\uC0B0\uD569\uB2C8\uB2E4." },
   howGrades: { en: "Grades are S 90 or higher, A 80 to 89, B 65 to 79, C 50 to 64, and D 49 or lower.", ko: "\uB4F1\uAE09\uC740 S 90 \uC774\uC0C1, A 80~89, B 65~79, C 50~64, D 49 \uC774\uD558\uC785\uB2C8\uB2E4." },
@@ -3414,6 +3815,8 @@ var REPORT_COPY = {
   hist: { en: "Checkup history", ko: "\uC810\uAC80 \uC774\uB825" },
   histDelta: { en: "{d} since the last checkup", ko: "\uC9C0\uB09C \uC810\uAC80\uBCF4\uB2E4 {d}" },
   histList: { en: "AQ of recent checkups: {list}.", ko: "\uCD5C\uADFC \uC810\uAC80\uC758 AQ\uB294 {list}\uC785\uB2C8\uB2E4." },
+  histPoint: { en: "{aq} (rules {v})", ko: "{aq}(\uADDC\uCE59 {v})" },
+  histNewRules: { en: "Scoring rules changed since the last checkup, so the two are not compared", ko: "\uC9C0\uB09C \uC810\uAC80\uACFC \uADDC\uCE59 \uBC84\uC804\uC774 \uB2EC\uB77C \uACAC\uC8FC\uC9C0 \uC54A\uC74C" },
   cal: { en: "Replies per day", ko: "\uB0A0\uC9DC\uBCC4 \uC751\uB2F5 \uC218" },
   calAria: { en: "Replies per day from {from} to {to}. {u} {u:day|days} used, {n} not used, {x} with no records kept. Busiest day: {max} {max:reply|replies}.", ko: "{from}\uBD80\uD130 {to}\uAE4C\uC9C0 \uB0A0\uC9DC\uBCC4 \uC751\uB2F5 \uC218. \uC4F4 \uB0A0 {u}\uC77C, \uC548 \uC4F4 \uB0A0 {n}\uC77C, \uAE30\uB85D\uC774 \uB0A8\uC544 \uC788\uC9C0 \uC54A\uC740 \uB0A0 {x}\uC77C, \uAC00\uC7A5 \uB9CE\uC740 \uB0A0 {max}\uAC1C" },
   toolsTable: { en: "Main sessions and output tokens by tool", ko: "\uB3C4\uAD6C\uBCC4 \uC8FC \uC138\uC158\uACFC \uCD9C\uB825 \uD1A0\uD070" },
@@ -3996,7 +4399,7 @@ table.tv td.n{font-family:var(--mono);text-align:right}
 .partial svg{margin-top:2px}
 .partial p{margin:0;font-size:14px;color:var(--ink)}
 .partial p+p{margin-top:4px}
-.next{border-top:1px dashed var(--mute);padding:22px 0 14px}.next .lead{margin:6px 0 0;font-size:14px;color:var(--ink2)}.steps{margin:10px 0 0;padding:0;list-style:none;counter-reset:step}.step{counter-increment:step;position:relative;padding:12px 0 12px 36px;border-top:1px solid var(--hair)}.step:first-child{border-top:0}.step::before{content:counter(step);position:absolute;left:0;top:13px;width:24px;height:24px;border-radius:50%;background:var(--teal);color:#fff;font:700 12px/24px var(--mono);text-align:center}.step .sh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;align-items:baseline}.step .sh b{font-size:16px;line-height:1.35;letter-spacing:-.01em;flex:1 1 12em;min-width:0}.step .aq{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--up);white-space:nowrap}.step p{margin:4px 0 0;font-size:14px;color:var(--ink2)}.step p.fix{color:var(--ink)}.step .now{font-variant-numeric:tabular-nums}.how-score{border-top:1px dashed var(--mute);padding:22px 0 18px}.rulesum{margin:10px 0 0;padding:0 0 0 18px;display:grid;gap:4px;font-size:14px;color:var(--ink);line-height:1.5}.ruletable{margin-top:12px}.ruletable>summary{font-size:13px;font-weight:700;color:var(--ink2);cursor:pointer}.ruletable .tvwrap{max-height:none;margin-top:8px}table.rules tr.grp th{background:var(--wash);font-weight:800;color:var(--ink)}table.tv th.n{text-align:right;white-space:nowrap}table.rules td{white-space:nowrap}table.rules th[scope=row]{min-width:9em}.notices{border-top:1px dashed var(--mute);padding:18px 0 16px}
+.next{border-top:1px dashed var(--mute);padding:22px 0 14px}.next .lead{margin:6px 0 0;font-size:14px;color:var(--ink2)}.next .need{margin:12px 0 0;padding:12px 14px;border:1px solid var(--hair);border-left:4px solid var(--teal);background:var(--wash)}.next .need b{font-size:15px}.next .need ul{margin:6px 0 0;padding:0 0 0 18px;font-size:14px;line-height:1.5}.next .need p{margin:6px 0 0;font-size:14px;color:var(--ink2)}.stagewrap{margin-top:12px}table.stages caption{text-align:left;font-size:13px;font-weight:700;color:var(--ink2);padding:0 0 6px}table.stages td{white-space:normal}.steps{margin:10px 0 0;padding:0;list-style:none;counter-reset:step}.step{counter-increment:step;position:relative;padding:12px 0 12px 36px;border-top:1px solid var(--hair)}.step:first-child{border-top:0}.step::before{content:counter(step);position:absolute;left:0;top:13px;width:24px;height:24px;border-radius:50%;background:var(--teal);color:#fff;font:700 12px/24px var(--mono);text-align:center}.step .sh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;align-items:baseline}.step .sh b{font-size:16px;line-height:1.35;letter-spacing:-.01em;flex:1 1 12em;min-width:0}.step .aq{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--up);white-space:nowrap}.step p{margin:4px 0 0;font-size:14px;color:var(--ink2)}.step p.fix{color:var(--ink)}.step .now{font-variant-numeric:tabular-nums}.how-score{border-top:1px dashed var(--mute);padding:22px 0 18px}.rulesum{margin:10px 0 0;padding:0 0 0 18px;display:grid;gap:4px;font-size:14px;color:var(--ink);line-height:1.5}.ruletable{margin-top:12px}.ruletable>summary{font-size:13px;font-weight:700;color:var(--ink2);cursor:pointer}.ruletable .tvwrap{max-height:none;margin-top:8px}table.rules tr.grp th{background:var(--wash);font-weight:800;color:var(--ink)}table.tv th.n{text-align:right;white-space:nowrap}table.rules td{white-space:nowrap}table.rules th[scope=row]{min-width:9em}.notices{border-top:1px dashed var(--mute);padding:18px 0 16px}
 .notices ul{margin:10px 0 0;padding:0;list-style:none;display:grid;gap:8px}
 .notices li{display:grid;grid-template-columns:20px 1fr;gap:8px;font-size:14px;color:var(--ink)}
 .notices .spots{grid-column:2;margin:2px 0 0;gap:2px}
@@ -4126,7 +4529,11 @@ function ruleChips(finding, view, lang, withTargets) {
 function nextPath(view, lang) {
   const plan = view.nextPlan;
   if (view.score.aq === null || plan === null) return "";
-  const lead = textsOf2((l) => fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: plan.steps.at(-1).aq })}`));
+  const last = plan.steps.at(-1);
+  const lead = textsOf2(
+    (l) => plan.stage !== null ? fill(REPORT_COPY.nextStageLead[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling }) : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === void 0 ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`)
+  );
+  const need = plan.stage === null ? "" : `<div class="need"><b>${both(copy("nextStageTitle", { stage: plan.stage.stage }))}</b><ul>${plan.stage.conditions.map((condition) => `<li>${both(condition)}</li>`).join("")}</ul>${plan.steps.length === 0 ? `<p>${both(REPORT_COPY.nextStageMet)}</p>` : ""}</div>`;
   const steps = plan.steps.map((step) => {
     const finding = view.findings.find((candidate) => candidate.ruleId === step.ruleId);
     if (finding === void 0) return "";
@@ -4142,7 +4549,8 @@ function nextPath(view, lang) {
     const fix = finding.text.en.prescription !== null ? `<p class="fix">\u2192 ${both(textsOf2((l) => finding.text[l].prescription ?? ""))}</p>` : "";
     return `<li class="step"><div class="sh"><b>${both(textsOf2((l) => finding.text[l].title))}</b><span class="aq">${both(copy("nextAfter", { aq: step.aq }))}</span></div>${lines.map((line) => `<p class="now">${both(line)}</p>`).join("")}${fix}${ruleChips(finding, view, lang, true)}</li>`;
   }).join("");
-  return `<section class="next" aria-labelledby="h-next"><h2 id="h-next">${both(copy("nextTitle", { grade: plan.grade }))}</h2><p class="lead">${both(lead)}</p><ol class="steps">${steps}</ol></section>`;
+  const list = steps === "" ? "" : `<ol class="steps">${steps}</ol>`;
+  return `<section class="next" aria-labelledby="h-next"><h2 id="h-next">${both(copy("nextTitle", { grade: plan.grade }))}</h2><p class="lead">${both(lead)}</p>${need}${list}</section>`;
 }
 function howScore() {
   const lines = [REPORT_COPY.howAq, REPORT_COPY.howAxis, REPORT_COPY.howRule, REPORT_COPY.howRounded, REPORT_COPY.howGrades, copy("howWithheld", { days: SCORE_WINDOW_DAYS, requests: MIN_REQUESTS_FOR_AQ, active: MIN_DAYS_FOR_AQ })];
@@ -4151,7 +4559,9 @@ function howScore() {
     (axis) => `<tr class="grp"><th colspan="4" scope="colgroup">${both(AXIS_NAMES[axis])}</th></tr>` + RULES.filter((spec) => spec.axis === axis).map((spec) => `<tr class="rule"><th scope="row">${both(textsOf2((l) => RULE_COPY[spec.id][l].name))}</th><td class="n">${spec.weight}</td><td>${mark(spec.id, spec.zeroAt)}</td><td>${mark(spec.id, spec.fullAt)}</td></tr>`).join("")
   ).join("");
   const table = `<table class="tv rules"><thead><tr><th scope="col">${both(REPORT_COPY.thRule)}</th><th scope="col" class="n">${both(REPORT_COPY.thWeight)}</th><th scope="col">${both(REPORT_COPY.thZero)}</th><th scope="col">${both(REPORT_COPY.thFull)}</th></tr></thead><tbody>${rows}</tbody></table>`;
-  return `<section class="how-score" aria-labelledby="h-how"><h2 id="h-how"><span class="no">04</span>${both(REPORT_COPY.howTitle)}</h2><ul class="rulesum">${lines.map((line) => `<li>${both(line)}</li>`).join("")}</ul><details class="ruletable"><summary>${both(copy("howTable", { n: RULES.length }))}</summary><div class="tvwrap">${table}</div></details></section>`;
+  const stageRows = [0, 1, 2, 3, 4].map((stage) => `<tr><th scope="row" class="n">${stage}</th><td>${both(REPORT_COPY[`stage${stage}`])}</td><td class="n">${stage === 4 ? both(REPORT_COPY.noCeiling) : CEILINGS[stage]}</td></tr>`).join("");
+  const stages = `<table class="tv stages"><caption>${both(REPORT_COPY.howStages)}</caption><thead><tr><th scope="col" class="n">${both(REPORT_COPY.thStage)}</th><th scope="col">${both(REPORT_COPY.thStageNeed)}</th><th scope="col" class="n">${both(REPORT_COPY.thCeiling)}</th></tr></thead><tbody>${stageRows}</tbody></table>`;
+  return `<section class="how-score" aria-labelledby="h-how"><h2 id="h-how"><span class="no">04</span>${both(REPORT_COPY.howTitle)}</h2><ul class="rulesum">${lines.map((line) => `<li>${both(line)}</li>`).join("")}</ul><div class="tvwrap stagewrap">${stages}</div><details class="ruletable"><summary>${both(copy("howTable", { n: RULES.length }))}</summary><div class="tvwrap">${table}</div></details></section>`;
 }
 function item(finding, view, lang) {
   const status = statusOf(finding);
@@ -4201,7 +4611,14 @@ function hero(view, art, lang) {
   const fixLine = first === null ? next === "" ? "" : `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.nextGrade)}</b>${next}</span></div>` : `<div class="pt">${ICONS[statusOf(first)]}<span><b>${both(REPORT_COPY.fixFirst)}</b>${both(
     textsOf2((l) => `${first.text[l].title} \xB7 ${fixDetail({ ruleId: first.ruleId, axis: first.axis, gain: first.gain, measured: first.measured, candidates: first.targets.length, unmeasuredTools: first.unmeasuredTools, value: first.value, score: first.score, tools: first.tools }, l)}`)
   )}${next}</span></div>`;
-  return `<section class="hero"${swap(lang, { "aria-label": REPORT_COPY.scoreAria })}><figure class="scene"><div class="pic">${picture}</div>${caption}</figure>${score}<div class="axes">${axes}${table}</div><div class="verdict"><div><h2>${both(REPORT_COPY.verdict)}</h2><p>${both(textsOf2((l) => view.text[l].diagnosis))}</p></div>${bestLine}${fixLine}</div></section>`;
+  const stage = view.score.stage;
+  const stageLine = scored2 && stage !== null && view.score.ceiling !== null ? `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.stageLabel)}</b>${both(
+    textsOf2((l) => {
+      const line = stage === 4 ? REPORT_COPY.stageTop[l] : fill(REPORT_COPY.stageLine[l], { stage, ceiling: view.score.ceiling });
+      return view.score.mean !== null && view.score.aq !== null && view.score.mean > view.score.aq ? `${line} \xB7 ${fill(REPORT_COPY.stageCapped[l], { mean: view.score.mean })}` : line;
+    })
+  )}</span></div>` : "";
+  return `<section class="hero"${swap(lang, { "aria-label": REPORT_COPY.scoreAria })}><figure class="scene"><div class="pic">${picture}</div>${caption}</figure>${score}<div class="axes">${axes}${table}</div><div class="verdict"><div><h2>${both(REPORT_COPY.verdict)}</h2><p>${both(textsOf2((l) => view.text[l].diagnosis))}</p></div>${stageLine}${bestLine}${fixLine}</div></section>`;
 }
 function columns(view, art, lang) {
   const strengths = view.findings.filter((finding) => finding.category === "strength");
@@ -4262,16 +4679,28 @@ function tools(view) {
   return { chart, table };
 }
 function historyChart(view) {
-  const points = view.history.flatMap((entry) => entry.aq === null ? [] : [{ at: entry.at, aq: Math.max(0, Math.min(100, entry.aq)) }]);
+  let segment = -1;
+  let previous = null;
+  const points = [];
+  for (const entry of view.history) {
+    if (entry.rulesVersion !== previous) segment++;
+    previous = entry.rulesVersion;
+    if (entry.aq !== null) points.push({ aq: Math.max(0, Math.min(100, entry.aq)), rulesVersion: entry.rulesVersion, segment });
+  }
   if (points.length < 2) return "";
   const [width, height, pad] = [320, 80, 6];
   const x = (index) => (pad + index * (width - 2 * pad) / (points.length - 1)).toFixed(1);
   const y = (aq) => (height - pad - aq / 100 * (height - 2 * pad)).toFixed(1);
-  const line = points.map((point, index) => `${x(index)},${y(point.aq)}`).join(" ");
+  const lines = [...new Set(points.map((point) => point.segment))].map((id) => points.flatMap((point, index) => point.segment === id ? [`${x(index)},${y(point.aq)}`] : [])).filter((coords) => coords.length >= 2).map((coords) => `<polyline points="${coords.join(" ")}"/>`).join("");
   const dots = points.map((point, index) => `<circle cx="${x(index)}" cy="${y(point.aq)}" r="2.5"/>`).join("");
-  const delta = points[points.length - 1].aq - points[points.length - 2].aq;
-  const d = delta > 0 ? `+${delta}` : String(delta);
-  return `<div class="hist"><p class="sub">${both(REPORT_COPY.hist)}</p><svg class="histsvg" viewBox="0 0 ${width} ${height}" aria-hidden="true"><polyline points="${line}"/>${dots}</svg><p class="histd">${both(copy("histDelta", { d }))}</p><p class="sr">${both(copy("histList", { list: points.map((point) => point.aq).join(", ") }))}</p></div>`;
+  const [before, last] = [points[points.length - 2], points[points.length - 1]];
+  const delta = before.segment === last.segment ? last.aq - before.aq : null;
+  const d = delta === null ? "" : delta > 0 ? `+${delta}` : String(delta);
+  const deltaLine = delta === null ? `<p class="histd">${both(REPORT_COPY.histNewRules)}</p>` : `<p class="histd">${both(copy("histDelta", { d }))}</p>`;
+  const many = new Set(points.map((point) => point.rulesVersion)).size > 1;
+  const list = points.map((point) => many ? fill(REPORT_COPY.histPoint.ko, { aq: point.aq, v: point.rulesVersion }) : String(point.aq)).join(", ");
+  const listEn = points.map((point) => many ? fill(REPORT_COPY.histPoint.en, { aq: point.aq, v: point.rulesVersion }) : String(point.aq)).join(", ");
+  return `<div class="hist"><p class="sub">${both(REPORT_COPY.hist)}</p><svg class="histsvg" viewBox="0 0 ${width} ${height}" aria-hidden="true">${lines}${dots}</svg>${deltaLine}<p class="sr">${both({ en: fill(REPORT_COPY.histList.en, { list: listEn }), ko: fill(REPORT_COPY.histList.ko, { list }) })}</p></div>`;
 }
 function usage(view, lang) {
   const days = dayNumber(view.window.to) - dayNumber(view.window.from) + 1;
@@ -4376,7 +4805,7 @@ function reportView(result, run2) {
     saved: run2.saved,
     round: run2.saved ? run2.round : null,
     history: run2.saved ? [...run2.history ?? []] : [],
-    score: { aq: result.score.aq, grade: result.score.grade, tier: result.score.tier, withheld: [...result.score.withheld] },
+    score: { aq: result.score.aq, grade: result.score.grade, tier: result.score.tier, withheld: [...result.score.withheld], mean: result.score.mean ?? null, stage: result.score.stage ?? null, ceiling: result.score.ceiling ?? null },
     withheldText: withheld,
     // 건너뛴 압축 파일도 읽지 못한 기록이다(설계 「5단계 계획 전 결정」 2번, 「5단계 4부 계획 전 결정」 2번)
     unreadable: result.notices.some((notice) => notice.kind === "record_unreadable" || notice.kind === "record_skipped"),
@@ -4413,7 +4842,13 @@ function reportView(result, run2) {
     worstOverlap: result.details.worstOverlap?.name ?? null,
     nextGrade: result.nextGrade?.text ?? null,
     ignored: [...result.ignored],
-    nextPlan: result.nextGrade === null ? null : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, steps: result.nextGrade.steps.map((step) => ({ ruleId: step.ruleId, aq: step.aq })) },
+    nextPlan: result.nextGrade === null ? null : {
+      grade: result.nextGrade.grade,
+      need: result.nextGrade.need,
+      reaches: result.nextGrade.reaches,
+      steps: result.nextGrade.steps.map((step) => ({ ruleId: step.ruleId, aq: step.aq })),
+      stage: result.nextGrade.stage === null ? null : { stage: result.nextGrade.stage.stage, ceiling: result.nextGrade.stage.ceiling, conditions: result.nextGrade.stage.conditions.map((condition) => ({ en: stageConditionText(condition, "en"), ko: stageConditionText(condition, "ko") })) }
+    },
     partialReads: result.coverage.filter((coverage) => coverage.partial).map((coverage) => ({ tool: coverage.tool, share: coverage.unreadableShare, lowerBound: coverage.lowerBound }))
   };
 }
@@ -4578,6 +5013,8 @@ function emptyDay() {
     mcpCalls: nameRecord(),
     mcpAttributions: nameRecord(),
     hooks: nameRecord(),
+    hookCommands: nameRecord(),
+    skillReads: nameRecord(),
     loadedSkills: [],
     loadedMcpServers: [],
     reloadedSkills: [],
@@ -4597,7 +5034,9 @@ function canonicalDay(day) {
     skillSignals: sortedRecord(day.skillSignals),
     mcpCalls: sortedRecord(day.mcpCalls),
     mcpAttributions: sortedRecord(day.mcpAttributions),
-    hooks: sortedRecord(day.hooks)
+    hooks: sortedRecord(day.hooks),
+    hookCommands: sortedRecord(day.hookCommands),
+    skillReads: sortedRecord(day.skillReads)
   };
 }
 var DAY_SHAPE = {
@@ -4623,6 +5062,8 @@ var DAY_SHAPE = {
   mcpCalls: "numbers",
   mcpAttributions: "numbers",
   hooks: "hooks",
+  hookCommands: "numbers",
+  skillReads: "numbers",
   loadedSkills: "names",
   loadedMcpServers: "names",
   reloadedSkills: "names",
@@ -5470,7 +5911,7 @@ function nextNames(previous, current) {
 }
 
 // src/version.ts
-var PROGRAM_VERSION = "0.5.0";
+var PROGRAM_VERSION = "0.6.0";
 
 // src/adapters/claude/observation.ts
 var CLAUDE_COVERAGE = {
@@ -5533,16 +5974,26 @@ var CLAUDE_USAGE_MARKERS = [
   marker("mcp", '"attributionMcpServer"')
 ];
 
+// src/adapters/common/hook-fingerprint.ts
+import { createHash as createHash4 } from "node:crypto";
+var NO_HOOK_COMMAND = "-";
+function hookFingerprint(command) {
+  if (typeof command !== "string") return null;
+  const text = command.trim();
+  if (text === "") return null;
+  return createHash4("sha256").update(text).digest("hex").slice(0, 16);
+}
+
 // src/adapters/common/hash.ts
-var OFFSET = 0xcbf29ce484222325n;
-var PRIME = 0x100000001b3n;
-var MASK = 0xffffffffffffffffn;
+var OFFSET2 = 0xcbf29ce484222325n;
+var PRIME2 = 0x100000001b3n;
+var MASK2 = 0xffffffffffffffffn;
 var encoder = new TextEncoder();
 function fnv1a64(text) {
-  let hash = OFFSET;
+  let hash = OFFSET2;
   for (const byte of encoder.encode(text)) {
     hash ^= BigInt(byte);
-    hash = hash * PRIME & MASK;
+    hash = hash * PRIME2 & MASK2;
   }
   return hash.toString(16).padStart(16, "0");
 }
@@ -5826,7 +6277,7 @@ var ResponseTable = class {
 };
 
 // src/adapters/claude/parser.ts
-var CLAUDE_PARSER_VERSION = 3;
+var CLAUDE_PARSER_VERSION = 4;
 var COUNTED_TYPES = /* @__PURE__ */ new Set(["assistant", "user", "attachment", "system"]);
 var FIRST_RESPONSE_IDS = 20;
 var SHELL_TOOLS = /* @__PURE__ */ new Set(["Bash", "PowerShell"]);
@@ -6247,6 +6698,7 @@ var ClaudeSessionParser = class {
       const counts = this.hook(day, str(body.hookEvent) ?? UNKNOWN_TOOL);
       counts.runs++;
       if (type === "hook_non_blocking_error") counts.failures++;
+      bump(day.hookCommands, hookFingerprint(body.command) ?? NO_HOOK_COMMAND);
       return;
     }
     if (type === "hook_blocking_error") {
@@ -6254,6 +6706,7 @@ var ClaudeSessionParser = class {
       if (hasFailureMarker(body.blockingError)) {
         counts.runs++;
         counts.failures++;
+        bump(day.hookCommands, hookFingerprint(body.command ?? obj(body.blockingError)?.command) ?? NO_HOOK_COMMAND);
       } else {
         counts.unclassifiedBlocks++;
       }
@@ -6338,7 +6791,15 @@ var EXEC_TOOLS = /* @__PURE__ */ new Map([
 var CODEX_SHELL_TOOLS = ["shell"];
 var NON_TOOL_ITEMS = /* @__PURE__ */ new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
 var CALL_TYPES = /* @__PURE__ */ new Set(["function_call", "custom_tool_call", "web_search_call"]);
-var CODEX_PARSER_VERSION = 2;
+var SKILL_FILE = /[\\/]+skills[\\/]+([^\\/:*?"<>|'`$\s]+)[\\/]+SKILL\.md/gi;
+var EXEC_CALLS = /* @__PURE__ */ new Set(["exec", "shell", "exec_command", "local_shell", "unified_exec"]);
+function skillFileNames(text) {
+  if (!text.includes("SKILL.md")) return [];
+  const names2 = /* @__PURE__ */ new Set();
+  for (const match of text.matchAll(SKILL_FILE)) names2.add(match[1]);
+  return [...names2];
+}
+var CODEX_PARSER_VERSION = 4;
 var SUB_THREAD_SOURCES = /* @__PURE__ */ new Set(["subagent", "guardian_review", "memory_consolidation"]);
 var obj2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
 var num2 = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -6549,7 +7010,16 @@ var CodexSessionParser = class {
         }
       }
       const date = this.dateOf();
-      if (date !== null) this.groupCalls.set(date, (this.groupCalls.get(date) ?? 0) + 1);
+      if (date !== null) {
+        this.groupCalls.set(date, (this.groupCalls.get(date) ?? 0) + 1);
+        const callName = str2(payload.name);
+        const text = callName !== null && EXEC_CALLS.has(callName) ? typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null : null;
+        const names2 = text === null ? [] : skillFileNames(text);
+        if (names2.length > 0) {
+          const reads = this.day(date).skillReads;
+          for (const name of names2.map(fnv1a64)) reads[name] = (Object.hasOwn(reads, name) ? reads[name] : 0) + 1;
+        }
+      }
       return;
     }
     if (row.type === "event_msg" && payload.type === "item_completed") return this.item(obj2(payload.item));
@@ -8165,7 +8635,7 @@ async function collectGeminiFromList(home, list, options) {
 }
 
 // src/collect/web.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 import { mkdir as mkdir7, open as open7, readFile as readFile8, rename as rename6, stat as stat7, writeFile as writeFile6 } from "node:fs/promises";
 import { join as join18 } from "node:path";
 
@@ -8883,7 +9353,7 @@ async function storeWebCached(dir, entry) {
   await writeFile6(temporary, JSON.stringify(entry));
   await rename6(temporary, target);
 }
-var sha2562 = (text) => createHash4("sha256").update(text).digest("hex");
+var sha2562 = (text) => createHash5("sha256").update(text).digest("hex");
 async function readFull(handle, buffer, position) {
   for (let offset = 0; offset < buffer.length; ) {
     const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset);
@@ -8899,7 +9369,7 @@ async function edges(path, size) {
     const head = Buffer.alloc(length);
     const tail = Buffer.alloc(length);
     if (!await readFull(handle, head, 0) || !await readFull(handle, tail, size - length)) return null;
-    return createHash4("sha256").update(head).update(tail).digest("hex");
+    return createHash5("sha256").update(head).update(tail).digest("hex");
   } finally {
     await handle.close();
   }
@@ -9145,6 +9615,18 @@ function preToolUseGuards(events, source, pluginId) {
     for (const handler of group.hooks) {
       if (!isHandler(handler)) continue;
       out.push({ source, pluginId, coversShell: coversShell(group.matcher, handler.if), canBlock: handler.async !== true && handler.asyncRewake !== true });
+    }
+  }
+  return out;
+}
+function hookCommandStrings(events) {
+  if (!isObject4(events)) return [];
+  const out = [];
+  for (const groups of Object.values(events)) {
+    if (!Array.isArray(groups)) continue;
+    for (const group of groups) {
+      if (!isObject4(group) || !Array.isArray(group.hooks)) continue;
+      for (const handler of group.hooks) if (isHandler(handler) && handler.type === "command") out.push(handler.command);
     }
   }
   return out;
@@ -9596,7 +10078,7 @@ async function readClaudeJson(path) {
 }
 
 // src/scan/instructions.ts
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 import { lstat as lstat5, readlink } from "node:fs/promises";
 import { basename as basename5, dirname as dirname3, isAbsolute, join as join21, parse, resolve as resolve6 } from "node:path";
 var MIN_LINE_CHARS = 20;
@@ -9607,7 +10089,7 @@ function emptyInstructionSet() {
   return { files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [] };
 }
 function lineHash(line) {
-  return createHash5("sha256").update(line).digest("hex").slice(0, 32);
+  return createHash6("sha256").update(line).digest("hex").slice(0, 32);
 }
 function countChars(text) {
   let ascii = 0;
@@ -9796,7 +10278,7 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
     }
     const same = info.realPath !== null && sameAsGlobal.has(info.realPath);
     const bytes = Buffer.byteLength(read.text, "utf8");
-    set.files.push({ path, realPath: info.realPath, bytes, hasContent: /\S/u.test(read.text), sameAsGlobal: same });
+    set.files.push({ path, realPath: info.realPath, bytes, contentBytes: Buffer.byteLength(read.text.replace(/\s/gu, ""), "utf8"), hasContent: /\S/u.test(read.text), sameAsGlobal: same });
     set.bytes += bytes;
     const chars = countChars(read.text);
     set.chars.ascii += chars.ascii;
@@ -9936,11 +10418,11 @@ function argSpots(args) {
   const spots = [];
   args.forEach((arg, index) => {
     if (typeof arg !== "string") return;
-    const flag = /^(--?[A-Za-z][A-Za-z0-9_-]*)=(.*)$/.exec(arg);
-    if (flag !== null) {
-      const header3 = HEADER_FLAGS.has(flag[1]) ? headerSecret(flag[2]) : null;
+    const flag2 = /^(--?[A-Za-z][A-Za-z0-9_-]*)=(.*)$/.exec(arg);
+    if (flag2 !== null) {
+      const header3 = HEADER_FLAGS.has(flag2[1]) ? headerSecret(flag2[2]) : null;
       if (header3 !== null) spots.push({ field: "args", key: header3 });
-      else if (secretPair(flag[1], flag[2])) spots.push({ field: "args", key: flag[1] });
+      else if (secretPair(flag2[1], flag2[2])) spots.push({ field: "args", key: flag2[1] });
       return;
     }
     const header2 = headerSecret(arg);
@@ -9992,9 +10474,9 @@ function spotsOf(definition) {
 }
 var SCOPE_ORDER4 = { settings: 0, user: 1, local: 2, project: 3 };
 var FIELD_ORDER = { env: 0, headers: 1, field: 2, args: 3, url: 4 };
-var byText11 = (a, b) => (a ?? "") < (b ?? "") ? -1 : (a ?? "") > (b ?? "") ? 1 : 0;
+var byText12 = (a, b) => (a ?? "") < (b ?? "") ? -1 : (a ?? "") > (b ?? "") ? 1 : 0;
 function sortSecrets(list) {
-  return [...list].sort((a, b) => SCOPE_ORDER4[a.scope] - SCOPE_ORDER4[b.scope] || byText11(a.projectRoot, b.projectRoot) || byText11(a.server, b.server) || FIELD_ORDER[a.field] - FIELD_ORDER[b.field] || byText11(a.key, b.key));
+  return [...list].sort((a, b) => SCOPE_ORDER4[a.scope] - SCOPE_ORDER4[b.scope] || byText12(a.projectRoot, b.projectRoot) || byText12(a.server, b.server) || FIELD_ORDER[a.field] - FIELD_ORDER[b.field] || byText12(a.key, b.key));
 }
 function envSecretKeys(env) {
   try {
@@ -10258,7 +10740,7 @@ function viewOf(value) {
 }
 
 // src/scan/skills.ts
-import { createHash as createHash6 } from "node:crypto";
+import { createHash as createHash7 } from "node:crypto";
 import { lstat as lstat6, readdir as readdir9, readFile as readFile10, realpath as realpath5 } from "node:fs/promises";
 import { basename as basename6, join as join24, relative as relative2 } from "node:path";
 var CONTENT_HASH_MAX_BYTES = 32 * 1024 * 1024;
@@ -10425,12 +10907,12 @@ async function contentHash(dir, maxBytes = CONTENT_HASH_MAX_BYTES) {
         return false;
       }
       const rel = relative2(base, path).replace(/\\/g, "/");
-      entries.push(`${rel}\0${createHash6("sha256").update(data).digest("hex")}`);
+      entries.push(`${rel}\0${createHash7("sha256").update(data).digest("hex")}`);
     }
     return true;
   };
   if (!await walk(base)) return null;
-  return createHash6("sha256").update(entries.sort().join("\n")).digest("hex");
+  return createHash7("sha256").update(entries.sort().join("\n")).digest("hex");
 }
 async function readSkillFolder(path, dirName) {
   const info = await entryInfo(path);
@@ -10632,6 +11114,25 @@ async function scanClaudeSetup(input) {
     ...[...contexts.values()].flatMap((c) => c.ordered.slice(1).flatMap((view) => hookCommandTexts(view.hooks))),
     ...allPlugins.flatMap((p) => p.hookEvents.flatMap(hookCommandTexts))
   ].map(normalizedCommand);
+  const owners = /* @__PURE__ */ new Map();
+  const own = (events, mark) => {
+    for (const command of hookCommandStrings(events)) {
+      const fingerprint = hookFingerprint(command);
+      if (fingerprint === null) continue;
+      let owner = owners.get(fingerprint);
+      if (owner === void 0) owners.set(fingerprint, owner = { inSettings: false, inManaged: false, plugins: /* @__PURE__ */ new Set() });
+      mark(owner);
+    }
+  };
+  own(userView.hooks, (owner) => owner.inSettings = true);
+  for (const c of contexts.values()) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => owner.inSettings = true);
+  for (const { hooks } of managedLayer.hookSources) own(hooks, (owner) => owner.inManaged = true);
+  for (const plugin of allPlugins) {
+    const forced = managedView.enabledPlugins[plugin.id] === true;
+    if (!forced && !pluginContexts(plugin).some((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled))) continue;
+    for (const events of plugin.hookEvents) own(events, (owner) => forced ? owner.inManaged = true : owner.plugins.add(plugin.id));
+  }
+  const commandOwners = [...owners.entries()].sort(([a], [b]) => cmp2(a, b)).map(([fingerprint, owner]) => ({ fingerprint, inSettings: owner.inSettings, inManaged: owner.inManaged, plugins: [...owner.plugins].sort(cmp2) }));
   const mentionedByHook = (skill) => {
     const fragments = [normalizePath(skill.path), skill.realPath ?? "", `/skills/${skill.dirName}`].filter((f) => f !== "").map((f) => f.toLowerCase());
     return commandTexts.some((text) => fragments.some((fragment) => text.includes(fragment)));
@@ -10876,7 +11377,8 @@ async function scanClaudeSetup(input) {
       managedDisableAll: managedView.disableAllHooks,
       managedAllowManagedOnly: managedView.allowManagedHooksOnly,
       unreadablePlugins: unreadablePlugins.sort(),
-      unreadableSettings
+      unreadableSettings,
+      commandOwners
     },
     pluginsFile: pluginsScan.file,
     plugins,
@@ -13524,11 +14026,11 @@ import { randomBytes as randomBytes2 } from "node:crypto";
 import { join as join37 } from "node:path";
 
 // src/tune/items.ts
-import { createHash as createHash7 } from "node:crypto";
+import { createHash as createHash8 } from "node:crypto";
 import { lstat as lstat9, readFile as readFile12 } from "node:fs/promises";
 import { dirname as dirname9, join as join34 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-var fingerprintOf = (bytes) => createHash7("sha256").update(bytes).digest("hex");
+var fingerprintOf = (bytes) => createHash8("sha256").update(bytes).digest("hex");
 function targetPath(candidate, home) {
   return join34(home, candidate.unit === "A4" ? "config.toml" : "settings.json");
 }

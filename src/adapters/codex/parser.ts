@@ -28,8 +28,18 @@ export const CODEX_SHELL_TOOLS: readonly string[] = ["shell"];
 const NON_TOOL_ITEMS: ReadonlySet<string> = new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
 /** 호출 층(response_item)의 도구 호출 종류 */
 const CALL_TYPES: ReadonlySet<string> = new Set(["function_call", "custom_tool_call", "web_search_call"]);
+/** 호출 글에서 skills/<이름>/SKILL.md를 찾는다. 경로 구분은 빗금과 역빗금(JSON에 겹쳐 적힌 것도), 이름은 경로·따옴표·공백·변수 글자가 아닌 글자다(규칙 2.0.0) */
+const SKILL_FILE = /[\\/]+skills[\\/]+([^\\/:*?"<>|'`$\s]+)[\\/]+SKILL\.md/gi;
 
-export const CODEX_PARSER_VERSION = 2;
+/** 호출 하나의 글(custom_tool_call의 input, function_call의 arguments)에 나온 스킬 이름. 한 호출에 같은 이름이 여럿이어도 한 번이다 */
+export function skillFileNames(text: string): string[] {
+  if (!text.includes("SKILL.md")) return [];
+  const names = new Set<string>();
+  for (const match of text.matchAll(SKILL_FILE)) names.add(match[1]!);
+  return [...names];
+}
+
+export const CODEX_PARSER_VERSION = 3;
 
 /** 기록 하나의 지문. 항목의 item.id, 호출 층의 call_id, 옛 구간의 누적값, 새 구간의 response_id를 해시로 둔다(원문은 되살릴 수 없다) */
 export interface CodexFingerprints {
@@ -284,7 +294,15 @@ export class CodexSessionParser {
         }
       }
       const date = this.dateOf();
-      if (date !== null) this.groupCalls.set(date, (this.groupCalls.get(date) ?? 0) + 1);
+      if (date !== null) {
+        this.groupCalls.set(date, (this.groupCalls.get(date) ?? 0) + 1);
+        const text = typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null;
+        const names = text === null ? [] : skillFileNames(text);
+        if (names.length > 0) {
+          const reads = this.day(date).skillReads;
+          for (const name of names) reads[name] = (Object.hasOwn(reads, name) ? reads[name]! : 0) + 1;
+        }
+      }
       return;
     }
     if (row.type === "event_msg" && payload.type === "item_completed") return this.item(obj(payload.item));

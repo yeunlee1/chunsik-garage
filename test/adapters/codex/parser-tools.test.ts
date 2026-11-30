@@ -19,6 +19,24 @@ function run(lines: string[]) {
 }
 const day = (lines: string[]) => run(lines).days["2026-11-10"]!;
 
+describe("스킬 파일 읽기(규칙 2.0.0)", () => {
+  // Codex는 스킬을 쓸 때 SKILL.md를 여는 명령을 남긴다. 그 경로의 폴더 이름을 날마다 센다. 셋팅 단계의 스킬 종류가 쓴다
+  const exec = (callId: string, input: string, timestamp = T) => line("response_item", { type: "custom_tool_call", name: "exec", call_id: callId, input }, timestamp);
+  it("호출 글에 나온 skills/<이름>/SKILL.md의 이름을 호출마다 한 번씩 센다. 경로 구분은 빗금과 역빗금 둘 다다", () => {
+    const cell = day([
+      meta(),
+      exec("c1", "Get-Content -Raw 'C:/Users/u/.codex/skills/pair-working/SKILL.md'; Get-Content 'C:/Users/u/.agents/skills/orca-cli/SKILL.md'"),
+      exec("c2", "cat ~/.codex/skills/pair-working/SKILL.md ~/.codex/skills/pair-working/SKILL.md"),
+      line("response_item", { type: "function_call", name: "shell", call_id: "c3", arguments: JSON.stringify({ command: ["powershell", "-c", String.raw`type C:\Users\u\.codex\skills\agent-desktop\SKILL.md`] }) }),
+    ]);
+    expect(cell.skillReads).toEqual({ "agent-desktop": 1, "orca-cli": 1, "pair-working": 2 });
+  });
+  it("SKILL.md가 아닌 파일, skills 폴더가 아닌 곳, 글이 없는 호출은 세지 않는다", () => {
+    const cell = day([meta(), exec("c1", "cat ~/.codex/skills/x/README.md ~/notes/SKILL.md"), line("response_item", { type: "custom_tool_call", name: "exec", call_id: "c2" })]);
+    expect(cell.skillReads).toEqual({});
+  });
+});
+
 describe("도구", () => {
   it("실행 층의 종류를 공통 이름으로 세고, 상태를 보는 종류만 결과와 오류를 낸다(셸은 0이 아닌 종료 코드, 파일 고치기와 MCP 호출은 failed)", () => {
     const tools = day([

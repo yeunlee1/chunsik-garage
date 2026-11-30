@@ -2,7 +2,7 @@
 import type { LocalDate, Windows } from "../adapters/common/dates.ts";
 import type { DayCell, SessionSummary } from "../adapters/types.ts";
 import type { InstructionSet } from "../scan/instructions.ts";
-import type { HookCommandOwner, McpFact, SkillFact } from "../scan/types.ts";
+import type { FileStatus, HookCommandOwner, McpFact, SkillFact } from "../scan/types.ts";
 import type { SelfIdentity } from "./installs/candidates.ts";
 import { fingerprint64 } from "./fingerprint.ts";
 import { anyIn } from "./installs/signals.ts";
@@ -96,13 +96,14 @@ function usedSkillNamesOf(tool: ToolSetup, cell: DayCell): string[] {
 }
 
 /**
- * Codex 스킬 설치 자리의 열쇠. 경로의 끝 셋 '<위 폴더>/skills/<스킬 폴더>'를 작은 글자로 바꾼 것의 지문이다. 해석기가 SKILL.md를 읽는 명령에서 같은 꼴로 남긴다(adapters/codex/parser.ts의 skillFilePlaces).
- * 끝에서 둘째 폴더가 skills가 아니면 null이다. 이름만 같은 다른 자리(설치하지 않은 복사본)를 설치의 사용으로 세지 않는다(짝 5차)
+ * Codex 스킬 설치 자리의 열쇠. 스킬 폴더 경로의 끝 셋을 작은 글자로 이은 것의 지문이다('.codex/skills/<이름>', 묶음 폴더 안이면 'skills/<묶음>/<이름>').
+ * 해석기가 SKILL.md를 읽는 명령에서 같은 꼴로 남긴다(adapters/codex/parser.ts의 skillFilePlaces). 위쪽에 skills 폴더가 없으면 null이다.
+ * 이름만 같은 다른 자리(설치하지 않은 복사본)를 설치의 사용으로 세지 않는다(짝 5·6차)
  */
 export function codexSkillPlaceKey(path: string): string | null {
   const parts = path.split(/[\\/]+/).filter((part) => part !== "");
-  if (parts.length < 3 || parts[parts.length - 2]!.toLowerCase() !== "skills") return null;
-  return fingerprint64(`${parts[parts.length - 3]}/skills/${parts[parts.length - 1]}`.toLowerCase());
+  if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) return null;
+  return fingerprint64(parts.slice(-3).join("/").toLowerCase());
 }
 
 /** 설치가 기록의 이름과 맞는가. Codex는 설치 자리(또는 연결을 푼 실제 자리)의 열쇠, 그 밖은 이름 꼴이나 폴더 이름이다 */
@@ -122,16 +123,21 @@ function hookVerdict(fingerprint: string, owners: ReadonlyMap<string, HookComman
   if (fingerprint === LEGACY_SHARED_HOOK) return "ambiguous";
   const owner = owners.get(fingerprint);
   if (owner === undefined) return "unknown";
-  const selfOwned = owner.plugins.some((id) => isSelfPlugin(id, ids, self));
+  // 몇 프로젝트에서만 켜진 플러그인은 그 프로젝트의 세션에서만 주인이다(짝 6차)
+  const plugins = [...owner.plugins, ...(root === null ? [] : owner.projectPlugins.filter((plugin) => plugin.roots.includes(root)).map((plugin) => plugin.id))];
+  const selfOwned = plugins.some((id) => isSelfPlugin(id, ids, self));
   const inScope = owner.inUserSettings || (root !== null && owner.projectRoots.includes(root));
-  const otherOwned = inScope || owner.plugins.some((id) => !isSelfPlugin(id, ids, self));
+  const otherOwned = inScope || plugins.some((id) => !isSelfPlugin(id, ids, self));
   if (owner.inManaged || (selfOwned && otherOwned)) return "ambiguous";
   if (otherOwned) return "other";
   return selfOwned ? "self" : "unknown";
 }
 
-/** 세션의 프로젝트에서 쓸 수 있게 둔 MCP 서버인가. 프로젝트·로컬 범위는 그 프로젝트의 세션에서만이다. claude.ai 연결은 스캐너가 기록의 이름에서 만들어 내는 것이라 보지 않는다(짝 4·5차) */
-const serverInScope = (server: McpFact, root: string | null): boolean => server.scope !== "claude-ai" && (server.projectRoot === null || server.projectRoot === root);
+/**
+ * 세션의 프로젝트에서 쓸 수 있게 지금 켜 둔 MCP 서버인가. 프로젝트·로컬 범위는 그 프로젝트의 세션에서만이다. claude.ai 연결은 스캐너가 기록의 이름에서 만들어 내는 것이라 보지 않는다(짝 4·5차).
+ * 꺼 둔 서버는 지금 셋팅이 아니다. 훅을 지금 설정으로 보는 것과 같고, 꺼진 이름이 다른 서버의 호출과 맞는 일도 막는다(짝 6차)
+ */
+const serverInScope = (server: McpFact, root: string | null): boolean => server.scope !== "claude-ai" && server.enabled && (server.projectRoot === null || server.projectRoot === root);
 
 /**
  * 점수에 넣는 셋팅 도구들의 기록에서 사용자가 맞춘 도구를 실제로 쓴 날을 모은다. 주 세션과 하위 세션을 합친다.
@@ -205,16 +211,20 @@ export function customUse(
 /**
  * 도구 하나에서 사용자가 맞춘 도구를 쓴 날을 빠짐없이 볼 수 있었는가. 기록 관측이 끝까지 됐고, 쓴 것을 주인에게 잇는 설정(훅 설정과 훅을 가진 플러그인, 스킬 자리)을 다 읽었어야 한다.
  * MCP 관측(읽지 못한 기록 파일을 포함)은 세 도구에 다 있다. 스킬 관측은 Claude Code만 따로 있다(Codex·Gemini CLI는 늘 not-recorded라 보지 않는다).
- * Gemini CLI는 스킬을 설치 목록이 아니라 activate_skill 성공 기록으로 세므로 스킬 자리를 보지 않는다(짝 5차)
+ * Gemini CLI는 스킬을 설치 목록이 아니라 activate_skill 성공 기록으로 세므로 스킬 자리 대신 너무 길어 버린 스킬 줄을 본다(짝 5차).
+ * 서버·훅을 적는 설정 파일을 읽지 못했거나 풀지 못했으면 호출의 주인을 가를 수 없어 볼 수 없었던 것이다(짝 6차)
  */
-export function useObservationComplete(tool: ToolSetup, complete: { skills: boolean; mcp: boolean }): boolean {
-  if (!complete.mcp) return false;
-  if (tool.tool === "gemini") return true;
-  if (tool.tool === "claude-code" && !complete.skills) return false;
+export function useObservationComplete(tool: ToolSetup, input: { complete: { skills: boolean; mcp: boolean }; summaries: readonly SessionSummary[] }): boolean {
+  const bad = (status: FileStatus | null): boolean => status === "unparsable" || status === "unreadable";
+  if (!input.complete.mcp) return false;
+  if (tool.tool === "gemini") return !bad(tool.setup.settings) && !tool.setup.projects.some((project) => bad(project.settingsStatus)) && input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
   const places = tool.setup.unreadableSkillPlaces;
   if (places.user || places.projects.length > 0 || places.plugins.length > 0) return false;
-  if (tool.tool === "claude-code") return tool.setup.hooks.unreadableSettings.length === 0 && tool.setup.hooks.unreadablePlugins.length === 0;
-  return true;
+  if (tool.tool === "codex") return !bad(tool.setup.config) && !tool.setup.projects.some((project) => bad(project.configStatus));
+  const setup = tool.setup;
+  if (!input.complete.skills || setup.hooks.unreadableSettings.length > 0 || setup.hooks.unreadablePlugins.length > 0) return false;
+  const files = [setup.settings.user, setup.claudeJson, setup.pluginsFile, ...setup.settings.managedParts.map((part) => part.status), ...setup.projects.flatMap((project) => [project.settingsStatus, project.localSettingsStatus, project.mcpJsonStatus])];
+  return !files.some(bad);
 }
 
 /** 꾸준히 쓴 종류의 수(사용일 2일 이상)와 셋팅을 쓴 날(종류를 합친 사용일) */

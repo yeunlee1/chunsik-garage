@@ -1,7 +1,7 @@
 // Codex 세션 해석 2. 도구(실행 층의 이름별 호출·결과·오류, 턴마다 호출 층과 실행 층 가운데 큰 쪽), 정체 모를 항목 종류, 사람 요청, 모델과 추론 강도, 압축, 끊은 턴, MCP 호출, 지침 크기, 시각이 없는 세는 줄을 시험한다(설계 9.6, 9.7)
 import { describe, expect, it } from "vitest";
 import { fnv1a64 } from "../../../src/adapters/common/hash.ts";
-import { CodexSessionParser } from "../../../src/adapters/codex/parser.ts";
+import { CodexSessionParser, outputTextOf, skillHeaderShown } from "../../../src/adapters/codex/parser.ts";
 
 const TZ = "Asia/Seoul";
 const T = "2026-11-10T01:00:00Z";
@@ -21,63 +21,91 @@ function run(lines: string[]) {
 const day = (lines: string[]) => run(lines).days["2026-11-10"]!;
 
 describe("스킬 파일 읽기(규칙 2.0.0)", () => {
-  // Codex는 스킬을 쓸 때 SKILL.md를 여는 명령을 남긴다. 실행 명령에 나온 그 경로의 폴더 이름을 지문으로 날마다 센다. 셋팅 단계의 스킬 종류가 쓴다
+  // Codex는 스킬을 쓸 때 SKILL.md를 읽는 명령을 남긴다. 읽는 명령에 나온 스킬 폴더의 자리를, 그 호출의 출력에 스킬 머리말이 나왔을 때만 지문으로 날마다 센다. 셋팅 단계의 스킬 종류가 쓴다(짝 4~6차)
   const exec = (callId: string, input: string, timestamp = T) => line("response_item", { type: "custom_tool_call", name: "exec", call_id: callId, input }, timestamp);
-  // 자리는 '<위 폴더>/skills/<이름>'을 작은 글자로 바꾼 것의 지문이다. 평가가 깐 스킬의 설치 자리와 맞춘다(짝 5차)
+  const command = (callId: string, args: Record<string, unknown>) => line("response_item", { type: "function_call", name: "exec_command", call_id: callId, arguments: JSON.stringify(args) });
+  const output = (callId: string, text: unknown) => line("response_item", { type: "function_call_output", call_id: callId, output: text });
+  const header = (name: string) => `---\nname: ${name}\ndescription: 시험용 스킬\n---\n\n# ${name}\n`;
+  const shown = (callId: string, name = "helper") => output(callId, header(name));
+  // 자리는 스킬 폴더 경로의 끝 셋을 작은 글자로 이은 것의 지문이다. 평가가 깐 스킬의 설치 자리와 맞춘다(짝 5·6차)
   const place = (text: string) => fnv1a64(text);
-  it("읽는 명령에 나온 <위 폴더>/skills/<이름>/SKILL.md의 자리를 호출마다 한 번씩 센다. 경로 구분은 빗금과 역빗금 둘 다다", () => {
+  it("읽는 명령에 나온 SKILL.md의 자리를, 출력에 스킬 머리말이 나온 호출마다 한 번씩 센다. 경로 구분은 빗금과 역빗금 둘 다다", () => {
     const cell = day([
       meta(),
       exec("c1", "Get-Content -Raw 'C:/Users/u/.codex/skills/pair-working/SKILL.md'; Get-Content 'C:/Users/u/.agents/skills/orca-cli/SKILL.md'"),
+      shown("c1", "pair-working"),
       exec("c2", "cat ~/.codex/skills/pair-working/SKILL.md ~/.codex/skills/pair-working/SKILL.md"),
+      shown("c2", "pair-working"),
       line("response_item", { type: "function_call", name: "shell", call_id: "c3", arguments: JSON.stringify({ command: ["powershell", "-c", String.raw`type C:\Users\u\.codex\skills\agent-desktop\SKILL.md`] }) }),
+      // 옛 꼴의 출력은 {output, metadata}를 담은 JSON 글이다
+      output("c3", JSON.stringify({ output: header("agent-desktop"), metadata: { exit_code: 0 } })),
     ]);
     expect(cell.skillReads).toEqual({ [place(".codex/skills/agent-desktop")]: 1, [place(".agents/skills/orca-cli")]: 1, [place(".codex/skills/pair-working")]: 2 });
     // 폴더 이름의 글은 요약에 남기지 않는다(짝 4차)
-    expect(JSON.stringify(run([meta(), exec("c9", "cat ~/.codex/skills/secret-folder-77/SKILL.md")]))).not.toContain("secret-folder-77");
+    expect(JSON.stringify(run([meta(), exec("c9", "cat ~/.codex/skills/secret-folder-77/SKILL.md"), shown("c9", "secret-folder-77")]))).not.toContain("secret-folder-77");
   });
   it("실행 명령이 아닌 호출(파일 고치기, 계획, 메모)에 경로가 나오기만 한 것은 세지 않는다(짝 4차)", () => {
     const other = (callId: string, name: string, input: string) => line("response_item", { type: "custom_tool_call", name, call_id: callId, input });
-    const cell = day([meta(), other("c1", "apply_patch", "*** Update File: ~/.codex/skills/a/SKILL.md"), other("c2", "update_plan", "see ~/.codex/skills/b/SKILL.md"), exec("c3", "cat ~/.codex/skills/c/SKILL.md")]);
+    const cell = day([meta(), other("c1", "apply_patch", "*** Update File: ~/.codex/skills/a/SKILL.md"), shown("c1"), other("c2", "update_plan", "see ~/.codex/skills/b/SKILL.md"), shown("c2"), exec("c3", "cat ~/.codex/skills/c/SKILL.md"), shown("c3", "c")]);
     expect(cell.skillReads).toEqual({ [place(".codex/skills/c")]: 1 });
   });
-  it("경로를 찍기만 하거나 다른 파일(.bak)이거나 명령이 아닌 칸(작업 폴더, 사유)에 나온 것은 세지 않는다(짝 5차)", () => {
-    const command = (callId: string, args: Record<string, unknown>) => line("response_item", { type: "function_call", name: "exec_command", call_id: callId, arguments: JSON.stringify(args) });
+  it("경로를 찍기만 하거나 다른 파일(.bak)이거나 명령이 아닌 칸(작업 폴더, 사유)에 나온 것은 출력이 어떻든 세지 않는다(짝 5차)", () => {
+    const raw = "/home/u/.codex/skills/helper/SKILL.md";
+    const cases = [{ cmd: `Write-Output ${raw}` }, { cmd: `echo "${raw}"` }, { cmd: `Get-Content ${raw}.bak` }, { cmd: "pwd", workdir: raw, justification: `read ${raw}` }, { cmd: `Copy-Item ./SKILL.md ${raw}` }, { cmd: `cat notes.txt; Write-Output ${raw}` }, { cmd: `cat ~/.claude/agents/reviewer.md; ls ${raw}` }];
+    const cell = day([meta(), ...cases.flatMap((args, index) => [command(`c${index}`, args), shown(`c${index}`)])]);
+    expect(cell.skillReads).toEqual({});
+  });
+  it("읽는 명령이 보여도 출력에 스킬 머리말이 없으면 세지 않는다. 명령을 글로 찍기, 다른 파일에서 경로 찾기, 주석, 읽기 실패, 출력이 없는 호출이다(짝 6차)", () => {
     const raw = "/home/u/.codex/skills/helper/SKILL.md";
     const cell = day([
       meta(),
-      command("c1", { cmd: `Write-Output ${raw}` }),
-      command("c2", { cmd: `echo "${raw}"` }),
-      command("c3", { cmd: `Get-Content ${raw}.bak` }),
-      command("c4", { cmd: "pwd", workdir: raw, justification: `read ${raw}` }),
-      command("c5", { cmd: `Copy-Item ./SKILL.md ${raw}` }),
-      command("c6", { cmd: `cat notes.txt; Write-Output ${raw}` }),
+      command("c1", { cmd: `Write-Output 'Get-Content ${raw}'` }),
+      output("c1", `Get-Content ${raw}`),
+      command("c2", { cmd: `rg -F '${raw}' README.md` }),
+      output("c2", `README.md:12: see ${raw}`),
+      command("c3", { cmd: `cat README.md # ${raw}` }),
+      output("c3", "# 안내\n이 저장소의 쓰는 법\n"),
+      command("c4", { cmd: `Get-Content ${raw}` }),
+      output("c4", `Get-Content: Cannot find path '${raw}' because it does not exist.\nProcess exited with code 1`),
+      command("c5", { cmd: `cat ${raw}` }),
     ]);
     expect(cell.skillReads).toEqual({});
   });
-  it("파이프·여러 명령·빈칸이 든 따옴표 경로에서도 읽는 명령과 같은 마디면 센다(짝 5차)", () => {
-    const command = (callId: string, cmd: string) => line("response_item", { type: "function_call", name: "exec_command", call_id: callId, arguments: JSON.stringify({ cmd, workdir: "C:/work" }) });
+  it("파이프·여러 명령·빈칸이 든 따옴표 경로, 줄 번호가 붙은 출력, 묶음 폴더 안의 스킬도 센다(짝 5·6차)", () => {
     const cell = day([
       meta(),
-      command("c1", String.raw`Get-Content -Raw "C:\Users\John Doe\.codex\skills\helper\SKILL.md"`),
-      command("c2", "nl -ba /home/u/.codex/skills/helper/SKILL.md | sed -n '1,120p'"),
-      command("c3", "echo start; sed -n '1,200p' /home/u/.codex/skills/other/SKILL.md"),
+      command("c1", { cmd: String.raw`Get-Content -Raw "C:\Users\John Doe\.codex\skills\helper\SKILL.md"`, workdir: "C:/work" }),
+      shown("c1"),
+      command("c2", { cmd: "nl -ba /home/u/.codex/skills/helper/SKILL.md | sed -n '1,120p'" }),
+      output("c2", "     1\t---\n     2\tname: helper\n     3\tdescription: 시험용\n     4\t---"),
+      command("c3", { cmd: "echo start; sed -n '1,200p' /home/u/.codex/skills/other/SKILL.md" }),
+      shown("c3", "other"),
+      command("c4", { cmd: "cat ~/.codex/skills/team/review/SKILL.md" }),
+      shown("c4", "review"),
     ]);
-    expect(cell.skillReads).toEqual({ [place(".codex/skills/helper")]: 2, [place(".codex/skills/other")]: 1 });
+    expect(cell.skillReads).toEqual({ [place(".codex/skills/helper")]: 2, [place(".codex/skills/other")]: 1, [place("skills/team/review")]: 1 });
   });
-  it("코드 실행 도구의 코드 안 명령은 탈출 글자(\\n)를 풀어 가르고, 파일 읽기 함수(readFile)도 읽는 것으로 본다(짝 5차)", () => {
+  it("코드 실행 도구의 코드 안 명령은 탈출 글자(\\n)를 풀어 가르고, 파일 읽기 함수(readFile)도 읽는 것으로 본다. 출력이 글 조각의 배열이어도 된다(짝 5·6차)", () => {
     const code = (callId: string, input: string) => line("response_item", { type: "custom_tool_call", name: "exec", call_id: callId, input });
+    const pieces = (callId: string, name: string) => line("response_item", { type: "custom_tool_call_output", call_id: callId, output: [{ type: "input_text", text: "실행 결과" }, { type: "input_text", text: header(name) }] });
     const cell = day([
       meta(),
       code("c1", String.raw`const out = await tools.exec_command({cmd:"git status --short\nGet-Content -LiteralPath '.agents/skills/team-style/SKILL.md' -Encoding UTF8"});`),
+      pieces("c1", "team-style"),
       code("c2", String.raw`var txt = await fsx.readFile('C:\\Users\\nancy\\.codex\\skills\\helper\\SKILL.md', 'utf8');`),
+      pieces("c2", "helper"),
       code("c3", String.raw`await tools.exec_command({cmd:"git add -- .agents/skills/team-style/SKILL.md"}); console.log("done")`),
+      pieces("c3", "team-style"),
     ]);
     expect(cell.skillReads).toEqual({ [place(".agents/skills/team-style")]: 1, [place(".codex/skills/helper")]: 1 });
   });
   it("SKILL.md가 아닌 파일, skills 폴더가 아닌 곳, 글이 없는 호출은 세지 않는다", () => {
-    const cell = day([meta(), exec("c1", "cat ~/.codex/skills/x/README.md ~/notes/SKILL.md"), line("response_item", { type: "custom_tool_call", name: "exec", call_id: "c2" })]);
+    const cell = day([meta(), exec("c1", "cat ~/.codex/skills/x/README.md ~/notes/SKILL.md"), shown("c1", "x"), line("response_item", { type: "custom_tool_call", name: "exec", call_id: "c2" }), shown("c2")]);
     expect(cell.skillReads).toEqual({});
+  });
+  it("머리말은 name 줄과 description 줄이 둘 다 있어야 한다. 줄 앞 번호는 떼고 본다", () => {
+    expect([skillHeaderShown(header("x")), skillHeaderShown("12:name: x\n13:description: y"), skillHeaderShown("name: x"), skillHeaderShown("the name: x\ndescription"), skillHeaderShown("")]).toEqual([true, true, false, false, false]);
+    expect([outputTextOf("plain"), outputTextOf(JSON.stringify({ output: "inner" })), outputTextOf([{ text: "a" }, { text: "b" }]), outputTextOf({ content: "c" }), outputTextOf(3)]).toEqual(["plain", "inner", "a\nb", "c", ""]);
   });
 });
 

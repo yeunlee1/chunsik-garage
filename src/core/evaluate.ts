@@ -154,7 +154,7 @@ export function evaluate(input: EvaluationInput): Evaluation {
   // 사용자가 맞춘 도구를 실제로 쓴 날(S6과 셋팅 단계의 재료). 셋팅 사실이 있는 CLI 도구에서만 센다(규칙 2.0.0)
   const use = customUse(withSetup.map((tool, index) => ({ setup: setups[index]!, summaries: tool.input.summaries })), windows, input.self, lookup);
   // 기록이나 주인을 잇는 설정을 다 읽지 못했으면 쓴 날은 찾은 만큼이다. 만점 아래의 S6과 단계 조건은 모름으로 둔다(짝 5차)
-  const useComplete = withSetup.every((tool, index) => useObservationComplete(setups[index]!, tool.input.complete));
+  const useComplete = withSetup.every((tool, index) => useObservationComplete(setups[index]!, tool.input));
   const S6 = s6(setups.length, use, useComplete);
   const measuredTools = [...judged.map((tool) => tool.measured), ...web].sort((a, b) => byText(a.tool, b.tool));
   const board = scoreboard({ merged: { S1, S2, S3, S6, F3, F4, F6, ...intensityRules(usages, usage) }, tools: measuredTools });

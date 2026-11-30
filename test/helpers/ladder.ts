@@ -73,10 +73,10 @@ function guide(path: string, blank = false): InstructionSet {
 
 function hookOwners(): HookCommandOwner[] {
   return [
-    { fingerprint: fp(USER_HOOK), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [] },
-    { fingerprint: fp(SELF_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [SELF_PLUGIN] },
-    { fingerprint: fp(LEGACY_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["superpowers@superpowers-marketplace", SELF_PLUGIN] },
-    { fingerprint: fp(MANAGED_HOOK), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [] },
+    { fingerprint: fp(USER_HOOK), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [] },
+    { fingerprint: fp(SELF_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [SELF_PLUGIN], projectPlugins: [] },
+    { fingerprint: fp(LEGACY_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["superpowers@superpowers-marketplace", SELF_PLUGIN], projectPlugins: [] },
+    { fingerprint: fp(MANAGED_HOOK), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [], projectPlugins: [] },
   ].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
 }
 

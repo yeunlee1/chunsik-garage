@@ -180,17 +180,17 @@ export function fixDetail(fix: FixDetailInput, lang: Lang): string {
   const below = spec.zeroAt > spec.fullAt;
   const perTool = fix.tools.length >= 2;
   const beyond = perTool ? fix.tools.some((tool) => beyondZeroMark(fix.ruleId, tool.value)) : fix.value !== null && beyondZeroMark(fix.ruleId, fix.value);
+  const now = fix.value === null ? null : perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang);
   // 0점이고 0점 기준보다 나쁘면 지금 값과 점수가 오르기 시작하는 값을 적는다. 예상 효과(기준 점수가 오르는 폭)는 셀 수 있을 때만 붙인다(짝 5차)
-  const hint =
-    fix.value !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond
-      ? { now: perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang), start: ruleValueText(fix.ruleId, spec.zeroAt, lang) }
-      : null;
+  const hint = now !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond ? { now, start: ruleValueText(fix.ruleId, spec.zeroAt, lang) } : null;
   if (fix.gain !== null) {
     if (hint !== null) return fill(perTool ? (below ? copy.gainBelowTools : copy.gainAboveTools) : below ? copy.gainBelow : copy.gainAbove, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain, ...hint });
     return fill(copy.gain, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain });
   }
   // 득점 규칙을 하나도 못 잰 기준이라 고쳐도 기준 점수가 없으면 효과 숫자 없이 값만 적는다
   if (fix.measured && hint !== null) return fill(perTool ? (below ? copy.hintBelowTools : copy.hintAboveTools) : below ? copy.hintBelow : copy.hintAbove, hint);
+  // 부분 점수이고 정리할 설치 후보가 없는 규칙(F1 같은 것)은 「정리할 것 0개」가 아니라 지금 값과 만점이 되는 값을 적는다(짝 6차)
+  if (fix.measured && fix.candidates === 0 && now !== null) return fill(copy.aim, { now, full: ruleValueText(fix.ruleId, spec.fullAt, lang) });
   if (!fix.measured) return fill(copy.unmeasured, { candidates: fix.candidates });
   if (fix.unmeasuredTools.length > 0) return fill(copy.otherTools, { candidates: fix.candidates, tools: fix.unmeasuredTools.map((tool) => TOOL_NAMES[tool][lang]).join(", ") });
   return fill(copy.candidates, { candidates: fix.candidates });

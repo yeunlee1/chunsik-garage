@@ -16,8 +16,8 @@ function parse(lines: string[], context = ctx()) {
 }
 
 describe("GeminiSessionParser", () => {
-  it("해석 버전이 있다. MCP 서버 이름의 앞부분마다 세고 스킬은 켜기에 성공한 것만 세도록 바뀌어 3으로 올렸다(이전 캐시를 쓰지 않게, 짝 5차)", () => {
-    expect(GEMINI_PARSER_VERSION).toBe(3);
+  it("해석 버전이 있다. MCP 서버 이름의 앞부분마다 세고 스킬은 켜기에 성공한 것만(짝 5차), MCP는 서버에 닿은 호출만 세도록(짝 6차) 바뀌어 4로 올렸다(이전 캐시를 쓰지 않게)", () => {
+    expect(GEMINI_PARSER_VERSION).toBe(4);
   });
 
   it("사람 요청, 응답, 토큰, 모델, 도구 호출과 결과·오류·취소를 날짜 칸에 센다. 입력 토큰은 캐시를 포함한 값 그대로 두고 캐시는 따로 적는다", () => {
@@ -76,6 +76,15 @@ describe("GeminiSessionParser", () => {
     const denied = { ...call("t1", "run_shell_command", "error", { command: "rm -rf x" }), result: [{ functionResponse: { id: "t1", name: "run_shell_command", response: { error: "Tool execution denied by policy. 막힌 명령" } } }] };
     const summary = parse([meta(), user("u1", "2026-11-10T01:00:01.000Z", "지워 줘"), gemini("g1", "2026-11-10T01:00:04.000Z", { tokens, toolCalls: [denied] })]);
     expect(summary.days["2026-11-10"]!.tools["run_shell_command"]).toMatchObject({ calls: 1, results: 0, errors: 0, deniedByPermission: 1 });
+  });
+
+  it("정책이 막았거나 취소된 MCP 호출은 서버에 닿지 않아 부른 서버로 세지 않는다. 실패한 호출은 닿은 것이다(짝 6차)", () => {
+    const mcp = (id: string, status: string, error?: string) => ({ ...call(id, "mcp_db_query", status), ...(error === undefined ? {} : { result: [{ functionResponse: { id, name: "mcp_db_query", response: { error } } }] }) });
+    const only = (calls: ReturnType<typeof mcp>[]) => parse([meta(), user("u1", "2026-11-10T01:00:01.000Z", "찾아 줘"), gemini("g1", "2026-11-10T01:00:04.000Z", { tokens, toolCalls: calls })]).days["2026-11-10"]!;
+    const blocked = only([mcp("t1", "error", "Tool execution denied by policy. 막힘"), mcp("t2", "cancelled")]);
+    expect(blocked.mcpCalls).toEqual({});
+    expect(blocked.tools["mcp_db"]).toMatchObject({ calls: 2, deniedByPermission: 1, unknownDenial: 1 });
+    expect(only([mcp("t3", "error", "connection refused"), mcp("t4", "success")]).mcpCalls).toEqual({ db: 2 });
   });
 
   it("셸 도구는 상태가 success여도 결과 글 끝의 Exit Code가 0이 아니면 오류다. 명령 출력 안의 같은 글에는 속지 않는다", () => {

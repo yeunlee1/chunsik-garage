@@ -1275,8 +1275,8 @@ function usedSkillNamesOf(tool, cell) {
 }
 function codexSkillPlaceKey(path) {
   const parts = path.split(/[\\/]+/).filter((part) => part !== "");
-  if (parts.length < 3 || parts[parts.length - 2].toLowerCase() !== "skills") return null;
-  return fingerprint64(`${parts[parts.length - 3]}/skills/${parts[parts.length - 1]}`.toLowerCase());
+  if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) return null;
+  return fingerprint64(parts.slice(-3).join("/").toLowerCase());
 }
 var skillMatches = (tool, skill, name) => tool === "codex" ? codexSkillPlaceKey(skill.path) === name || skill.realPath !== null && codexSkillPlaceKey(skill.realPath) === name : skill.recordNames.includes(name) || lastSegment(skill.path) === name;
 function hookVerdict(fingerprint, owners, ids, self, root) {
@@ -1284,14 +1284,15 @@ function hookVerdict(fingerprint, owners, ids, self, root) {
   if (fingerprint === LEGACY_SHARED_HOOK) return "ambiguous";
   const owner = owners.get(fingerprint);
   if (owner === void 0) return "unknown";
-  const selfOwned = owner.plugins.some((id) => isSelfPlugin(id, ids, self));
+  const plugins = [...owner.plugins, ...root === null ? [] : owner.projectPlugins.filter((plugin) => plugin.roots.includes(root)).map((plugin) => plugin.id)];
+  const selfOwned = plugins.some((id) => isSelfPlugin(id, ids, self));
   const inScope = owner.inUserSettings || root !== null && owner.projectRoots.includes(root);
-  const otherOwned = inScope || owner.plugins.some((id) => !isSelfPlugin(id, ids, self));
+  const otherOwned = inScope || plugins.some((id) => !isSelfPlugin(id, ids, self));
   if (owner.inManaged || selfOwned && otherOwned) return "ambiguous";
   if (otherOwned) return "other";
   return selfOwned ? "self" : "unknown";
 }
-var serverInScope = (server, root) => server.scope !== "claude-ai" && (server.projectRoot === null || server.projectRoot === root);
+var serverInScope = (server, root) => server.scope !== "claude-ai" && server.enabled && (server.projectRoot === null || server.projectRoot === root);
 function customUse(tools2, windows, self, lookup = () => null) {
   const score = new Set(windows.scoreDates);
   const days = { hooks: /* @__PURE__ */ new Set(), skills: /* @__PURE__ */ new Set(), mcp: /* @__PURE__ */ new Set() };
@@ -1350,14 +1351,17 @@ function customUse(tools2, windows, self, lookup = () => null) {
     ambiguousSkillDays: [...ambiguousSkill].filter((date) => !days.skills.has(date)).length
   };
 }
-function useObservationComplete(tool, complete) {
-  if (!complete.mcp) return false;
-  if (tool.tool === "gemini") return true;
-  if (tool.tool === "claude-code" && !complete.skills) return false;
+function useObservationComplete(tool, input) {
+  const bad = (status) => status === "unparsable" || status === "unreadable";
+  if (!input.complete.mcp) return false;
+  if (tool.tool === "gemini") return !bad(tool.setup.settings) && !tool.setup.projects.some((project) => bad(project.settingsStatus)) && input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
   const places = tool.setup.unreadableSkillPlaces;
   if (places.user || places.projects.length > 0 || places.plugins.length > 0) return false;
-  if (tool.tool === "claude-code") return tool.setup.hooks.unreadableSettings.length === 0 && tool.setup.hooks.unreadablePlugins.length === 0;
-  return true;
+  if (tool.tool === "codex") return !bad(tool.setup.config) && !tool.setup.projects.some((project) => bad(project.configStatus));
+  const setup = tool.setup;
+  if (!input.complete.skills || setup.hooks.unreadableSettings.length > 0 || setup.hooks.unreadablePlugins.length > 0) return false;
+  const files = [setup.settings.user, setup.claudeJson, setup.pluginsFile, ...setup.settings.managedParts.map((part) => part.status), ...setup.projects.flatMap((project) => [project.settingsStatus, project.localSettingsStatus, project.mcpJsonStatus])];
+  return !files.some(bad);
 }
 function steadiness(use) {
   const steadyKinds = CUSTOM_KINDS.filter((kind) => use.days[kind].length >= STEADY_DAYS).length;
@@ -1603,7 +1607,7 @@ function evaluate(input) {
   const { S1, S2, S3, safeguards, setupProblems } = mergedSetupRules(setups);
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage2, input.projects);
   const use = customUse(withSetup.map((tool, index) => ({ setup: setups[index], summaries: tool.input.summaries })), windows, input.self, lookup);
-  const useComplete = withSetup.every((tool, index) => useObservationComplete(setups[index], tool.input.complete));
+  const useComplete = withSetup.every((tool, index) => useObservationComplete(setups[index], tool.input));
   const S6 = s6(setups.length, use, useComplete);
   const measuredTools = [...judged.map((tool) => tool.measured), ...web].sort((a, b) => byText8(a.tool, b.tool));
   const board = scoreboard({ merged: { S1, S2, S3, S6, F3, F4, F6, ...intensityRules(usages, usage2) }, tools: measuredTools });
@@ -1659,8 +1663,8 @@ var AXIS_NAMES = {
   intensity: { en: "Intensity", ko: "\uAC15\uB3C4" }
 };
 var SUMMARY_COPY = {
-  en: { credentials: "{count} {count:place in your settings has|places in your settings have} an API key or token written as it is. See where in the report page and move {count:it|them} into environment variables.", best: "{name} {value}", gain: "{axis} up to +{gain}", gainBelow: "{axis} up to +{gain} \xB7 now {now}, rises only below {start}", gainAbove: "{axis} up to +{gain} \xB7 now {now}, rises only above {start}", gainBelowTools: "{axis} up to +{gain} \xB7 now {now}, each rises only below {start}", gainAboveTools: "{axis} up to +{gain} \xB7 now {now}, each rises only above {start}", hintBelow: "now {now}, rises only below {start}", hintAbove: "now {now}, rises only above {start}", hintBelowTools: "now {now}, each rises only below {start}", hintAboveTools: "now {now}, each rises only above {start}", toolJoin: " and ", unmeasured: "{candidates} to clean up \xB7 share not measured", otherTools: "{candidates} to clean up \xB7 share for {tools} not measured", candidates: "{candidates} to clean up", stage: "setup stage {stage} (ceiling {ceiling})", stageTop: "setup stage 4 (no ceiling)", stageCapped: "{base}, average {mean} held at the ceiling" },
-  ko: { credentials: "\uC124\uC815 {count}\uACF3\uC5D0 API \uD0A4\uB098 \uD1A0\uD070\uC774 \uADF8\uB300\uB85C \uC801\uD600 \uC788\uC2B5\uB2C8\uB2E4. \uACB0\uACFC \uD654\uBA74\uC5D0\uC11C \uC704\uCE58\uB97C \uBCF4\uACE0 \uD658\uACBD \uBCC0\uC218\uB85C \uC62E\uAE30\uC138\uC694.", best: "{name} {value}", gain: "{axis} \uCD5C\uB300 +{gain}", gainBelow: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAbove: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainBelowTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAboveTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintBelow: "\uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintAbove: "\uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintBelowTools: "\uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintAboveTools: "\uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", toolJoin: "\xB7", unmeasured: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", otherTools: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 {tools}\uC758 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", candidates: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C", stage: "\uC14B\uD305 {stage}\uB2E8\uACC4(\uCC9C\uC7A5 {ceiling}\uC810)", stageTop: "\uC14B\uD305 4\uB2E8\uACC4(\uCC9C\uC7A5 \uC5C6\uC74C)", stageCapped: "{base}, \uD3C9\uADE0 {mean}\uC810\uC774 \uCC9C\uC7A5\uC5D0 \uAC78\uB9BC" }
+  en: { credentials: "{count} {count:place in your settings has|places in your settings have} an API key or token written as it is. See where in the report page and move {count:it|them} into environment variables.", best: "{name} {value}", gain: "{axis} up to +{gain}", gainBelow: "{axis} up to +{gain} \xB7 now {now}, rises only below {start}", gainAbove: "{axis} up to +{gain} \xB7 now {now}, rises only above {start}", gainBelowTools: "{axis} up to +{gain} \xB7 now {now}, each rises only below {start}", gainAboveTools: "{axis} up to +{gain} \xB7 now {now}, each rises only above {start}", hintBelow: "now {now}, rises only below {start}", hintAbove: "now {now}, rises only above {start}", hintBelowTools: "now {now}, each rises only below {start}", hintAboveTools: "now {now}, each rises only above {start}", aim: "now {now} \u2192 full marks at {full}", toolJoin: " and ", unmeasured: "{candidates} to clean up \xB7 share not measured", otherTools: "{candidates} to clean up \xB7 share for {tools} not measured", candidates: "{candidates} to clean up", stage: "setup stage {stage} (ceiling {ceiling})", stageTop: "setup stage 4 (no ceiling)", stageCapped: "{base}, average {mean} held at the ceiling" },
+  ko: { credentials: "\uC124\uC815 {count}\uACF3\uC5D0 API \uD0A4\uB098 \uD1A0\uD070\uC774 \uADF8\uB300\uB85C \uC801\uD600 \uC788\uC2B5\uB2C8\uB2E4. \uACB0\uACFC \uD654\uBA74\uC5D0\uC11C \uC704\uCE58\uB97C \uBCF4\uACE0 \uD658\uACBD \uBCC0\uC218\uB85C \uC62E\uAE30\uC138\uC694.", best: "{name} {value}", gain: "{axis} \uCD5C\uB300 +{gain}", gainBelow: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAbove: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainBelowTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAboveTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintBelow: "\uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintAbove: "\uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintBelowTools: "\uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintAboveTools: "\uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", aim: "\uC9C0\uAE08 {now} \u2192 \uB9CC\uC810 {full}", toolJoin: "\xB7", unmeasured: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", otherTools: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 {tools}\uC758 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", candidates: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C", stage: "\uC14B\uD305 {stage}\uB2E8\uACC4(\uCC9C\uC7A5 {ceiling}\uC810)", stageTop: "\uC14B\uD305 4\uB2E8\uACC4(\uCC9C\uC7A5 \uC5C6\uC74C)", stageCapped: "{base}, \uD3C9\uADE0 {mean}\uC810\uC774 \uCC9C\uC7A5\uC5D0 \uAC78\uB9BC" }
 };
 var REASON_COPY = {
   unsupported: {
@@ -2521,7 +2525,7 @@ var SETUP_COPY = {
       fix: "Use the tools you set up on more days",
       problem: "The tools you set up add up to {value}.",
       prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on most days, or two kinds on two or more days each, reaches full marks.",
-      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 1 if they were used on 12 or more days in all, up to 2. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill (it has no other sign of a skill in use, so reading it also counts; printing, copying, or checking the path does not) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers set only for another project, and MCP servers that are not in your settings are not counted.",
+      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 1 if they were used on 12 or more days in all, up to 2. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show its header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers set only for another project, MCP servers that are turned off or not in your settings, and Gemini CLI calls blocked by policy or cancelled are not counted.",
       evidence: "Days with hooks {hookDays} \xB7 days with skills {skillDays} \xB7 days with MCP servers {mcpDays} \xB7 days with any of them {setupDays} \xB7 kinds used on 2 or more days {steadyKinds} \xB7 hook runs with an unclear owner {ambiguousHookRuns} \xB7 hook runs with an unknown owner {unknownHookRuns}",
       unit: "{value:point|points} of 2",
       reasons: { no_data: NO_TOOL.en }
@@ -2533,7 +2537,7 @@ var SETUP_COPY = {
       fix: "\uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uB354 \uC5EC\uB7EC \uB0A0 \uC4F0\uAE30",
       problem: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uC758 \uC810\uC218\uAC00 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uC77C\uC5D0 \uB9DE\uB294 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uB9DE\uCD94\uACE0 \uC5EC\uB7EC \uB0A0 \uC4F0\uC138\uC694. \uD55C \uC885\uB958\uB97C \uAC70\uC758 \uB9E4\uC77C \uC4F0\uAC70\uB098, \uB450 \uC885\uB958\uB97C \uAC01\uAC01 \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uBA74 \uB9CC\uC810\uC785\uB2C8\uB2E4.",
-      method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 12\uC77C \uC774\uC0C1\uC774\uBA74 1\uC744 \uB354\uD55C \uAC12\uC785\uB2C8\uB2E4(2\uC5D0\uC11C \uC790\uB984). Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uAE54\uB9B0 \uC2A4\uD0AC\uC758 SKILL.md\uB97C \uC77D\uB294 \uBA85\uB839\uC73C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4. \uACBD\uB85C\uB97C \uCC0D\uAC70\uB098 \uC62E\uAE30\uAC70\uB098 \uC788\uB294\uC9C0\uB9CC \uBCF8 \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uCF20 \uC2A4\uD0AC(\uB0B4\uC7A5 \uC2A4\uD0AC\uC740 \uBE8C)\uACFC MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5, \uB2E4\uB978 \uD504\uB85C\uC81D\uD2B8\uC5D0\uB9CC \uB454 \uD6C5\uACFC MCP \uC11C\uBC84, \uC124\uC815\uC5D0 \uC5C6\uB294 MCP \uC11C\uBC84\uB294 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 12\uC77C \uC774\uC0C1\uC774\uBA74 1\uC744 \uB354\uD55C \uAC12\uC785\uB2C8\uB2E4(2\uC5D0\uC11C \uC790\uB984). Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uAE54\uB9B0 \uC2A4\uD0AC\uC758 SKILL.md\uB97C \uC77D\uACE0 \uCD9C\uB825\uC5D0 \uC2A4\uD0AC \uBA38\uB9AC\uB9D0\uC774 \uB098\uC628 \uBA85\uB839\uC73C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4. \uACBD\uB85C\uB97C \uCC0D\uAC70\uB098 \uCC3E\uAC70\uB098 \uC62E\uAE30\uAC70\uB098 \uC788\uB294\uC9C0\uB9CC \uBCF8 \uAC83, \uC77D\uAE30\uC5D0 \uC2E4\uD328\uD55C \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uCF20 \uC2A4\uD0AC(\uB0B4\uC7A5 \uC2A4\uD0AC\uC740 \uBE8C)\uACFC MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5, \uB2E4\uB978 \uD504\uB85C\uC81D\uD2B8\uC5D0\uB9CC \uB454 \uD6C5\uACFC MCP \uC11C\uBC84, \uAEBC \uB450\uC5C8\uAC70\uB098 \uC124\uC815\uC5D0 \uC5C6\uB294 MCP \uC11C\uBC84, Gemini CLI\uC5D0\uC11C \uC815\uCC45\uC774 \uB9C9\uC558\uAC70\uB098 \uCDE8\uC18C\uD55C \uD638\uCD9C\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       evidence: "\uD6C5\uC744 \uC4F4 \uB0A0 {hookDays} \xB7 \uC2A4\uD0AC\uC744 \uC4F4 \uB0A0 {skillDays} \xB7 MCP \uC11C\uBC84\uB97C \uC4F4 \uB0A0 {mcpDays} \xB7 \uD558\uB098\uB77C\uB3C4 \uC4F4 \uB0A0 {setupDays} \xB7 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958 {steadyKinds} \xB7 \uC8FC\uC778\uC774 \uBAA8\uD638\uD55C \uD6C5 \uC2E4\uD589 {ambiguousHookRuns} \xB7 \uC8FC\uC778\uC744 \uBAA8\uB974\uB294 \uD6C5 \uC2E4\uD589 {unknownHookRuns}",
       unit: "\uC810/2",
       reasons: { no_data: NO_TOOL.ko }
@@ -3635,12 +3639,14 @@ function fixDetail(fix, lang) {
   const below = spec.zeroAt > spec.fullAt;
   const perTool = fix.tools.length >= 2;
   const beyond = perTool ? fix.tools.some((tool) => beyondZeroMark(fix.ruleId, tool.value)) : fix.value !== null && beyondZeroMark(fix.ruleId, fix.value);
-  const hint = fix.value !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond ? { now: perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy2.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang), start: ruleValueText(fix.ruleId, spec.zeroAt, lang) } : null;
+  const now = fix.value === null ? null : perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy2.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang);
+  const hint = now !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond ? { now, start: ruleValueText(fix.ruleId, spec.zeroAt, lang) } : null;
   if (fix.gain !== null) {
     if (hint !== null) return fill(perTool ? below ? copy2.gainBelowTools : copy2.gainAboveTools : below ? copy2.gainBelow : copy2.gainAbove, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain, ...hint });
     return fill(copy2.gain, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain });
   }
   if (fix.measured && hint !== null) return fill(perTool ? below ? copy2.hintBelowTools : copy2.hintAboveTools : below ? copy2.hintBelow : copy2.hintAbove, hint);
+  if (fix.measured && fix.candidates === 0 && now !== null) return fill(copy2.aim, { now, full: ruleValueText(fix.ruleId, spec.fullAt, lang) });
   if (!fix.measured) return fill(copy2.unmeasured, { candidates: fix.candidates });
   if (fix.unmeasuredTools.length > 0) return fill(copy2.otherTools, { candidates: fix.candidates, tools: fix.unmeasuredTools.map((tool) => TOOL_NAMES[tool][lang]).join(", ") });
   return fill(copy2.candidates, { candidates: fix.candidates });
@@ -6861,7 +6867,8 @@ var EXEC_TOOLS = /* @__PURE__ */ new Map([
 var CODEX_SHELL_TOOLS = ["shell"];
 var NON_TOOL_ITEMS = /* @__PURE__ */ new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
 var CALL_TYPES = /* @__PURE__ */ new Set(["function_call", "custom_tool_call", "web_search_call"]);
-var SKILL_FILE = /([^\\/:*?"<>|'`$\s]+)[\\/]+skills[\\/]+([^\\/:*?"<>|'`$\s]+)[\\/]+SKILL\.md(?![^\s"'`;|&)<>,\]}])/gi;
+var SKILL_MD = /SKILL\.md(?![^\s"'`;|&)<>,\]}])/gi;
+var PATH_STOP = /[\s"'`(=,;|&<>]/;
 var COMMAND_BREAK = /;|&&|\|\||\||\n|&/g;
 var READ_VERB = /(?:^|[\s"'(`=.])(?:cat|type|gc|get-content|sed|head|tail|less|more|nl|bat|awk|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile)(?=[\s"'`()]|$)/i;
 function unescapeCode(text) {
@@ -6883,16 +6890,51 @@ function commandTextOf(raw) {
 function skillFilePlaces(command) {
   if (!/skill\.md/i.test(command)) return [];
   const places = /* @__PURE__ */ new Set();
-  for (const match of command.matchAll(SKILL_FILE)) {
+  for (const match of command.matchAll(SKILL_MD)) {
     const at = match.index;
+    let from = at;
+    while (from > 0 && !PATH_STOP.test(command[from - 1])) from--;
+    const token = command.slice(from, at);
+    if (!/[\\/]$/.test(token)) continue;
+    const parts = token.split(/[\\/]+/).filter((part) => part !== "");
+    if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) continue;
     let start = 0;
-    for (const brk of command.slice(0, at).matchAll(COMMAND_BREAK)) start = brk.index + brk[0].length;
-    if (!READ_VERB.test(command.slice(start, at))) continue;
-    places.add(`${match[1]}/skills/${match[2]}`.toLowerCase());
+    for (const brk of command.slice(0, from).matchAll(COMMAND_BREAK)) start = brk.index + brk[0].length;
+    if (!READ_VERB.test(command.slice(start, from))) continue;
+    places.add(parts.slice(-3).join("/").toLowerCase());
   }
   return [...places];
 }
-var CODEX_PARSER_VERSION = 5;
+function outputTextOf(output) {
+  if (typeof output === "string") {
+    if (output.startsWith("{")) {
+      try {
+        const inner = obj2(JSON.parse(output))?.output;
+        if (typeof inner === "string") return inner;
+      } catch {
+      }
+    }
+    return output;
+  }
+  if (Array.isArray(output)) return output.map((part) => {
+    const text = obj2(part)?.text;
+    return typeof text === "string" ? text : "";
+  }).join("\n");
+  const content = obj2(output)?.content;
+  return typeof content === "string" ? content : "";
+}
+function skillHeaderShown(text) {
+  let name = false;
+  let description2 = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/^\s*(?:L?\d+[:\t|]\s?)?/, "");
+    if (/^name\s*:\s*\S/.test(line)) name = true;
+    else if (/^description\s*:/.test(line)) description2 = true;
+    if (name && description2) return true;
+  }
+  return false;
+}
+var CODEX_PARSER_VERSION = 6;
 var SUB_THREAD_SOURCES = /* @__PURE__ */ new Set(["subagent", "guardian_review", "memory_consolidation"]);
 var obj2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
 var num2 = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -6960,6 +7002,8 @@ var CodexSessionParser = class {
   /** 지금 묶음(턴, 또는 턴 밖)에서 날짜마다 센 호출 층과 실행 층의 도구 수. 날짜를 몰라 세지 못한 줄은 넣지 않는다 */
   groupCalls = /* @__PURE__ */ new Map();
   groupExec = /* @__PURE__ */ new Map();
+  /** 스킬 파일을 읽는 것으로 보이는 실행 호출(call_id → 그 날짜와 자리의 지문). 출력에 스킬 머리말이 나와야 센다(짝 6차) */
+  pendingSkillReads = /* @__PURE__ */ new Map();
   unknownItemTypes = nameRecord();
   instructionChars = null;
   /** 자기 기록의 지문(이어받아 뺀 것도 넣는다. 손자 세션이 같은 앞부분을 다시 이어받을 수 있다) */
@@ -7108,11 +7152,18 @@ var CodexSessionParser = class {
         const callName = str2(payload.name);
         const text = callName !== null && EXEC_CALLS.has(callName) ? typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null : null;
         const places = text === null ? [] : skillFilePlaces(commandTextOf(text));
-        if (places.length > 0) {
-          const reads = this.day(date).skillReads;
-          for (const place of places.map(fnv1a64)) reads[place] = (Object.hasOwn(reads, place) ? reads[place] : 0) + 1;
-        }
+        if (places.length > 0 && callId !== null) this.pendingSkillReads.set(callId, { date, places: places.map(fnv1a64) });
       }
+      return;
+    }
+    if (row.type === "response_item" && (payload.type === "function_call_output" || payload.type === "custom_tool_call_output")) {
+      const callId = str2(payload.call_id);
+      const pending = callId === null ? void 0 : this.pendingSkillReads.get(callId);
+      if (pending === void 0) return;
+      this.pendingSkillReads.delete(callId);
+      if (!skillHeaderShown(outputTextOf(payload.output))) return;
+      const reads = this.day(pending.date).skillReads;
+      for (const place of pending.places) reads[place] = (Object.hasOwn(reads, place) ? reads[place] : 0) + 1;
       return;
     }
     if (row.type === "event_msg" && payload.type === "item_completed") return this.item(obj2(payload.item));
@@ -7310,7 +7361,7 @@ var GEMINI_USAGE_MARKERS = [
 ];
 
 // src/adapters/gemini/parser.ts
-var GEMINI_PARSER_VERSION = 3;
+var GEMINI_PARSER_VERSION = 4;
 var GEMINI_SHELL_TOOLS = ["run_shell_command"];
 var SUBAGENT_TOOLS2 = /* @__PURE__ */ new Set(["invoke_agent"]);
 var SKILL_TOOL = "activate_skill";
@@ -7630,16 +7681,18 @@ var GeminiSessionParser = class {
       counts.calls++;
       const status = str3(call.status);
       const texts = responseTexts(call.result);
+      let ran = false;
       if (status === "error" && texts.some((text) => text.startsWith(POLICY_DENIAL))) {
         counts.deniedByPermission++;
       } else if (status === "success" || status === "error") {
+        ran = true;
         counts.results++;
         const failedExit = GEMINI_SHELL_TOOLS.includes(name) && texts.some((text) => Number(EXIT_CODE.exec(unwrapped(text))?.[1] ?? 0) !== 0);
         if (status === "error" || failedExit) counts.errors++;
       } else if (status === "cancelled") {
         counts.unknownDenial++;
       }
-      for (const candidate of geminiMcpServerCandidates(name)) bump2(day.mcpCalls, candidate);
+      if (ran) for (const candidate of geminiMcpServerCandidates(name)) bump2(day.mcpCalls, candidate);
       if (name === SKILL_TOOL && status === "success") {
         const skill = str3(obj3(call.args)?.name);
         if (skill !== null) this.skillSignal(day, skill).tool++;
@@ -11225,19 +11278,40 @@ async function scanClaudeSetup(input) {
       const fingerprint = hookFingerprint(command);
       if (fingerprint === null) continue;
       let owner = owners.get(fingerprint);
-      if (owner === void 0) owners.set(fingerprint, owner = { inUserSettings: false, projectRoots: /* @__PURE__ */ new Set(), inManaged: false, plugins: /* @__PURE__ */ new Set() });
+      if (owner === void 0) owners.set(fingerprint, owner = { inUserSettings: false, projectRoots: /* @__PURE__ */ new Set(), inManaged: false, plugins: /* @__PURE__ */ new Set(), projectPlugins: /* @__PURE__ */ new Map() });
       mark(owner);
     }
   };
   own(userView.hooks, (owner) => owner.inUserSettings = true);
   for (const [root, c] of contexts) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => owner.projectRoots.add(root));
   for (const { hooks } of managedLayer.hookSources) own(hooks, (owner) => owner.inManaged = true);
+  const rootOfContext = new Map([...contexts].map(([root, c]) => [c, root]));
   for (const plugin of allPlugins) {
     const forced = managedView.enabledPlugins[plugin.id] === true;
-    if (!forced && !pluginContexts(plugin).some((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled))) continue;
-    for (const events of plugin.hookEvents) own(events, (owner) => forced ? owner.inManaged = true : owner.plugins.add(plugin.id));
+    const enabledIn = forced ? [] : pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
+    if (!forced && enabledIn.length === 0) continue;
+    const anywhere = enabledIn.includes(global);
+    const roots = enabledIn.flatMap((context) => rootOfContext.has(context) ? [rootOfContext.get(context)] : []);
+    for (const events of plugin.hookEvents) {
+      own(events, (owner) => {
+        if (forced) owner.inManaged = true;
+        else if (anywhere) owner.plugins.add(plugin.id);
+        else {
+          const set = owner.projectPlugins.get(plugin.id) ?? /* @__PURE__ */ new Set();
+          for (const root of roots) set.add(root);
+          owner.projectPlugins.set(plugin.id, set);
+        }
+      });
+    }
   }
-  const commandOwners = [...owners.entries()].sort(([a], [b]) => cmp2(a, b)).map(([fingerprint, owner]) => ({ fingerprint, inUserSettings: owner.inUserSettings, projectRoots: [...owner.projectRoots].sort(cmp2), inManaged: owner.inManaged, plugins: [...owner.plugins].sort(cmp2) }));
+  const commandOwners = [...owners.entries()].sort(([a], [b]) => cmp2(a, b)).map(([fingerprint, owner]) => ({
+    fingerprint,
+    inUserSettings: owner.inUserSettings,
+    projectRoots: [...owner.projectRoots].sort(cmp2),
+    inManaged: owner.inManaged,
+    plugins: [...owner.plugins].sort(cmp2),
+    projectPlugins: [...owner.projectPlugins.entries()].sort(([a], [b]) => cmp2(a, b)).map(([id, roots]) => ({ id, roots: [...roots].sort(cmp2) }))
+  }));
   const mentionedByHook = (skill) => {
     const fragments = [normalizePath(skill.path), skill.realPath ?? "", `/skills/${skill.dirName}`].filter((f) => f !== "").map((f) => f.toLowerCase());
     return commandTexts.some((text) => fragments.some((fragment) => text.includes(fragment)));

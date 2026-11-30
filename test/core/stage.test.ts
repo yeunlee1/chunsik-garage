@@ -73,7 +73,7 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
   });
   it("프로젝트 설정의 훅과 프로젝트 범위의 MCP 서버는 그 프로젝트의 세션에서만 사용자가 맞춘 것으로 센다(짝 5차)", () => {
     const fp = (command: string) => hookFingerprint(command)!;
-    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("lint-a"), inUserSettings: false, projectRoots: ["/work/a"], inManaged: false, plugins: [] }, { fingerprint: fp("guard-all"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [] }] };
+    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("lint-a"), inUserSettings: false, projectRoots: ["/work/a"], inManaged: false, plugins: [], projectPlugins: [] }, { fingerprint: fp("guard-all"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [] }] };
     const servers = [mcpServer("db", { scope: "project", projectRoot: "/work/a" })];
     const cell = { responses: 1, hookCommands: { [fp("lint-a")]: 1 }, mcpCalls: { db: 1 } };
     const sessions: SummaryInput[] = [
@@ -88,6 +88,24 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     expect(use.days.hooks).toEqual(["2026-11-10", "2026-11-12"]);
     expect(use.unknownHookRuns).toBe(1);
     expect(use.days.mcp).toEqual(["2026-11-10"]);
+  });
+  it("몇 프로젝트에서만 켜진 플러그인의 훅은 그 프로젝트의 세션에서만 그 플러그인의 것이다(짝 6차)", () => {
+    const fp = (command: string) => hookFingerprint(command)!;
+    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("plugin-lint"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [{ id: "lint@m", roots: ["/work/a"] }] }] };
+    const cell = { responses: 1, hookCommands: { [fp("plugin-lint")]: 1 } };
+    const sessions: SummaryInput[] = [
+      { cwd: "/work/a", days: { "2026-11-10": cell } },
+      { cwd: "/work/b", days: { "2026-11-11": cell } },
+    ];
+    const lookup = (cwd: string | null) => (cwd === "/work/a" || cwd === "/work/b" ? project(cwd) : null);
+    const use = customUse([claude({ hooks }, sessions)], windows, SELF, lookup);
+    expect(use.days.hooks).toEqual(["2026-11-10"]);
+    expect(use.unknownHookRuns).toBe(1);
+  });
+  it("꺼 둔 MCP 서버는 지금 셋팅이 아니라 세지 않는다(짝 6차)", () => {
+    const servers = [mcpServer("db", { enabled: false }), mcpServer("ctx")];
+    const use = customUse([claude({ mcpServers: servers }, [on("2026-11-10", { mcpCalls: { db: 1 } }), on("2026-11-11", { mcpCalls: { ctx: 1 } })])], windows, SELF);
+    expect(use.days.mcp).toEqual(["2026-11-11"]);
   });
   it("점수 구간 밖의 날은 세지 않는다", () => {
     const use = customUse([claude({ mcpServers: [mcpServer("ctx")] }, [on("2026-10-01", { mcpCalls: { ctx: 1 } })])], windows, SELF);
@@ -180,16 +198,32 @@ describe("단계", () => {
   });
 });
 
-describe("쓴 날을 볼 수 있었는가(짝 5차)", () => {
-  const complete = { skills: true, mcp: true };
+describe("쓴 날을 볼 수 있었는가(짝 5·6차)", () => {
+  const seen = (complete = { skills: true, mcp: true }, summaries: ReturnType<typeof summary>[] = []) => ({ complete, summaries });
   it("기록 관측이 끝까지 되고 주인을 잇는 설정을 다 읽었어야 한다. Codex·Gemini CLI의 스킬 관측 표시는 보지 않는다", () => {
-    expect(useObservationComplete(claude({}).setup, complete)).toBe(true);
-    expect(useObservationComplete(claude({}).setup, { skills: false, mcp: true })).toBe(false);
-    expect(useObservationComplete(claude({ hooks: { ...facts().hooks, unreadableSettings: ["/home/u/.claude/settings.json"] } }).setup, complete)).toBe(false);
-    expect(useObservationComplete(claude({ unreadableSkillPlaces: { user: true, projects: [], plugins: [] } }).setup, complete)).toBe(false);
-    expect(useObservationComplete(codex({}).setup, { skills: false, mcp: true })).toBe(true);
-    expect(useObservationComplete(codex({ unreadableSkillPlaces: { user: false, projects: ["/work/a"], plugins: [] } }).setup, complete)).toBe(false);
-    expect(useObservationComplete(codex({}).setup, { skills: true, mcp: false })).toBe(false);
+    expect(useObservationComplete(claude({}).setup, seen())).toBe(true);
+    expect(useObservationComplete(claude({}).setup, seen({ skills: false, mcp: true }))).toBe(false);
+    expect(useObservationComplete(claude({ hooks: { ...facts().hooks, unreadableSettings: ["/home/u/.claude/settings.json"] } }).setup, seen())).toBe(false);
+    expect(useObservationComplete(claude({ unreadableSkillPlaces: { user: true, projects: [], plugins: [] } }).setup, seen())).toBe(false);
+    expect(useObservationComplete(codex({}).setup, seen({ skills: false, mcp: true }))).toBe(true);
+    expect(useObservationComplete(codex({ unreadableSkillPlaces: { user: false, projects: ["/work/a"], plugins: [] } }).setup, seen())).toBe(false);
+    expect(useObservationComplete(codex({}).setup, seen({ skills: true, mcp: false }))).toBe(false);
+  });
+  it("서버·훅을 적는 설정 파일을 풀지 못했으면 볼 수 없었던 것이다. 없는 파일은 괜찮다(짝 6차)", () => {
+    const ok = facts();
+    expect(useObservationComplete(claude({ settings: { ...ok.settings, user: "unparsable" } }).setup, seen())).toBe(false);
+    expect(useObservationComplete(claude({ claudeJson: "unreadable" }).setup, seen())).toBe(false);
+    expect(useObservationComplete(claude({ projects: [project("/work/a", { mcpJsonStatus: "unparsable" })] }).setup, seen())).toBe(false);
+    expect(useObservationComplete(claude({ settings: { ...ok.settings, user: "missing" } }).setup, seen())).toBe(true);
+    expect(useObservationComplete(codex({ config: "unparsable" }).setup, seen())).toBe(false);
+    expect(useObservationComplete(codex({ projects: [codexProject("/work/a", { configStatus: "unparsable" })] }).setup, seen())).toBe(false);
+  });
+  it("Gemini CLI는 설정을 풀지 못했거나 너무 길어 버린 스킬 줄이 있으면 볼 수 없었던 것이다(짝 6차)", () => {
+    const gemini = (settings: "ok" | "unparsable") => ({ tool: "gemini", setup: { settings, projects: [], skills: [], mcpServers: [] } }) as unknown as ToolSetup;
+    const dropped = summary({ missing: { lines: 0, brokenLines: 0, tailFragments: 0, tooLongLines: 1, unconfirmedTypes: {}, tooLongSkillLines: 1, tooLongMcpLines: 0 } });
+    expect(useObservationComplete(gemini("ok"), seen())).toBe(true);
+    expect(useObservationComplete(gemini("unparsable"), seen())).toBe(false);
+    expect(useObservationComplete(gemini("ok"), seen(undefined, [dropped]))).toBe(false);
   });
 });
 

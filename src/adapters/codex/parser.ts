@@ -28,11 +28,10 @@ export const CODEX_SHELL_TOOLS: readonly string[] = ["shell"];
 const NON_TOOL_ITEMS: ReadonlySet<string> = new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
 /** 호출 층(response_item)의 도구 호출 종류 */
 const CALL_TYPES: ReadonlySet<string> = new Set(["function_call", "custom_tool_call", "web_search_call"]);
-/**
- * 명령 글에서 <위 폴더>/skills/<이름>/SKILL.md를 찾는다. 경로 구분은 빗금과 역빗금, 폴더는 경로·따옴표·공백·변수 글자가 아닌 글자다(규칙 2.0.0).
- * SKILL.md 뒤는 글의 끝이거나 빈칸·따옴표·명령 구분 글자여야 한다. SKILL.md.bak 같은 다른 파일은 아니다(짝 5차)
- */
-const SKILL_FILE = /([^\\/:*?"<>|'`$\s]+)[\\/]+skills[\\/]+([^\\/:*?"<>|'`$\s]+)[\\/]+SKILL\.md(?![^\s"'`;|&)<>,\]}])/gi;
+/** 명령 글의 SKILL.md. 뒤는 글의 끝이거나 빈칸·따옴표·명령 구분 글자여야 한다. SKILL.md.bak 같은 다른 파일은 아니다(짝 5차) */
+const SKILL_MD = /SKILL\.md(?![^\s"'`;|&)<>,\]}])/gi;
+/** 경로 조각을 끊는 글자. SKILL.md 앞의 경로는 이 글자 바로 뒤에서 시작한다 */
+const PATH_STOP = /[\s"'`(=,;|&<>]/;
 /** 명령 하나를 가르는 글자. 파이프 뒤의 명령도 따로 본다 */
 const COMMAND_BREAK = /;|&&|\|\||\||\n|&/g;
 /**
@@ -67,21 +66,66 @@ export function commandTextOf(raw: string): string {
   return ["cmd", "command", "input"].flatMap((key) => textOf(record[key]) ?? []).join("\n");
 }
 
-/** 명령 글에서 연 스킬 파일의 자리('<위 폴더>/skills/<이름>', 작은 글자). 한 명령에 같은 자리가 여럿이어도 한 번이다. core/stage.ts의 codexSkillPlaceKey와 같은 꼴이다 */
+/**
+ * 명령 글에서 읽는 스킬 파일의 자리. 스킬 폴더 경로의 끝 셋을 작은 글자로 이은 것이고('.codex/skills/<이름>', 묶음 폴더 안이면 'skills/<묶음>/<이름>'), 경로의 위쪽 어딘가에 skills 폴더가 있어야 한다.
+ * 읽는 명령이 같은 마디에 경로보다 앞에 있어야 한다. 한 명령에 같은 자리가 여럿이어도 한 번이다. core/stage.ts의 codexSkillPlaceKey와 같은 꼴이다(짝 5·6차)
+ */
 export function skillFilePlaces(command: string): string[] {
   if (!/skill\.md/i.test(command)) return [];
   const places = new Set<string>();
-  for (const match of command.matchAll(SKILL_FILE)) {
+  for (const match of command.matchAll(SKILL_MD)) {
     const at = match.index!;
+    let from = at;
+    while (from > 0 && !PATH_STOP.test(command[from - 1]!)) from--;
+    const token = command.slice(from, at);
+    // SKILL.md 바로 앞은 경로 구분이어야 한다(xSKILL.md는 아니다)
+    if (!/[\\/]$/.test(token)) continue;
+    const parts = token.split(/[\\/]+/).filter((part) => part !== "");
+    if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) continue;
     let start = 0;
-    for (const brk of command.slice(0, at).matchAll(COMMAND_BREAK)) start = brk.index! + brk[0].length;
-    if (!READ_VERB.test(command.slice(start, at))) continue;
-    places.add(`${match[1]}/skills/${match[2]}`.toLowerCase());
+    for (const brk of command.slice(0, from).matchAll(COMMAND_BREAK)) start = brk.index! + brk[0].length;
+    if (!READ_VERB.test(command.slice(start, from))) continue;
+    places.add(parts.slice(-3).join("/").toLowerCase());
   }
   return [...places];
 }
 
-export const CODEX_PARSER_VERSION = 5;
+/** 실행 결과의 글. 글(옛 꼴의 {output} JSON 글이면 그 안)이거나 글 조각(text)의 배열이다 */
+export function outputTextOf(output: unknown): string {
+  if (typeof output === "string") {
+    if (output.startsWith("{")) {
+      try {
+        const inner = obj(JSON.parse(output))?.output;
+        if (typeof inner === "string") return inner;
+      } catch {
+        // 글 그대로다
+      }
+    }
+    return output;
+  }
+  if (Array.isArray(output)) return output.map((part) => { const text = obj(part)?.text; return typeof text === "string" ? text : ""; }).join("\n");
+  const content = obj(output)?.content;
+  return typeof content === "string" ? content : "";
+}
+
+/**
+ * 출력에 스킬 머리말이 나왔는가. 줄 앞의 번호(nl, cat -n, rg -n 꼴)를 뗀 뒤 name: 줄과 description: 줄이 둘 다 있어야 한다.
+ * 스킬 파일의 글이 실제로 모델에게 보였다는 근거다. 명령을 글로 찍기만 했거나, 다른 파일에서 경로를 찾기만 했거나, 읽기가 실패한 것은 세지 않는다.
+ * 파일의 뒷부분만 읽거나 스킬 안을 검색한 것은 놓친다(그날 머리말까지 읽은 호출이 있으면 그날은 센다)(짝 6차)
+ */
+export function skillHeaderShown(text: string): boolean {
+  let name = false;
+  let description = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/^\s*(?:L?\d+[:\t|]\s?)?/, "");
+    if (/^name\s*:\s*\S/.test(line)) name = true;
+    else if (/^description\s*:/.test(line)) description = true;
+    if (name && description) return true;
+  }
+  return false;
+}
+
+export const CODEX_PARSER_VERSION = 6;
 
 /** 기록 하나의 지문. 항목의 item.id, 호출 층의 call_id, 옛 구간의 누적값, 새 구간의 response_id를 해시로 둔다(원문은 되살릴 수 없다) */
 export interface CodexFingerprints {
@@ -178,6 +222,8 @@ export class CodexSessionParser {
   /** 지금 묶음(턴, 또는 턴 밖)에서 날짜마다 센 호출 층과 실행 층의 도구 수. 날짜를 몰라 세지 못한 줄은 넣지 않는다 */
   private readonly groupCalls = new Map<LocalDate, number>();
   private readonly groupExec = new Map<LocalDate, number>();
+  /** 스킬 파일을 읽는 것으로 보이는 실행 호출(call_id → 그 날짜와 자리의 지문). 출력에 스킬 머리말이 나와야 센다(짝 6차) */
+  private readonly pendingSkillReads = new Map<string, { date: LocalDate; places: string[] }>();
   private readonly unknownItemTypes = nameRecord<number>();
   private instructionChars: { ascii: number; other: number } | null = null;
   /** 자기 기록의 지문(이어받아 뺀 것도 넣는다. 손자 세션이 같은 앞부분을 다시 이어받을 수 있다) */
@@ -341,12 +387,20 @@ export class CodexSessionParser {
         const callName = str(payload.name);
         const text = callName !== null && EXEC_CALLS.has(callName) ? (typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null) : null;
         const places = text === null ? [] : skillFilePlaces(commandTextOf(text));
-        if (places.length > 0) {
-          // 자리의 글은 남기지 않고 지문으로 센다. 평가가 깐 스킬의 설치 자리의 지문과 맞춘다
-          const reads = this.day(date).skillReads;
-          for (const place of places.map(fnv1a64)) reads[place] = (Object.hasOwn(reads, place) ? reads[place]! : 0) + 1;
-        }
+        // 스킬 파일을 읽은 것은 그 호출의 출력에 스킬 머리말(name·description 줄)이 나와야 확인된다. 출력이 올 때까지 자리의 지문만 들고 있는다(짝 6차)
+        if (places.length > 0 && callId !== null) this.pendingSkillReads.set(callId, { date, places: places.map(fnv1a64) });
       }
+      return;
+    }
+    if (row.type === "response_item" && (payload.type === "function_call_output" || payload.type === "custom_tool_call_output")) {
+      const callId = str(payload.call_id);
+      const pending = callId === null ? undefined : this.pendingSkillReads.get(callId);
+      if (pending === undefined) return;
+      this.pendingSkillReads.delete(callId!);
+      if (!skillHeaderShown(outputTextOf(payload.output))) return;
+      // 자리의 글은 남기지 않고 지문으로 센다. 평가가 깐 스킬의 설치 자리의 지문과 맞춘다
+      const reads = this.day(pending.date).skillReads;
+      for (const place of pending.places) reads[place] = (Object.hasOwn(reads, place) ? reads[place]! : 0) + 1;
       return;
     }
     if (row.type === "event_msg" && payload.type === "item_completed") return this.item(obj(payload.item));

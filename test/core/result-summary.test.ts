@@ -173,6 +173,14 @@ describe("요약", () => {
     expect(checkupSummary(one, null).text.fixFirst.map((fix) => fix.detail)).toEqual(["상황 적합 최대 +100 · 지금 99%, 95% 아래로 줄여야 오르기 시작"]);
   });
 
+  it("예상 효과를 낼 수 없는 기준의 부분 점수 규칙은 「정리할 것 0개」가 아니라 지금 값과 만점이 되는 값을 적는다(짝 6차)", () => {
+    // 상황 적합의 득점 규칙을 하나도 못 재 기준 점수가 없으면 F1을 고쳐도 예상 효과(gain)가 없다
+    const partial = finding("F1", { axis: "fit", category: "repair", value: 0.9, score: 0.143, gain: null });
+    const result = { ...baseResult(), lang: "ko" as const, findings: [partial] };
+    expect(checkupSummary(result, null).text.fixFirst.map((fix) => fix.detail)).toEqual(["지금 90% → 만점 60%"]);
+    expect(checkupSummary({ ...result, lang: "en" }, null).text.fixFirst.map((fix) => fix.detail)).toEqual(["now 90% → full marks at 60%"]);
+  });
+
   it("알림 스물세 종류마다 정해진 값과 대상의 수만 싣고, 알림에 든 경로와 이름은 싣지 않는다", () => {
     const notices: Notice[] = [
       { kind: "score_withheld", reasons: ["too_few_days"] },

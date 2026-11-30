@@ -108,7 +108,7 @@ export function personaInput(p: Persona): EvaluationInput {
   const setup = {
     globalInstructions: p.globalInstructions ? instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 2000 })], lineHashes: globalLines }) : instructions(),
     settings: { user: "ok" as const, managedParts: [], defaultMode: { user: p.safeguard ? null : ("bypass" as const), managed: null } },
-    hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [], commandOwners: [{ fingerprint: hookFingerprint(USER_HOOK)!, inUserSettings: true, projectRoots: [], inManaged: false, plugins: [] }] },
+    hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [], commandOwners: [{ fingerprint: hookFingerprint(USER_HOOK)!, inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [] }] },
     projects: roots.map((root, i) =>
       project(root, {
         instructions: i < p.guidedProjects ? instructions({ files: [instructionFile(`${root}/CLAUDE.md`)], lineHashes: i === 0 ? [...globalLines.slice(0, p.overlappingLines), "own-line"] : ["own-line"] }) : instructions(),

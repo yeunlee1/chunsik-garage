@@ -1,6 +1,6 @@
 // 도구 실행 전 확인 훅의 겉모양 판정을 시험한다. 설계 21.1의 매처·if·async 반례를 그대로 넣는다(설계 11.3 S2)
 import { describe, expect, it } from "vitest";
-import { coversShell, hookCommandTexts, hookFileEvents, ifTool, inlineHookEvents, matcherMatches, preToolUseGuards } from "../../src/scan/hooks.ts";
+import { coversShell, hookCommandTexts, hookFileEvents, ifTool, inlineHookEvents, matcherMatches, preToolUseGuards, hookCommandStrings } from "../../src/scan/hooks.ts";
 
 describe("매처", () => {
   it("Bash|PowerShell, ^(Bash|PowerShell)$, 매처 없음은 셋 다 셸 명령 도구에 맞는다", () => {
@@ -93,5 +93,15 @@ describe("preToolUseGuards", () => {
   });
   it("모든 사건의 명령 글을 모은다", () => {
     expect(hookCommandTexts({ SessionStart: [{ hooks: [{ command: "node", args: ["a.mjs", "--x"] }] }] })).toEqual(["node a.mjs --x"]);
+  });
+});
+
+describe("hookCommandStrings(규칙 2.0.0)", () => {
+  it("뼈대가 맞는 command 처리기의 command 글만 낸다. 다른 종류에 command 칸만 붙인 것과 처리기가 아닌 것은 빼고 args는 붙이지 않는다(짝 4차)", () => {
+    const events = {
+      SessionStart: [{ hooks: [{ type: "command", command: "a.sh", args: ["x"] }, { type: "http", url: "https://h", command: "fake.sh" }, { command: "no-type.sh" }, { type: "command", command: "" }] }],
+      Stop: [{ matcher: "*", hooks: [{ type: "command", command: "b.sh" }] }],
+    };
+    expect(hookCommandStrings(events)).toEqual(["a.sh", "b.sh"]);
   });
 });

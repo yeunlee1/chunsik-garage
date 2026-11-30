@@ -446,7 +446,8 @@ describe("scanClaudeSetup", () => {
       { fingerprint: fp("node C:/secret/guard-secret.mjs"), inSettings: true, inManaged: false, plugins: [] },
       { fingerprint: fp(`node ${join(claude, "skills", "hooked", "inject.mjs")}`), inSettings: true, inManaged: false, plugins: [] },
       { fingerprint: fp("echo hi"), inSettings: false, inManaged: false, plugins: ["pa@m"] },
-      { fingerprint: fp("check.sh"), inSettings: false, inManaged: false, plugins: ["forced@m"] },
+      // 관리 정책이 강제로 켠 플러그인의 명령은 관리 쪽이다(짝 4차)
+      { fingerprint: fp("check.sh"), inSettings: false, inManaged: true, plugins: [] },
     ].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
     expect(facts.hooks.commandOwners).toEqual(expected);
   });

@@ -250,7 +250,12 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   own(userView.hooks, (owner) => (owner.inSettings = true));
   for (const c of contexts.values()) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => (owner.inSettings = true));
   for (const { hooks } of managedLayer.hookSources) own(hooks, (owner) => (owner.inManaged = true));
-  for (const plugin of allPlugins) for (const events of plugin.hookEvents) own(events, (owner) => owner.plugins.add(plugin.id));
+  // 플러그인의 명령은 어느 맥락에서든 켜진 것만 그 플러그인의 것으로 둔다. 관리 정책이 강제로 켠 것은 사용자가 맞춘 것이 아니라 관리 쪽이다(짝 4차)
+  for (const plugin of allPlugins) {
+    const forced = managedView.enabledPlugins[plugin.id] === true;
+    if (!forced && !pluginContexts(plugin).some((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled))) continue;
+    for (const events of plugin.hookEvents) own(events, (owner) => (forced ? (owner.inManaged = true) : owner.plugins.add(plugin.id)));
+  }
   const commandOwners = [...owners.entries()]
     .sort(([a], [b]) => cmp(a, b))
     .map(([fingerprint, owner]) => ({ fingerprint, inSettings: owner.inSettings, inManaged: owner.inManaged, plugins: [...owner.plugins].sort(cmp) }));

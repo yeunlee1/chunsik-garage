@@ -32,8 +32,8 @@ describe("요약", () => {
   it("AQ, 등급, 단계, 보류한 까닭, 기준 점수를 평가 결과 그대로 싣는다", () => {
     const result = baseResult();
     const summary = checkupSummary(result, null);
-    expect(Object.keys(summary)).toEqual(["aq", "grade", "tier", "withheld", "axes", "best", "fixFirst", "nextGrade", "notices", "credentialPlaces", "ignored", "reportPath", "lang", "text"]);
-    expect(summary).toMatchObject({ aq: result.score.aq, grade: result.score.grade, tier: result.score.tier, withheld: result.score.withheld, reportPath: null });
+    expect(Object.keys(summary)).toEqual(["aq", "grade", "tier", "withheld", "mean", "stage", "ceiling", "axes", "best", "fixFirst", "nextGrade", "notices", "credentialPlaces", "ignored", "reportPath", "lang", "text"]);
+    expect(summary).toMatchObject({ aq: result.score.aq, grade: result.score.grade, tier: result.score.tier, withheld: result.score.withheld, mean: result.score.mean, stage: result.score.stage, ceiling: result.score.ceiling, reportPath: null });
     expect(summary.axes).toEqual(result.axes.map((axis) => ({ axis: axis.axis, score: axis.score })));
   });
 

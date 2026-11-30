@@ -67,6 +67,8 @@ export interface SummaryText {
   noFixFirst: string | null;
   /** 다음 등급까지 할 일의 한 문장(0.2.0). 없으면 null이다 */
   nextGrade: string | null;
+  /** 셋팅 단계와 천장의 짧은 말(규칙 2.0.0). 평균이 천장에 걸렸으면 평균을 덧붙인다. AQ가 없으면 null이다 */
+  stage: string | null;
   /** 설정에 그대로 적힌 비밀값의 자리 수(두 도구를 더한 것)의 한 문장(0.2.0). 없으면 null이다 */
   credentials: string | null;
   /** 알림의 문장(notices와 같은 차례) */
@@ -78,6 +80,10 @@ export interface CheckupSummary {
   grade: Grade | null;
   tier: 1 | 2 | 3 | 4 | 5 | null;
   withheld: Withheld[];
+  /** 네 기준 평균, 셋팅 단계(0에서 4), 그 천장(규칙 2.0.0). AQ가 없으면 null이다 */
+  mean: number | null;
+  stage: 0 | 1 | 2 | 3 | 4 | null;
+  ceiling: number | null;
   axes: { axis: Axis; score: number | null }[];
   /** 가장 잘하는 것(잘하고 있는 것의 첫 항목). 없으면 null */
   best: { ruleId: RuleId; axis: Axis; kind: ValueKind; value: number } | null;
@@ -93,6 +99,14 @@ export interface CheckupSummary {
   reportPath: string | null;
   lang: Lang;
   text: SummaryText;
+}
+
+/** 셋팅 단계의 짧은 말. 4단계는 천장이 없다고 적고, 평균이 천장에 걸렸으면 평균을 덧붙인다(규칙 2.0.0) */
+function stageText(score: CheckupResult["score"], lang: Lang): string | null {
+  if (score.aq === null || score.stage === null || score.stage === undefined || score.ceiling === null || score.ceiling === undefined) return null;
+  const copy = SUMMARY_COPY[lang];
+  const base = score.stage === 4 ? fill(copy.stageTop, {}) : fill(copy.stage, { stage: score.stage, ceiling: score.ceiling });
+  return score.mean !== null && score.mean !== undefined && score.mean > score.aq ? fill(copy.stageCapped, { base, mean: score.mean }) : base;
 }
 
 function summaryNotice(notice: Notice): SummaryNotice {
@@ -225,6 +239,9 @@ export function checkupSummary(result: CheckupResult, reportPath: string | null)
     grade: result.score.grade,
     tier: result.score.tier,
     withheld: [...result.score.withheld],
+    mean: result.score.mean ?? null,
+    stage: result.score.stage ?? null,
+    ceiling: result.score.ceiling ?? null,
     axes: result.axes.map((axis) => ({ axis: axis.axis, score: axis.score })),
     best: strength === null ? null : { ruleId: strength.ruleId, axis: strength.axis, kind: strength.kind, value: strength.value! },
     fixFirst,
@@ -245,6 +262,7 @@ export function checkupSummary(result: CheckupResult, reportPath: string | null)
       fixFirst: repairs.map((finding, index) => ({ title: finding.text[lang].title, detail: fixDetail(fixFirst[index]!, lang) })),
       noFixFirst: result.text[lang].noRepairs,
       nextGrade: result.nextGrade?.text[lang] ?? null,
+      stage: stageText(result.score, lang),
       credentials: secretCount === 0 ? null : fill(SUMMARY_COPY[lang].credentials, { count: secretCount }),
       notices: result.notices.map((notice) => notice.text[lang]),
     },

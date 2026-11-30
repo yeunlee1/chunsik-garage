@@ -67,6 +67,8 @@ export interface SummaryText {
   noFixFirst: string | null;
   /** 다음 등급까지 할 일의 한 문장(0.2.0). 없으면 null이다 */
   nextGrade: string | null;
+  /** 셋팅 단계와 천장의 짧은 말(규칙 2.0.0). 평균이 천장에 걸렸으면 평균을 덧붙인다. AQ가 없으면 null이다 */
+  stage: string | null;
   /** 설정에 그대로 적힌 비밀값의 자리 수(두 도구를 더한 것)의 한 문장(0.2.0). 없으면 null이다 */
   credentials: string | null;
   /** 알림의 문장(notices와 같은 차례) */
@@ -78,6 +80,10 @@ export interface CheckupSummary {
   grade: Grade | null;
   tier: 1 | 2 | 3 | 4 | 5 | null;
   withheld: Withheld[];
+  /** 네 기준 평균, 셋팅 단계(0에서 4), 그 천장(규칙 2.0.0). AQ가 없으면 null이다 */
+  mean: number | null;
+  stage: 0 | 1 | 2 | 3 | 4 | null;
+  ceiling: number | null;
   axes: { axis: Axis; score: number | null }[];
   /** 가장 잘하는 것(잘하고 있는 것의 첫 항목). 없으면 null */
   best: { ruleId: RuleId; axis: Axis; kind: ValueKind; value: number } | null;
@@ -93,6 +99,14 @@ export interface CheckupSummary {
   reportPath: string | null;
   lang: Lang;
   text: SummaryText;
+}
+
+/** 셋팅 단계의 짧은 말. 4단계는 천장이 없다고 적고, 평균이 천장에 걸렸으면 평균을 덧붙인다(규칙 2.0.0) */
+function stageText(score: CheckupResult["score"], lang: Lang): string | null {
+  if (score.aq === null || score.stage === null || score.stage === undefined || score.ceiling === null || score.ceiling === undefined) return null;
+  const copy = SUMMARY_COPY[lang];
+  const base = score.stage === 4 ? fill(copy.stageTop, {}) : fill(copy.stage, { stage: score.stage, ceiling: score.ceiling });
+  return score.mean !== null && score.mean !== undefined && score.mean > score.aq ? fill(copy.stageCapped, { base, mean: score.mean }) : base;
 }
 
 function summaryNotice(notice: Notice): SummaryNotice {
@@ -162,18 +176,21 @@ export function beyondZeroMark(ruleId: RuleId, value: number): boolean {
  */
 export function fixDetail(fix: FixDetailInput, lang: Lang): string {
   const copy = SUMMARY_COPY[lang];
+  const spec = ruleSpec(fix.ruleId);
+  const below = spec.zeroAt > spec.fullAt;
+  const perTool = fix.tools.length >= 2;
+  const beyond = perTool ? fix.tools.some((tool) => beyondZeroMark(fix.ruleId, tool.value)) : fix.value !== null && beyondZeroMark(fix.ruleId, fix.value);
+  const now = fix.value === null ? null : perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang);
+  // 0점이고 0점 기준보다 나쁘면 지금 값과 점수가 오르기 시작하는 값을 적는다. 예상 효과(기준 점수가 오르는 폭)는 셀 수 있을 때만 붙인다(짝 5차)
+  const hint = now !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond ? { now, start: ruleValueText(fix.ruleId, spec.zeroAt, lang) } : null;
   if (fix.gain !== null) {
-    const spec = ruleSpec(fix.ruleId);
-    const below = spec.zeroAt > spec.fullAt;
-    const perTool = fix.tools.length >= 2;
-    const beyond = perTool ? fix.tools.some((tool) => beyondZeroMark(fix.ruleId, tool.value)) : fix.value !== null && beyondZeroMark(fix.ruleId, fix.value);
-    if (fix.value !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond) {
-      const template = perTool ? (below ? copy.gainBelowTools : copy.gainAboveTools) : below ? copy.gainBelow : copy.gainAbove;
-      const now = perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang);
-      return fill(template, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain, now, start: ruleValueText(fix.ruleId, spec.zeroAt, lang) });
-    }
+    if (hint !== null) return fill(perTool ? (below ? copy.gainBelowTools : copy.gainAboveTools) : below ? copy.gainBelow : copy.gainAbove, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain, ...hint });
     return fill(copy.gain, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain });
   }
+  // 득점 규칙을 하나도 못 잰 기준이라 고쳐도 기준 점수가 없으면 효과 숫자 없이 값만 적는다
+  if (fix.measured && hint !== null) return fill(perTool ? (below ? copy.hintBelowTools : copy.hintAboveTools) : below ? copy.hintBelow : copy.hintAbove, hint);
+  // 부분 점수이고 정리할 설치 후보가 없는 규칙(F1 같은 것)은 「정리할 것 0개」가 아니라 지금 값과 만점이 되는 값을 적는다(짝 6차)
+  if (fix.measured && fix.candidates === 0 && now !== null) return fill(copy.aim, { now, full: ruleValueText(fix.ruleId, spec.fullAt, lang) });
   if (!fix.measured) return fill(copy.unmeasured, { candidates: fix.candidates });
   if (fix.unmeasuredTools.length > 0) return fill(copy.otherTools, { candidates: fix.candidates, tools: fix.unmeasuredTools.map((tool) => TOOL_NAMES[tool][lang]).join(", ") });
   return fill(copy.candidates, { candidates: fix.candidates });
@@ -225,10 +242,16 @@ export function checkupSummary(result: CheckupResult, reportPath: string | null)
     grade: result.score.grade,
     tier: result.score.tier,
     withheld: [...result.score.withheld],
+    mean: result.score.mean ?? null,
+    stage: result.score.stage ?? null,
+    ceiling: result.score.ceiling ?? null,
     axes: result.axes.map((axis) => ({ axis: axis.axis, score: axis.score })),
     best: strength === null ? null : { ruleId: strength.ruleId, axis: strength.axis, kind: strength.kind, value: strength.value! },
     fixFirst,
-    nextGrade: result.nextGrade === null ? null : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, steps: result.nextGrade.steps.map((step) => ({ ...step })) },
+    nextGrade:
+      result.nextGrade === null
+        ? null
+        : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, mean: result.nextGrade.mean, steps: result.nextGrade.steps.map((step) => ({ ...step })), stage: result.nextGrade.stage === null ? null : { ...result.nextGrade.stage, conditions: result.nextGrade.stage.conditions.map((condition) => ({ ...condition })) } },
     notices: result.notices.map(summaryNotice),
     credentialPlaces: result.details.credentialPlaces.map((place) => ({ ...place })),
     ignored: [...result.ignored],
@@ -242,6 +265,7 @@ export function checkupSummary(result: CheckupResult, reportPath: string | null)
       fixFirst: repairs.map((finding, index) => ({ title: finding.text[lang].title, detail: fixDetail(fixFirst[index]!, lang) })),
       noFixFirst: result.text[lang].noRepairs,
       nextGrade: result.nextGrade?.text[lang] ?? null,
+      stage: stageText(result.score, lang),
       credentials: secretCount === 0 ? null : fill(SUMMARY_COPY[lang].credentials, { count: secretCount }),
       notices: result.notices.map((notice) => notice.text[lang]),
     },

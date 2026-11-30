@@ -29,6 +29,10 @@ export interface ProjectUse {
   sessions: Record<string, number>;
   /** sessions의 합 */
   total: number;
+  /** 점수 구간에 그 도구의 주 세션 응답이 있었던 날(도구 식별자 차례, 날은 오래된 날부터). F3의 대상과 주 사용 도구를 정한다(규칙 2.0.0) */
+  days: Record<string, string[]>;
+  /** days를 도구를 합쳐 센 날 수(같은 날은 하나) */
+  dayCount: number;
 }
 
 export interface ProjectUsage {
@@ -41,7 +45,7 @@ export interface ProjectUsage {
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 export function projectUsage(tools: readonly { tool: ToolId; totals: ToolTotals }[], lookup: ProjectLookup): ProjectUsage {
-  const counts = new Map<string, { project: ProjectFact; byTool: Map<string, number> }>();
+  const counts = new Map<string, { project: ProjectFact; byTool: Map<string, number>; datesByTool: Map<string, Set<string>> }>();
   let unlinkedSessions = 0;
   for (const { tool, totals } of tools) {
     for (const session of totals.mainSessions) {
@@ -51,19 +55,26 @@ export function projectUsage(tools: readonly { tool: ToolId; totals: ToolTotals 
         continue;
       }
       let entry = counts.get(project.normRoot);
-      if (entry === undefined) counts.set(project.normRoot, (entry = { project, byTool: new Map() }));
+      if (entry === undefined) counts.set(project.normRoot, (entry = { project, byTool: new Map(), datesByTool: new Map() }));
       entry.byTool.set(tool, (entry.byTool.get(tool) ?? 0) + 1);
+      let dates = entry.datesByTool.get(tool);
+      if (dates === undefined) entry.datesByTool.set(tool, (dates = new Set()));
+      for (const date of session.activeDates) dates.add(date);
     }
   }
   const projects = [...counts.keys()].sort(byText).map((normRoot): ProjectUse => {
-    const { project, byTool } = counts.get(normRoot)!;
+    const { project, byTool, datesByTool } = counts.get(normRoot)!;
     const sessions: Record<string, number> = {};
+    const days: Record<string, string[]> = {};
+    const allDates = new Set<string>();
     let total = 0;
     for (const tool of [...byTool.keys()].sort(byText)) {
       sessions[tool] = byTool.get(tool)!;
       total += byTool.get(tool)!;
+      days[tool] = [...datesByTool.get(tool)!].sort(byText);
+      for (const date of days[tool]!) allDates.add(date);
     }
-    return { project, sessions, total };
+    return { project, sessions, total, days, dayCount: allDates.size };
   });
   return { projects, unlinkedSessions };
 }

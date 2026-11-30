@@ -36,7 +36,7 @@ const EXPECTED = [
   "SECURITY.md",
   "hooks/hooks.json",
   "hooks/run-hook.cmd",
-  "hooks/session-start",
+  "hooks/aq-session-start",
   "hooks/session-start.mjs",
   "skills/aq/SKILL.md",
   "skills/aq/assets/ART-LICENSE.md",

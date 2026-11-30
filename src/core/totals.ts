@@ -16,6 +16,8 @@ export interface MainSessionTotals {
   mcpFailedServers: string[];
   /** 세션에서 처음 실린 지침의 어림 토큰. 지침 첨부가 남지 않았거나 글자가 없으면 null(E4의 표본이 아니다) */
   instructionTokens: number | null;
+  /** 점수 구간에 이 세션의 응답이 있었던 날(오래된 날부터). 프로젝트의 일한 날(F3)이 쓴다(규칙 2.0.0) */
+  activeDates: LocalDate[];
 }
 
 export interface ToolTotals {
@@ -31,7 +33,7 @@ export interface ToolTotals {
   /** 셸 명령을 뺀 도구 결과와 그 가운데 오류. 거절되거나 끊겨서 끝난 것은 처음부터 결과에 들지 않는다(E2) */
   nonShellResults: number;
   nonShellErrors: number;
-  /** 거절한 도구 실행. 사람이 거절한 것, 훅이 막은 것, 권한 검사가 막은 것을 더한다(E7) */
+  /** 사람이 거절한 도구 실행(E7). 훅이나 권한 규칙이 막은 것은 안전장치가 일한 것이라 세지 않는다(규칙 2.0.0) */
   denied: number;
   interruptedTurns: number;
   lengthStops: number;
@@ -96,7 +98,9 @@ export function toolTotals(summaries: readonly SessionSummary[], windows: Window
       mcpConnectionFailure: false,
       mcpFailedServers: [],
       instructionTokens: instructionTokens(summary.instructionChars),
+      activeDates: [],
     };
+    const sessionDates = new Set<LocalDate>();
     const failedServers = new Set<string>();
     let sessionResponses = 0;
     for (const [date, cell] of Object.entries(summary.days)) {
@@ -104,7 +108,10 @@ export function toolTotals(summaries: readonly SessionSummary[], windows: Window
       if (!score.has(date)) continue;
       totals.responses += cell.responses;
       sessionResponses += cell.responses;
-      if (cell.responses > 0) active.add(date);
+      if (cell.responses > 0) {
+        active.add(date);
+        sessionDates.add(date);
+      }
       totals.tokens.input += cell.tokens.input;
       totals.tokens.cacheRead += cell.tokens.cacheRead;
       totals.tokens.cacheWrite += cell.tokens.cacheWrite;
@@ -113,7 +120,7 @@ export function toolTotals(summaries: readonly SessionSummary[], windows: Window
       if (summary.kind === "main") totals.humanRequests += cell.humanRequests;
       for (const [name, counts] of Object.entries(cell.tools)) {
         totals.toolCalls += counts.calls;
-        totals.denied += counts.deniedByUser + counts.deniedByHook + counts.deniedByPermission;
+        totals.denied += counts.deniedByUser;
         if (shell.has(name)) continue;
         totals.nonShellResults += counts.results;
         totals.nonShellErrors += counts.errors;
@@ -133,6 +140,7 @@ export function toolTotals(summaries: readonly SessionSummary[], windows: Window
       for (const name of Object.keys(cell.mcpFailedServers)) failedServers.add(name);
     }
     session.mcpFailedServers = [...failedServers].sort();
+    session.activeDates = [...sessionDates].sort();
     if (summary.kind === "main" && sessionResponses > 0) totals.mainSessions.push(session);
   }
 

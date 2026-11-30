@@ -1,4 +1,5 @@
 // 합성 사용자를 짓는 도구. 규칙마다 바라는 값을 적으면 그 값이 나오는 세션 요약과 셋팅 사실을 만든다(설계 21.1 「점수」)
+import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import type { EvaluationInput } from "../../src/core/evaluate.ts";
 import type { SetupProblem } from "../../src/scan/types.ts";
 import { claudeTool, evaluationInput, watched } from "./evaluation.ts";
@@ -54,6 +55,8 @@ export interface Persona {
 }
 
 const SESSIONS = 12;
+/** 사용자 설정에 둔 남의 훅 명령. 사용한 날마다 한 번씩 돈다(규칙 2.0.0의 셋팅 단계) */
+const USER_HOOK = "node ~/.claude/hooks/guard.mjs";
 const pad = (n: number): string => String(n).padStart(2, "0");
 /** 오늘(2026-11-13)에서 거꾸로 센 날짜들. 모두 점수 구간 안이다 */
 const dateBefore = (daysAgo: number): string => new Date(Date.UTC(2026, 10, 13 - daysAgo)).toISOString().slice(0, 10);
@@ -81,10 +84,17 @@ export function personaInput(p: Persona): EvaluationInput {
   const sessions: SummaryInput[] = Array.from({ length: SESSIONS }, (_, i) => {
     // 날짜를 세션에 돌아가며 나눈다. 사용한 날이 세션보다 많으면 남는 날은 첫 세션이 쓴다
     const own = dates.filter((_, d) => d % SESSIONS === i || (i === 0 && d >= SESSIONS)).concat(i < dates.length ? [] : [dates[i % dates.length]!]);
-    const days: Record<string, DayInput> = Object.fromEntries(own.map((date) => [date, { responses: 1 }]));
+    // 사용한 날마다 쓴 스킬, 부른 서버, 남의 훅이 하나씩 있다. 셋팅 단계는 서로 다른 날을 센다(규칙 2.0.0)
+    const daily = (): DayInput => ({
+      responses: 1,
+      skillSignals: Object.fromEntries(usedSkills.map((name) => [name, { tool: 1 }])),
+      mcpCalls: Object.fromEntries(calledServers.map((name) => [name, 1])),
+      hookCommands: { [hookFingerprint(USER_HOOK)!]: 1 },
+    });
+    const days: Record<string, DayInput> = Object.fromEntries(own.map((date) => [date, daily()]));
     const first = own[0]!;
     days[first] = {
-      ...(i === 0 ? bulk : { responses: 1 }),
+      ...(i === 0 ? { ...bulk, hookCommands: { [hookFingerprint(USER_HOOK)!]: 1 } } : daily()),
       autoCompactions: Math.floor(p.compactions / SESSIONS) + (i < p.compactions % SESSIONS ? 1 : 0),
       subagentCalls: i < p.delegatedSessions ? 1 : 0,
       mcpConnectionFailure: i < p.mcpFailedSessions,
@@ -98,6 +108,7 @@ export function personaInput(p: Persona): EvaluationInput {
   const setup = {
     globalInstructions: p.globalInstructions ? instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 2000 })], lineHashes: globalLines }) : instructions(),
     settings: { user: "ok" as const, managedParts: [], defaultMode: { user: p.safeguard ? null : ("bypass" as const), managed: null } },
+    hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [], commandOwners: [{ fingerprint: hookFingerprint(USER_HOOK)!, inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] }] },
     projects: roots.map((root, i) =>
       project(root, {
         instructions: i < p.guidedProjects ? instructions({ files: [instructionFile(`${root}/CLAUDE.md`)], lineHashes: i === 0 ? [...globalLines.slice(0, p.overlappingLines), "own-line"] : ["own-line"] }) : instructions(),
@@ -143,6 +154,6 @@ export const PERSONAS: Record<"S" | "A" | "B" | "C" | "D", Persona> = {
   S: BEST,
   A: { ...BEST, activeDays: 16, requestsPerDay: 28, callsPerRequest: 6, cacheRead: 850, toolErrors: 35, compactions: 6, unusedSkills: 3, unusedServers: 1, highEffort: 800, guidedProjects: 3, overlappingLines: 1, hookFailures: 20 },
   B: { ...BEST, activeDays: 14, requestsPerDay: 24, callsPerRequest: 5, projects: 3, cacheRead: 800, toolErrors: 50, compactions: 10, instructionTokens: 7000, unusedSkills: 4, unusedServers: 2, stoppedPerThousand: 50, highEffort: 800, delegatedSessions: 4, guidedProjects: 2, overlappingLines: 2, copiedSkills: 1, conflicts: 1, problems: 1, hookFailures: 30, mcpFailedSessions: 1 },
-  C: { ...BEST, activeDays: 10, requestsPerDay: 17, callsPerRequest: 4, projects: 2, cacheRead: 740, toolErrors: 65, compactions: 15, instructionTokens: 9000, unusedSkills: 5, unusedServers: 2, stoppedPerThousand: 70, highEffort: 850, delegatedSessions: 3, guidedProjects: 1, overlappingLines: 3, copiedSkills: 2, conflicts: 1, problems: 1, hookFailures: 45, mcpFailedSessions: 2 },
+  C: { ...BEST, activeDays: 10, requestsPerDay: 17, callsPerRequest: 4, projects: 2, cacheRead: 740, toolErrors: 65, compactions: 15, instructionTokens: 9000, unusedSkills: 5, unusedServers: 2, stoppedPerThousand: 70, highEffort: 850, delegatedSessions: 3, guidedProjects: 2, overlappingLines: 3, copiedSkills: 2, conflicts: 1, problems: 1, hookFailures: 45, mcpFailedSessions: 2 },
   D: { ...BEST, activeDays: 5, requestsPerDay: 9, callsPerRequest: 2, projects: 1, cacheRead: 600, toolErrors: 100, compactions: 26, instructionTokens: 14000, unusedSkills: 7, unusedServers: 3, stoppedPerThousand: 130, highEffort: 930, delegatedSessions: 2, guidedProjects: 0, overlappingLines: 5, copiedSkills: 3, conflicts: 3, problems: 3, hookFailures: 80, mcpFailedSessions: 3, safeguard: false, globalInstructions: false },
 };

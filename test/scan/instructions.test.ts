@@ -2,6 +2,7 @@
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
+import { fnv1a64 } from "../../src/adapters/common/hash.ts";
 import {
   countChars,
   countMentions,
@@ -56,10 +57,20 @@ describe("readInstructionSet", () => {
     const global = await readInstructionSet([join(root, "global", "CLAUDE.md")]);
     const project = await readInstructionSet([join(root, "proj", ".claude", "CLAUDE.md")], [], realPaths(global.set));
     expect(project.set.files).toEqual([
-      { path: join(root, "proj", ".claude", "CLAUDE.md"), realPath: normalizePath(join(root, "global", "CLAUDE.md")), bytes: Buffer.byteLength(line), hasContent: true, sameAsGlobal: true },
+      { path: join(root, "proj", ".claude", "CLAUDE.md"), realPath: normalizePath(join(root, "global", "CLAUDE.md")), bytes: Buffer.byteLength(line), contentBytes: Buffer.byteLength(line.replace(/\s/gu, "")), contentDigest: fnv1a64(line.replace(/\s/gu, "")), hasContent: true, sameAsGlobal: true },
     ]);
     expect(project.set.lineHashes).toEqual([]);
     expect(global.set.lineHashes).toEqual([lineHash(line)]);
+  });
+
+  it("파일마다 공백을 뺀 내용의 바이트를 싣는다. 공백 199개와 글자 하나인 파일은 1바이트다(규칙 2.0.0, 짝 3차)", async () => {
+    await put(join(root, "padded.md"), `${" ".repeat(199)}x`);
+    await put(join(root, "korean.md"), "가 나\n다");
+    const { set } = await readInstructionSet([join(root, "padded.md"), join(root, "korean.md")]);
+    expect(set.files.map((f) => [f.path, f.bytes, f.contentBytes])).toEqual([
+      [join(root, "korean.md"), Buffer.byteLength("가 나\n다"), 9],
+      [join(root, "padded.md"), 200, 1],
+    ]);
   });
 
   it("공백이 아닌 글자가 하나라도 있어야 내용이 있는 파일이다(설계 11.3 F3 「지침이 있다는 것」)", async () => {

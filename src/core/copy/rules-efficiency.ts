@@ -247,12 +247,12 @@ export const EFFICIENCY_COPY: Record<"E1" | "E2" | "E3" | "E4" | "E5" | "E6" | "
     en: {
       name: "Stopped work",
       good: "Work rarely stops midway",
-      why: "A denied tool call, an interrupted turn, or a reply cut off by the length limit stops work that was underway, and it has to be picked up again.",
+      why: "A tool call you denied, an interrupted turn, or a reply cut off by the length limit stops work that was underway, and it has to be picked up again.",
       fix: "Reduce stopped work",
       problem: "Recorded stops averaged {value}.",
       prescription: "If you often deny the same safe command, allow it with a rule in /permissions, such as Bash(npm run test *). If replies get cut off by the length limit, ask for smaller pieces of work.",
-      method: "Denied tool calls, interrupted turns, and replies cut off by the length limit, divided by requests from you. Denials include those by you, by hooks, and by permission checks.",
-      evidence: "Denied {denied} · interrupted turns {interruptedTurns} · cut off by length {lengthStops} · requests from you {humanRequests}",
+      method: "Tool calls you denied, interrupted turns, and replies cut off by the length limit, divided by requests from you. Calls blocked by hooks or permission rules are safeguards doing their job and are not counted.",
+      evidence: "Denied by you {denied} · interrupted turns {interruptedTurns} · cut off by length {lengthStops} · requests from you {humanRequests}",
       unit: "{value:stop|stops} per request",
       reasons: {
         no_data: { text: "There were no requests from you in the scoring window." },
@@ -262,12 +262,12 @@ export const EFFICIENCY_COPY: Record<"E1" | "E2" | "E3" | "E4" | "E5" | "E6" | "
     ko: {
       name: "멈춘 일",
       good: "일이 중간에 잘 멈추지 않음",
-      why: "거절한 도구 실행, 끊은 턴, 길이 제한으로 끊긴 응답은 하던 일을 멈추게 하고 다시 이어 가야 합니다.",
+      why: "사람이 거절한 도구 실행, 끊은 턴, 길이 제한으로 끊긴 응답은 하던 일을 멈추게 하고 다시 이어 가야 합니다.",
       fix: "멈추는 일 줄이기",
       problem: "일이 멈춘 횟수가 평균 {value}입니다.",
       prescription: "같은 안전한 명령을 자주 거절한다면 /permissions에서 Bash(npm run test *) 같은 허용 규칙으로 더하세요. 응답이 길이 제한으로 끊기면 일을 작게 나눠 맡기세요.",
-      method: "거절한 도구 실행, 끊은 턴, 길이 제한으로 끊긴 응답을 더해 사람 요청 수로 나눈 값입니다. 거절에는 사람이 거절한 것, 훅이 막은 것, 권한 검사가 막은 것이 모두 듭니다.",
-      evidence: "거절 {denied} · 끊은 턴 {interruptedTurns} · 길이 제한으로 끊김 {lengthStops} · 사람 요청 {humanRequests}",
+      method: "사람이 거절한 도구 실행, 끊은 턴, 길이 제한으로 끊긴 응답을 더해 사람 요청 수로 나눈 값입니다. 훅이나 권한 규칙이 막은 것은 안전장치가 일한 것이라 세지 않습니다.",
+      evidence: "사람이 거절 {denied} · 끊은 턴 {interruptedTurns} · 길이 제한으로 끊김 {lengthStops} · 사람 요청 {humanRequests}",
       unit: "회/요청",
       reasons: {
         no_data: { text: "점수 구간에 사람 요청이 없습니다." },

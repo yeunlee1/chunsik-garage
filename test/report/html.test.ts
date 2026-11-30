@@ -16,6 +16,7 @@ import { reportHtml } from "../../src/report/html.ts";
 import { REPORT_SCRIPT, SCRIPT_IDS, type ClientData } from "../../src/report/script.ts";
 import { reportView, type ReportRun, type ReportView } from "../../src/report/view.ts";
 import { mcpServer, project } from "../helpers/facts.ts";
+import { ladderInput } from "../helpers/ladder.ts";
 import { claudeTool, codexTool, evaluationInput, type ClaudeToolInput } from "../helpers/evaluation.ts";
 
 const collected = (input: Partial<CollectedTool> = {}): CollectedTool => ({
@@ -106,7 +107,7 @@ describe("reportHtml", () => {
     const root = "C:/SECRET-PARENT/MyApp";
     const projects = [project(root, { normRoot: "c:/secret-parent/myapp", cwds: ["c:/secret-parent/myapp"] })];
     const local = mcpServer("local-db", { scope: "local", projectRoot: "c:/secret-parent/myapp" });
-    const sessions = [...enough, ...Array.from({ length: 3 }, () => ({ cwd: "c:/secret-parent/myapp", days: { "2026-11-12": { responses: 1, humanRequests: 1 } } }))];
+    const sessions = [...enough, ...["2026-11-10", "2026-11-11", "2026-11-12"].map((date) => ({ cwd: "c:/secret-parent/myapp", days: { [date]: { responses: 1, humanRequests: 1 } } }))];
     const checked = result({ sessions, setup: { projects, mcpServers: [local] } }, { collected: collected({ read: { ...collected().read, unreadableFiles: ["C:/SECRET-PARENT/logs/s.jsonl"], unreadableDirs: ["C:/SECRET-PARENT/logs"] } }) });
     const html = reportHtml(viewOf(checked), art);
     expect(html.toLowerCase()).not.toContain("secret-parent");
@@ -319,9 +320,9 @@ const pairOf = (texts: { en: string; ko: string }): string => `<span lang="en" d
 
 describe("점검 이력 그래프(7단계)", () => {
   const history = [
-    { at: "2026-11-01T00:00:00.000Z", aq: 50 },
-    { at: "2026-11-03T00:00:00.000Z", aq: null },
-    { at: "2026-11-04T00:00:00.000Z", aq: 61 },
+    { at: "2026-11-01T00:00:00.000Z", aq: 50, rulesVersion: "2.0.0" },
+    { at: "2026-11-03T00:00:00.000Z", aq: null, rulesVersion: "2.0.0" },
+    { at: "2026-11-04T00:00:00.000Z", aq: 61, rulesVersion: "2.0.0" },
   ];
   it("AQ가 있는 저장한 점검이 둘 이상이면 선 그래프와 지난 점검과의 차이를 그리고, 같은 수를 읽기 도구용 글로 둔다", () => {
     const html = reportHtml(viewOf(result(), { saved: true, round: 3, history }), art);
@@ -397,7 +398,7 @@ describe("다음 등급으로 가는 셋팅 방법(0.3.0, 사용자 추가 요�
   it("지금 값과 목표 뒤에 점수가 오르기 시작하는 값을 붙일 때 가운뎃점으로 나눠 숫자 둘이 붙지 않는다", () => {
     // I3(요청 하나에 도구 호출)이 0회로 0점 기준(1회)보다 나쁘다. 다른 차례 후보는 그대로 두기로 해 I3만 남긴다
     const input = evaluationInput([claudeTool({ sessions: enough })]);
-    const checked = checkupResult({ input, evaluation: evaluate(input), collected: [collected()], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false }, ignored: ["S1", "I1", "I2"] });
+    const checked = checkupResult({ input, evaluation: evaluate(input), collected: [collected()], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false }, ignored: ["S1", "S6", "I1", "I2"] });
     expect(checked.nextGrade!.steps.map((step) => step.ruleId)).toEqual(["I3"]);
     const section = between(reportHtml(viewOf(checked), art), '<section class="next"', "</section>");
     expect(section).toContain(esc("지금 0회/요청 → 목표 8회/요청 · 1회/요청보다 늘려야 점수가 오르기 시작합니다."));
@@ -425,7 +426,7 @@ describe("점수 매기는 법(0.3.0, 사용자 추가 요청)", () => {
     // 위 비교는 같은 함수의 출력과 견주므로, 반올림으로 바뀌기 쉬운 E7의 두 기준은 글자 그대로 본다(짝 3차 필수 3번)
     expect(section).toContain('<td><span lang="en" data-l="en">0.15 stops per request</span><span lang="ko" data-l="ko">0.15회/요청</span></td><td><span lang="en" data-l="en">0.02 stops per request</span><span lang="ko" data-l="ko">0.02회/요청</span></td>');
     // AQ를 내지 않은 화면에도 같은 설명이 있다
-    const withheld = reportHtml({ ...viewOf(result()), score: { aq: null, grade: null, tier: null, withheld: ["too_few_requests"] } }, art);
+    const withheld = reportHtml({ ...viewOf(result()), score: { aq: null, grade: null, tier: null, withheld: ["too_few_requests"], mean: null, stage: null, ceiling: null } }, art);
     expect(withheld).toContain('<section class="how-score"');
   });
 });
@@ -455,5 +456,74 @@ describe("머리말의 도구 목록(0.4.0)", () => {
     expect(two).not.toContain('<dd class="tl">');
     expect(three).toContain('<dd class="tl">');
     expect(count(three, '<span class="nm">Gemini CLI</span>')).toBe(2);
+  });
+});
+
+describe("셋팅 단계(규칙 2.0.0)", () => {
+  const capped = (): CheckupResult => {
+    const input = ladderInput({ days: 24, requestsPerDay: 40, callsPerRequest: 8, projects: 4, global: true, project: true });
+    return checkupResult({ input, evaluation: evaluate(input), collected: [collected()], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false } });
+  };
+  it("판정 칸에 셋팅 단계와 천장을 적고, 평균이 천장보다 높으면 걸렸다고 덧붙인다", () => {
+    const checked = capped();
+    expect(checked.score).toMatchObject({ stage: 1, ceiling: 64, aq: 64 });
+    const html = reportHtml(viewOf(checked), art);
+    expect(html).toContain(esc(`1단계(4단계 중) · 천장 64점 · 평균 ${checked.score.mean}점이 천장에 걸림`));
+    expect(html).toContain(esc(`Stage 1 of 4 · ceiling 64 · average ${checked.score.mean} held at the ceiling`));
+  });
+  it("다음 등급 칸에 채울 단계 조건을 먼저 보인다", () => {
+    const checked = capped();
+    expect(checked.nextGrade!.stage).toMatchObject({ stage: 2, ceiling: 79 });
+    const section = between(reportHtml(viewOf(checked), art), '<section class="next"', "</section>");
+    expect(section).toContain('<div class="need">');
+    expect(section).toContain(esc("셋팅 2단계 조건"));
+    expect(section).toContain(esc("직접 맞춘 도구(훅·스킬·MCP 서버)를 이틀 이상 쓰기"));
+  });
+  it("점수 매기는 법에 단계 다섯 줄과 천장을 표로 보인다", () => {
+    const section = between(reportHtml(viewOf(capped()), art), '<section class="how-score"', "</section>");
+    expect(count(section, '<tr><th scope="row" class="n">')).toBe(5);
+    for (const ceiling of [49, 64, 79, 89]) expect(section).toContain(`<td class="n">${ceiling}</td>`);
+    expect(section).toContain(esc("셋팅 단계와 천장"));
+  });
+});
+
+describe("점검 이력 그래프의 규칙 버전(규칙 2.0.0)", () => {
+  const chart = (history: { at: string; aq: number | null; rulesVersion: string }[]): string => between(reportHtml(viewOf(result(), { saved: true, round: history.length, history }), art), '<div class="hist">', "</div>");
+  it("규칙 버전이 바뀌는 곳에서 선을 끊고, 지난번과의 차이는 같은 버전이 이어질 때만 낸다", () => {
+    const html = chart([
+      { at: "2026-11-01T00:00:00.000Z", aq: 80, rulesVersion: "1.0.0" },
+      { at: "2026-11-02T00:00:00.000Z", aq: 85, rulesVersion: "1.0.0" },
+      { at: "2026-11-03T00:00:00.000Z", aq: 60, rulesVersion: "2.0.0" },
+      { at: "2026-11-04T00:00:00.000Z", aq: 62, rulesVersion: "2.0.0" },
+    ]);
+    expect(count(html, "<polyline")).toBe(2);
+    expect(html).toContain(esc("지난 점검보다 +2"));
+    expect(html).not.toContain(esc("지난 점검보다 -23"));
+  });
+  it("보류 점수를 빼기 전에 버전 구간을 나눈다. 1.0.0 87, 2.0.0 보류, 1.0.0 90은 선도 +3도 없다(짝 3차)", () => {
+    const html = chart([
+      { at: "2026-11-01T00:00:00.000Z", aq: 87, rulesVersion: "1.0.0" },
+      { at: "2026-11-02T00:00:00.000Z", aq: null, rulesVersion: "2.0.0" },
+      { at: "2026-11-03T00:00:00.000Z", aq: 90, rulesVersion: "1.0.0" },
+    ]);
+    expect(count(html, "<polyline")).toBe(0);
+    expect(html).not.toContain("+3");
+  });
+  it("이번 점검이 점수를 내지 않았으면 지난 두 점검의 차이를 이번 변화로 적지 않는다. 앞 버전의 선은 그대로 둔다(짝 5차)", () => {
+    const html = chart([
+      { at: "2026-11-01T00:00:00.000Z", aq: 60, rulesVersion: "1.0.0" },
+      { at: "2026-11-02T00:00:00.000Z", aq: 70, rulesVersion: "1.0.0" },
+      { at: "2026-11-03T00:00:00.000Z", aq: null, rulesVersion: "2.0.0" },
+    ]);
+    expect(count(html, "<polyline")).toBe(1);
+    expect(html).not.toContain(esc("지난 점검보다 +10"));
+    expect(html).not.toContain('class="histd"');
+  });
+  it("읽기 보조 목록에 점마다 규칙 버전을 적는다", () => {
+    const html = chart([
+      { at: "2026-11-01T00:00:00.000Z", aq: 87, rulesVersion: "1.0.0" },
+      { at: "2026-11-02T00:00:00.000Z", aq: 64, rulesVersion: "2.0.0" },
+    ]);
+    expect(html).toContain(esc("87(규칙 1.0.0), 64(규칙 2.0.0)"));
   });
 });

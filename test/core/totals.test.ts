@@ -77,7 +77,7 @@ describe("toolTotals", () => {
     expect(totals.mainSessions.map((s) => s.sessionId)).toEqual(["m"]);
   });
 
-  it("도구 오류의 재료에서 셸 명령을 뺀다. 거절은 종류를 합쳐 모든 도구에서 센다", () => {
+  it("도구 오류의 재료에서 셸 명령을 뺀다. 거절은 사람이 거절한 것만 모든 도구에서 센다(규칙 2.0.0)", () => {
     const totals = toolTotals(
       [
         summary({
@@ -100,8 +100,8 @@ describe("toolTotals", () => {
     expect(totals.toolCalls).toBe(21);
     expect(totals.nonShellResults).toBe(7);
     expect(totals.nonShellErrors).toBe(3);
-    // 끊겨서 끝난 결과와 모르는 거절 표시는 거절로 세지 않는다(설계 11.3 E7)
-    expect(totals.denied).toBe(3);
+    // 훅과 권한 규칙이 막은 것, 끊겨서 끝난 결과, 모르는 거절 표시는 거절로 세지 않는다(설계 11.3 E7, 규칙 2.0.0)
+    expect(totals.denied).toBe(1);
   });
 
   it("주 세션의 줄은 점수 구간에 응답이 있는 주 세션마다 하나다. 압축과 하위 에이전트 호출은 점수 구간의 칸만 더하고, 연결 실패는 그 구간에 하루라도 있었는지다. 실패한 서버는 그 구간의 이름을 모은다(0.3.0)", () => {
@@ -126,8 +126,8 @@ describe("toolTotals", () => {
       SHELL,
     );
     expect(totals.mainSessions).toEqual([
-      { sessionId: "a", cwd: null, autoCompactions: 0, subagentCalls: 0, mcpConnectionFailure: true, mcpFailedServers: ["gone"], instructionTokens: null },
-      { sessionId: "b", cwd: "/work/b", autoCompactions: 3, subagentCalls: 1, mcpConnectionFailure: false, mcpFailedServers: ["b", "z"], instructionTokens: null },
+      { sessionId: "a", cwd: null, autoCompactions: 0, subagentCalls: 0, mcpConnectionFailure: true, mcpFailedServers: ["gone"], instructionTokens: null, activeDates: ["2026-11-12"] },
+      { sessionId: "b", cwd: "/work/b", autoCompactions: 3, subagentCalls: 1, mcpConnectionFailure: false, mcpFailedServers: ["b", "z"], instructionTokens: null, activeDates: ["2026-10-20", "2026-10-21", "2026-10-22"] },
     ]);
     // 응답이 없는 세션의 사람 요청도 점수 구간의 것이면 센다
     expect(totals.humanRequests).toBe(1);

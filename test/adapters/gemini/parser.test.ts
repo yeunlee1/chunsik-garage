@@ -1,6 +1,6 @@
 // 제미나이 CLI 세션 기록(JSONL)을 날짜별 세션 요약으로 바꾸는 것을 시험한다. 줄의 모양은 공개 소스 v0.68.0의 chatRecordingTypes.ts·chatRecordingService.ts를 따른 합성 기록이다(설계 「0.4.0에서 정한 것」)
 import { describe, expect, it } from "vitest";
-import { GEMINI_PARSER_VERSION, GeminiSessionParser, type GeminiParserContext } from "../../../src/adapters/gemini/parser.ts";
+import { geminiMcpServerCandidates, GEMINI_PARSER_VERSION, GeminiSessionParser, type GeminiParserContext } from "../../../src/adapters/gemini/parser.ts";
 
 const ctx = (input: Partial<GeminiParserContext> = {}): GeminiParserContext => ({ sessionId: "file-id", kind: "main", parentSessionId: null, cwd: "c:/work/app", timeZone: "Asia/Seoul", ...input });
 const meta = (input: Record<string, unknown> = {}) => JSON.stringify({ sessionId: "s-1", projectHash: "app", startTime: "2026-11-10T01:00:00.000Z", lastUpdated: "2026-11-10T01:10:00.000Z", kind: "main", ...input });
@@ -16,8 +16,8 @@ function parse(lines: string[], context = ctx()) {
 }
 
 describe("GeminiSessionParser", () => {
-  it("해석 버전이 있다. 짝 검토 2·3차 반영으로 세는 법이 바뀌어 2로 올렸다(이전 후보의 캐시를 쓰지 않게, 짝 검토 3차 필수 3)", () => {
-    expect(GEMINI_PARSER_VERSION).toBe(2);
+  it("해석 버전이 있다. MCP 서버 이름의 앞부분마다 세고 스킬은 켜기에 성공한 것만(짝 5차), MCP는 서버에 닿은 호출만 세도록(짝 6차) 바뀌어 4로 올렸다(이전 캐시를 쓰지 않게)", () => {
+    expect(GEMINI_PARSER_VERSION).toBe(4);
   });
 
   it("사람 요청, 응답, 토큰, 모델, 도구 호출과 결과·오류·취소를 날짜 칸에 센다. 입력 토큰은 캐시를 포함한 값 그대로 두고 캐시는 따로 적는다", () => {
@@ -76,6 +76,15 @@ describe("GeminiSessionParser", () => {
     const denied = { ...call("t1", "run_shell_command", "error", { command: "rm -rf x" }), result: [{ functionResponse: { id: "t1", name: "run_shell_command", response: { error: "Tool execution denied by policy. 막힌 명령" } } }] };
     const summary = parse([meta(), user("u1", "2026-11-10T01:00:01.000Z", "지워 줘"), gemini("g1", "2026-11-10T01:00:04.000Z", { tokens, toolCalls: [denied] })]);
     expect(summary.days["2026-11-10"]!.tools["run_shell_command"]).toMatchObject({ calls: 1, results: 0, errors: 0, deniedByPermission: 1 });
+  });
+
+  it("정책이 막았거나 취소된 MCP 호출은 서버에 닿지 않아 부른 서버로 세지 않는다. 실패한 호출은 닿은 것이다(짝 6차)", () => {
+    const mcp = (id: string, status: string, error?: string) => ({ ...call(id, "mcp_db_query", status), ...(error === undefined ? {} : { result: [{ functionResponse: { id, name: "mcp_db_query", response: { error } } }] }) });
+    const only = (calls: ReturnType<typeof mcp>[]) => parse([meta(), user("u1", "2026-11-10T01:00:01.000Z", "찾아 줘"), gemini("g1", "2026-11-10T01:00:04.000Z", { tokens, toolCalls: calls })]).days["2026-11-10"]!;
+    const blocked = only([mcp("t1", "error", "Tool execution denied by policy. 막힘"), mcp("t2", "cancelled")]);
+    expect(blocked.mcpCalls).toEqual({});
+    expect(blocked.tools["mcp_db"]).toMatchObject({ calls: 2, deniedByPermission: 1, unknownDenial: 1 });
+    expect(only([mcp("t3", "error", "connection refused"), mcp("t4", "success")]).mcpCalls).toEqual({ db: 2 });
   });
 
   it("셸 도구는 상태가 success여도 결과 글 끝의 Exit Code가 0이 아니면 오류다. 명령 출력 안의 같은 글에는 속지 않는다", () => {
@@ -247,16 +256,33 @@ describe("GeminiSessionParser", () => {
     expect(summary.days["2026-11-10"]!.humanRequests).toBe(2);
   });
 
-  it("MCP 도구는 mcp_ 뒤 첫 마디를 서버 이름으로 세고, activate_skill은 스킬 사용, invoke_agent는 하위 에이전트 호출로 센다", () => {
+  it("MCP 도구는 서버 이름이 될 수 있는 앞부분마다 세고, activate_skill은 스킬 사용, invoke_agent는 하위 에이전트 호출로 센다", () => {
     const summary = parse([
       meta(),
       user("u1", "2026-11-10T01:00:01.000Z", "찾아 줘"),
       gemini("g1", "2026-11-10T01:00:04.000Z", { tokens, toolCalls: [call("t1", "mcp_github_create_issue", "success"), call("t2", "mcp_github_list_issues", "success"), call("t3", "activate_skill", "success", { name: "pdf" }), call("t4", "invoke_agent", "success")] }),
     ]);
     const day = summary.days["2026-11-10"]!;
-    expect(day.mcpCalls).toEqual({ github: 2 });
+    // 도구 이름만으로는 서버 이름이 github인지 github_create인지 모른다. 셋팅의 서버 이름을 통째로 맞춘다(짝 5차)
+    expect(day.mcpCalls).toEqual({ github: 2, github_create: 1, github_list: 1 });
+    expect(day.tools["mcp_github"]).toMatchObject({ calls: 2 });
     expect(day.skillSignals["pdf"]).toMatchObject({ tool: 1 });
     expect(day.subagentCalls).toBe(1);
+  });
+
+  it("밑줄이 든 서버 이름끼리 가른다. team_local과 team_host는 앞부분 team만 겹친다(짝 5차)", () => {
+    expect(geminiMcpServerCandidates("mcp_team_host_lookup")).toEqual(["team", "team_host"]);
+    expect(geminiMcpServerCandidates("mcp_team_local_lookup")).toEqual(["team", "team_local"]);
+    expect([geminiMcpServerCandidates("mcp_solo"), geminiMcpServerCandidates("read_file")]).toEqual([["solo"], []]);
+  });
+
+  it("activate_skill은 켜기에 성공한 것만 스킬 사용이다. 실패·취소는 설치된 스킬을 쓴 근거가 아니다(짝 5차)", () => {
+    const summary = parse([
+      meta(),
+      user("u1", "2026-11-10T01:00:01.000Z", "스킬 써 줘"),
+      gemini("g1", "2026-11-10T01:00:04.000Z", { tokens, toolCalls: [call("t1", "activate_skill", "error", { name: "ghost" }), call("t2", "activate_skill", "cancelled", { name: "maybe" }), call("t3", "activate_skill", "success", { name: "real" })] }),
+    ]);
+    expect(Object.keys(summary.days["2026-11-10"]!.skillSignals)).toEqual(["real"]);
   });
 
   it("되감기·고침·설정 줄은 세지 않고 깨진 것으로도 보지 않는다. 깨진 줄과 모르는 메시지 종류는 확인하지 못한 조각으로 센다", () => {

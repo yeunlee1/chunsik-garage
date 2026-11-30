@@ -18,17 +18,19 @@ describe("합성 사용자", () => {
     expect({ grade: result.score.grade, tier: result.score.tier, withheld: result.score.withheld }).toEqual({ grade, tier, withheld: [] });
   });
   it.each([
+    // 규칙 2.0.0(셋팅·상황 적합은 득점 × 위생, 셋팅 단계의 천장). C는 2단계(CLI 10일)라 천장 79 아래다
     ["S", 100, [100, 100, 100, 100]],
-    ["A", 87, [98, 88, 88, 75]],
-    ["B", 71, [87, 68, 68, 61]],
-    ["C", 56, [79, 55, 48, 41]],
-    ["D", 12, [7, 19, 8, 14]],
+    ["A", 85, [98, 88, 78, 75]],
+    ["B", 65, [83, 68, 48, 61]],
+    ["C", 52, [72, 55, 41, 41]],
+    ["D", 9, [4, 19, 0, 14]],
   ] as const)("등급 %s의 사용자는 AQ %i이고 기준 점수는 셋팅, 효율, 상황 적합, 강도의 차례로 %j다", (grade, aq, axes) => {
     // 등급만 보면 문턱에서 먼 사용자의 작은 점수 변화를 놓친다. 기준 점수까지 고정해 둔다. 값이 옳은지는 규칙마다의 시험이 보고, 이 시험은 달라졌는지를 본다
     const result = run(PERSONAS[grade]);
     expect(result.axes.map((axis) => axis.score)).toEqual(axes);
     expect(result.score.aq).toBe(aq);
-    expect(result.score.aq).toBe(Math.floor(axes.reduce((sum, score) => sum + score, 0) / axes.length + 0.5));
+    expect(result.score.mean).toBe(Math.floor((axes as readonly number[]).reduce((sum, score) => sum + score, 0) / axes.length + 0.5));
+    expect(result.score.aq as number).toBe(Math.min(result.score.mean!, result.score.ceiling!));
   });
   it("등급이 높은 사용자일수록 AQ가 높다", () => {
     const aq = (["D", "C", "B", "A", "S"] as const).map((grade) => run(PERSONAS[grade]).score.aq!);

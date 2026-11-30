@@ -1,5 +1,6 @@
 // 결과 화면 HTML 한 파일을 만든다. 두 언어의 글을 함께 그리고 지금 언어가 아닌 쪽은 스타일이 숨긴다. 스타일, 스크립트, 자료, 그림이 모두 파일 안에 있고 바깥으로 나가는 요청은 CSP로 막는다. 경로는 그리지 않는다(순수 함수, 설계 13, 14, 19.1, 「3단계 계획 전 결정」의 1·2·5·6·10·12번)
 import { createHash } from "node:crypto";
+import { CEILINGS } from "../core/stage.ts";
 import type { LocalDate } from "../adapters/common/dates.ts";
 import type { ToolId } from "../adapters/types.ts";
 import { AXIS_NAMES, SUMMARY_COPY, TOOL_NAMES, UNJUDGED_COPY } from "../core/copy/common.ts";
@@ -140,7 +141,17 @@ function ruleChips(finding: ViewFinding, view: ReportView, lang: Lang, withTarge
 function nextPath(view: ReportView, lang: Lang): string {
   const plan = view.nextPlan;
   if (view.score.aq === null || plan === null) return "";
-  const lead = textsOf((l) => fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: plan.steps.at(-1)!.aq })}`));
+  const last = plan.steps.at(-1);
+  const lead = textsOf((l) =>
+    plan.stage !== null
+      ? fill((plan.stage.stage === 4 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling })
+      : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === undefined ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`),
+  );
+  // 천장이 막으면 채울 셋팅 단계 조건을 먼저 보인다. 규칙 차례가 없으면(평균은 이미 닿음) 그 사실을 한 줄로 적는다(규칙 2.0.0)
+  const need =
+    plan.stage === null
+      ? ""
+      : `<div class="need"><b>${both(copy("nextStageTitle", { stage: plan.stage.stage }))}</b><ul>${plan.stage.conditions.map((condition) => `<li>${both(condition)}</li>`).join("")}</ul>${plan.steps.length === 0 ? `<p>${both(plan.reaches ? REPORT_COPY.nextStageMet : copy("nextStageShort", { mean: plan.mean }))}</p>` : ""}</div>`;
   const steps = plan.steps
     .map((step) => {
       const finding = view.findings.find((candidate) => candidate.ruleId === step.ruleId);
@@ -164,7 +175,8 @@ function nextPath(view: ReportView, lang: Lang): string {
       return `<li class="step"><div class="sh"><b>${both(textsOf((l) => finding.text[l].title))}</b><span class="aq">${both(copy("nextAfter", { aq: step.aq }))}</span></div>${lines.map((line) => `<p class="now">${both(line)}</p>`).join("")}${fix}${ruleChips(finding, view, lang, true)}</li>`;
     })
     .join("");
-  return `<section class="next" aria-labelledby="h-next"><h2 id="h-next">${both(copy("nextTitle", { grade: plan.grade }))}</h2><p class="lead">${both(lead)}</p><ol class="steps">${steps}</ol></section>`;
+  const list = steps === "" ? "" : `<ol class="steps">${steps}</ol>`;
+  return `<section class="next" aria-labelledby="h-next"><h2 id="h-next">${both(copy("nextTitle", { grade: plan.grade }))}</h2><p class="lead">${both(lead)}</p>${need}${list}</section>`;
 }
 
 /** 점수 매기는 법(0.3.0). AQ·기준 점수·규칙 점수를 어떻게 내는지, 등급의 경계, AQ를 내지 않는 조건과 규칙마다의 무게와 기준이다. 숫자는 규칙 표와 상수에서 가져온다 */
@@ -179,7 +191,11 @@ function howScore(): string {
         .join(""),
   ).join("");
   const table = `<table class="tv rules"><thead><tr><th scope="col">${both(REPORT_COPY.thRule)}</th><th scope="col" class="n">${both(REPORT_COPY.thWeight)}</th><th scope="col">${both(REPORT_COPY.thZero)}</th><th scope="col">${both(REPORT_COPY.thFull)}</th></tr></thead><tbody>${rows}</tbody></table>`;
-  return `<section class="how-score" aria-labelledby="h-how"><h2 id="h-how"><span class="no">04</span>${both(REPORT_COPY.howTitle)}</h2><ul class="rulesum">${lines.map((line) => `<li>${both(line)}</li>`).join("")}</ul><details class="ruletable"><summary>${both(copy("howTable", { n: RULES.length }))}</summary><div class="tvwrap">${table}</div></details></section>`;
+  const stageRows = ([0, 1, 2, 3, 4] as const)
+    .map((stage) => `<tr><th scope="row" class="n">${stage}</th><td>${both(REPORT_COPY[`stage${stage}`])}</td><td class="n">${stage === 4 ? both(REPORT_COPY.noCeiling) : CEILINGS[stage]}</td></tr>`)
+    .join("");
+  const stages = `<table class="tv stages"><caption>${both(REPORT_COPY.howStages)}</caption><thead><tr><th scope="col" class="n">${both(REPORT_COPY.thStage)}</th><th scope="col">${both(REPORT_COPY.thStageNeed)}</th><th scope="col" class="n">${both(REPORT_COPY.thCeiling)}</th></tr></thead><tbody>${stageRows}</tbody></table>`;
+  return `<section class="how-score" aria-labelledby="h-how"><h2 id="h-how"><span class="no">04</span>${both(REPORT_COPY.howTitle)}</h2><ul class="rulesum">${lines.map((line) => `<li>${both(line)}</li>`).join("")}</ul><div class="tvwrap stagewrap">${stages}</div><details class="ruletable"><summary>${both(copy("howTable", { n: RULES.length }))}</summary><div class="tvwrap">${table}</div></details></section>`;
 }
 
 /** 항목 하나. 큰 숫자와 상태, 제목, 설명, 처방, 정리할 것, 위치와 이름, 단추, 어떻게 쟀나다(설계 13.1) */
@@ -266,7 +282,18 @@ function hero(view: ReportView, art: ReportArt, lang: Lang): string {
       : `<div class="pt">${ICONS[statusOf(first)]}<span><b>${both(REPORT_COPY.fixFirst)}</b>${both(
           textsOf((l) => `${first.text[l].title} · ${fixDetail({ ruleId: first.ruleId, axis: first.axis, gain: first.gain, measured: first.measured, candidates: first.targets.length, unmeasuredTools: first.unmeasuredTools, value: first.value, score: first.score, tools: first.tools }, l)}`),
         )}${next}</span></div>`;
-  return `<section class="hero"${swap(lang, { "aria-label": REPORT_COPY.scoreAria })}><figure class="scene"><div class="pic">${picture}</div>${caption}</figure>${score}<div class="axes">${axes}${table}</div><div class="verdict"><div><h2>${both(REPORT_COPY.verdict)}</h2><p>${both(textsOf((l) => view.text[l].diagnosis))}</p></div>${bestLine}${fixLine}</div></section>`;
+  // 셋팅 단계와 천장(규칙 2.0.0). 평균이 천장보다 높으면 걸렸다고 덧붙인다
+  const stage = view.score.stage;
+  const stageLine =
+    scored && stage !== null && view.score.ceiling !== null
+      ? `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.stageLabel)}</b>${both(
+          textsOf((l) => {
+            const line = stage === 4 ? REPORT_COPY.stageTop[l] : fill(REPORT_COPY.stageLine[l], { stage, ceiling: view.score.ceiling! });
+            return view.score.mean !== null && view.score.aq !== null && view.score.mean > view.score.aq ? `${line} · ${fill(REPORT_COPY.stageCapped[l], { mean: view.score.mean })}` : line;
+          }),
+        )}</span></div>`
+      : "";
+  return `<section class="hero"${swap(lang, { "aria-label": REPORT_COPY.scoreAria })}><figure class="scene"><div class="pic">${picture}</div>${caption}</figure>${score}<div class="axes">${axes}${table}</div><div class="verdict"><div><h2>${both(REPORT_COPY.verdict)}</h2><p>${both(textsOf((l) => view.text[l].diagnosis))}</p></div>${stageLine}${bestLine}${fixLine}</div></section>`;
 }
 
 function columns(view: ReportView, art: ReportArt, lang: Lang): string {
@@ -340,16 +367,35 @@ function tools(view: ReportView): { chart: string; table: string } {
 
 /** 점검 이력 그래프와 지난 점검과의 차이. AQ가 있는 저장한 점검이 둘 이상일 때만 그린다. 그림은 읽기 도구에 숨기고 같은 수를 글로 둔다(설계 13.1, 18.1) */
 function historyChart(view: ReportView): string {
-  const points = view.history.flatMap((entry) => (entry.aq === null ? [] : [{ at: entry.at, aq: Math.max(0, Math.min(100, entry.aq)) }]));
+  // 규칙 버전이 이어지는 구간은 보류 점수를 빼기 전에 나눈다. 그래야 다른 버전의 보류를 사이에 둔 같은 버전 둘을 잇지 않는다(규칙 2.0.0, 짝 3차)
+  let segment = -1;
+  let previous: string | null = null;
+  const points: { aq: number; rulesVersion: string; segment: number }[] = [];
+  for (const entry of view.history) {
+    if (entry.rulesVersion !== previous) segment++;
+    previous = entry.rulesVersion;
+    if (entry.aq !== null) points.push({ aq: Math.max(0, Math.min(100, entry.aq)), rulesVersion: entry.rulesVersion, segment });
+  }
   if (points.length < 2) return "";
   const [width, height, pad] = [320, 80, 6];
   const x = (index: number): string => (pad + (index * (width - 2 * pad)) / (points.length - 1)).toFixed(1);
   const y = (aq: number): string => (height - pad - (aq / 100) * (height - 2 * pad)).toFixed(1);
-  const line = points.map((point, index) => `${x(index)},${y(point.aq)}`).join(" ");
+  const lines = [...new Set(points.map((point) => point.segment))]
+    .map((id) => points.flatMap((point, index) => (point.segment === id ? [`${x(index)},${y(point.aq)}`] : [])))
+    .filter((coords) => coords.length >= 2)
+    .map((coords) => `<polyline points="${coords.join(" ")}"/>`)
+    .join("");
   const dots = points.map((point, index) => `<circle cx="${x(index)}" cy="${y(point.aq)}" r="2.5"/>`).join("");
-  const delta = points[points.length - 1]!.aq - points[points.length - 2]!.aq;
-  const d = delta > 0 ? `+${delta}` : String(delta);
-  return `<div class="hist"><p class="sub">${both(REPORT_COPY.hist)}</p><svg class="histsvg" viewBox="0 0 ${width} ${height}" aria-hidden="true"><polyline points="${line}"/>${dots}</svg><p class="histd">${both(copy("histDelta", { d }))}</p><p class="sr">${both(copy("histList", { list: points.map((point) => point.aq).join(", ") }))}</p></div>`;
+  const [before, last] = [points[points.length - 2]!, points[points.length - 1]!];
+  // 이번 점검(이력의 마지막)이 점수를 내지 않았으면 지난 두 점검의 차이를 이번 변화로 적지 않는다(짝 5차)
+  const latestScored = view.history.at(-1)?.aq !== null;
+  const delta = before.segment === last.segment ? last.aq - before.aq : null;
+  const d = delta === null ? "" : delta > 0 ? `+${delta}` : String(delta);
+  const deltaLine = !latestScored ? "" : delta === null ? `<p class="histd">${both(REPORT_COPY.histNewRules)}</p>` : `<p class="histd">${both(copy("histDelta", { d }))}</p>`;
+  const many = new Set(points.map((point) => point.rulesVersion)).size > 1;
+  const list = points.map((point) => (many ? fill(REPORT_COPY.histPoint.ko, { aq: point.aq, v: point.rulesVersion }) : String(point.aq))).join(", ");
+  const listEn = points.map((point) => (many ? fill(REPORT_COPY.histPoint.en, { aq: point.aq, v: point.rulesVersion }) : String(point.aq))).join(", ");
+  return `<div class="hist"><p class="sub">${both(REPORT_COPY.hist)}</p><svg class="histsvg" viewBox="0 0 ${width} ${height}" aria-hidden="true">${lines}${dots}</svg>${deltaLine}<p class="sr">${both({ en: fill(REPORT_COPY.histList.en, { list: listEn }), ko: fill(REPORT_COPY.histList.ko, { list }) })}</p></div>`;
 }
 
 /** 03 사용 기록. 숫자 넷, 달력, 도구별 나눔, 셸 명령 몫, 점검 이력 그래프다(설계 13.1) */

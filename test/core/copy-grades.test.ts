@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { GRADE_COPY, resultText } from "../../src/core/copy/grades.ts";
 import type { Overall } from "../../src/core/scoreboard.ts";
 
-const scored = (tier: 1 | 2 | 3 | 4 | 5): Overall => ({ aq: 70, grade: "B", tier, withheld: [], missingAxes: [] });
-const withheld = (reasons: Overall["withheld"]): Overall => ({ aq: null, grade: null, tier: null, withheld: reasons, missingAxes: [] });
+const scored = (tier: 1 | 2 | 3 | 4 | 5): Overall => ({ aq: 70, grade: "B", tier, withheld: [], missingAxes: [], mean: null, stage: null, ceiling: null });
+const withheld = (reasons: Overall["withheld"]): Overall => ({ aq: null, grade: null, tier: null, withheld: reasons, missingAxes: [], mean: null, stage: null, ceiling: null });
 
 describe("등급의 별명", () => {
   it("설계 11.6의 표 그대로다", () => {

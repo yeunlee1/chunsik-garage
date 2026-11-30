@@ -1,4 +1,5 @@
 // Claude Code 세션 파일의 줄을 받아 날짜별 세션 요약으로 바꾼다. 파일을 열지 않는 순수 해석부다(설계 9.3, 9.5, 9.8)
+import { hookFingerprint, NO_HOOK_COMMAND } from "../common/hook-fingerprint.ts";
 import { nameRecord, sortedRecord } from "../common/canonical.ts";
 import { localDateOfIso, type LocalDate } from "../common/dates.ts";
 import { fnv1a64 } from "../common/hash.ts";
@@ -22,7 +23,7 @@ import { ResponseTable } from "./responses.ts";
 
 /** 해석 버전. 캐시 열쇠에 들어가, 읽기나 해석이 바뀌어 예전 버전이 넣은 캐시가 틀릴 수 있으면 올린다(설계 9.4).
  *  2: 1~4단계의 줄 읽기는 읽는 동안 줄었다 되돌아온 파일을 온전하다고 보아, 앞부분만 읽은 요약을 온전한 파일의 열쇠로 넣을 수 있었다(5단계 1부 계획 리뷰 17차) */
-export const CLAUDE_PARSER_VERSION = 3;
+export const CLAUDE_PARSER_VERSION = 6;
 
 /** 숫자를 세는 종류. 그 밖의 종류는 풀리는지와 날짜만 본다(설계 9.4) */
 const COUNTED_TYPES: ReadonlySet<string> = new Set(["assistant", "user", "attachment", "system"]);
@@ -107,6 +108,8 @@ export class ClaudeSessionParser {
   private undatedLines = 0;
   private readonly unknownHookKinds = nameRecord<number>();
   private readonly toolNames = new Map<string, string>();
+  /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 거절이 아닌 결과를 받은 것만 부른 것으로 센다(짝 7·8차) */
+  private readonly pendingMcp = new Map<string, { date: LocalDate; server: string }>();
   private pendingCommand: { date: LocalDate; mode: string | null } | null = null;
   private readonly slashCommands: Array<{ name: string; date: LocalDate }> = [];
   private lastUserWasUserRejection = false;
@@ -133,12 +136,12 @@ export class ClaudeSessionParser {
     else this.accept(parsed);
   }
 
-  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 사용 흔적의 표지다(0.3.0) */
+  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 사용 흔적의 표지다(0.3.0). 결과를 기다리는 MCP 호출이 있을 때 도구 결과 줄을 버렸으면 그 호출이 서버에 닿았는지 모른다(짝 8차) */
   tooLong(found?: ReadonlySet<string>): void {
     this.lines++;
     this.tooLongLines++;
     if (found?.has("skill")) this.tooLongSkillLines++;
-    if (found?.has("mcp")) this.tooLongMcpLines++;
+    if (found?.has("mcp") || (found?.has("result") === true && this.pendingMcp.size > 0)) this.tooLongMcpLines++;
   }
 
   /** 끝 조각을 정리하고 요약을 낸다. 한 번만 부른다. */
@@ -150,6 +153,8 @@ export class ClaudeSessionParser {
       else this.missing(tail, inProgress ? "tail" : "broken");
     }
     const syntheticResponses = this.foldResponses();
+    // 결과 줄 없이 끝난 MCP 호출은 서버에 닿았는지 확인되지 않아 세지 않는다. 이어받은 다른 기록에 그 결과가 있으면 그 기록이 센다(짝 8차)
+    this.pendingMcp.clear();
     for (const command of this.slashCommands) {
       if (this.everLoadedSkills.has(command.name)) this.skillSignal(this.day(command.date), command.name).slash++;
     }
@@ -315,7 +320,8 @@ export class ClaudeSessionParser {
       this.toolNames.set(blockId, key);
       const day = this.day(date);
       this.tool(day, key).calls++;
-      if (key.startsWith("mcp__")) bump(day.mcpCalls, key.slice("mcp__".length));
+      // MCP 호출은 결과 줄을 보고 센다. 사람·훅·권한 규칙이 거절했거나 끊은 호출은 서버에 닿지 않았다(짝 7차)
+      if (key.startsWith("mcp__")) this.pendingMcp.set(blockId, { date, server: key.slice("mcp__".length) });
       if (SUBAGENT_TOOLS.has(name)) day.subagentCalls++;
       if (name === "Skill") {
         const skill = str(obj(block.input)?.skill);
@@ -368,7 +374,17 @@ export class ClaudeSessionParser {
         if (block !== null && block.type === "tool_result") results.push(block);
       }
     }
+    // 결과를 받은 MCP 호출. 거절 표시가 붙은 줄은 첫 결과가 거절된 호출이다
+    const settle = (block: Json | undefined, ran: boolean): void => {
+      const id = block === undefined ? null : str(block.tool_use_id);
+      const pending = id === null ? undefined : this.pendingMcp.get(id);
+      if (pending === undefined) return;
+      this.pendingMcp.delete(id!);
+      if (ran) bump(this.day(pending.date).mcpCalls, pending.server);
+    };
     if (denial !== null) {
+      settle(results[0], false);
+      for (const block of results.slice(1)) settle(block, true);
       const first = results[0];
       const counts = this.tool(day, first === undefined ? UNKNOWN_TOOL : this.toolNameOf(first));
       if (denial.kind === "user") counts.deniedByUser++;
@@ -382,6 +398,7 @@ export class ClaudeSessionParser {
       return;
     }
     for (const block of results) {
+      settle(block, true);
       const counts = this.tool(day, this.toolNameOf(block));
       counts.results++;
       if (block.is_error === true) counts.errors++;
@@ -490,6 +507,7 @@ export class ClaudeSessionParser {
       const counts = this.hook(day, str(body.hookEvent) ?? UNKNOWN_TOOL);
       counts.runs++;
       if (type === "hook_non_blocking_error") counts.failures++;
+      bump(day.hookCommands, hookFingerprint(body.command) ?? NO_HOOK_COMMAND);
       return;
     }
     if (type === "hook_blocking_error") {
@@ -497,6 +515,7 @@ export class ClaudeSessionParser {
       if (hasFailureMarker(body.blockingError)) {
         counts.runs++;
         counts.failures++;
+        bump(day.hookCommands, hookFingerprint(body.command ?? obj(body.blockingError)?.command) ?? NO_HOOK_COMMAND);
       } else {
         counts.unclassifiedBlocks++;
       }

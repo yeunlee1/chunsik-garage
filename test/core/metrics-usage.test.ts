@@ -106,9 +106,13 @@ describe("E4 매번 실리는 지침", () => {
 });
 
 describe("E7 멈춘 일", () => {
-  it("거절한 도구 실행, 끊은 턴, 길이 제한으로 끊긴 응답을 더해 사람 요청으로 나눈다", () => {
+  it("사람이 거절한 도구 실행, 끊은 턴, 길이 제한으로 끊긴 응답을 더해 사람 요청으로 나눈다. 훅과 권한 규칙이 막은 것은 안전장치가 일한 것이라 세지 않는다(규칙 2.0.0)", () => {
     const totals = one({ humanRequests: 40, interruptedTurns: 2, lengthStops: 1, tools: { Bash: { deniedByUser: 1 }, Edit: { deniedByHook: 1, deniedByPermission: 1, interrupted: 9 } } });
-    expect(rules(totals).E7).toEqual({ status: "scored", value: 0.15, evidence: { denied: 3, humanRequests: 40, interruptedTurns: 2, lengthStops: 1 } });
+    expect(rules(totals).E7).toEqual({ status: "scored", value: 0.1, evidence: { denied: 1, humanRequests: 40, interruptedTurns: 2, lengthStops: 1 } });
+  });
+  it("훅과 권한 규칙이 막기만 한 사람은 멈춘 일이 0이다", () => {
+    const totals = one({ humanRequests: 40, tools: { Bash: { deniedByHook: 5, deniedByPermission: 7 } } });
+    expect(rules(totals).E7).toMatchObject({ status: "scored", value: 0, evidence: { denied: 0 } });
   });
   it("사람 요청이 0개면 no_data, 1개에서 19개면 too_little이다", () => {
     expect(rules(one({ lengthStops: 3 })).E7).toMatchObject({ status: "unmeasured", reason: "no_data" });

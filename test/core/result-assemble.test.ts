@@ -82,8 +82,8 @@ describe("다음 등급까지 할 일(0.2.0)", () => {
     // 이 시험이 헛돌지 않게, 보기 홈의 등급이 S가 아님을 먼저 본다
     expect(result.score.aq).not.toBeNull();
     expect(result.score.grade).not.toBe("S");
-    const expected = nextGrade(source.evaluation.findings.map((f) => ({ ruleId: f.ruleId, axis: f.axis, weight: f.weight, score: f.score, gain: f.gain })), source.evaluation.score)!;
-    expect(expected.steps.length).toBeGreaterThan(0);
+    const expected = nextGrade(source.evaluation.findings.map((f) => ({ ruleId: f.ruleId, axis: f.axis, weight: f.weight, score: f.score, gain: f.gain })), source.evaluation.score, new Set(), source.evaluation.stage)!;
+    expect(expected.steps.length + (expected.stage?.conditions.length ?? 0)).toBeGreaterThan(0);
     const { text, ...plan } = result.nextGrade!;
     expect(plan).toEqual(expected);
     for (const lang of ["en", "ko"] as const) {
@@ -131,7 +131,7 @@ describe("평가 결과의 조립", () => {
     const result = checkupResult(input);
     expect(Object.keys(result)).toEqual(["schema", "rulesVersion", "appVersion", "evaluatedAt", "timezone", "lang", "window", "tools", "coverage", "score", "text", "axes", "findings", "candidates", "usage", "deepHints", "notices", "details", "nextGrade", "ignored"]);
     expect(RESULT_SCHEMA).toBe(1);
-    expect(result).toMatchObject({ schema: 1, rulesVersion: "1.0.0", appVersion: "0.1.0", evaluatedAt: "2026-11-13T03:00:00.000Z", timezone: "Asia/Seoul", lang: "ko", window: input.evaluation.windows });
+    expect(result).toMatchObject({ schema: 1, rulesVersion: "2.0.0", appVersion: "0.1.0", evaluatedAt: "2026-11-13T03:00:00.000Z", timezone: "Asia/Seoul", lang: "ko", window: input.evaluation.windows });
     expect(result.score).toEqual(input.evaluation.score);
     expect(result.axes).toEqual(input.evaluation.axes);
     expect(result.candidates).toEqual(input.evaluation.candidates);

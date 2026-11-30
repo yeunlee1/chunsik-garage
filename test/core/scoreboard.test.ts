@@ -71,16 +71,27 @@ describe("기준 점수", () => {
     expect(result.axes.map((axis) => [axis.axis, axis.score])).toEqual([["setup", null], ["efficiency", null], ["fit", null], ["intensity", 100]]);
   });
   it("기준 점수와 예상 효과는 맞추지 않은 규칙 점수로 계산한다. 맞춘 점수를 쓰면 반올림의 경계가 달라진다", () => {
-    // S1의 점수는 1/3(무게 3), S3의 점수는 0.2625(무게 2)라서 기준 점수는 꼭 30.5이고 31로 올린다. 점수를 소수 아홉째 자리에서 깎아 쓰면 30.49999998이 되어 30이 된다
-    expect(board({ S1: at(1 / 3), S3: at(2.2125) }).axes[0]).toMatchObject({ axis: "setup", score: 31 });
+    // 득점 S1이 만점이고 위생 S2의 점수는 1/3(무게 3), S3의 점수는 0.2625(무게 2)라서 기준 점수는 꼭 30.5이고 31로 올린다. 점수를 소수 아홉째 자리에서 깎아 쓰면 30.49999998이 되어 30이 된다
+    expect(board({ S1: at(1), S2: at(1 / 3), S3: at(2.2125) }).axes[0]).toMatchObject({ axis: "setup", score: 31 });
     // 캐시 읽기 19468/30001과 도구 오류 6370/66197의 기준 점수는 30.5 - 1/(30001 × 66197)이다. 30.4999999995에 조금 못 미쳐서 30이다. 점수를 열두째 자리에서 맞춰 쓰면 그 문턱을 넘어 31이 된다
     const result = board({}, [tool("claude-code", 100, { E1: at(19468 / 30001), E2: at(6370 / 66197) })]);
     expect(result.axes[1]).toMatchObject({ axis: "efficiency", score: 30 });
     expect([finding(result, "E1").gain, finding(result, "E2").gain]).toEqual([32, 39]);
   });
   it("0.5는 올린다", () => {
-    // 셋팅: S1 무게 3 점수 1, S2 무게 3 점수 0.75. (3 + 2.25) / 6 = 87.5
-    expect(board({ S1: at(1), S2: at(0.75) }).axes[0]).toMatchObject({ axis: "setup", score: 88 });
+    // 셋팅: 득점 S1 점수 1, 위생 S2 점수 0.875. 1 × 0.875 = 87.5
+    expect(board({ S1: at(1), S2: at(0.875) }).axes[0]).toMatchObject({ axis: "setup", score: 88 });
+  });
+  it("셋팅과 상황 적합은 득점 몫 × 위생 몫이다. 아무것도 하지 않으면 문제가 없어도 0이다(규칙 2.0.0)", () => {
+    // 득점 S1 0, 위생 S2·S3 만점 → 0. 지금까지는 (0 + 3 + 2) / 8 = 63이었다
+    expect(board({ S1: at(0), S2: at(1), S3: at(0) }).axes[0]).toMatchObject({ axis: "setup", score: 0 });
+    // 득점 S1 만점, 위생 S2 0(무게 3)과 S3 만점(무게 2) → 1 × 2 / 5 = 40
+    expect(board({ S1: at(1), S2: at(0), S3: at(0) }).axes[0]).toMatchObject({ axis: "setup", score: 40 });
+    // 위생을 하나도 못 쟀으면 위생 몫은 1이다
+    expect(board({ S1: at(1) }).axes[0]).toMatchObject({ axis: "setup", score: 100 });
+    // 상황 적합의 득점(F2, F3)을 하나도 못 쟀으면 위생(F1)만으로 만점을 만들지 않고 null이다
+    expect(board({}, [tool("claude-code", 100, { F1: at(0.5) })]).axes[2]).toMatchObject({ axis: "fit", score: null });
+    expect(board({ F3: at(1) }, [tool("claude-code", 100, { F1: at(0.95) })]).axes[2]).toMatchObject({ axis: "fit", score: 0 });
   });
 });
 
@@ -186,12 +197,18 @@ describe("심각도", () => {
 
 describe("예상 효과", () => {
   it("그 규칙만 만점으로 바꿔 기준 점수를 다시 계산해 지금 기준 점수를 뺀 값이다. 화면에 보이는 점수의 차이와 맞는다", () => {
-    // 셋팅: S1(3) 0, S2(3) 1, S3(2) 0.5 → (0 + 3 + 1) / 8 = 50. S1을 만점으로 → (3 + 3 + 1) / 8 = 87.5 → 88. S3을 만점으로 → (0 + 3 + 2) / 8 = 62.5 → 63
+    // 셋팅: 득점 S1 0, 위생 S2(3) 1과 S3(2) 0.5 → 0 × 0.8 = 0. S1을 만점으로 → 1 × 0.8 = 80. S3을 만점으로 → 득점이 0이라 그대로 0
     const result = board({ S1: at(0), S2: at(1), S3: at(1.5) });
-    expect(result.axes[0]).toMatchObject({ score: 50 });
-    expect(finding(result, "S1").gain).toBe(38);
-    expect(finding(result, "S3").gain).toBe(13);
+    expect(result.axes[0]).toMatchObject({ score: 0 });
+    expect(finding(result, "S1").gain).toBe(80);
+    expect(finding(result, "S3").gain).toBe(0);
     expect(finding(result, "S2").gain).toBeNull();
+  });
+  it("득점 규칙을 하나도 못 잰 기준의 위생 규칙은 고쳐도 기준 점수가 없다. 예상 효과는 0이 아니라 없음이다(짝 5차)", () => {
+    // 셋팅의 득점(S1·S6)을 못 재고 위생 S3만 0.5이면 셋팅 기준은 없다
+    const result = board({ S3: at(1.5) });
+    expect(result.axes[0]).toMatchObject({ score: null });
+    expect(finding(result, "S3")).toMatchObject({ category: "repair", gain: null });
   });
   it("분류가 점수를 1로 보면 예상 효과도 내지 않는다. 같은 값으로 견준다", () => {
     // 1에서 1조 분의 1 안쪽으로 못 미치는 점수는 견줄 때 1이다. 정비 후보가 있어도 정비할 것이 아니고 예상 효과를 0으로 적지 않는다
@@ -207,11 +224,11 @@ describe("예상 효과", () => {
 });
 
 describe("차례", () => {
-  it("잘하고 있는 것, 보통, 정비할 것, 잴 수 없음의 차례로 싣는다. 스물두 규칙이 모두 한 번씩 나온다", () => {
+  it("잘하고 있는 것, 보통, 정비할 것, 잴 수 없음의 차례로 싣는다. 스물세 규칙이 모두 한 번씩 나온다", () => {
     const result = board({ S1: at(1), S2: at(0.7), S3: at(3) });
     expect(result.findings.map((f) => f.category).filter((c, i, all) => all.indexOf(c) === i)).toEqual(["strength", "average", "repair", "unmeasured"]);
-    expect(result.findings).toHaveLength(22);
-    expect(new Set(result.findings.map((f) => f.ruleId)).size).toBe(22);
+    expect(result.findings).toHaveLength(23);
+    expect(new Set(result.findings.map((f) => f.ruleId)).size).toBe(23);
   });
   it("잘하고 있는 것은 무게 × 점수가 큰 순서이고 같으면 규칙 표의 순서다", () => {
     const result = board({ I4: at(4), I3: at(8), S1: at(1), I1: at(20), S3: at(0) });
@@ -224,14 +241,14 @@ describe("차례", () => {
     expect(result.findings.filter((f) => f.category === "strength").map((f) => f.ruleId)).toEqual(["E1", "E2"]);
   });
   it("정비할 것은 예상 효과가 큰 순서, 같으면 심각도가 높은 순서, 그것도 같으면 규칙 표의 순서다. 예상 효과가 없는 항목은 그 뒤다", () => {
-    // 셋팅 S1(3) 0, S2(3) 1 → 50이고 S1을 만점으로 100(+50). 상황 적합 F3(3) 0.5, F6(2) 0.25 → (1.5 + 0.5) / 5 = 40이고 F3을 만점으로 70(+30), F6을 만점으로 70(+30).
-    // F3과 F6은 예상 효과도 심각도(주의)도 같아서 규칙 표의 순서다. E6은 못 잰 규칙이라 예상 효과가 없어 맨 뒤다
+    // 셋팅 득점 S1 0, 위생 S2 1 → 0이고 S1을 만점으로 100(+100). 상황 적합 득점 F3 만점, 위생 F4(2) 0.25와 F6(2) 0.25 → 1 × 0.25 = 25이고
+    // F4나 F6을 만점으로 1 × 0.625 = 63(+38). F4와 F6은 예상 효과도 심각도(주의)도 같아서 규칙 표의 순서다. E6은 못 잰 규칙이라 예상 효과가 없어 맨 뒤다
     const claude = tool("claude-code", 100, { E6: not("too_little") }, [candidate("A3", "claude-code", "only")]);
-    const result = board({ S1: at(0), S2: at(1), F3: at(0.5), F6: at(2.25) }, [claude]);
+    const result = board({ S1: at(0), S2: at(1), F3: at(1), F4: at(0.1925), F6: at(2.25) }, [claude]);
     expect(result.findings.filter((f) => f.category === "repair").map((f) => [f.ruleId, f.gain, f.severity])).toEqual([
-      ["S1", 50, "critical"],
-      ["F3", 30, "caution"],
-      ["F6", 30, "caution"],
+      ["S1", 100, "critical"],
+      ["F4", 38, "caution"],
+      ["F6", 38, "caution"],
       ["E6", null, "info"],
     ]);
   });
@@ -246,20 +263,25 @@ describe("AQ와 등급", () => {
   const axes = (scores: (number | null)[]) => (["setup", "efficiency", "fit", "intensity"] as const).map((axis, i) => ({ axis, score: scores[i]!, strengths: 0, repairs: 0 }));
 
   it("화면에 보이는 기준 점수의 평균을 정수로 반올림한다. 등급과 단계를 함께 낸다", () => {
-    expect(overall(axes([90, 81, 70, 80]), 200, 20)).toEqual({ aq: 80, grade: "A", tier: 4, withheld: [], missingAxes: [] });
+    expect(overall(axes([90, 81, 70, 80]), 200, 20)).toEqual({ aq: 80, grade: "A", tier: 4, withheld: [], missingAxes: [], mean: 80, stage: 4, ceiling: 100 });
     expect(overall(axes([90, 90, 90, 91]), 200, 20)).toMatchObject({ aq: 90, grade: "S", tier: 5 });
     expect(overall(axes([50, 49, 49, 50]), 200, 20)).toMatchObject({ aq: 50, grade: "C", tier: 2 });
   });
   it("못 잰 기준은 빼고 남은 기준으로 내며 빠진 기준을 적는다", () => {
-    expect(overall(axes([60, null, 71, null]), 200, 20)).toEqual({ aq: 66, grade: "B", tier: 3, withheld: [], missingAxes: ["efficiency", "intensity"] });
+    expect(overall(axes([60, null, 71, null]), 200, 20)).toEqual({ aq: 66, grade: "B", tier: 3, withheld: [], missingAxes: ["efficiency", "intensity"], mean: 66, stage: 4, ceiling: 100 });
+  });
+  it("AQ는 네 기준 평균과 셋팅 단계의 천장 가운데 작은 것이고, 등급과 장면 단계는 그 AQ로 정한다(규칙 2.0.0)", () => {
+    expect(overall(axes([90, 90, 90, 90]), 200, 20, false, { stage: 1, ceiling: 64 })).toEqual({ aq: 64, grade: "C", tier: 2, withheld: [], missingAxes: [], mean: 90, stage: 1, ceiling: 64 });
+    expect(overall(axes([40, 50, 40, 50]), 200, 20, false, { stage: 3, ceiling: 89 })).toMatchObject({ aq: 45, grade: "D", mean: 45, stage: 3 });
+    expect(overall(axes([90, 90, 90, 90]), 19, 20, false, { stage: 0, ceiling: 49 })).toMatchObject({ aq: null, mean: null, stage: null, ceiling: null });
   });
   it("점수 구간의 사람 요청이 20개 미만이거나 사용한 날이 3일 미만이면 AQ와 등급을 내지 않는다", () => {
-    expect(overall(axes([90, 90, 90, 90]), 19, 20)).toEqual({ aq: null, grade: null, tier: null, withheld: ["too_few_requests"], missingAxes: [] });
+    expect(overall(axes([90, 90, 90, 90]), 19, 20)).toEqual({ aq: null, grade: null, tier: null, withheld: ["too_few_requests"], missingAxes: [], mean: null, stage: null, ceiling: null });
     expect(overall(axes([90, 90, 90, 90]), 20, 2)).toMatchObject({ aq: null, withheld: ["too_few_days"] });
     expect(overall(axes([90, 90, 90, 90]), 0, 0)).toMatchObject({ aq: null, withheld: ["too_few_requests", "too_few_days"] });
     expect(overall(axes([90, 90, 90, 90]), 20, 3)).toMatchObject({ aq: 90 });
   });
   it("기준을 하나도 못 쟀으면 AQ가 없다", () => {
-    expect(overall(axes([null, null, null, null]), 200, 20)).toEqual({ aq: null, grade: null, tier: null, withheld: ["no_axes"], missingAxes: ["setup", "efficiency", "fit", "intensity"] });
+    expect(overall(axes([null, null, null, null]), 200, 20)).toEqual({ aq: null, grade: null, tier: null, withheld: ["no_axes"], missingAxes: ["setup", "efficiency", "fit", "intensity"], mean: null, stage: null, ceiling: null });
   });
 });

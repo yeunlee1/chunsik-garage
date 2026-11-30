@@ -5,7 +5,7 @@ import { fill } from "../core/copy/format.ts";
 import type { Lang } from "../core/copy/lang.ts";
 import { gradeOf, type Grade } from "../core/score.ts";
 import { badgeSvg } from "../report/badge.ts";
-import { recentAq } from "../state/history.ts";
+import { recentAq, type HistoryPoint } from "../state/history.ts";
 
 export const BADGE_FILE = "badge.svg";
 /** 배지를 누르면 가는 곳(이 도구의 저장소) */
@@ -28,7 +28,7 @@ const localDate = (iso: string, timeZone: string): string => new Intl.DateTimeFo
 
 export async function runBadge(options: { stateDir: string; lang: Lang; timeZone: string }): Promise<BadgeOutcome> {
   // AQ는 0~100의 정수다. 깨진 줄(무한대, 범위 밖, 소수)과 날짜를 읽을 수 없는 줄은 건너뛴다(0.2.0 짝 검토 1차의 참고)
-  const scored = (await recentAq(options.stateDir, Number.MAX_SAFE_INTEGER)).filter((entry): entry is { at: string; aq: number } => entry.aq !== null && Number.isInteger(entry.aq) && entry.aq >= 0 && entry.aq <= 100 && !Number.isNaN(Date.parse(entry.at)));
+  const scored = (await recentAq(options.stateDir, Number.MAX_SAFE_INTEGER)).filter((entry): entry is HistoryPoint & { aq: number } => entry.aq !== null && Number.isInteger(entry.aq) && entry.aq >= 0 && entry.aq <= 100 && !Number.isNaN(Date.parse(entry.at)));
   const latest = scored.at(-1);
   if (latest === undefined) throw failure("no-score", "no saved checkup has an AQ");
   const { grade } = gradeOf(latest.aq);

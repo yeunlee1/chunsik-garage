@@ -3,7 +3,8 @@ import { basename, join, relative } from "node:path";
 import { claudeHome, normalizePath } from "../adapters/claude/locate.ts";
 import { claudeJsonPath, readClaudeJson, type ClaudeJsonProject } from "./claude-json.ts";
 import { entryInfo, readJson } from "./fs.ts";
-import { hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";
+import { hookFingerprint } from "../adapters/common/hook-fingerprint.ts";
+import { hookCommandStrings, hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";
 import { mcpInstallKey, skillInstallKey } from "./identity.ts";
 import { emptyInstructionSet, readGlobalInstructions, readProjectInstructions } from "./instructions.ts";
 import { definitionHash, mcpAllowed, projectServerApproved, type McpContext } from "./mcp.ts";
@@ -235,6 +236,63 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     ...[...contexts.values()].flatMap((c) => c.ordered.slice(1).flatMap((view) => hookCommandTexts(view.hooks))),
     ...allPlugins.flatMap((p) => p.hookEvents.flatMap(hookCommandTexts)),
   ].map(normalizedCommand);
+  // 훅 명령의 주인(규칙 2.0.0). 글은 메모리에서 지문으로만 바꾸고 버린다. 모으는 곳은 위의 명령 글과 같다
+  type Owner = { inUserSettings: boolean; projectRoots: Set<string>; inManaged: boolean; plugins: Set<string>; projectPlugins: Map<string, Set<string>>; pluginOffRoots: Map<string, Set<string>> };
+  const owners = new Map<string, Owner>();
+  const own = (events: unknown, mark: (owner: Owner) => void): void => {
+    for (const command of hookCommandStrings(events)) {
+      const fingerprint = hookFingerprint(command);
+      if (fingerprint === null) continue;
+      let owner = owners.get(fingerprint);
+      if (owner === undefined) owners.set(fingerprint, (owner = { inUserSettings: false, projectRoots: new Set(), inManaged: false, plugins: new Set(), projectPlugins: new Map(), pluginOffRoots: new Map() }));
+      mark(owner);
+    }
+  };
+  own(userView.hooks, (owner) => (owner.inUserSettings = true));
+  // 프로젝트·로컬 설정의 명령은 그 프로젝트의 것이다. 다른 프로젝트에서 돈 같은 명령의 주인으로 쓰지 않는다(짝 5차)
+  for (const [root, c] of contexts) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => owner.projectRoots.add(root));
+  for (const { hooks } of managedLayer.hookSources) own(hooks, (owner) => (owner.inManaged = true));
+  // 플러그인의 명령은 어느 맥락에서든 켜진 것만 그 플러그인의 것으로 둔다. 관리 정책이 강제로 켠 것은 사용자가 맞춘 것이 아니라 관리 쪽이다(짝 4차).
+  // 전역 맥락에서 켜진 플러그인은 어디서든, 몇 프로젝트에서만 켜진 플러그인은 그 프로젝트들에서만 그 플러그인의 것이다(짝 6차)
+  const rootOfContext = new Map<Context, string>([...contexts].map(([root, c]) => [c, root]));
+  for (const plugin of allPlugins) {
+    const forced = managedView.enabledPlugins[plugin.id] === true;
+    const enabledIn = forced ? [] : pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
+    if (!forced && enabledIn.length === 0) continue;
+    const anywhere = enabledIn.includes(global);
+    const roots = enabledIn.flatMap((context) => (rootOfContext.has(context) ? [rootOfContext.get(context)!] : []));
+    // 전역에서 켰어도 프로젝트 설정이 끈 프로젝트에서는 그 플러그인이 돌지 않는다(짝 7차)
+    const offRoots = anywhere ? pluginContexts(plugin).filter((context) => rootOfContext.has(context) && !enabledIn.includes(context)).map((context) => rootOfContext.get(context)!) : [];
+    for (const events of plugin.hookEvents) {
+      own(events, (owner) => {
+        if (forced) owner.inManaged = true;
+        else if (anywhere) {
+          owner.plugins.add(plugin.id);
+          if (offRoots.length > 0) {
+            const set = owner.pluginOffRoots.get(plugin.id) ?? new Set<string>();
+            for (const root of offRoots) set.add(root);
+            owner.pluginOffRoots.set(plugin.id, set);
+          }
+        }
+        else {
+          const set = owner.projectPlugins.get(plugin.id) ?? new Set<string>();
+          for (const root of roots) set.add(root);
+          owner.projectPlugins.set(plugin.id, set);
+        }
+      });
+    }
+  }
+  const commandOwners = [...owners.entries()]
+    .sort(([a], [b]) => cmp(a, b))
+    .map(([fingerprint, owner]) => ({
+      fingerprint,
+      inUserSettings: owner.inUserSettings,
+      projectRoots: [...owner.projectRoots].sort(cmp),
+      inManaged: owner.inManaged,
+      plugins: [...owner.plugins].sort(cmp),
+      projectPlugins: [...owner.projectPlugins.entries()].sort(([a], [b]) => cmp(a, b)).map(([id, roots]) => ({ id, roots: [...roots].sort(cmp) })),
+      pluginOffRoots: [...owner.pluginOffRoots.entries()].sort(([a], [b]) => cmp(a, b)).map(([id, roots]) => ({ id, roots: [...roots].sort(cmp) })),
+    }));
   const mentionedByHook = (skill: SkillFolder): boolean => {
     const fragments = [normalizePath(skill.path), skill.realPath ?? "", `/skills/${skill.dirName}`].filter((f) => f !== "").map((f) => f.toLowerCase());
     return commandTexts.some((text) => fragments.some((fragment) => text.includes(fragment)));
@@ -513,6 +571,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       managedAllowManagedOnly: managedView.allowManagedHooksOnly,
       unreadablePlugins: unreadablePlugins.sort(),
       unreadableSettings,
+      commandOwners,
     },
     pluginsFile: pluginsScan.file,
     plugins,

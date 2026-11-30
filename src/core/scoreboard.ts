@@ -3,10 +3,10 @@ import type { ToolId } from "../adapters/types.ts";
 import type { Candidate } from "./installs/candidates.ts";
 import type { Evidence, Measurement } from "./measure.ts";
 import { ruleReason, type Reason } from "./reasons.ts";
-import { RULES, type Axis, type RuleId, type RuleSpec, type ValueKind } from "./rules.ts";
+import { RULES, type Axis, type Role, type RuleId, type RuleSpec, type ValueKind } from "./rules.ts";
 import { gradeOf, roundHalfUp, ruleScore, settleScore, type Grade } from "./score.ts";
 
-export type MergedRuleId = "S1" | "S2" | "S3" | "F3" | "F4" | "F6" | "I1" | "I2" | "I3" | "I4";
+export type MergedRuleId = "S1" | "S2" | "S3" | "S6" | "F3" | "F4" | "F6" | "I1" | "I2" | "I3" | "I4";
 export type ToolRuleId = Exclude<RuleId, MergedRuleId>;
 
 const isMerged = (id: RuleId): id is MergedRuleId => RULES.some((spec) => spec.id === id && spec.unit === "merged");
@@ -134,12 +134,35 @@ function severityOf(category: Category, rawScore: number | null, weight: number)
   return score < 0.6 && weight >= 2 ? "caution" : "info";
 }
 
+/** 기준 점수의 재료 하나 */
+export interface AxisPart {
+  weight: number;
+  score: number | null;
+  role: Role;
+}
+
+/**
+ * 반올림 전의 기준 점수(0에서 1). 득점과 위생이 섞인 기준(셋팅, 상황 적합)은 득점 몫 × 위생 몫이고, 한쪽만 있는 기준(효율, 강도)은 그쪽의 무게 평균이다.
+ * 몫은 잰 규칙의 무게 평균이다. 섞인 기준에서 득점을 하나도 못 쟀으면 null이고(위생만으로 만점을 만들지 않는다), 위생을 하나도 못 쟀으면 위생 몫은 1이다(규칙 2.0.0)
+ */
+export function axisValue(parts: readonly AxisPart[]): number | null {
+  const mean = (role: Role): number | null => {
+    const measured = parts.filter((part): part is AxisPart & { score: number } => part.role === role && part.score !== null);
+    if (measured.length === 0) return null;
+    return measured.reduce((sum, part) => sum + part.weight * part.score, 0) / measured.reduce((sum, part) => sum + part.weight, 0);
+  };
+  const hasEarn = parts.some((part) => part.role === "earn");
+  const hasHygiene = parts.some((part) => part.role === "hygiene");
+  const earn = mean("earn");
+  const hygiene = mean("hygiene");
+  if (hasEarn && hasHygiene) return earn === null ? null : earn * (hygiene ?? 1);
+  return hasEarn ? earn : hygiene;
+}
+
 /** 정수로 반올림한 기준 점수. 잰 규칙이 없으면 null이다. 다음 등급까지 할 일(next-grade.ts)도 이것으로 다시 계산한다 */
-export function axisScore(rules: readonly { weight: number; score: number | null }[]): number | null {
-  const measured = rules.filter((rule): rule is { weight: number; score: number } => rule.score !== null);
-  if (measured.length === 0) return null;
-  const weight = measured.reduce((sum, rule) => sum + rule.weight, 0);
-  return roundHalfUp((measured.reduce((sum, rule) => sum + rule.weight * rule.score, 0) / weight) * 100);
+export function axisScore(parts: readonly AxisPart[]): number | null {
+  const value = axisValue(parts);
+  return value === null ? null : roundHalfUp(value * 100);
 }
 
 function compareFindings(a: Finding, b: Finding, order: ReadonlyMap<RuleId, number>): number {
@@ -159,15 +182,17 @@ function compareFindings(a: Finding, b: Finding, order: ReadonlyMap<RuleId, numb
 export function scoreboard(measured: Measured): { axes: AxisScore[]; findings: Finding[] } {
   const tools = [...measured.tools].sort((a, b) => byText(a.tool, b.tool));
   const rated = new Map<RuleId, Rated>(RULES.map((spec) => [spec.id, isMerged(spec.id) ? rateMerged(spec, measured.merged[spec.id]) : rateTools(spec, spec.id as ToolRuleId, tools)]));
-  const scores = new Map<Axis, number | null>(AXES.map((axis) => [axis, axisScore(RULES.filter((spec) => spec.axis === axis).map((spec) => ({ weight: spec.weight, score: rated.get(spec.id)!.score })))]));
+  const scores = new Map<Axis, number | null>(AXES.map((axis) => [axis, axisScore(RULES.filter((spec) => spec.axis === axis).map((spec) => ({ weight: spec.weight, score: rated.get(spec.id)!.score, role: spec.role })))]));
 
   const findings = RULES.map((spec): Finding => {
     const rule = rated.get(spec.id)!;
     const candidates = rule.tools.flatMap((tool) => tool.candidates);
     const category = categoryOf(spec, rule, candidates);
     // 그 규칙만 만점으로 바꿔 기준 점수를 다시 계산하고(반올림까지) 지금 기준 점수를 뺀다. 화면에 보이는 점수의 차이와 늘 맞는다
-    const raised = RULES.filter((other) => other.axis === spec.axis).map((other) => ({ weight: other.weight, score: other.id === spec.id ? 1 : rated.get(other.id)!.score }));
-    const gain = rule.score !== null && settleScore(rule.score) < 1 ? axisScore(raised)! - scores.get(spec.axis)! : null;
+    const raised = RULES.filter((other) => other.axis === spec.axis).map((other) => ({ weight: other.weight, score: other.id === spec.id ? 1 : rated.get(other.id)!.score, role: other.role }));
+    // 득점 규칙을 하나도 못 잰 섞인 기준은 고쳐도 기준 점수가 없다. 그때는 0이 아니라 예상 효과가 없는 것이다(짝 5차)
+    const [after, before] = [axisScore(raised), scores.get(spec.axis)!];
+    const gain = rule.score !== null && settleScore(rule.score) < 1 && after !== null && before !== null ? after - before : null;
     return { ruleId: spec.id, axis: spec.axis, kind: spec.kind, weight: spec.weight, status: rule.status, reason: rule.reason, value: rule.value, score: rule.score, category, severity: severityOf(category, rule.score, spec.weight), gain, evidence: rule.evidence, tools: rule.tools, candidates };
   });
 
@@ -188,12 +213,19 @@ export const MIN_DAYS_FOR_AQ = 3;
 export type Withheld = "too_few_requests" | "too_few_days" | "no_axes" | "no_setup_tools";
 
 export interface Overall {
+  /** min(네 기준 평균, 셋팅 단계의 천장)(규칙 2.0.0) */
   aq: number | null;
   grade: Grade | null;
+  /** 최종 AQ의 등급 장면 단계(1이 D, 5가 S). 셋팅 단계와 다르다 */
   tier: 1 | 2 | 3 | 4 | 5 | null;
   withheld: Withheld[];
   /** 못 재서 AQ에서 빠진 기준 */
   missingAxes: Axis[];
+  /** 잰 기준 점수(정수)의 평균을 반올림한 것. AQ를 내지 않으면 null */
+  mean: number | null;
+  /** 셋팅 단계(0에서 4)와 그 천장. AQ를 내지 않으면 null */
+  stage: 0 | 1 | 2 | 3 | 4 | null;
+  ceiling: number | null;
 }
 
 /** 잰 기준 점수(정수)의 평균을 정수로 반올림한 AQ. 다음 등급까지 할 일도 이것으로 다시 계산한다 */
@@ -205,7 +237,7 @@ export function aqOfAxes(scores: readonly number[]): number {
  * 화면에 보이는 기준 점수(정수)의 평균을 정수로 반올림한다. 사용자가 화면의 숫자로 검산할 수 있다.
  * webOnly는 점수에 넣는 도구가 있는데 모두 웹 채팅인 것이다. 그러면 셋팅을 볼 도구가 없어 AQ를 내지 않는다(0.5.0)
  */
-export function overall(axes: readonly AxisScore[], humanRequests: number, activeDays: number, webOnly = false): Overall {
+export function overall(axes: readonly AxisScore[], humanRequests: number, activeDays: number, webOnly = false, stage: { stage: 0 | 1 | 2 | 3 | 4; ceiling: number } = { stage: 4, ceiling: 100 }): Overall {
   const measured = axes.flatMap((axis) => (axis.score === null ? [] : [axis.score]));
   const missingAxes = axes.filter((axis) => axis.score === null).map((axis) => axis.axis);
   const withheld: Withheld[] = [];
@@ -213,7 +245,8 @@ export function overall(axes: readonly AxisScore[], humanRequests: number, activ
   if (activeDays < MIN_DAYS_FOR_AQ) withheld.push("too_few_days");
   if (measured.length === 0) withheld.push("no_axes");
   if (webOnly) withheld.push("no_setup_tools");
-  if (withheld.length > 0) return { aq: null, grade: null, tier: null, withheld, missingAxes };
-  const aq = aqOfAxes(measured);
-  return { aq, ...gradeOf(aq), withheld, missingAxes };
+  if (withheld.length > 0) return { aq: null, grade: null, tier: null, withheld, missingAxes, mean: null, stage: null, ceiling: null };
+  const mean = aqOfAxes(measured);
+  const aq = Math.min(mean, stage.ceiling);
+  return { aq, ...gradeOf(aq), withheld, missingAxes, mean, stage: stage.stage, ceiling: stage.ceiling };
 }

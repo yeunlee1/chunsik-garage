@@ -8,7 +8,8 @@ import { projectSettingsUnread, unread } from "../readability.ts";
 import type { ToolSetup } from "./setup.ts";
 
 /** 점수 구간에 주 세션이 이만큼이면 자주 쓰는 프로젝트이고, 그 프로젝트에서 주로 쓴 도구다(설계 11.3 F3) */
-export const FREQUENT_SESSIONS = 3;
+/** 그 프로젝트에서 주 세션이 이만큼의 서로 다른 날에 있으면 자주 쓰는 프로젝트다. 세션을 어떻게 묶어도 같다(규칙 2.0.0, 짝 1·2차) */
+export const FREQUENT_DAYS = 3;
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -16,7 +17,7 @@ const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const scanned = (project: ProjectFact): boolean => project.exists && !project.excluded;
 
 /** 도구가 프로젝트 하나에서 본 것. 스캐너가 셋팅을 읽은 프로젝트만 든다 */
-interface ToolProject {
+export interface ToolProject {
   normRoot: string;
   /** 프로젝트 폴더의 이름. Codex의 프로젝트 사실에는 없어 프로젝트 목록에서 얻는다 */
   name: string | null;
@@ -31,7 +32,7 @@ interface ToolProject {
  * 프로젝트 쪽 설정은 신뢰한 프로젝트의 .codex/config.toml이 있는 것이다(설계 「5단계 3부 계획 전 결정」 7번).
  * 제미나이도 같다. 신뢰하지 않은 폴더에는 지침이 없고, 프로젝트 쪽 설정은 신뢰한 프로젝트의 .gemini/settings.json이 있는 것이다(설계 「0.4.0에서 정한 것」)
  */
-function toolProjects(tool: ToolSetup): ToolProject[] {
+export function toolProjects(tool: ToolSetup): ToolProject[] {
   const projects: ToolProject[] =
     tool.tool === "codex"
       ? tool.setup.projects
@@ -71,27 +72,34 @@ const treatedAsProject = (project: ProjectFact): boolean => hasInstructionFiles(
 /** 내용이 있는 지침 파일이 하나라도 있다. 빈 파일과 읽지 못한 파일은 세지 않는다 */
 const hasInstructions = (project: ToolProject | undefined): boolean => project?.instructions.files.some((file) => file.hasContent) ?? false;
 
-/** 그 프로젝트에서 주 세션이 3개 이상인 도구와, 주 세션이 가장 많은 도구(수가 같으면 그 도구들 모두) */
+/** 그 프로젝트에서 사흘 이상 일한 도구와, 일한 날이 가장 많은 도구(날 수가 같으면 그 도구들 모두) */
 function mainTools(use: ProjectUse): string[] {
-  const most = Math.max(...Object.values(use.sessions));
-  return Object.keys(use.sessions).filter((tool) => use.sessions[tool]! >= FREQUENT_SESSIONS || use.sessions[tool] === most);
+  const most = Math.max(...Object.values(use.days).map((dates) => dates.length));
+  return Object.keys(use.days).filter((tool) => use.days[tool]!.length >= FREQUENT_DAYS || use.days[tool]!.length === most);
 }
 
 function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Measurement; missing: MissingInstructions[] } {
   const byId = new Map<string, Map<string, ToolProject>>(tools.map((tool) => [tool.tool, new Map(toolProjects(tool).map((project) => [project.normRoot, project]))]));
   const missing: MissingInstructions[] = [];
   let targets = 0;
+  let unreadTargets = 0;
   for (const use of usage.projects) {
     const { project } = use;
-    if (use.total < FREQUENT_SESSIONS || !scanned(project)) continue;
+    if (use.dayCount < FREQUENT_DAYS || !scanned(project)) continue;
     if (project.kind !== "git" && !treatedAsProject(project) && ![...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)) continue;
-    targets++;
     const without = mainTools(use).filter((tool) => !hasInstructions(byId.get(tool)?.get(project.normRoot)));
+    // 지침이 없다고 본 도구가 모두 지침 파일을 읽지 못한 것이면 없는 것이 아니라 모르는 것이다. 대상에서 빼고 센다(못 본 것을 0으로 치지 않기, 짝 4차 5번)
+    if (without.length > 0 && without.every((tool) => { const instructions = byId.get(tool)?.get(project.normRoot)?.instructions; return instructions !== undefined && instructionsUnread(instructions); })) {
+      unreadTargets++;
+      continue;
+    }
+    targets++;
     if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without });
   }
   const withInstructions = targets - missing.length;
-  const evidence = { targets, withInstructions };
+  const evidence = { targets, withInstructions, unreadTargets };
   // 대상이 없는 것은 기록이 모자란 것이 아니라 해당하지 않는 것이다(설계 11.4 「F3과 I4」)
+  if (targets === 0 && unreadTargets > 0) return { measurement: unmeasured("unreadable", evidence), missing };
   return { measurement: targets === 0 ? unmeasured("not_applicable", evidence) : scored(withInstructions / targets, evidence), missing };
 }
 

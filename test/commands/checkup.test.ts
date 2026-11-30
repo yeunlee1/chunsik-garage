@@ -95,7 +95,7 @@ describe("저장하는 점검", () => {
     for (const form of [root, root.replaceAll("\\", "/")]) expect(html).not.toContain(form);
     const history = (await readFile(join(stateDir, "history.jsonl"), "utf8")).trim().split("\n");
     expect(history).toHaveLength(1);
-    expect(JSON.parse(history[0]!)).toMatchObject({ at: "2026-11-12T03:00:00.000Z", rulesVersion: "1.0.0" });
+    expect(JSON.parse(history[0]!)).toMatchObject({ at: "2026-11-12T03:00:00.000Z", rulesVersion: "2.0.0" });
     const state = JSON.parse(await readFile(join(stateDir, "state.json"), "utf8"));
     expect(state.lastCheckupAt).toBe("2026-11-12T03:00:00.000Z");
     expect(state.installs.length).toBeGreaterThan(0);
@@ -175,7 +175,7 @@ describe("저장하는 점검", () => {
     await mkdir(join(stateDir, "history.jsonl"), { recursive: true });
     const expected = await blockedCode(
       (dir) => mkdir(join(dir, "history.jsonl"), { recursive: true }),
-      (dir) => appendHistory(dir, { at: "2026-11-12T03:00:00.000Z", aq: null, axes: { setup: null, efficiency: null, fit: null, intensity: null }, missingAxes: [], rulesVersion: "1.0.0" }),
+      (dir) => appendHistory(dir, { at: "2026-11-12T03:00:00.000Z", aq: null, axes: { setup: null, efficiency: null, fit: null, intensity: null }, missingAxes: [], rulesVersion: "2.0.0" }),
     );
     const outcome = await runCheckup(options());
     expect(outcome.run.saved).toBe(false);

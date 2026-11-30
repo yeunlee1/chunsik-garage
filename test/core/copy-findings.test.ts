@@ -106,8 +106,8 @@ describe("분류마다의 문장", () => {
   });
 
   it("합침 규칙은 근거 숫자를 한 줄로 내고, 도구별 값이 없는 도구별 규칙은 계산식만 낸다", () => {
-    const s1 = findingText(finding("S1", { axis: "setup", value: 1, score: 1, category: "strength", evidence: { tools: 1, withInstructions: 1 } }), NONE, "ko");
-    expect(s1.method).toEqual([RULE_COPY.S1.ko.method, "전역 지침이 있는 도구 1 · 쓰는 도구 1"]);
+    const s1 = findingText(finding("S1", { axis: "setup", value: 1, score: 1, category: "strength", evidence: { tools: 1, withInstructions: 1, unreadTools: 0 } }), NONE, "ko");
+    expect(s1.method).toEqual([RULE_COPY.S1.ko.method, "전역 지침이 있는 도구 1 · 잰 도구 1 · 지침을 읽지 못해 뺀 도구 0"]);
     const noTool = findingText(finding("E1", { status: "unmeasured", reason: "no_data", value: null, score: null, category: "unmeasured" }), NONE, "ko");
     expect(noTool).toMatchObject({ reason: "기록 없음", description: "점수 구간에 입력 토큰이 기록되지 않았습니다." });
     expect(noTool.method).toEqual([RULE_COPY.E1.ko.method]);

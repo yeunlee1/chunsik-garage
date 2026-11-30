@@ -100,7 +100,7 @@ describe("셋팅 쪽 알림", () => {
         pluginsFile: "unreadable",
         unreadableDirs: [`${HOME}/skills`],
         globalInstructions: instructions({ unreadable: [`${HOME}/CLAUDE.md`], unreadableDirs: [`${HOME}/rules`] }),
-        hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: ["/etc/managed/b.json"] },
+        hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: ["/etc/managed/b.json"], commandOwners: [] },
         skills: [skill("locked", { readable: false }), skill("fine")],
         projects: [project("/work/app", { settingsStatus: "unparsable", localSettingsStatus: "unreadable", mcpJsonStatus: "unparsable", instructions: instructions({ unreadable: ["/work/app/CLAUDE.md"] }) })],
       },
@@ -141,7 +141,7 @@ describe("셋팅 쪽 알림", () => {
           plugin("off-hooks@m", { enabled: false, hooksUnreadable: true }),
         ],
         pluginsWithoutInstall: ["ghost@m"],
-        hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [] },
+        hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [], commandOwners: [] },
         unreadableSkillPlaces: { user: false, projects: [], plugins: ["skills@m", "off-skills@m"] },
       },
     });

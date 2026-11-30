@@ -7,7 +7,8 @@ export const HOME = "/home/u/.claude";
 
 /** 내용이 있는 지침 파일 하나 */
 export function instructionFile(path: string, input: Partial<InstructionFile> = {}): InstructionFile {
-  return { path, realPath: path, bytes: 500, hasContent: true, sameAsGlobal: false, ...input };
+  const bytes = input.bytes ?? 500;
+  return { path, realPath: path, bytes, contentBytes: input.contentBytes ?? (input.hasContent === false ? 0 : bytes), hasContent: true, sameAsGlobal: false, ...input, contentDigest: input.contentDigest ?? null };
 }
 
 /** 지침 묶음. bytes를 적지 않으면 파일 크기의 합이다 */
@@ -116,7 +117,7 @@ export function facts(input: Partial<ClaudeSetupFacts> = {}): ClaudeSetupFacts {
     globalInstructions: emptyInstructionSet(),
     globalMentions: {},
     settings: { user: "ok", managedParts: [], defaultMode: { user: null, managed: null } },
-    hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [] },
+    hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [], commandOwners: [] },
     pluginsFile: "ok",
     plugins: [],
     pluginsWithoutInstall: [],

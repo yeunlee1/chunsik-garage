@@ -42,15 +42,29 @@ describe("도구", () => {
     ]);
     expect(s.days[D1]!.tools.Read).toMatchObject({ results: 1, errors: 0, deniedByPermission: 0 });
   });
-  it("MCP 도구는 서버로 묶어 세고, 하위 에이전트와 스킬 도구 호출을 센다", () => {
+  it("MCP 도구는 서버로 묶어 세고(결과 줄을 받은 호출), 하위 에이전트와 스킬 도구 호출을 센다", () => {
     const s = parseLines([
       assistant({ id: "m1", at: at(0), content: [toolUse("t1", "mcp__srv_a__do_thing"), toolUse("t2", "Agent"), toolUse("t3", "Skill", { skill: "review" })] }),
+      user({ at: at(1), content: [toolResult("t1")] }),
     ]);
     const day = s.days[D1]!;
     expect(day.mcpCalls).toEqual({ srv_a: 1 });
     expect(day.tools["mcp__srv_a"]!.calls).toBe(1);
     expect(day.subagentCalls).toBe(1);
     expect(day.skillSignals.review!.tool).toBe(1);
+  });
+  it("거절되거나 끊긴 MCP 호출은 서버에 닿지 않아 부른 서버로 세지 않는다. 결과가 온 호출만 센다(짝 7·8차)", () => {
+    const s = parseLines([
+      assistant({ id: "m1", at: at(0), content: [toolUse("a", "mcp__db__query"), toolUse("b", "mcp__db__query"), toolUse("c", "mcp__db__query"), toolUse("d", "mcp__ctx__get"), toolUse("e", "mcp__ctx__get")] }),
+      user({ at: at(1), content: [toolResult("a", true)], extra: { toolDenialKind: "user-rejected" } }),
+      user({ at: at(2), content: [toolResult("b", true)], extra: { toolDenialKind: "permission-rule" } }),
+      user({ at: at(3), content: [toolResult("c", true)], extra: { toolDenialKind: "interrupted" } }),
+      user({ at: at(4), content: [toolResult("d", true)] }),
+    ]);
+    const day = s.days[D1]!;
+    // d는 오류로 끝났지만 서버에 닿았다. e는 결과 줄 없이 끝나 닿았는지 모른다(이어받은 다른 기록에 결과가 있으면 그 기록이 센다)
+    expect(day.mcpCalls).toEqual({ ctx: 1 });
+    expect(day.tools["mcp__db"]).toMatchObject({ calls: 3, deniedByUser: 1, deniedByPermission: 1, interrupted: 1 });
   });
 });
 

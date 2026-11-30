@@ -46,19 +46,42 @@ const BYPASS = mode("bypass");
 describe("S1 전역 지침이 있다", () => {
   const withBytes = (bytes: number): Partial<ClaudeSetupFacts> => ({ globalInstructions: instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes })] }) });
   it("전역 지침 파일들의 크기를 합쳐 200바이트 이상인 도구의 몫이다", () => {
-    expect(mergedSetupRules([tool(withBytes(200))]).S1).toEqual({ status: "scored", value: 1, evidence: { tools: 1, withInstructions: 1 } });
-    expect(mergedSetupRules([tool(withBytes(199))]).S1).toEqual({ status: "scored", value: 0, evidence: { tools: 1, withInstructions: 0 } });
+    expect(mergedSetupRules([tool(withBytes(200))]).S1).toEqual({ status: "scored", value: 1, evidence: { tools: 1, withInstructions: 1, unreadTools: 0 } });
+    expect(mergedSetupRules([tool(withBytes(199))]).S1).toEqual({ status: "scored", value: 0, evidence: { tools: 1, withInstructions: 0, unreadTools: 0 } });
     expect(mergedSetupRules([tool(withBytes(5000)), codexTool()]).S1).toMatchObject({ status: "scored", value: 0.5 });
     // Codex의 전역 지침도 같은 꼴로 잰다(설계 「5단계 3부 계획 전 결정」 4번)
     const codexGuide = instructions({ files: [instructionFile("/home/u/.codex/AGENTS.md", { bytes: 300 })] });
-    expect(mergedSetupRules([tool(withBytes(5000)), codexTool({ globalInstructions: codexGuide })]).S1).toEqual({ status: "scored", value: 1, evidence: { tools: 2, withInstructions: 2 } });
+    expect(mergedSetupRules([tool(withBytes(5000)), codexTool({ globalInstructions: codexGuide })]).S1).toEqual({ status: "scored", value: 1, evidence: { tools: 2, withInstructions: 2, unreadTools: 0 } });
   });
   it("크기는 파일을 합쳐서 본다. 규칙 파일로만 나눠 둔 지침도 지침이다", () => {
     const split = instructions({ files: [instructionFile("/home/u/.claude/rules/a.md", { bytes: 120 }), instructionFile("/home/u/.claude/rules/b.md", { bytes: 80 })] });
     expect(mergedSetupRules([tool({ globalInstructions: split })]).S1).toMatchObject({ status: "scored", value: 1 });
   });
   it("쓰는 도구가 없으면 no_data다", () => {
-    expect(mergedSetupRules([]).S1).toEqual({ status: "unmeasured", reason: "no_data", evidence: { tools: 0, withInstructions: 0 } });
+    expect(mergedSetupRules([]).S1).toEqual({ status: "unmeasured", reason: "no_data", evidence: { tools: 0, withInstructions: 0, unreadTools: 0 } });
+  });
+  it("한 파일 안의 공백도 빼고 잰다. 공백 199개와 글자 하나인 파일은 지침이 아니다(규칙 2.0.0, 짝 3차)", () => {
+    const one = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 200, contentBytes: 1 })] });
+    expect(mergedSetupRules([tool({ globalInstructions: one })]).S1).toMatchObject({ status: "scored", value: 0 });
+    const real = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 260, contentBytes: 200 })] });
+    expect(mergedSetupRules([tool({ globalInstructions: real })]).S1).toMatchObject({ status: "scored", value: 1 });
+  });
+  it("내용이 있는 파일의 크기만 더한다. 공백만 있는 파일은 크기가 커도 지침이 아니다(규칙 2.0.0, 짝 1·2차)", () => {
+    const blank = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 300, contentBytes: 0, hasContent: false })] });
+    expect(mergedSetupRules([tool({ globalInstructions: blank })]).S1).toMatchObject({ status: "scored", value: 0 });
+    // 공백 199바이트에 글자 하나짜리 파일을 더해도 내용은 1바이트다
+    const padded = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 199, contentBytes: 0, hasContent: false }), instructionFile("/home/u/.claude/rules/x.md", { bytes: 1, contentBytes: 1 })] });
+    expect(mergedSetupRules([tool({ globalInstructions: padded })]).S1).toMatchObject({ status: "scored", value: 0 });
+  });
+  it("확인된 지침이 모자라고 읽지 못한 지침이 있으면 그 도구는 모름이라 분모에서 뺀다. 남는 도구가 없으면 unreadable이다", () => {
+    const unread = instructions({ unreadable: ["/home/u/.claude/CLAUDE.md"] });
+    expect(mergedSetupRules([tool({ globalInstructions: unread })]).S1).toEqual({ status: "unmeasured", reason: "unreadable", evidence: { tools: 0, withInstructions: 0, unreadTools: 1 } });
+    const dir = instructions({ unreadableDirs: ["/home/u/.claude/rules"] });
+    const codexGuide = instructions({ files: [instructionFile("/home/u/.codex/AGENTS.md", { bytes: 300 })] });
+    expect(mergedSetupRules([tool({ globalInstructions: dir }), codexTool({ globalInstructions: codexGuide })]).S1).toEqual({ status: "scored", value: 1, evidence: { tools: 1, withInstructions: 1, unreadTools: 1 } });
+    // 읽은 내용만으로 200바이트를 넘으면 읽지 못한 파일이 있어도 있다
+    const enough = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 400 })], unreadable: ["/home/u/.claude/rules/x.md"] });
+    expect(mergedSetupRules([tool({ globalInstructions: enough })]).S1).toEqual({ status: "scored", value: 1, evidence: { tools: 1, withInstructions: 1, unreadTools: 0 } });
   });
 });
 

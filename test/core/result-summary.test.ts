@@ -32,16 +32,16 @@ describe("요약", () => {
   it("AQ, 등급, 단계, 보류한 까닭, 기준 점수를 평가 결과 그대로 싣는다", () => {
     const result = baseResult();
     const summary = checkupSummary(result, null);
-    expect(Object.keys(summary)).toEqual(["aq", "grade", "tier", "withheld", "axes", "best", "fixFirst", "nextGrade", "notices", "credentialPlaces", "ignored", "reportPath", "lang", "text"]);
-    expect(summary).toMatchObject({ aq: result.score.aq, grade: result.score.grade, tier: result.score.tier, withheld: result.score.withheld, reportPath: null });
+    expect(Object.keys(summary)).toEqual(["aq", "grade", "tier", "withheld", "mean", "stage", "ceiling", "axes", "best", "fixFirst", "nextGrade", "notices", "credentialPlaces", "ignored", "reportPath", "lang", "text"]);
+    expect(summary).toMatchObject({ aq: result.score.aq, grade: result.score.grade, tier: result.score.tier, withheld: result.score.withheld, mean: result.score.mean, stage: result.score.stage, ceiling: result.score.ceiling, reportPath: null });
     expect(summary.axes).toEqual(result.axes.map((axis) => ({ axis: axis.axis, score: axis.score })));
   });
 
   it("다음 등급까지는 결과의 것을 규칙과 숫자로만 싣고, 문장은 결과의 언어 하나다(0.2.0)", () => {
     const result = baseResult();
-    const next = { grade: "A" as const, need: 3, reaches: true, steps: [{ ruleId: "E3" as const, axis: "efficiency" as const, aq: 81, grade: "A" as const }], text: { en: "3 points to grade A. Fix in this order: x (→ 81).", ko: "A등급까지 3점입니다. 고칠 차례: x(→ 81)." } };
+    const next = { grade: "A" as const, need: 3, reaches: true, mean: 81, steps: [{ ruleId: "E3" as const, axis: "efficiency" as const, aq: 81, grade: "A" as const, mean: 81 }], stage: null, text: { en: "3 points to grade A. Fix in this order: x (→ 81).", ko: "A등급까지 3점입니다. 고칠 차례: x(→ 81)." } };
     const summary = checkupSummary({ ...result, nextGrade: next }, null);
-    expect(summary.nextGrade).toEqual({ grade: "A", need: 3, reaches: true, steps: [{ ruleId: "E3", axis: "efficiency", aq: 81, grade: "A" }] });
+    expect(summary.nextGrade).toEqual({ grade: "A", need: 3, reaches: true, mean: 81, steps: [{ ruleId: "E3", axis: "efficiency", aq: 81, grade: "A", mean: 81 }], stage: null });
     expect(summary.text.nextGrade).toBe(next.text.en);
     expect(checkupSummary({ ...result, nextGrade: null }, null)).toMatchObject({ nextGrade: null, text: { nextGrade: null } });
   });
@@ -171,6 +171,14 @@ describe("요약", () => {
     // 도구 하나만 쟀으면 지금처럼 그 값 하나를 적는다
     const one = { ...result, findings: [{ ...f1, value: 0.99, tools: [scored("codex", 0.99)] }] };
     expect(checkupSummary(one, null).text.fixFirst.map((fix) => fix.detail)).toEqual(["상황 적합 최대 +100 · 지금 99%, 95% 아래로 줄여야 오르기 시작"]);
+  });
+
+  it("예상 효과를 낼 수 없는 기준의 부분 점수 규칙은 「정리할 것 0개」가 아니라 지금 값과 만점이 되는 값을 적는다(짝 6차)", () => {
+    // 상황 적합의 득점 규칙을 하나도 못 재 기준 점수가 없으면 F1을 고쳐도 예상 효과(gain)가 없다
+    const partial = finding("F1", { axis: "fit", category: "repair", value: 0.9, score: 0.143, gain: null });
+    const result = { ...baseResult(), lang: "ko" as const, findings: [partial] };
+    expect(checkupSummary(result, null).text.fixFirst.map((fix) => fix.detail)).toEqual(["지금 90% → 만점 60%"]);
+    expect(checkupSummary({ ...result, lang: "en" }, null).text.fixFirst.map((fix) => fix.detail)).toEqual(["now 90% → full marks at 60%"]);
   });
 
   it("알림 스물세 종류마다 정해진 값과 대상의 수만 싣고, 알림에 든 경로와 이름은 싣지 않는다", () => {

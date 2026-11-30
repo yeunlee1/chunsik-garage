@@ -6,7 +6,7 @@ import { outerTypeOf } from "../common/outer-type.ts";
 import { canonicalDay, emptyDay, emptySkillSignalCounts, emptyToolCounts, type DayCell, type SessionKind, type SessionSummary, type SkillSignalCounts, type ToolCounts } from "../types.ts";
 
 /** 해석 버전. 캐시 열쇠에 들어가, 읽기나 해석이 바뀌어 예전 버전이 넣은 캐시가 틀릴 수 있으면 올린다(설계 9.4) */
-export const GEMINI_PARSER_VERSION = 2;
+export const GEMINI_PARSER_VERSION = 4;
 
 /** 셸 명령 도구(run_shell_command). 도구 오류(E2)에서 뺀다 */
 export const GEMINI_SHELL_TOOLS: readonly string[] = ["run_shell_command"];
@@ -52,6 +52,23 @@ export function geminiMcpServerKey(toolName: string): string | null {
   const cut = rest.indexOf("_");
   const server = cut === -1 ? rest : rest.slice(0, cut);
   return server === "" ? null : server;
+}
+
+/**
+ * MCP 도구 이름이 가리킬 수 있는 서버 이름 모두. 도구 이름은 mcp_<서버>_<도구>인데 서버 이름에도 밑줄이 있을 수 있어, 밑줄로 자른 앞부분(도구 마디를 남긴 것)을 다 낸다.
+ * mcp_team_local_lookup은 team과 team_local이다. 셋팅의 서버 이름을 통째로 맞추면 team_local 서버와 team_host 서버를 가른다(짝 5차). 서버 이름이 다른 서버 이름의 앞부분이면 여전히 가르지 못한다
+ */
+export function geminiMcpServerCandidates(toolName: string): string[] {
+  if (!toolName.startsWith(MCP_PREFIX)) return [];
+  const parts = toolName.slice(MCP_PREFIX.length).split("_");
+  // 도구 마디가 없는 이름(mcp_<서버>)은 서버 하나다
+  if (parts.length === 1) return parts[0] === "" ? [] : [parts[0]!];
+  const out: string[] = [];
+  for (let end = 1; end < parts.length; end++) {
+    const server = parts.slice(0, end).join("_");
+    if (server !== "") out.push(server);
+  }
+  return out;
 }
 
 /** 사람이 친 글이 아닌 조각의 머리. 슬래시·물음표 명령, 세션·훅 맥락(환경과 지침), 압축 요약이다(소스 utils/sessionUtils.ts의 isIgnoredUserContent, context/chatCompressionService.ts) */
@@ -371,10 +388,12 @@ export class GeminiSessionParser {
       counts.calls++;
       const status = str(call.status);
       const texts = responseTexts(call.result);
+      let ran = false;
       if (status === "error" && texts.some((text) => text.startsWith(POLICY_DENIAL))) {
         // 정책이 막은 호출은 결과가 아니라 권한 거절이다
         counts.deniedByPermission++;
       } else if (status === "success" || status === "error") {
+        ran = true;
         counts.results++;
         const failedExit = GEMINI_SHELL_TOOLS.includes(name) && texts.some((text) => Number(EXIT_CODE.exec(unwrapped(text))?.[1] ?? 0) !== 0);
         if (status === "error" || failedExit) counts.errors++;
@@ -382,8 +401,11 @@ export class GeminiSessionParser {
         // 사용자가 거절했는지 끊었는지는 기록으로 가를 수 없다
         counts.unknownDenial++;
       }
-      if (server !== null) bump(day.mcpCalls, server);
-      if (name === SKILL_TOOL) {
+      // 서버 이름이 될 수 있는 앞부분마다 센다. 셋팅의 서버 이름을 통째로 맞춘다(짝 5차).
+      // 정책이 막았거나 취소된 호출은 서버에 닿지 않았으므로 부른 것으로 세지 않는다. 실패한 호출은 닿은 것이다(짝 6차)
+      if (ran) for (const candidate of geminiMcpServerCandidates(name)) bump(day.mcpCalls, candidate);
+      // 스킬은 켜는 데 성공한 것만 쓴 것이다. 없는 이름이나 거절·실패는 설치된 스킬을 쓴 근거가 아니다(짝 5차)
+      if (name === SKILL_TOOL && status === "success") {
         const skill = str(obj(call.args)?.name);
         if (skill !== null) this.skillSignal(day, skill).tool++;
       }

@@ -2,6 +2,7 @@
 import { compareVersions, maxVersion, parseVersion, type Version } from "../../adapters/common/version.ts";
 import type { SessionSummary, ToolId } from "../../adapters/types.ts";
 import type { ShellGuard } from "../../scan/hooks.ts";
+import type { InstructionSet } from "../../scan/instructions.ts";
 import type { ClaudeHooksFacts, ClaudeSetupFacts, CodexSetupFacts, GeminiSetupFacts, SetupProblem } from "../../scan/types.ts";
 import { blank, countGate, scored, unmeasured, type Measurement } from "../measure.ts";
 import { sameInstall } from "../installs/same.ts";
@@ -17,8 +18,18 @@ interface ToolSetupCommon extends Omit<ToolUsage, "tool"> {
 export type ToolSetup = ToolSetupCommon & ({ tool: "claude-code"; setup: ClaudeSetupFacts } | { tool: "codex"; setup: CodexSetupFacts } | { tool: "gemini"; setup: GeminiSetupFacts });
 export type ClaudeToolSetup = Extract<ToolSetup, { tool: "claude-code" }>;
 
-/** 전역 지침 파일들의 크기를 합쳐 이만큼이면 전역 지침이 있는 것이다(설계 11.3 S1) */
+/** 내용이 있는 전역 지침 파일들의 크기를 합쳐 이만큼이면 전역 지침이 있는 것이다(설계 11.3 S1) */
 export const MIN_GLOBAL_INSTRUCTION_BYTES = 200;
+
+/** 지침이 있는지. present는 확인된 있음, absent는 다 읽고 확인된 없음, unknown은 모자라는데 읽지 못한 파일이나 폴더가 있어 모르는 것이다(규칙 2.0.0) */
+export type InstructionPresence = "present" | "absent" | "unknown";
+
+/** 전역 지침의 상태. 내용이 있는 파일(공백만 있는 파일은 뺀다)의 크기만 더해 200바이트 이상이면 있다(규칙 2.0.0, 짝 1·2차) */
+export function globalInstructionPresence(set: InstructionSet): InstructionPresence {
+  const contentBytes = set.files.reduce((sum, file) => sum + (file.hasContent ? file.bytes : 0), 0);
+  if (contentBytes >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
+}
 
 /** 프로젝트 설정과 로컬 설정에 적은 권한 우회는 이 버전부터 듣지 않는다(설계 11.3 「㉡을 보는 곳」) */
 export const PROJECT_BYPASS_IGNORED_FROM: Version = [2, 1, 257];
@@ -92,9 +103,13 @@ function safeguardOf(tool: ToolSetup): ToolSafeguard {
 }
 
 function s1(tools: readonly ToolSetup[]): Measurement {
-  const withInstructions = tools.filter((tool) => tool.setup.globalInstructions.bytes >= MIN_GLOBAL_INSTRUCTION_BYTES).length;
-  const evidence = { tools: tools.length, withInstructions };
-  return countGate(true, tools.length, 1, evidence) ?? scored(withInstructions / tools.length, evidence);
+  // 모르는 도구(지침이 모자라는데 읽지 못한 것이 있음)는 분자와 분모에서 빼고 남은 도구로 잰다. 남은 도구가 없으면 못 잰다(S2와 같은 꼴)
+  const presence = tools.map((tool) => globalInstructionPresence(tool.setup.globalInstructions));
+  const known = presence.filter((state) => state !== "unknown").length;
+  const withInstructions = presence.filter((state) => state === "present").length;
+  const evidence = { tools: known, withInstructions, unreadTools: tools.length - known };
+  if (known === 0 && tools.length > 0) return unmeasured("unreadable", evidence);
+  return countGate(true, known, 1, evidence) ?? scored(withInstructions / known, evidence);
 }
 
 function s2(safeguards: readonly ToolSafeguard[]): Measurement {

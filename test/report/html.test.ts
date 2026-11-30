@@ -106,7 +106,7 @@ describe("reportHtml", () => {
     const root = "C:/SECRET-PARENT/MyApp";
     const projects = [project(root, { normRoot: "c:/secret-parent/myapp", cwds: ["c:/secret-parent/myapp"] })];
     const local = mcpServer("local-db", { scope: "local", projectRoot: "c:/secret-parent/myapp" });
-    const sessions = [...enough, ...Array.from({ length: 3 }, () => ({ cwd: "c:/secret-parent/myapp", days: { "2026-11-12": { responses: 1, humanRequests: 1 } } }))];
+    const sessions = [...enough, ...["2026-11-10", "2026-11-11", "2026-11-12"].map((date) => ({ cwd: "c:/secret-parent/myapp", days: { [date]: { responses: 1, humanRequests: 1 } } }))];
     const checked = result({ sessions, setup: { projects, mcpServers: [local] } }, { collected: collected({ read: { ...collected().read, unreadableFiles: ["C:/SECRET-PARENT/logs/s.jsonl"], unreadableDirs: ["C:/SECRET-PARENT/logs"] } }) });
     const html = reportHtml(viewOf(checked), art);
     expect(html.toLowerCase()).not.toContain("secret-parent");

@@ -126,8 +126,8 @@ describe("toolTotals", () => {
       SHELL,
     );
     expect(totals.mainSessions).toEqual([
-      { sessionId: "a", cwd: null, autoCompactions: 0, subagentCalls: 0, mcpConnectionFailure: true, mcpFailedServers: ["gone"], instructionTokens: null },
-      { sessionId: "b", cwd: "/work/b", autoCompactions: 3, subagentCalls: 1, mcpConnectionFailure: false, mcpFailedServers: ["b", "z"], instructionTokens: null },
+      { sessionId: "a", cwd: null, autoCompactions: 0, subagentCalls: 0, mcpConnectionFailure: true, mcpFailedServers: ["gone"], instructionTokens: null, activeDates: ["2026-11-12"] },
+      { sessionId: "b", cwd: "/work/b", autoCompactions: 3, subagentCalls: 1, mcpConnectionFailure: false, mcpFailedServers: ["b", "z"], instructionTokens: null, activeDates: ["2026-10-20", "2026-10-21", "2026-10-22"] },
     ]);
     // 응답이 없는 세션의 사람 요청도 점수 구간의 것이면 센다
     expect(totals.humanRequests).toBe(1);

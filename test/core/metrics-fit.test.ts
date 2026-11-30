@@ -12,7 +12,13 @@ import { codexFacts, codexProject, facts, instructionFile, instructions, project
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
 const windows = makeWindows(Date.UTC(2026, 10, 13, 3, 0), "Asia/Seoul");
-const at = (cwd: string, count = 1): SummaryInput[] => Array.from({ length: count }, () => ({ cwd, days: { "2026-11-10": { responses: 1 } } }));
+/** 세션 count개를 서로 다른 날(2026-11-10부터 하루씩 거꾸로, from일 뒤에서 시작)에 하나씩 둔다. F3은 세션 수가 아니라 날 수로 센다(규칙 2.0.0) */
+const dayOf = (offset: number): string => new Date(Date.UTC(2026, 10, 10 - offset)).toISOString().slice(0, 10);
+const at = (cwd: string, count = 1, from = 0): SummaryInput[] => Array.from({ length: count }, (_, i) => ({ cwd, days: { [dayOf(from + i)]: { responses: 1 } } }));
+/** 세션 하나가 days개의 서로 다른 날에 걸친다 */
+const spanning = (cwd: string, days: number, from = 0): SummaryInput => ({ cwd, days: Object.fromEntries(Array.from({ length: days }, (_, i) => [dayOf(from + i), { responses: 1 }])) });
+/** 같은 날 세션 count개 */
+const sameDay = (cwd: string, count: number, offset = 0): SummaryInput[] => Array.from({ length: count }, () => ({ cwd, days: { [dayOf(offset)]: { responses: 1 } } }));
 const tool = (setup: Partial<ClaudeSetupFacts> = {}, sessions: SummaryInput[] = []): ToolSetup => ({
   tool: "claude-code",
   totals: toolTotals(sessions.map((s) => summary(s)), windows, ["Bash"]),
@@ -90,9 +96,33 @@ describe("F3 자주 쓰는 프로젝트에 지침이 있다", () => {
     expect(merged(tool({ projects: [project("/work/a", { instructions: linked })] }, at("/work/a", 3))).F3).toMatchObject({ status: "scored", value: 1 });
   });
 
+  describe("대상과 주 사용 도구는 세션 수가 아니라 일한 날 수로 정한다(규칙 2.0.0)", () => {
+    it("같은 날의 세션 다섯은 하루라 대상이 아니다", () => {
+      expect(merged(tool({ projects: [project("/work/a")] }, sameDay("/work/a", 5))).F3).toMatchObject({ status: "unmeasured", reason: "not_applicable" });
+    });
+    it("세션 하나로 사흘을 일해도 대상이다", () => {
+      expect(merged(tool({ projects: [project("/work/a")] }, [spanning("/work/a", 3)])).F3).toMatchObject({ status: "scored", value: 0, evidence: { targets: 1 } });
+    });
+    it("도구마다 날짜를 합집합으로 센다. 두 도구가 같은 날 일하면 하루다", () => {
+      const claude = tool({ projects: [project("/work/a")] }, at("/work/a", 2));
+      const codex = codexTool({ projects: [codexProject("/work/a")] }, at("/work/a", 2));
+      expect(merged(claude, codex).F3).toMatchObject({ status: "unmeasured", reason: "not_applicable" });
+      const apart = codexTool({ projects: [codexProject("/work/a")] }, at("/work/a", 1, 2));
+      expect(merged(claude, apart).F3).toMatchObject({ status: "scored", evidence: { targets: 1 } });
+    });
+    it("사흘을 세션 하나로 묶은 도구도 같은 날 세션을 여럿 연 도구보다 주 사용 도구다", () => {
+      // 짝 2차의 반례. Claude Code는 지침을 두고 사흘을 세션 하나로, Codex는 지침 없이 하루에 세션 둘을 열었다
+      const claude = tool({ projects: [withGuide("/work/a")] }, [spanning("/work/a", 3)]);
+      const codex = codexTool({ projects: [codexProject("/work/a")] }, sameDay("/work/a", 2));
+      expect(merged(claude, codex).F3).toMatchObject({ status: "scored", value: 1 });
+      const split = tool({ projects: [withGuide("/work/a")] }, at("/work/a", 3));
+      expect(merged(split, codex).F3).toMatchObject({ status: "scored", value: 1 });
+    });
+  });
+
   describe("지침은 그 프로젝트에서 주로 쓴 도구마다 본다", () => {
     const claudeOnly = (root: string) => [withGuide(root)];
-    it("대상은 도구를 합쳐 세고, 주 세션이 3개 이상인 도구마다 그 도구가 읽는 지침이 있어야 한다", () => {
+    it("대상은 도구를 합쳐 세고, 그 프로젝트에서 사흘 이상 일한 도구마다 그 도구가 읽는 지침이 있어야 한다", () => {
       const claude = tool({ projects: claudeOnly("/work/a") }, at("/work/a", 3));
       const codex = codexTool({ projects: [codexProject("/work/a")] }, at("/work/a", 3));
       const result = merged(claude, codex);
@@ -104,10 +134,10 @@ describe("F3 자주 쓰는 프로젝트에 지침이 있다", () => {
       const codex = codexTool({ projects: [codexProject("/work/a")] }, at("/work/a", 1));
       expect(merged(claude, codex).F3).toMatchObject({ status: "scored", value: 1 });
     });
-    it("어느 도구도 3개에 못 미치면 주 세션이 가장 많은 도구를 본다. 수가 같으면 그 도구들 모두다", () => {
-      const more = merged(tool({ projects: claudeOnly("/work/a") }, at("/work/a", 2)), codexTool({ projects: [codexProject("/work/a")] }, at("/work/a", 1)));
+    it("어느 도구도 사흘에 못 미치면 일한 날이 가장 많은 도구를 본다. 날 수가 같으면 그 도구들 모두다", () => {
+      const more = merged(tool({ projects: claudeOnly("/work/a") }, at("/work/a", 2)), codexTool({ projects: [codexProject("/work/a")] }, at("/work/a", 1, 2)));
       expect(more.F3).toMatchObject({ status: "scored", value: 1 });
-      const tie = merged(tool({ projects: claudeOnly("/work/a") }, at("/work/a", 2)), codexTool({ projects: [codexProject("/work/a")] }, at("/work/a", 2)));
+      const tie = merged(tool({ projects: claudeOnly("/work/a") }, at("/work/a", 2)), codexTool({ projects: [codexProject("/work/a")] }, at("/work/a", 2, 2)));
       expect(tie.F3).toMatchObject({ status: "scored", value: 0 });
       expect(tie.missingInstructions).toEqual([{ normRoot: "/work/a", name: "a", tools: ["codex"] }]);
     });

@@ -17,7 +17,7 @@ const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const scanned = (project: ProjectFact): boolean => project.exists && !project.excluded;
 
 /** 도구가 프로젝트 하나에서 본 것. 스캐너가 셋팅을 읽은 프로젝트만 든다 */
-interface ToolProject {
+export interface ToolProject {
   normRoot: string;
   /** 프로젝트 폴더의 이름. Codex의 프로젝트 사실에는 없어 프로젝트 목록에서 얻는다 */
   name: string | null;
@@ -32,7 +32,7 @@ interface ToolProject {
  * 프로젝트 쪽 설정은 신뢰한 프로젝트의 .codex/config.toml이 있는 것이다(설계 「5단계 3부 계획 전 결정」 7번).
  * 제미나이도 같다. 신뢰하지 않은 폴더에는 지침이 없고, 프로젝트 쪽 설정은 신뢰한 프로젝트의 .gemini/settings.json이 있는 것이다(설계 「0.4.0에서 정한 것」)
  */
-function toolProjects(tool: ToolSetup): ToolProject[] {
+export function toolProjects(tool: ToolSetup): ToolProject[] {
   const projects: ToolProject[] =
     tool.tool === "codex"
       ? tool.setup.projects
@@ -82,17 +82,24 @@ function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Me
   const byId = new Map<string, Map<string, ToolProject>>(tools.map((tool) => [tool.tool, new Map(toolProjects(tool).map((project) => [project.normRoot, project]))]));
   const missing: MissingInstructions[] = [];
   let targets = 0;
+  let unreadTargets = 0;
   for (const use of usage.projects) {
     const { project } = use;
     if (use.dayCount < FREQUENT_DAYS || !scanned(project)) continue;
     if (project.kind !== "git" && !treatedAsProject(project) && ![...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)) continue;
-    targets++;
     const without = mainTools(use).filter((tool) => !hasInstructions(byId.get(tool)?.get(project.normRoot)));
+    // 지침이 없다고 본 도구가 모두 지침 파일을 읽지 못한 것이면 없는 것이 아니라 모르는 것이다. 대상에서 빼고 센다(못 본 것을 0으로 치지 않기, 짝 4차 5번)
+    if (without.length > 0 && without.every((tool) => { const instructions = byId.get(tool)?.get(project.normRoot)?.instructions; return instructions !== undefined && instructionsUnread(instructions); })) {
+      unreadTargets++;
+      continue;
+    }
+    targets++;
     if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without });
   }
   const withInstructions = targets - missing.length;
-  const evidence = { targets, withInstructions };
+  const evidence = { targets, withInstructions, unreadTargets };
   // 대상이 없는 것은 기록이 모자란 것이 아니라 해당하지 않는 것이다(설계 11.4 「F3과 I4」)
+  if (targets === 0 && unreadTargets > 0) return { measurement: unmeasured("unreadable", evidence), missing };
   return { measurement: targets === 0 ? unmeasured("not_applicable", evidence) : scored(withInstructions / targets, evidence), missing };
 }
 

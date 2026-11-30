@@ -49,10 +49,10 @@ const written = (path: string, lineHashes: string[] = []) => instructions({ file
 const withGuide = (root: string, input: Partial<ProjectFact> = {}): ProjectFact => project(root, { instructions: written(`${root}/CLAUDE.md`), ...input });
 
 describe("F3 자주 쓰는 프로젝트에 지침이 있다", () => {
-  it("점수 구간에 주 세션이 3개 이상인 프로젝트 가운데 프로젝트 지침이 있는 몫이다", () => {
+  it("점수 구간에 사흘 이상 일한 프로젝트 가운데 프로젝트 지침이 있는 몫이다", () => {
     const projects = [withGuide("/work/a"), project("/work/b"), withGuide("/work/c"), project("/work/rare")];
     const result = merged(tool({ projects }, [...at("/work/a", 3), ...at("/work/b", 4), ...at("/work/c", 5), ...at("/work/rare", 2)]));
-    expect(result.F3).toEqual({ status: "scored", value: 2 / 3, evidence: { targets: 3, withInstructions: 2 } });
+    expect(result.F3).toEqual({ status: "scored", value: 2 / 3, evidence: { targets: 3, withInstructions: 2, unreadTargets: 0 } });
     expect(result.missingInstructions).toEqual([{ normRoot: "/work/b", name: "b", tools: ["claude-code"] }]);
   });
   it("지침이 없는 프로젝트에는 폴더 이름을 함께 싣는다. 정규화하기 전 뿌리의 마지막 이름이라 대소문자가 그대로다", () => {
@@ -70,26 +70,29 @@ describe("F3 자주 쓰는 프로젝트에 지침이 있다", () => {
     ];
     const sessions = projects.flatMap((p) => at(p.normRoot, 3));
     const result = merged(tool({ projects }, sessions));
-    expect(result.F3).toMatchObject({ status: "scored", value: 0.25, evidence: { targets: 4, withInstructions: 1 } });
-    expect(result.missingInstructions.map((m) => m.normRoot)).toEqual(["/work/has-local", "/work/has-settings", "/work/unread-guide"]);
+    // 지침 파일을 읽지 못한 폴더는 프로젝트로 다루되, 지침이 없는지 모르므로 대상에서 빼고 따로 센다(규칙 2.0.0, 짝 4차)
+    expect(result.F3).toMatchObject({ status: "scored", value: 1 / 3, evidence: { targets: 3, withInstructions: 1, unreadTargets: 1 } });
+    expect(result.missingInstructions.map((m) => m.normRoot)).toEqual(["/work/has-local", "/work/has-settings"]);
   });
   it("프로젝트로 보지 않는 폴더와 지금 PC에 없는 작업 폴더는 대상에서 뺀다", () => {
     const projects = [withGuide("/home/u", { excluded: true }), project("/work/gone", { exists: false, kind: "folder" }), withGuide("/work/a")];
     expect(merged(tool({ projects }, [...at("/home/u", 9), ...at("/work/gone", 9), ...at("/work/a", 3)])).F3).toMatchObject({ status: "scored", value: 1, evidence: { targets: 1 } });
   });
-  it("대상 프로젝트가 없으면 not_applicable이다. 주 세션 3개는 최소 개수가 아니라 자주 쓴다는 뜻이다", () => {
+  it("대상 프로젝트가 없으면 not_applicable이다. 사흘은 최소 개수가 아니라 자주 쓴다는 뜻이다. 대상이 모두 지침을 읽지 못한 것이면 unreadable이다", () => {
     const projects = [project("/work/a")];
-    expect(merged(tool({ projects }, at("/work/a", 2))).F3).toEqual({ status: "unmeasured", reason: "not_applicable", evidence: { targets: 0, withInstructions: 0 } });
+    expect(merged(tool({ projects }, at("/work/a", 2))).F3).toEqual({ status: "unmeasured", reason: "not_applicable", evidence: { targets: 0, withInstructions: 0, unreadTargets: 0 } });
+    const unread = [project("/work/a", { instructions: instructions({ unreadable: ["/work/a/CLAUDE.md"] }) })];
+    expect(merged(tool({ projects: unread }, at("/work/a", 3))).F3).toEqual({ status: "unmeasured", reason: "unreadable", evidence: { targets: 0, withInstructions: 0, unreadTargets: 1 } });
     expect(merged().F3).toMatchObject({ status: "unmeasured", reason: "not_applicable" });
   });
-  it("지침이 있다는 것은 내용이 있는 파일이 하나라도 있는 것이다. 빈 파일과 읽지 못한 파일은 세지 않는다", () => {
+  it("지침이 있다는 것은 내용이 있는 파일이 하나라도 있는 것이다. 빈 파일은 세지 않고, 읽지 못한 파일뿐인 프로젝트는 모름이라 대상에서 뺀다", () => {
     const empty = instructions({ files: [instructionFile("/work/a/CLAUDE.md", { bytes: 3, hasContent: false })] });
     const unreadable = instructions({ unreadable: ["/work/b/CLAUDE.md"] });
     const mixed = instructions({ files: [instructionFile("/work/c/CLAUDE.md", { hasContent: false }), instructionFile("/work/c/.claude/rules/x.md", { bytes: 12 })] });
     const projects = [project("/work/a", { instructions: empty }), project("/work/b", { instructions: unreadable }), project("/work/c", { instructions: mixed })];
     const result = merged(tool({ projects }, projects.flatMap((p) => at(p.normRoot, 3))));
-    expect(result.F3).toMatchObject({ status: "scored", evidence: { targets: 3, withInstructions: 1 } });
-    expect(result.missingInstructions.map((m) => m.normRoot)).toEqual(["/work/a", "/work/b"]);
+    expect(result.F3).toMatchObject({ status: "scored", evidence: { targets: 2, withInstructions: 1, unreadTargets: 1 } });
+    expect(result.missingInstructions.map((m) => m.normRoot)).toEqual(["/work/a"]);
   });
   it("전역 지침과 같은 파일뿐인 프로젝트 지침도 지침이다", () => {
     const linked = instructions({ files: [instructionFile("/work/a/CLAUDE.md", { sameAsGlobal: true })] });
@@ -159,7 +162,8 @@ describe("F3 자주 쓰는 프로젝트에 지침이 있다", () => {
       const codexOnly = (input: Partial<CodexProjectFact>) => mergedWith(folder, codexTool({ projects: [codexProject("/work/f", input)] }, at("/work/f", 3)));
       expect(codexOnly({ configStatus: "missing" }).F3).toMatchObject({ status: "unmeasured", reason: "not_applicable" });
       for (const configStatus of ["ok", "unparsable", "unreadable"] as const) expect(codexOnly({ configStatus }).F3).toMatchObject({ status: "scored", value: 0, evidence: { targets: 1 } });
-      expect(codexOnly({ configStatus: null, trust: "untrusted", instructions: instructions({ unreadable: ["/work/f/AGENTS.md"] }) }).F3).toMatchObject({ status: "scored", value: 0 });
+      // 지침 파일을 읽지 못한 폴더도 프로젝트로 다루지만, 지침이 없는지는 모르므로 0이 아니라 unreadable이다(규칙 2.0.0)
+      expect(codexOnly({ configStatus: null, trust: "untrusted", instructions: instructions({ unreadable: ["/work/f/AGENTS.md"] }) }).F3).toMatchObject({ status: "unmeasured", reason: "unreadable", evidence: { unreadTargets: 1 } });
     });
   });
 });

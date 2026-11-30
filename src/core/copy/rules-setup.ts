@@ -7,7 +7,7 @@ const NO_TOOL = {
   ko: { text: "최근 30일 안에 쓴 도구가 없어 재지 않았습니다." },
 };
 
-export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5", Texts<RuleCopy>> = {
+export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<RuleCopy>> = {
   S1: {
     en: {
       name: "Global instructions",
@@ -172,6 +172,32 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5", Texts<RuleCopy
         unreadable: { text: "서버의 켜짐을 정하는 설정 파일이나 서버를 찾는 곳 가운데 읽지 못한 것이 있습니다." },
         no_data: { text: "점수 구간에 응답이 있는 주 세션이 없습니다." },
       },
+    },
+  },
+  S6: {
+    en: {
+      name: "Your own tools in steady use",
+      good: "Uses the tools it set up, on many days",
+      why: "This looks at whether the hooks, skills, and MCP servers you set up are actually used, on more than one day. Installing alone does not count. This tool's own skill and hook, and anything the host adds by itself, do not count either.",
+      fix: "Use the tools you set up on more days",
+      problem: "The tools you set up add up to {value}.",
+      prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on most days, or two kinds on two or more days each, reaches full marks.",
+      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 1 if they were used on 12 or more days in all, up to 2. Claude Code shows all three kinds. Codex shows skills by the skill files it opened (it has no other sign of a skill in use, so a file opened only to read it also counts) and MCP servers. Gemini CLI shows MCP servers. Hooks whose owner cannot be told, and MCP servers that are not in your settings, are not counted.",
+      evidence: "Days with hooks {hookDays} · days with skills {skillDays} · days with MCP servers {mcpDays} · days with any of them {setupDays} · kinds used on 2 or more days {steadyKinds} · hook runs with an unclear owner {ambiguousHookRuns} · hook runs with an unknown owner {unknownHookRuns}",
+      unit: "{value:point|points} of 2",
+      reasons: { no_data: NO_TOOL.en },
+    },
+    ko: {
+      name: "손에 맞춘 도구를 꾸준히 씀",
+      good: "직접 맞춘 도구를 여러 날 씀",
+      why: "직접 맞춘 훅·스킬·MCP 서버를 실제로, 하루가 아니라 여러 날 쓰는지 봅니다. 깔아만 둔 것은 세지 않습니다. 이 도구 자신의 스킬과 훅, 프로그램이 스스로 붙인 것도 세지 않습니다.",
+      fix: "맞춘 도구를 더 여러 날 쓰기",
+      problem: "직접 맞춘 도구의 점수가 {value}입니다.",
+      prescription: "일에 맞는 훅·스킬·MCP 서버를 맞추고 여러 날 쓰세요. 한 종류를 거의 매일 쓰거나, 두 종류를 각각 이틀 이상 쓰면 만점입니다.",
+      method: "점수 구간 30일 가운데 직접 맞춘 도구(훅·스킬·MCP 서버)를 2일 이상 쓴 종류의 수에, 셋을 합쳐 쓴 날이 12일 이상이면 1을 더한 값입니다(2에서 자름). Claude Code는 세 종류를 다 봅니다. Codex는 연 스킬 파일로 스킬을 보고(달리 스킬을 쓴 표지가 없어 읽기만 한 것도 셉니다) MCP 서버를 봅니다. Gemini CLI는 MCP 서버를 봅니다. 주인을 가릴 수 없는 훅과 설정에 없는 MCP 서버는 세지 않습니다.",
+      evidence: "훅을 쓴 날 {hookDays} · 스킬을 쓴 날 {skillDays} · MCP 서버를 쓴 날 {mcpDays} · 하나라도 쓴 날 {setupDays} · 2일 이상 쓴 종류 {steadyKinds} · 주인이 모호한 훅 실행 {ambiguousHookRuns} · 주인을 모르는 훅 실행 {unknownHookRuns}",
+      unit: "점/2",
+      reasons: { no_data: NO_TOOL.ko },
     },
   },
 };

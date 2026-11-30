@@ -17,6 +17,7 @@ import { usageRules } from "./metrics/usage.ts";
 import { projectLookup, projectUsage, type NormalizedCwds, type ProjectUsage } from "./projects.ts";
 import { blank, unmeasured } from "./measure.ts";
 import { RULES_VERSION } from "./rules.ts";
+import { cliDays, customUse, gateEfficiency, gateIntensity, instructionFacts, s6, safeguardFacts, stageOf, steadiness, type StageResult } from "./stage.ts";
 import { overall, scoreboard, type AxisScore, type Finding, type Overall, type ToolMeasured } from "./scoreboard.ts";
 import { toolTotals, type ToolTotals, type ToolUsage } from "./totals.ts";
 
@@ -87,6 +88,8 @@ export interface Evaluation {
   setupProblems: CountedProblem[];
   /** 점수 구간에 주 세션이 있었던 프로젝트 */
   projects: ProjectUsage;
+  /** 셋팅 단계와 천장, 그 사실과 단계마다의 조건(규칙 2.0.0) */
+  stage: StageResult;
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -148,8 +151,23 @@ export function evaluate(input: EvaluationInput): Evaluation {
 
   const { S1, S2, S3, safeguards, setupProblems } = mergedSetupRules(setups);
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage, input.projects);
+  // 사용자가 맞춘 도구를 실제로 쓴 날(S6과 셋팅 단계의 재료). 셋팅 사실이 있는 CLI 도구에서만 센다(규칙 2.0.0)
+  const use = customUse(withSetup.map((tool, index) => ({ setup: setups[index]!, summaries: tool.input.summaries })), windows, input.self);
+  const S6 = s6(setups.length, use, withSetup.every((tool) => tool.input.complete.mcp && (tool.input.tool !== "claude-code" || tool.input.complete.skills)));
   const measuredTools = [...judged.map((tool) => tool.measured), ...web].sort((a, b) => byText(a.tool, b.tool));
-  const board = scoreboard({ merged: { S1, S2, S3, F3, F4, F6, ...intensityRules(usages, usage) }, tools: measuredTools });
+  const board = scoreboard({ merged: { S1, S2, S3, S6, F3, F4, F6, ...intensityRules(usages, usage) }, tools: measuredTools });
+  // 셋팅 단계. 관문의 효율과 강도는 웹 채팅을 뺀 CLI 도구의 공통 재료로만 낸다(설계 3안 1절)
+  const guard = safeguardFacts(safeguards);
+  const stage = stageOf({
+    instructions: instructionFacts(setups, usage),
+    ...steadiness(use),
+    cliDays: cliDays(setups),
+    gateEfficiency: gateEfficiency(setups).value,
+    gateIntensity: gateIntensity(intensityRules(setups.map((tool): ToolUsage => ({ tool: tool.tool, totals: tool.totals, coverage: tool.coverage })), usage)),
+    safeguardsConfirmed: guard.confirmed,
+    safeguardsUnknown: guard.unknown,
+    allAxesMeasured: board.axes.every((axis) => axis.score !== null),
+  });
 
   const humanRequests = scored.reduce((sum, tool) => sum + tool.totals.humanRequests, 0);
   const activeDays = new Set(scored.flatMap((tool) => tool.totals.activeDates)).size;
@@ -162,7 +180,7 @@ export function evaluate(input: EvaluationInput): Evaluation {
       const own = judgedByTool.get(tool.input.tool);
       return { tool: tool.input.tool, scored: tool.totals.responses > 0, inCalendar: tool.totals.collectResponses > 0, totals: tool.totals, skills: own?.skills ?? [], servers: own?.servers ?? [] };
     }),
-    score: overall(board.axes, humanRequests, activeDays, scored.length > 0 && withSetup.length === 0),
+    score: overall(board.axes, humanRequests, activeDays, scored.length > 0 && withSetup.length === 0, stage),
     axes: board.axes,
     findings: board.findings,
     candidates: judged.flatMap((tool) => tool.candidates),
@@ -171,5 +189,6 @@ export function evaluate(input: EvaluationInput): Evaluation {
     worstOverlap,
     setupProblems,
     projects: usage,
+    stage,
   };
 }

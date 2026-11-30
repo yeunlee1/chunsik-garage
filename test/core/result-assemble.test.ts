@@ -131,7 +131,7 @@ describe("평가 결과의 조립", () => {
     const result = checkupResult(input);
     expect(Object.keys(result)).toEqual(["schema", "rulesVersion", "appVersion", "evaluatedAt", "timezone", "lang", "window", "tools", "coverage", "score", "text", "axes", "findings", "candidates", "usage", "deepHints", "notices", "details", "nextGrade", "ignored"]);
     expect(RESULT_SCHEMA).toBe(1);
-    expect(result).toMatchObject({ schema: 1, rulesVersion: "1.0.0", appVersion: "0.1.0", evaluatedAt: "2026-11-13T03:00:00.000Z", timezone: "Asia/Seoul", lang: "ko", window: input.evaluation.windows });
+    expect(result).toMatchObject({ schema: 1, rulesVersion: "2.0.0", appVersion: "0.1.0", evaluatedAt: "2026-11-13T03:00:00.000Z", timezone: "Asia/Seoul", lang: "ko", window: input.evaluation.windows });
     expect(result.score).toEqual(input.evaluation.score);
     expect(result.axes).toEqual(input.evaluation.axes);
     expect(result.candidates).toEqual(input.evaluation.candidates);

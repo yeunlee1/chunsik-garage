@@ -41,10 +41,10 @@ const finding = (result: ReturnType<typeof evaluate>, id: string) => result.find
 const toolValue = (result: ReturnType<typeof evaluate>, id: string) => finding(result, id).tools[0]!;
 
 describe("evaluate", () => {
-  it("규칙 스물둘을 한 번씩 재고, 구간과 점수에 넣는 도구를 함께 낸다", () => {
+  it("규칙 스물셋을 한 번씩 재고, 구간과 점수에 넣는 도구를 함께 낸다", () => {
     const result = evaluate(INPUT());
     expect(result.findings.map((f) => f.ruleId).sort()).toEqual(RULES.map((rule) => rule.id).sort());
-    expect(result.rulesVersion).toBe("1.0.0");
+    expect(result.rulesVersion).toBe("2.0.0");
     expect(result.windows).toEqual({ today: "2026-11-13", score: { from: "2026-10-15", to: "2026-11-13" }, collect: { from: "2026-10-10", to: "2026-11-13" } });
     expect(result.tools.map((tool) => [tool.tool, tool.scored, tool.inCalendar, tool.totals.responses])).toEqual([["claude-code", true, true, 60]]);
   });
@@ -162,7 +162,7 @@ describe("점수에 넣는 도구", () => {
   it("도구가 하나도 없어도 평가를 낸다. 도구별 규칙은 no_data이고 AQ는 없다", () => {
     const result = evaluate(evaluationInput([]));
     expect(result.tools).toEqual([]);
-    expect(result.findings).toHaveLength(22);
+    expect(result.findings).toHaveLength(23);
     expect(result.findings.filter((f) => f.tools.length > 0)).toEqual([]);
     expect(finding(result, "S4").reason).toBe("no_data");
     expect(result.score.aq).toBeNull();

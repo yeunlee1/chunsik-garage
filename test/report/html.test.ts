@@ -397,7 +397,7 @@ describe("다음 등급으로 가는 셋팅 방법(0.3.0, 사용자 추가 요�
   it("지금 값과 목표 뒤에 점수가 오르기 시작하는 값을 붙일 때 가운뎃점으로 나눠 숫자 둘이 붙지 않는다", () => {
     // I3(요청 하나에 도구 호출)이 0회로 0점 기준(1회)보다 나쁘다. 다른 차례 후보는 그대로 두기로 해 I3만 남긴다
     const input = evaluationInput([claudeTool({ sessions: enough })]);
-    const checked = checkupResult({ input, evaluation: evaluate(input), collected: [collected()], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false }, ignored: ["S1", "I1", "I2"] });
+    const checked = checkupResult({ input, evaluation: evaluate(input), collected: [collected()], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false }, ignored: ["S1", "S6", "I1", "I2"] });
     expect(checked.nextGrade!.steps.map((step) => step.ruleId)).toEqual(["I3"]);
     const section = between(reportHtml(viewOf(checked), art), '<section class="next"', "</section>");
     expect(section).toContain(esc("지금 0회/요청 → 목표 8회/요청 · 1회/요청보다 늘려야 점수가 오르기 시작합니다."));

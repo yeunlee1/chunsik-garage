@@ -1,6 +1,6 @@
 // 다음 등급까지 할 일. 고칠 것을 하나씩 더해 가며 기준 점수와 AQ를 점수 계산 그대로 다시 내어, 다음 등급에 닿는 차례를 고른다(순수 함수, 설계 「0.2.0에서 정한 것」)
-import type { Axis, RuleId } from "./rules.ts";
-import { AXES, aqOfAxes, axisScore } from "./scoreboard.ts";
+import { ruleSpec, type Axis, type RuleId } from "./rules.ts";
+import { AXES, aqOfAxes, axisScore, axisValue } from "./scoreboard.ts";
 import { gradeOf, settleScore, type Grade } from "./score.ts";
 
 /** 차례를 이만큼까지 낸다 */
@@ -41,12 +41,11 @@ function totals(rules: readonly GradeInput[], fixed: ReadonlySet<RuleId>): { rou
   const rounded: number[] = [];
   let raw = 0;
   for (const axis of AXES) {
-    const own = rules.filter((rule) => rule.axis === axis).map((rule) => ({ weight: rule.weight, score: fixed.has(rule.ruleId) ? 1 : rule.score }));
+    const own = rules.filter((rule) => rule.axis === axis).map((rule) => ({ weight: rule.weight, score: fixed.has(rule.ruleId) ? 1 : rule.score, role: ruleSpec(rule.ruleId).role }));
     const score = axisScore(own);
     if (score === null) continue;
     rounded.push(score);
-    const measured = own.filter((rule): rule is { weight: number; score: number } => rule.score !== null);
-    raw += (measured.reduce((sum, rule) => sum + rule.weight * rule.score, 0) / measured.reduce((sum, rule) => sum + rule.weight, 0)) * 100;
+    raw += axisValue(own)! * 100;
   }
   return { rounded, raw };
 }

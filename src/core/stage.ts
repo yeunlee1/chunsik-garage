@@ -1,0 +1,332 @@
+// 셋팅 단계와 천장을 낸다. 사용자가 맞춘 도구(훅·스킬·MCP)를 실제로 쓴 날, 지침, CLI 사용일, 관문 효율·강도, 안전장치를 확인된 것만으로 센다(순수 함수, 규칙 2.0.0)
+import type { LocalDate, Windows } from "../adapters/common/dates.ts";
+import type { DayCell, SessionSummary } from "../adapters/types.ts";
+import type { InstructionSet } from "../scan/instructions.ts";
+import type { HookCommandOwner, SkillFact } from "../scan/types.ts";
+import type { SelfIdentity } from "./installs/candidates.ts";
+import { anyIn } from "./installs/signals.ts";
+import { scored, unmeasured, type Measurement } from "./measure.ts";
+import { toolProjects } from "./metrics/fit.ts";
+import { globalInstructionPresence, MIN_GLOBAL_INSTRUCTION_BYTES, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
+import type { ProjectUsage } from "./projects.ts";
+import type { ToolTotals } from "./totals.ts";
+import type { ToolCoverage } from "../adapters/types.ts";
+import { cacheParts, MIN_TOOL_RESULTS } from "./metrics/usage.ts";
+import { ruleSpec } from "./rules.ts";
+import { axisScore } from "./scoreboard.ts";
+import { roundHalfUp, ruleScore } from "./score.ts";
+
+/**
+ * 이 도구의 0.5.0까지의 세션 시작 훅 명령(`"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd" session-start`)의 지문. superpowers의 명령과 글자가 같다.
+ * 지금 셋팅으로 지난 실행의 주인을 단정할 수 없어 늘 모호로 본다(짝 3차). 시험이 hookFingerprint(그 명령)와 같은지 본다
+ */
+export const LEGACY_SHARED_HOOK = "12d079e1117bd6db";
+/** 명령이 없는 훅 실행의 열쇠(adapters/common/hook-fingerprint.ts의 NO_HOOK_COMMAND와 같다) */
+const NO_COMMAND = "-";
+
+/** 단계마다의 천장. 등급 문턱(50, 65, 80, 90) 바로 아래다 */
+export const CEILINGS = [49, 64, 79, 89, 100] as const;
+export type Stage = 0 | 1 | 2 | 3 | 4;
+/** 이만큼의 서로 다른 날 쓰면 꾸준히 쓴 종류다 */
+export const STEADY_DAYS = 2;
+/** 3단계의 CLI 사용일, 4단계의 셋팅을 쓴 날 */
+export const STEADY_CLI_DAYS = 12;
+export const SETUP_DAYS_FOR_TOP = 12;
+/** 3단계의 관문 효율과 관문 강도 */
+export const GATE_EFFICIENCY = 70;
+export const GATE_INTENSITY = 60;
+
+export type CustomKind = "hooks" | "skills" | "mcp";
+export const CUSTOM_KINDS: readonly CustomKind[] = ["hooks", "skills", "mcp"];
+
+/** 사용자가 맞춘 도구를 실제로 쓴 날. 확인된 것만 센다 */
+export interface CustomUse {
+  /** 종류마다 확인된 사용일(오래된 날부터) */
+  days: Record<CustomKind, LocalDate[]>;
+  /** 쓰임을 볼 수 있는 도구가 하나라도 있는 종류 */
+  observable: Record<CustomKind, boolean>;
+  /** 주인이 모호해 세지 않은 훅 실행(자기와 남이 같은 명령을 가짐, 옛 공통 명령, 관리 정책) */
+  ambiguousHookRuns: number;
+  /** 주인을 모르는 훅 실행(명령이 없음, 지금 셋팅 어디에도 없는 명령) */
+  unknownHookRuns: number;
+  /** 이름이 자기 설치와 남의 설치에 함께 맞아 세지 않은 스킬 사용이 있었던 날 */
+  ambiguousSkillDays: number;
+}
+
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const lastSegment = (path: string): string => {
+  const parts = path.split(/[\\/]+/).filter((part) => part !== "");
+  return parts[parts.length - 1] ?? "";
+};
+const positiveNames = (record: Record<string, number>): string[] => Object.keys(record).filter((name) => record[name]! > 0);
+
+/** 이 도구 자신의 플러그인인가. '<이름>@<마켓>'의 이름, 또는 Claude Code 플러그인 사실의 마켓 항목 이름·유효 이름으로 본다 */
+function selfPluginIds(tool: ToolSetup, self: SelfIdentity): Set<string> {
+  const ids = new Set<string>();
+  if (tool.tool === "claude-code") for (const plugin of tool.setup.plugins) if (self.pluginNames.includes(plugin.entryName) || self.pluginNames.includes(plugin.name)) ids.add(plugin.id);
+  if (tool.tool === "codex") for (const plugin of tool.setup.plugins) if (self.pluginNames.includes(plugin.id.split("@")[0]!)) ids.add(plugin.id);
+  return ids;
+}
+const isSelfPlugin = (id: string, ids: ReadonlySet<string>, self: SelfIdentity): boolean => ids.has(id) || self.pluginNames.includes(id.split("@")[0]!);
+
+function isSelfSkill(skill: SkillFact, ids: ReadonlySet<string>, self: SelfIdentity): boolean {
+  return (skill.realPath !== null && self.skillRealPaths.includes(skill.realPath)) || skill.recordNames.some((name) => self.skillNames.includes(name)) || (skill.pluginId !== null && isSelfPlugin(skill.pluginId, ids, self));
+}
+
+/** 그날 쓴 스킬의 이름. Claude Code는 스킬 사용 신호, Codex는 스킬 파일을 연 호출, Gemini CLI는 설치를 읽지 않아 세지 않는다 */
+function usedSkillNamesOf(tool: ToolSetup, cell: DayCell): string[] {
+  if (tool.tool === "claude-code") {
+    return Object.keys(cell.skillSignals).filter((name) => {
+      const counts = cell.skillSignals[name]!;
+      return counts.tool + counts.attribution + counts.slash + counts.injected > 0;
+    });
+  }
+  if (tool.tool === "codex") return positiveNames(cell.skillReads);
+  return [];
+}
+
+/** 설치의 이름 꼴이나 폴더 이름이 기록의 이름과 같은가 */
+const skillMatches = (skill: SkillFact, name: string): boolean => skill.recordNames.includes(name) || lastSegment(skill.path) === name;
+
+type HookVerdict = "other" | "self" | "ambiguous" | "unknown";
+
+/** 훅 명령 지문 하나의 주인. 자기 것이 아닌 설정·플러그인에만 있고 관리 정책에 없을 때만 남의 것이다(설계 3안 2절) */
+function hookVerdict(fingerprint: string, owners: ReadonlyMap<string, HookCommandOwner>, ids: ReadonlySet<string>, self: SelfIdentity): HookVerdict {
+  if (fingerprint === NO_COMMAND) return "unknown";
+  if (fingerprint === LEGACY_SHARED_HOOK) return "ambiguous";
+  const owner = owners.get(fingerprint);
+  if (owner === undefined) return "unknown";
+  const selfOwned = owner.plugins.some((id) => isSelfPlugin(id, ids, self));
+  const otherOwned = owner.inSettings || owner.plugins.some((id) => !isSelfPlugin(id, ids, self));
+  if (owner.inManaged || (selfOwned && otherOwned)) return "ambiguous";
+  return otherOwned ? "other" : "self";
+}
+
+/** 점수에 넣는 셋팅 도구들의 기록에서 사용자가 맞춘 도구를 실제로 쓴 날을 모은다. 주 세션과 하위 세션을 합친다 */
+export function customUse(tools: readonly { setup: ToolSetup; summaries: readonly SessionSummary[] }[], windows: Windows, self: SelfIdentity): CustomUse {
+  const score = new Set(windows.scoreDates);
+  const days: Record<CustomKind, Set<LocalDate>> = { hooks: new Set(), skills: new Set(), mcp: new Set() };
+  const ambiguousSkill = new Set<LocalDate>();
+  let ambiguousHookRuns = 0;
+  let unknownHookRuns = 0;
+  const observable: Record<CustomKind, boolean> = { hooks: false, skills: false, mcp: false };
+  for (const { setup: tool, summaries } of tools) {
+    const ids = selfPluginIds(tool, self);
+    const owners = new Map<string, HookCommandOwner>(tool.tool === "claude-code" ? tool.setup.hooks.commandOwners.map((owner) => [owner.fingerprint, owner]) : []);
+    const installed = tool.setup.skills.filter((skill) => skill.enabled);
+    const selfSkills = installed.filter((skill) => isSelfSkill(skill, ids, self));
+    const otherSkills = installed.filter((skill) => !isSelfSkill(skill, ids, self));
+    if (tool.tool === "claude-code") observable.hooks = true;
+    if (tool.tool === "claude-code" || tool.tool === "codex") observable.skills = true;
+    observable.mcp = true;
+    for (const summary of summaries) {
+      for (const [date, cell] of Object.entries(summary.days)) {
+        if (!score.has(date)) continue;
+        if (tool.tool === "claude-code") {
+          for (const [fingerprint, runs] of Object.entries(cell.hookCommands)) {
+            if (runs <= 0) continue;
+            const verdict = hookVerdict(fingerprint, owners, ids, self);
+            if (verdict === "other") days.hooks.add(date);
+            else if (verdict === "ambiguous") ambiguousHookRuns += runs;
+            else if (verdict === "unknown") unknownHookRuns += runs;
+          }
+        }
+        let clean = false;
+        let mixed = false;
+        for (const name of usedSkillNamesOf(tool, cell)) {
+          if (!otherSkills.some((skill) => skillMatches(skill, name))) continue;
+          if (selfSkills.some((skill) => skillMatches(skill, name))) mixed = true;
+          else clean = true;
+        }
+        if (clean) days.skills.add(date);
+        else if (mixed) ambiguousSkill.add(date);
+        const called = new Set([...positiveNames(cell.mcpCalls), ...positiveNames(cell.mcpAttributions)]);
+        // claude.ai 연결은 스캐너가 기록의 이름에서 만들어 내는 것이라 사용자가 맞춘 셋팅의 독립 증거가 아니다(짝 4차). 설정 파일에 있는 서버만 본다
+        if (called.size > 0 && tool.setup.mcpServers.some((server) => server.scope !== "claude-ai" && anyIn(server.recordNames, called))) days.mcp.add(date);
+      }
+    }
+  }
+  const sorted = (set: Set<LocalDate>): LocalDate[] => [...set].sort(byText);
+  return {
+    days: { hooks: sorted(days.hooks), skills: sorted(days.skills), mcp: sorted(days.mcp) },
+    observable,
+    ambiguousHookRuns,
+    unknownHookRuns,
+    ambiguousSkillDays: [...ambiguousSkill].filter((date) => !days.skills.has(date)).length,
+  };
+}
+
+/** 꾸준히 쓴 종류의 수(사용일 2일 이상)와 셋팅을 쓴 날(종류를 합친 사용일) */
+export function steadiness(use: CustomUse): { steadyKinds: number; setupDays: number } {
+  const steadyKinds = CUSTOM_KINDS.filter((kind) => use.days[kind].length >= STEADY_DAYS).length;
+  const setupDays = new Set(CUSTOM_KINDS.flatMap((kind) => use.days[kind])).size;
+  return { steadyKinds, setupDays };
+}
+
+/**
+ * S6 손에 맞춘 도구를 꾸준히 쓴다. 값은 꾸준히 쓴 종류 수에, 셋팅을 쓴 날이 12일 이상이면 1을 더한 것(2에서 자름)이다.
+ * 한 종류를 거의 매일 쓰는 사람도 만점이 된다(MCP 하나만 볼 수 있는 도구를 위한 대체 근거). 셋팅 도구가 없으면 no_data다
+ */
+export function s6(tools: number, use: CustomUse, complete = true): Measurement {
+  const { steadyKinds, setupDays } = steadiness(use);
+  const evidence = { hookDays: use.days.hooks.length, skillDays: use.days.skills.length, mcpDays: use.days.mcp.length, setupDays, steadyKinds, ambiguousHookRuns: use.ambiguousHookRuns, unknownHookRuns: use.unknownHookRuns };
+  if (tools === 0) return unmeasured("no_data", evidence);
+  const value = Math.min(2, steadyKinds + (setupDays >= SETUP_DAYS_FOR_TOP ? 1 : 0));
+  // 기록을 다 읽지 못해 사용 신호를 놓쳤을 수 있으면 만점 아래의 값은 확정할 수 없다. 확인된 날만으로 만점이면 그대로 낸다(짝 4차 5번)
+  if (!complete && value < 2) return unmeasured("incomplete", evidence);
+  return scored(value, evidence);
+}
+
+/** 여럿을 합친 지침의 상태. 하나라도 있으면 있음, 없는데 모르는 것이 있으면 모름이다 */
+const mergePresence = (states: readonly InstructionPresence[]): InstructionPresence => (states.includes("present") ? "present" : states.includes("unknown") ? "unknown" : "absent");
+
+/** 도구 하나의 프로젝트 지침이 있는가. 공백을 뺀 글이 200바이트 이상이고 전역 지침과 같은 파일(링크·같은 실제 경로)이 아닌 파일들로 본다 */
+function projectPresence(set: InstructionSet, globalRealPaths: ReadonlySet<string>): InstructionPresence {
+  const own = set.files.filter((file) => !file.sameAsGlobal && !(file.realPath !== null && globalRealPaths.has(file.realPath)));
+  if (own.reduce((sum, file) => sum + file.contentBytes, 0) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
+}
+
+export interface InstructionFacts {
+  global: InstructionPresence;
+  /** 점수 구간에 CLI 주 세션이 있었던 프로젝트 가운데 하나라도 그 프로젝트에서 일한 도구의 프로젝트 지침이 있으면 있음 */
+  project: InstructionPresence;
+}
+
+export function instructionFacts(tools: readonly ToolSetup[], usage: ProjectUsage): InstructionFacts {
+  const global = mergePresence(tools.map((tool) => globalInstructionPresence(tool.setup.globalInstructions)));
+  const states: InstructionPresence[] = [];
+  for (const tool of tools) {
+    const realPaths = new Set(tool.setup.globalInstructions.files.flatMap((file) => (file.realPath === null ? [] : [file.realPath])));
+    const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
+    for (const use of usage.projects) {
+      if (!(tool.tool in use.sessions)) continue;
+      const project = projects.get(use.project.normRoot);
+      if (project !== undefined) states.push(projectPresence(project.instructions, realPaths));
+    }
+  }
+  return { global, project: mergePresence(states) };
+}
+
+export type StageConditionId =
+  | "instructions_or_tool"
+  | "instructions"
+  | "steady_tool"
+  | "efficiency"
+  | "cli_days"
+  | "intensity"
+  | "global_instructions"
+  | "project_instructions"
+  | "setup_days"
+  | "safeguards"
+  | "all_axes";
+
+/** 단계 조건 하나. current와 need는 숫자로 견주는 조건에만 있다. 모르는 것은 met이 거짓이고 unknown이 참이다 */
+export interface StageCondition {
+  id: StageConditionId;
+  met: boolean;
+  unknown: boolean;
+  current: number | null;
+  need: number | null;
+}
+
+export interface StageFacts {
+  instructions: InstructionFacts;
+  steadyKinds: number;
+  setupDays: number;
+  cliDays: number;
+  /** 관문 효율(CLI 도구의 E1·E2만, 0에서 100). 둘 가운데 하나라도 못 쟀으면 null */
+  gateEfficiency: number | null;
+  /** 관문 강도(CLI 도구만 다시 잰 강도 기준, 0에서 100). 못 쟀으면 null */
+  gateIntensity: number | null;
+  /** 점수에 넣는 셋팅 도구마다 안전장치가 확인됐다. 모르는 도구가 하나라도 있으면 거짓 */
+  safeguardsConfirmed: boolean;
+  safeguardsUnknown: boolean;
+  allAxesMeasured: boolean;
+}
+
+export interface StageResult {
+  stage: Stage;
+  ceiling: number;
+  facts: StageFacts;
+  /** 단계 1~4마다 그 단계에 드는 조건(그 단계까지 가려면 앞 단계 조건도 모두 필요하다) */
+  conditions: Record<1 | 2 | 3 | 4, StageCondition[]>;
+}
+
+const atLeast = (id: StageConditionId, current: number | null, need: number): StageCondition => ({ id, met: current !== null && current >= need, unknown: current === null, current, need });
+const flag = (id: StageConditionId, met: boolean, unknown = false): StageCondition => ({ id, met, unknown: !met && unknown, current: null, need: null });
+
+export function stageOf(facts: StageFacts): StageResult {
+  const instructed = facts.instructions.global === "present" || facts.instructions.project === "present";
+  const instructionsUnknown = !instructed && (facts.instructions.global === "unknown" || facts.instructions.project === "unknown");
+  const conditions: StageResult["conditions"] = {
+    1: [flag("instructions_or_tool", instructed || facts.steadyKinds >= 1, instructionsUnknown)],
+    2: [flag("instructions", instructed, instructionsUnknown), atLeast("steady_tool", facts.steadyKinds, 1)],
+    3: [atLeast("efficiency", facts.gateEfficiency, GATE_EFFICIENCY), atLeast("cli_days", facts.cliDays, STEADY_CLI_DAYS), atLeast("intensity", facts.gateIntensity, GATE_INTENSITY)],
+    4: [
+      flag("global_instructions", facts.instructions.global === "present", facts.instructions.global === "unknown"),
+      flag("project_instructions", facts.instructions.project === "present", facts.instructions.project === "unknown"),
+      atLeast("setup_days", facts.setupDays, SETUP_DAYS_FOR_TOP),
+      flag("safeguards", facts.safeguardsConfirmed, facts.safeguardsUnknown),
+      flag("all_axes", facts.allAxesMeasured),
+    ],
+  };
+  let stage: Stage = 0;
+  for (const next of [1, 2, 3, 4] as const) {
+    if (!conditions[next].every((condition) => condition.met)) break;
+    stage = next;
+  }
+  return { stage, ceiling: CEILINGS[stage], facts, conditions };
+}
+
+/** 안전장치가 도구마다 확인됐는지. 정하지 못한 도구(null)가 있으면 모름이다 */
+export function safeguardFacts(safeguards: readonly ToolSafeguard[]): { confirmed: boolean; unknown: boolean } {
+  const unknown = safeguards.some((safeguard) => safeguard.permissionChecks === null && safeguard.guardHook !== true);
+  const confirmed = safeguards.length > 0 && safeguards.every((safeguard) => safeguard.guardHook === true || safeguard.permissionChecks === true);
+  return { confirmed, unknown };
+}
+
+/**
+ * 관문 효율. CLI 도구들의 캐시 읽기와 입력(E1의 식), 셸 밖 도구 결과와 오류(E2의 식)를 도구를 합쳐 더한 뒤 E1·E2와 같은 기준으로 점수를 내고,
+ * 둘을 같은 무게로 평균해 100을 곱한다. 도구를 나눠 써도 표본이 사라지지 않는다(짝 4차). 입력이 0이거나 셸 밖 결과가 50개에 못 미치면 null(근거 부족)이다
+ */
+export function gateEfficiency(tools: readonly { tool: ToolSetup["tool"]; totals: ToolTotals; coverage: ToolCoverage }[]): { value: number | null; cacheShare: number | null; errorShare: number | null; results: number } {
+  let cacheRead = 0;
+  let all = 0;
+  let results = 0;
+  let errors = 0;
+  for (const tool of tools) {
+    if (tool.coverage.responsesAndTokens !== "unsupported") {
+      const parts = cacheParts(tool.totals, tool.tool);
+      cacheRead += parts.cacheRead;
+      all += parts.all;
+    }
+    if (tool.coverage.toolErrors !== "unsupported") {
+      results += tool.totals.nonShellResults;
+      errors += tool.totals.nonShellErrors;
+    }
+  }
+  const cacheShare = all > 0 ? cacheRead / all : null;
+  const errorShare = results >= MIN_TOOL_RESULTS ? errors / results : null;
+  if (cacheShare === null || errorShare === null) return { value: null, cacheShare, errorShare, results };
+  const e1 = ruleSpec("E1");
+  const e2 = ruleSpec("E2");
+  const value = roundHalfUp(((ruleScore(cacheShare, e1.zeroAt, e1.fullAt) + ruleScore(errorShare, e2.zeroAt, e2.fullAt)) / 2) * 100);
+  return { value, cacheShare, errorShare, results };
+}
+
+/** CLI 사용일. 셋팅 도구의 주 세션에 응답이 있었던 날이다(하위 세션만 있던 날은 넣지 않는다. 짝 4차) */
+export function cliDays(tools: readonly { totals: ToolTotals }[]): number {
+  return new Set(tools.flatMap((tool) => tool.totals.mainSessions.flatMap((session) => session.activeDates))).size;
+}
+
+/** 관문 강도. CLI 도구만으로 잰 강도 규칙 넷을 강도 기준과 같은 식(무게 평균)으로 낸다 */
+export function gateIntensity(rules: Record<"I1" | "I2" | "I3" | "I4", Measurement>): number | null {
+  return axisScore(
+    (["I1", "I2", "I3", "I4"] as const).map((id) => {
+      const spec = ruleSpec(id);
+      const m = rules[id];
+      return { weight: spec.weight, score: m.status === "scored" ? ruleScore(m.value, spec.zeroAt, spec.fullAt) : null, role: spec.role };
+    }),
+  );
+}

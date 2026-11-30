@@ -76,9 +76,12 @@ export const FIT_COPY: Record<"F1" | "F2" | "F3" | "F4" | "F5" | "F6", Texts<Rul
       problem: "{value} of the projects you use often have project instructions.",
       prescription: "In a project you use often, run /init to create a CLAUDE.md, then keep only what that project needs.",
       method: "Among target projects worked in on 3 or more days in the scoring window, the share that have project instructions for each tool mainly used there (a tool used there on 3 or more days, or on the most days). Targets are folders on this PC that are Git repositories or have project instructions or settings. Folders not treated as projects, such as the home folder, are left out.",
-      evidence: "Projects with instructions {withInstructions} · projects used often {targets}",
+      evidence: "Projects with instructions {withInstructions} · projects used often {targets} · left out with unreadable instructions {unreadTargets}",
       unit: "%",
-      reasons: { not_applicable: { text: "No target project was worked in on 3 or more days in the scoring window. Folders that are gone or not treated as projects are not targets." } },
+      reasons: {
+        not_applicable: { text: "No target project was worked in on 3 or more days in the scoring window. Folders that are gone or not treated as projects are not targets." },
+        unreadable: { text: "The instruction files of the projects used often could not be read, so this was not measured." },
+      },
     },
     ko: {
       name: "프로젝트 지침",
@@ -88,9 +91,12 @@ export const FIT_COPY: Record<"F1" | "F2" | "F3" | "F4" | "F5" | "F6", Texts<Rul
       problem: "자주 쓰는 프로젝트 가운데 지침이 있는 프로젝트는 {value}입니다.",
       prescription: "자주 쓰는 프로젝트에서 /init으로 CLAUDE.md를 만들고 그 프로젝트에 필요한 것만 남기세요.",
       method: "점수 구간에 사흘 이상 일한 대상 프로젝트 가운데, 거기서 주로 쓴 도구(그 프로젝트에서 사흘 이상, 또는 가장 많은 날 쓴 도구)마다 프로젝트 지침이 있는 프로젝트의 몫입니다. 대상은 지금 이 PC에 있고 깃 저장소이거나 프로젝트 지침·설정이 있는 폴더입니다. 홈 폴더처럼 프로젝트로 보지 않는 폴더는 뺍니다.",
-      evidence: "지침이 있는 프로젝트 {withInstructions} · 자주 쓰는 프로젝트 {targets}",
+      evidence: "지침이 있는 프로젝트 {withInstructions} · 자주 쓰는 프로젝트 {targets} · 지침을 읽지 못해 뺀 프로젝트 {unreadTargets}",
       unit: "%",
-      reasons: { not_applicable: { text: "점수 구간에 사흘 이상 일한 대상 프로젝트가 없습니다. 작업 폴더가 지금 없거나 프로젝트로 보지 않는 폴더는 대상에서 뺍니다." } },
+      reasons: {
+        not_applicable: { text: "점수 구간에 사흘 이상 일한 대상 프로젝트가 없습니다. 작업 폴더가 지금 없거나 프로젝트로 보지 않는 폴더는 대상에서 뺍니다." },
+        unreadable: { text: "자주 쓰는 프로젝트의 지침 파일을 읽지 못해 재지 않았습니다." },
+      },
     },
   },
   F4: {

@@ -30,10 +30,15 @@ function s4(totals: ToolTotals, coverage: ToolCoverage): Measurement {
   return countGate(sees(coverage, "mcpFailuresAndHooks"), totals.hookRuns, MIN_HOOK_RUNS, evidence) ?? scored(totals.hookFailures / totals.hookRuns, evidence);
 }
 
+/** E1의 분자와 분모. Claude Code는 입력 칸에 캐시가 들지 않고, Codex와 제미나이는 입력 칸에 캐시가 든다(설계 11.3 「E1의 식」, 「5단계 3부 계획 전 결정」 6번, 「0.4.0에서 정한 것」). 셋팅 단계의 관문 효율도 이것을 도구를 합쳐 쓴다 */
+export function cacheParts(totals: ToolTotals, tool: ToolId): { cacheRead: number; all: number } {
+  const { input, cacheRead, cacheWrite } = totals.tokens;
+  return { cacheRead, all: tool === "codex" || tool === "gemini" ? input : input + cacheRead + cacheWrite };
+}
+
 function e1(totals: ToolTotals, coverage: ToolCoverage, tool: ToolId): Measurement {
   const { input, cacheRead, cacheWrite } = totals.tokens;
-  // Claude Code는 입력 칸에 캐시가 들지 않고, Codex와 제미나이는 입력 칸에 캐시가 든다(설계 11.3 「E1의 식」, 「5단계 3부 계획 전 결정」 6번, 「0.4.0에서 정한 것」)
-  const all = tool === "codex" || tool === "gemini" ? input : input + cacheRead + cacheWrite;
+  const { all } = cacheParts(totals, tool);
   const evidence = { cacheRead, cacheWrite, input };
   return countGate(sees(coverage, "responsesAndTokens"), all, 1, evidence) ?? scored(cacheRead / all, evidence);
 }

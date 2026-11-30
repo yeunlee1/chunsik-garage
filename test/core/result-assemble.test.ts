@@ -82,8 +82,8 @@ describe("다음 등급까지 할 일(0.2.0)", () => {
     // 이 시험이 헛돌지 않게, 보기 홈의 등급이 S가 아님을 먼저 본다
     expect(result.score.aq).not.toBeNull();
     expect(result.score.grade).not.toBe("S");
-    const expected = nextGrade(source.evaluation.findings.map((f) => ({ ruleId: f.ruleId, axis: f.axis, weight: f.weight, score: f.score, gain: f.gain })), source.evaluation.score)!;
-    expect(expected.steps.length).toBeGreaterThan(0);
+    const expected = nextGrade(source.evaluation.findings.map((f) => ({ ruleId: f.ruleId, axis: f.axis, weight: f.weight, score: f.score, gain: f.gain })), source.evaluation.score, new Set(), source.evaluation.stage)!;
+    expect(expected.steps.length + (expected.stage?.conditions.length ?? 0)).toBeGreaterThan(0);
     const { text, ...plan } = result.nextGrade!;
     expect(plan).toEqual(expected);
     for (const lang of ["en", "ko"] as const) {

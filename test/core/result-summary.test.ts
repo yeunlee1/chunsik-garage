@@ -39,9 +39,9 @@ describe("요약", () => {
 
   it("다음 등급까지는 결과의 것을 규칙과 숫자로만 싣고, 문장은 결과의 언어 하나다(0.2.0)", () => {
     const result = baseResult();
-    const next = { grade: "A" as const, need: 3, reaches: true, steps: [{ ruleId: "E3" as const, axis: "efficiency" as const, aq: 81, grade: "A" as const }], text: { en: "3 points to grade A. Fix in this order: x (→ 81).", ko: "A등급까지 3점입니다. 고칠 차례: x(→ 81)." } };
+    const next = { grade: "A" as const, need: 3, reaches: true, steps: [{ ruleId: "E3" as const, axis: "efficiency" as const, aq: 81, grade: "A" as const, mean: 81 }], stage: null, text: { en: "3 points to grade A. Fix in this order: x (→ 81).", ko: "A등급까지 3점입니다. 고칠 차례: x(→ 81)." } };
     const summary = checkupSummary({ ...result, nextGrade: next }, null);
-    expect(summary.nextGrade).toEqual({ grade: "A", need: 3, reaches: true, steps: [{ ruleId: "E3", axis: "efficiency", aq: 81, grade: "A" }] });
+    expect(summary.nextGrade).toEqual({ grade: "A", need: 3, reaches: true, steps: [{ ruleId: "E3", axis: "efficiency", aq: 81, grade: "A", mean: 81 }], stage: null });
     expect(summary.text.nextGrade).toBe(next.text.en);
     expect(checkupSummary({ ...result, nextGrade: null }, null)).toMatchObject({ nextGrade: null, text: { nextGrade: null } });
   });

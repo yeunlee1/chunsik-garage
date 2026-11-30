@@ -1,5 +1,6 @@
 // 평가 결과와 실행 기록에서 결과 화면이 그리는 칸만 고른다. 평가 결과에 있는 절대 경로(따로 둔 자리의 프로젝트 경로, 알림의 경로, 정밀 점검 단서)는 옮기지 않고, 프로젝트는 폴더 이름으로 옮긴다(순수 함수, 설계 13.1, 19.1, 「3단계 계획 전 결정」의 10번)
 import type { LocalDate } from "../adapters/common/dates.ts";
+import { stageConditionText } from "../core/copy/next-grade.ts";
 import type { ToolId } from "../adapters/types.ts";
 import type { FindingText } from "../core/copy/findings.ts";
 import type { ResultText } from "../core/copy/grades.ts";
@@ -57,7 +58,8 @@ export interface ReportView {
   round: number | null;
   /** 최근 점검의 시각과 AQ(오래된 것부터). 저장하지 않았으면 비어 있다(점검 이력 그래프) */
   history: { at: string; aq: number | null }[];
-  score: { aq: number | null; grade: string | null; tier: number | null; withheld: Withheld[] };
+  /** mean은 네 기준 평균, stage와 ceiling은 셋팅 단계와 천장(규칙 2.0.0). AQ를 내지 않았으면 null이다 */
+  score: { aq: number | null; grade: string | null; tier: number | null; withheld: Withheld[]; mean: number | null; stage: number | null; ceiling: number | null };
   /** AQ를 내지 않았다는 알림의 문장. AQ를 냈으면 null이다 */
   withheldText: Texts<string> | null;
   /** 기록을 읽지 못했다는 알림이 있다(점수를 못 낸 화면의 장면 고르기) */
@@ -84,7 +86,7 @@ export interface ReportView {
   /** 사용자가 그대로 두기로 한 규칙(0.3.0). 정비할 것에 꼬리표를 붙이고 진단 칸의 먼저 고칠 것에서 뺀다 */
   ignored: ResultFinding["ruleId"][];
   /** 다음 등급까지 할 일의 차례(0.3.0, 다음 등급으로 가는 셋팅 방법). 없으면 null이다 */
-  nextPlan: { grade: string; need: number; reaches: boolean; steps: { ruleId: ResultFinding["ruleId"]; aq: number }[] } | null;
+  nextPlan: { grade: string; need: number; reaches: boolean; steps: { ruleId: ResultFinding["ruleId"]; aq: number }[]; stage: { stage: number; ceiling: number; conditions: Texts<string>[] } | null } | null;
   /** 「일부만 읽었다」 띠를 띄울 도구마다 읽지 못한 비율(낼 수 없으면 null)과 그 비율이 아래 경계인지다(설계 9.8, 20.1) */
   partialReads: { tool: ToolId; share: number | null; lowerBound: boolean }[];
 }
@@ -108,7 +110,7 @@ export function reportView(result: CheckupResult, run: ReportRun): ReportView {
     saved: run.saved,
     round: run.saved ? run.round : null,
     history: run.saved ? [...(run.history ?? [])] : [],
-    score: { aq: result.score.aq, grade: result.score.grade, tier: result.score.tier, withheld: [...result.score.withheld] },
+    score: { aq: result.score.aq, grade: result.score.grade, tier: result.score.tier, withheld: [...result.score.withheld], mean: result.score.mean ?? null, stage: result.score.stage ?? null, ceiling: result.score.ceiling ?? null },
     withheldText: withheld,
     // 건너뛴 압축 파일도 읽지 못한 기록이다(설계 「5단계 계획 전 결정」 2번, 「5단계 4부 계획 전 결정」 2번)
     unreadable: result.notices.some((notice) => notice.kind === "record_unreadable" || notice.kind === "record_skipped"),
@@ -145,7 +147,16 @@ export function reportView(result: CheckupResult, run: ReportRun): ReportView {
     worstOverlap: result.details.worstOverlap?.name ?? null,
     nextGrade: result.nextGrade?.text ?? null,
     ignored: [...result.ignored],
-    nextPlan: result.nextGrade === null ? null : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, steps: result.nextGrade.steps.map((step) => ({ ruleId: step.ruleId, aq: step.aq })) },
+    nextPlan:
+      result.nextGrade === null
+        ? null
+        : {
+            grade: result.nextGrade.grade,
+            need: result.nextGrade.need,
+            reaches: result.nextGrade.reaches,
+            steps: result.nextGrade.steps.map((step) => ({ ruleId: step.ruleId, aq: step.aq })),
+            stage: result.nextGrade.stage === null ? null : { stage: result.nextGrade.stage.stage, ceiling: result.nextGrade.stage.ceiling, conditions: result.nextGrade.stage.conditions.map((condition) => ({ en: stageConditionText(condition, "en"), ko: stageConditionText(condition, "ko") })) },
+          },
     partialReads: result.coverage.filter((coverage) => coverage.partial).map((coverage) => ({ tool: coverage.tool, share: coverage.unreadableShare, lowerBound: coverage.lowerBound })),
   };
 }

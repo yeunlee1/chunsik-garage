@@ -16,6 +16,7 @@ import { reportHtml } from "../../src/report/html.ts";
 import { REPORT_SCRIPT, SCRIPT_IDS, type ClientData } from "../../src/report/script.ts";
 import { reportView, type ReportRun, type ReportView } from "../../src/report/view.ts";
 import { mcpServer, project } from "../helpers/facts.ts";
+import { ladderInput } from "../helpers/ladder.ts";
 import { claudeTool, codexTool, evaluationInput, type ClaudeToolInput } from "../helpers/evaluation.ts";
 
 const collected = (input: Partial<CollectedTool> = {}): CollectedTool => ({
@@ -425,7 +426,7 @@ describe("점수 매기는 법(0.3.0, 사용자 추가 요청)", () => {
     // 위 비교는 같은 함수의 출력과 견주므로, 반올림으로 바뀌기 쉬운 E7의 두 기준은 글자 그대로 본다(짝 3차 필수 3번)
     expect(section).toContain('<td><span lang="en" data-l="en">0.15 stops per request</span><span lang="ko" data-l="ko">0.15회/요청</span></td><td><span lang="en" data-l="en">0.02 stops per request</span><span lang="ko" data-l="ko">0.02회/요청</span></td>');
     // AQ를 내지 않은 화면에도 같은 설명이 있다
-    const withheld = reportHtml({ ...viewOf(result()), score: { aq: null, grade: null, tier: null, withheld: ["too_few_requests"] } }, art);
+    const withheld = reportHtml({ ...viewOf(result()), score: { aq: null, grade: null, tier: null, withheld: ["too_few_requests"], mean: null, stage: null, ceiling: null } }, art);
     expect(withheld).toContain('<section class="how-score"');
   });
 });
@@ -455,5 +456,33 @@ describe("머리말의 도구 목록(0.4.0)", () => {
     expect(two).not.toContain('<dd class="tl">');
     expect(three).toContain('<dd class="tl">');
     expect(count(three, '<span class="nm">Gemini CLI</span>')).toBe(2);
+  });
+});
+
+describe("셋팅 단계(규칙 2.0.0)", () => {
+  const capped = (): CheckupResult => {
+    const input = ladderInput({ days: 24, requestsPerDay: 40, callsPerRequest: 8, projects: 4, global: true, project: true });
+    return checkupResult({ input, evaluation: evaluate(input), collected: [collected()], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false } });
+  };
+  it("판정 칸에 셋팅 단계와 천장을 적고, 평균이 천장보다 높으면 걸렸다고 덧붙인다", () => {
+    const checked = capped();
+    expect(checked.score).toMatchObject({ stage: 1, ceiling: 64, aq: 64 });
+    const html = reportHtml(viewOf(checked), art);
+    expect(html).toContain(esc(`1단계(4단계 중) · 천장 64점 · 평균 ${checked.score.mean}점이 천장에 걸림`));
+    expect(html).toContain(esc(`Stage 1 of 4 · ceiling 64 · average ${checked.score.mean} held at the ceiling`));
+  });
+  it("다음 등급 칸에 채울 단계 조건을 먼저 보인다", () => {
+    const checked = capped();
+    expect(checked.nextGrade!.stage).toMatchObject({ stage: 2, ceiling: 79 });
+    const section = between(reportHtml(viewOf(checked), art), '<section class="next"', "</section>");
+    expect(section).toContain('<div class="need">');
+    expect(section).toContain(esc("셋팅 2단계 조건"));
+    expect(section).toContain(esc("직접 맞춘 도구(훅·스킬·MCP 서버)를 이틀 이상 쓰기"));
+  });
+  it("점수 매기는 법에 단계 다섯 줄과 천장을 표로 보인다", () => {
+    const section = between(reportHtml(viewOf(capped()), art), '<section class="how-score"', "</section>");
+    expect(count(section, '<tr><th scope="row" class="n">')).toBe(5);
+    for (const ceiling of [49, 64, 79, 89]) expect(section).toContain(`<td class="n">${ceiling}</td>`);
+    expect(section).toContain(esc("셋팅 단계와 천장"));
   });
 });

@@ -228,7 +228,10 @@ export function checkupSummary(result: CheckupResult, reportPath: string | null)
     axes: result.axes.map((axis) => ({ axis: axis.axis, score: axis.score })),
     best: strength === null ? null : { ruleId: strength.ruleId, axis: strength.axis, kind: strength.kind, value: strength.value! },
     fixFirst,
-    nextGrade: result.nextGrade === null ? null : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, steps: result.nextGrade.steps.map((step) => ({ ...step })) },
+    nextGrade:
+      result.nextGrade === null
+        ? null
+        : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, steps: result.nextGrade.steps.map((step) => ({ ...step })), stage: result.nextGrade.stage === null ? null : { ...result.nextGrade.stage, conditions: result.nextGrade.stage.conditions.map((condition) => ({ ...condition })) } },
     notices: result.notices.map(summaryNotice),
     credentialPlaces: result.details.credentialPlaces.map((place) => ({ ...place })),
     ignored: [...result.ignored],

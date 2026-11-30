@@ -45,7 +45,7 @@ describe("결과 화면 자료", () => {
     const notice = thin.notices.find((item) => item.kind === "score_withheld")!;
     expect(view.withheldText).toEqual(notice.text);
     expect(view.notices.map((item) => item.kind)).not.toContain("score_withheld");
-    expect(view.score).toEqual({ aq: null, grade: null, tier: null, withheld: thin.score.withheld });
+    expect(view.score).toEqual({ aq: null, grade: null, tier: null, withheld: thin.score.withheld, mean: null, stage: null, ceiling: null });
     expect(view.unreadable).toBe(false);
     const scored = reportView(result(), { saved: true, round: 1 });
     expect(scored.withheldText).toBeNull();

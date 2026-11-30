@@ -174,7 +174,7 @@ export function checkupResult(source: ResultInput): CheckupResult {
   const categories = findings.map((finding) => finding.category);
   // 점수판의 규칙 점수(맞추지 않은 값)로 다시 계산한다. 문장의 규칙 이름은 결과 항목의 것이다
   const ignored = [...(source.ignored ?? [])];
-  const next = nextGrade(evaluation.findings.map((finding) => ({ ruleId: finding.ruleId, axis: finding.axis, weight: finding.weight, score: finding.score, gain: finding.gain })), evaluation.score, new Set(ignored));
+  const next = nextGrade(evaluation.findings.map((finding) => ({ ruleId: finding.ruleId, axis: finding.axis, weight: finding.weight, score: finding.score, gain: finding.gain })), evaluation.score, new Set(ignored), evaluation.stage);
   const nameOf = (lang: Lang) => (ruleId: Finding["ruleId"]): string => findings.find((finding) => finding.ruleId === ruleId)!.text[lang].name;
   return {
     schema: RESULT_SCHEMA,

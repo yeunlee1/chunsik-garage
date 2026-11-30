@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { lstat, readlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
+import { fnv1a64 } from "../adapters/common/hash.ts";
 import { entryInfo, listDir, readText } from "./fs.ts";
 
 export interface InstructionFile {
@@ -12,6 +13,11 @@ export interface InstructionFile {
   bytes: number;
   /** 공백(줄바꿈·탭·BOM 같은 것)을 뺀 내용의 UTF-8 바이트. 전역 지침이 있는지(S1, 셋팅 단계)는 이 합으로 본다(규칙 2.0.0) */
   contentBytes: number;
+  /**
+   * 공백을 뺀 내용의 지문(fnv1a64, 글은 남기지 않음). 같은 파일을 연결 폴더·하드 링크·복사로 여러 자리에서 읽어도 한 번만 세고, 전역과 같은 내용의 프로젝트 파일을 프로젝트 지침으로 세지 않는 데 쓴다(짝 5차).
+   * 시험의 손으로 만든 사실처럼 없으면 null이고, 그때는 실제 경로로 가른다
+   */
+  contentDigest: string | null;
   /** 공백이 아닌 글자가 하나라도 있다. 0바이트 파일과 공백만 있는 파일은 거짓이다(설계 11.3 F3 「지침이 있다는 것」) */
   hasContent: boolean;
   /** 전역 지침과 같은 파일(링크이거나 실제 경로가 같음)이다. F4에서 견주지 않으므로 줄 지문에 넣지 않는다(설계 11.3 F4) */
@@ -316,7 +322,8 @@ export async function readInstructionSet(
     }
     const same = info.realPath !== null && sameAsGlobal.has(info.realPath);
     const bytes = Buffer.byteLength(read.text, "utf8");
-    set.files.push({ path, realPath: info.realPath, bytes, contentBytes: Buffer.byteLength(read.text.replace(/\s/gu, ""), "utf8"), hasContent: /\S/u.test(read.text), sameAsGlobal: same });
+    const content = read.text.replace(/\s/gu, "");
+    set.files.push({ path, realPath: info.realPath, bytes, contentBytes: Buffer.byteLength(content, "utf8"), contentDigest: fnv1a64(content), hasContent: /\S/u.test(read.text), sameAsGlobal: same });
     set.bytes += bytes;
     const chars = countChars(read.text);
     set.chars.ascii += chars.ascii;

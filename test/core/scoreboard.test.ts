@@ -204,6 +204,12 @@ describe("예상 효과", () => {
     expect(finding(result, "S3").gain).toBe(0);
     expect(finding(result, "S2").gain).toBeNull();
   });
+  it("득점 규칙을 하나도 못 잰 기준의 위생 규칙은 고쳐도 기준 점수가 없다. 예상 효과는 0이 아니라 없음이다(짝 5차)", () => {
+    // 셋팅의 득점(S1·S6)을 못 재고 위생 S3만 0.5이면 셋팅 기준은 없다
+    const result = board({ S3: at(1.5) });
+    expect(result.axes[0]).toMatchObject({ score: null });
+    expect(finding(result, "S3")).toMatchObject({ category: "repair", gain: null });
+  });
   it("분류가 점수를 1로 보면 예상 효과도 내지 않는다. 같은 값으로 견준다", () => {
     // 1에서 1조 분의 1 안쪽으로 못 미치는 점수는 견줄 때 1이다. 정비 후보가 있어도 정비할 것이 아니고 예상 효과를 0으로 적지 않는다
     const e5 = finding(board({}, [tool("claude-code", 100, { E5: at(0.2 + 1e-13) }, [candidate("A1", "claude-code", "idle")])]), "E5");

@@ -59,6 +59,7 @@ export const REPORT_COPY = {
   nextStageLeadTop: { en: "{need} {need:point|points} to grade {grade}. It needs setup stage 4 first (no ceiling).", ko: "{grade}등급까지 {need}점입니다. 먼저 셋팅 4단계(천장 없음)가 필요합니다." },
   nextStageTitle: { en: "Setup stage {stage}", ko: "셋팅 {stage}단계 조건" },
   nextStageMet: { en: "Your average already reaches the grade once the stage is met.", ko: "단계만 채우면 지금 평균으로 닿습니다." },
+  nextStageShort: { en: "Your average is {mean}, so the stage alone does not reach the grade.", ko: "네 기준 평균이 {mean}점이라 단계만 채워서는 닿지 않습니다." },
   stageLabel: { en: "Setup stage", ko: "셋팅 단계" },
   stageLine: { en: "Stage {stage} of 4 · ceiling {ceiling}", ko: "{stage}단계(4단계 중) · 천장 {ceiling}점" },
   stageTop: { en: "Stage 4 of 4 · no ceiling", ko: "4단계(4단계 중) · 천장 없음" },

@@ -190,7 +190,9 @@ export function scoreboard(measured: Measured): { axes: AxisScore[]; findings: F
     const category = categoryOf(spec, rule, candidates);
     // 그 규칙만 만점으로 바꿔 기준 점수를 다시 계산하고(반올림까지) 지금 기준 점수를 뺀다. 화면에 보이는 점수의 차이와 늘 맞는다
     const raised = RULES.filter((other) => other.axis === spec.axis).map((other) => ({ weight: other.weight, score: other.id === spec.id ? 1 : rated.get(other.id)!.score, role: other.role }));
-    const gain = rule.score !== null && settleScore(rule.score) < 1 ? axisScore(raised)! - scores.get(spec.axis)! : null;
+    // 득점 규칙을 하나도 못 잰 섞인 기준은 고쳐도 기준 점수가 없다. 그때는 0이 아니라 예상 효과가 없는 것이다(짝 5차)
+    const [after, before] = [axisScore(raised), scores.get(spec.axis)!];
+    const gain = rule.score !== null && settleScore(rule.score) < 1 && after !== null && before !== null ? after - before : null;
     return { ruleId: spec.id, axis: spec.axis, kind: spec.kind, weight: spec.weight, status: rule.status, reason: rule.reason, value: rule.value, score: rule.score, category, severity: severityOf(category, rule.score, spec.weight), gain, evidence: rule.evidence, tools: rule.tools, candidates };
   });
 

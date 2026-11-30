@@ -33,13 +33,12 @@ const SCOPE_ORDER = { user: 0, local: 1, project: 2, plugin: 3, "claude-ai": 4 }
 const known = (status: FileStatus): boolean => status === "ok" || status === "missing";
 
 /**
- * 기록의 MCP 서버 마디로 맞출 이름. 제미나이는 도구 이름을 mcp_<서버>_<도구>로 짓고 허용되지 않는 글자를 밑줄로 바꾸며, 기록을 읽는 쪽은 mcp_ 뒤 첫 밑줄까지를 서버로 본다.
- * 그래서 서버 이름을 같은 규칙으로 바꾼 뒤 첫 밑줄 앞만 남긴다(공개 소스 tools/mcp-tool.ts의 generateValidName, parseMcpToolName)
+ * 기록의 MCP 서버 이름으로 맞출 이름. 제미나이는 도구 이름을 mcp_<서버>_<도구>로 짓고 허용되지 않는 글자를 밑줄로 바꾼다(공개 소스 tools/mcp-tool.ts의 generateValidName).
+ * 서버 이름에 밑줄이 있으면 도구 이름만으로는 서버가 어디서 끝나는지 모르므로, 해석기는 앞부분마다 세고(geminiMcpServerCandidates) 여기서는 바꾼 이름을 통째로 쓴다.
+ * 첫 밑줄 앞만 맞추면 team_local 셋팅이 team_host 서버의 호출과 맞았다(짝 5차)
  */
 export function geminiServerRecordName(name: string): string {
-  const valid = name.replace(/[^a-zA-Z0-9_\-.:]/g, "_");
-  const cut = valid.indexOf("_");
-  return cut === -1 ? valid : valid.slice(0, cut);
+  return name.replace(/[^a-zA-Z0-9_\-.:]/g, "_");
 }
 
 /** 연결을 푼 실제 경로. 네트워크를 가리키는 경로는 조회만으로 네트워크에 닿을 수 있어 풀지 않는다. 없는 경로는 그대로다 */

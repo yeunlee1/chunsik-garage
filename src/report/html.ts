@@ -151,7 +151,7 @@ function nextPath(view: ReportView, lang: Lang): string {
   const need =
     plan.stage === null
       ? ""
-      : `<div class="need"><b>${both(copy("nextStageTitle", { stage: plan.stage.stage }))}</b><ul>${plan.stage.conditions.map((condition) => `<li>${both(condition)}</li>`).join("")}</ul>${plan.steps.length === 0 ? `<p>${both(REPORT_COPY.nextStageMet)}</p>` : ""}</div>`;
+      : `<div class="need"><b>${both(copy("nextStageTitle", { stage: plan.stage.stage }))}</b><ul>${plan.stage.conditions.map((condition) => `<li>${both(condition)}</li>`).join("")}</ul>${plan.steps.length === 0 ? `<p>${both(plan.reaches ? REPORT_COPY.nextStageMet : copy("nextStageShort", { mean: plan.mean }))}</p>` : ""}</div>`;
   const steps = plan.steps
     .map((step) => {
       const finding = view.findings.find((candidate) => candidate.ruleId === step.ruleId);
@@ -387,9 +387,11 @@ function historyChart(view: ReportView): string {
     .join("");
   const dots = points.map((point, index) => `<circle cx="${x(index)}" cy="${y(point.aq)}" r="2.5"/>`).join("");
   const [before, last] = [points[points.length - 2]!, points[points.length - 1]!];
+  // 이번 점검(이력의 마지막)이 점수를 내지 않았으면 지난 두 점검의 차이를 이번 변화로 적지 않는다(짝 5차)
+  const latestScored = view.history.at(-1)?.aq !== null;
   const delta = before.segment === last.segment ? last.aq - before.aq : null;
   const d = delta === null ? "" : delta > 0 ? `+${delta}` : String(delta);
-  const deltaLine = delta === null ? `<p class="histd">${both(REPORT_COPY.histNewRules)}</p>` : `<p class="histd">${both(copy("histDelta", { d }))}</p>`;
+  const deltaLine = !latestScored ? "" : delta === null ? `<p class="histd">${both(REPORT_COPY.histNewRules)}</p>` : `<p class="histd">${both(copy("histDelta", { d }))}</p>`;
   const many = new Set(points.map((point) => point.rulesVersion)).size > 1;
   const list = points.map((point) => (many ? fill(REPORT_COPY.histPoint.ko, { aq: point.aq, v: point.rulesVersion }) : String(point.aq))).join(", ");
   const listEn = points.map((point) => (many ? fill(REPORT_COPY.histPoint.en, { aq: point.aq, v: point.rulesVersion }) : String(point.aq))).join(", ");

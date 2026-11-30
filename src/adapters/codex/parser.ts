@@ -28,21 +28,60 @@ export const CODEX_SHELL_TOOLS: readonly string[] = ["shell"];
 const NON_TOOL_ITEMS: ReadonlySet<string> = new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
 /** 호출 층(response_item)의 도구 호출 종류 */
 const CALL_TYPES: ReadonlySet<string> = new Set(["function_call", "custom_tool_call", "web_search_call"]);
-/** 호출 글에서 skills/<이름>/SKILL.md를 찾는다. 경로 구분은 빗금과 역빗금(JSON에 겹쳐 적힌 것도), 이름은 경로·따옴표·공백·변수 글자가 아닌 글자다(규칙 2.0.0) */
-const SKILL_FILE = /[\\/]+skills[\\/]+([^\\/:*?"<>|'`$\s]+)[\\/]+SKILL\.md/gi;
+/**
+ * 명령 글에서 <위 폴더>/skills/<이름>/SKILL.md를 찾는다. 경로 구분은 빗금과 역빗금, 폴더는 경로·따옴표·공백·변수 글자가 아닌 글자다(규칙 2.0.0).
+ * SKILL.md 뒤는 글의 끝이거나 빈칸·따옴표·명령 구분 글자여야 한다. SKILL.md.bak 같은 다른 파일은 아니다(짝 5차)
+ */
+const SKILL_FILE = /([^\\/:*?"<>|'`$\s]+)[\\/]+skills[\\/]+([^\\/:*?"<>|'`$\s]+)[\\/]+SKILL\.md(?![^\s"'`;|&)<>,\]}])/gi;
+/** 명령 하나를 가르는 글자. 파이프 뒤의 명령도 따로 본다 */
+const COMMAND_BREAK = /;|&&|\|\||\||\n|&/g;
+/**
+ * 파일 글을 읽는 명령. 스킬 파일의 경로가 이 명령과 같은 마디에, 경로보다 앞에 나와야 연 것으로 본다. 경로를 찍기만 하거나(echo, Write-Output) 옮기거나 있는지만 보는 명령은 세지 않는다(짝 5차).
+ * Codex가 스킬을 쓸 때 SKILL.md를 여는 흔한 꼴(cat, sed -n, head, Get-Content, type)과 코드 실행 도구 안의 파일 읽기 함수(readFile, readFileSync)를 담았다.
+ * 경로를 변수에 먼저 담고 뒤에서 읽는 꼴과 파이썬 open() 같은 드문 꼴은 놓친다
+ */
+const READ_VERB = /(?:^|[\s"'(`=.])(?:cat|type|gc|get-content|sed|head|tail|less|more|nl|bat|awk|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile)(?=[\s"'`()]|$)/i;
+
+/** 코드 실행 도구(custom_tool_call의 자유 글)는 명령을 코드의 글자 안에 적는다. 줄바꿈 같은 탈출 글자를 풀어야 명령이 갈린다. 역빗금 둘은 역빗금 하나다 */
+function unescapeCode(text: string): string {
+  return text.replace(/\\(.)/gs, (_, next: string) => (next === "n" ? "\n" : next === "t" ? "\t" : next === "r" ? "\r" : next));
+}
 
 /** 스킬 파일을 여는 것으로 보는 실행 명령 호출의 이름. 파일 고치기·계획·메모 같은 호출에 경로가 나온 것은 세지 않는다(짝 4차) */
 const EXEC_CALLS: ReadonlySet<string> = new Set(["exec", "shell", "exec_command", "local_shell", "unified_exec"]);
 
-/** 호출 하나의 글(custom_tool_call의 input, function_call의 arguments)에 나온 스킬 이름. 한 호출에 같은 이름이 여럿이어도 한 번이다 */
-export function skillFileNames(text: string): string[] {
-  if (!text.includes("SKILL.md")) return [];
-  const names = new Set<string>();
-  for (const match of text.matchAll(SKILL_FILE)) names.add(match[1]!);
-  return [...names];
+/**
+ * 실행 명령 호출에서 명령 글만 꺼낸다. 인자(JSON)의 cmd·command·input 칸(글이거나 글의 배열)이다. 작업 폴더·사유 같은 다른 칸의 글은 보지 않는다(짝 5차).
+ * JSON이 아닌 입력(custom_tool_call의 자유 글, 코드 실행 도구의 코드)은 탈출 글자만 푼다
+ */
+export function commandTextOf(raw: string): string {
+  let args: unknown;
+  try {
+    args = JSON.parse(raw);
+  } catch {
+    return unescapeCode(raw);
+  }
+  const textOf = (value: unknown): string | null => (typeof value === "string" ? value : Array.isArray(value) ? value.filter((part): part is string => typeof part === "string").join(" ") : null);
+  if (typeof args !== "object" || args === null || Array.isArray(args)) return textOf(args) ?? "";
+  const record = args as Record<string, unknown>;
+  return ["cmd", "command", "input"].flatMap((key) => textOf(record[key]) ?? []).join("\n");
 }
 
-export const CODEX_PARSER_VERSION = 4;
+/** 명령 글에서 연 스킬 파일의 자리('<위 폴더>/skills/<이름>', 작은 글자). 한 명령에 같은 자리가 여럿이어도 한 번이다. core/stage.ts의 codexSkillPlaceKey와 같은 꼴이다 */
+export function skillFilePlaces(command: string): string[] {
+  if (!/skill\.md/i.test(command)) return [];
+  const places = new Set<string>();
+  for (const match of command.matchAll(SKILL_FILE)) {
+    const at = match.index!;
+    let start = 0;
+    for (const brk of command.slice(0, at).matchAll(COMMAND_BREAK)) start = brk.index! + brk[0].length;
+    if (!READ_VERB.test(command.slice(start, at))) continue;
+    places.add(`${match[1]}/skills/${match[2]}`.toLowerCase());
+  }
+  return [...places];
+}
+
+export const CODEX_PARSER_VERSION = 5;
 
 /** 기록 하나의 지문. 항목의 item.id, 호출 층의 call_id, 옛 구간의 누적값, 새 구간의 response_id를 해시로 둔다(원문은 되살릴 수 없다) */
 export interface CodexFingerprints {
@@ -301,11 +340,11 @@ export class CodexSessionParser {
         this.groupCalls.set(date, (this.groupCalls.get(date) ?? 0) + 1);
         const callName = str(payload.name);
         const text = callName !== null && EXEC_CALLS.has(callName) ? (typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null) : null;
-        const names = text === null ? [] : skillFileNames(text);
-        if (names.length > 0) {
-          // 폴더 이름의 글은 남기지 않고 지문으로 센다. 평가가 깐 스킬의 폴더 이름의 지문과 맞춘다
+        const places = text === null ? [] : skillFilePlaces(commandTextOf(text));
+        if (places.length > 0) {
+          // 자리의 글은 남기지 않고 지문으로 센다. 평가가 깐 스킬의 설치 자리의 지문과 맞춘다
           const reads = this.day(date).skillReads;
-          for (const name of names.map(fnv1a64)) reads[name] = (Object.hasOwn(reads, name) ? reads[name]! : 0) + 1;
+          for (const place of places.map(fnv1a64)) reads[place] = (Object.hasOwn(reads, place) ? reads[place]! : 0) + 1;
         }
       }
       return;

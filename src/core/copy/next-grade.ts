@@ -5,7 +5,7 @@ import type { StageCondition, StageConditionId } from "../stage.ts";
 import { fill } from "./format.ts";
 import type { Lang, Texts } from "./lang.ts";
 
-const COPY: Texts<{ reaches: string; partial: string; step: string; join: string; stage: string; ceiling: string; noCeiling: string; stageOnly: string; thenSteps: string; thenPartial: string }> = {
+const COPY: Texts<{ reaches: string; partial: string; step: string; join: string; stage: string; ceiling: string; noCeiling: string; stageOnly: string; stageShort: string; thenSteps: string; thenPartial: string }> = {
   en: {
     reaches: "{need} {need:point|points} to grade {grade}. Fix in this order: {steps}.",
     partial: "{need} {need:point|points} to grade {grade}. Fix in this order: {steps}. These alone reach {last}.",
@@ -13,6 +13,7 @@ const COPY: Texts<{ reaches: string; partial: string; step: string; join: string
     ceiling: "ceiling {ceiling}",
     noCeiling: "no ceiling",
     stageOnly: "Your average already reaches it.",
+    stageShort: "Your average is {mean}, so the stage alone does not reach it.",
     thenSteps: "Then fix in this order: {steps}.",
     thenPartial: "Then fix in this order: {steps}. These bring your average to {last}.",
     // 화살표와 숫자 사이는 보통 빈칸이다. 모델이 그대로 옮기기 쉽게 하고, 결과 화면이 둘을 묶어 떨어지지 않게 한다(0.3.0)
@@ -28,45 +29,65 @@ const COPY: Texts<{ reaches: string; partial: string; step: string; join: string
     ceiling: "천장 {ceiling}점",
     noCeiling: "천장 없음",
     stageOnly: "네 기준 평균은 이미 닿았습니다.",
+    stageShort: "네 기준 평균이 {mean}점이라 단계만 채워서는 닿지 않습니다.",
     thenSteps: "그다음 고칠 차례: {steps}.",
     thenPartial: "그다음 고칠 차례: {steps}. 이것으로 평균이 {last}점이 됩니다.",
   },
 };
 
-/** 셋팅 단계 조건 하나의 할 일. {current}와 {need}는 숫자로 견주는 조건의 지금 값과 필요한 값이다. 근거가 없어 지금 값이 없는 조건은 unknown 문장을 쓴다(규칙 2.0.0) */
-export const STAGE_CONDITION_COPY: Texts<Record<StageConditionId, { todo: string; unknown?: string }>> = {
+/**
+ * 셋팅 단계 조건 하나의 할 일. {current}와 {need}는 숫자로 견주는 조건의 지금 값과 필요한 값이다. 근거가 없어 지금 값이 없는 조건은 unknown 문장을 쓴다(규칙 2.0.0).
+ * 기록이나 설정을 다 읽지 못해 찾은 만큼만 센 조건은 partial 문장을 쓴다. 확인된 미사용과 확인하지 못한 것을 가른다(짝 5차)
+ */
+export const STAGE_CONDITION_COPY: Texts<Record<StageConditionId, { todo: string; unknown?: string; partial?: string }>> = {
   en: {
-    instructions_or_tool: { todo: "write an instruction file, or use a tool you set up (hook, skill, MCP server) on 2 or more days", unknown: "make the instruction files readable, or use a tool you set up on 2 or more days" },
+    instructions_or_tool: {
+      todo: "write an instruction file, or use a tool you set up (hook, skill, MCP server) on 2 or more days",
+      unknown: "make the instruction files readable, or use a tool you set up on 2 or more days",
+      partial: "write an instruction file, or use a tool you set up on 2 or more days (some records or settings could not be read, so not every day was counted)",
+    },
     instructions: { todo: "write a global or project instruction file (200 bytes or more, not counting blank space)", unknown: "make the instruction files readable" },
-    steady_tool: { todo: "use a tool you set up (hook, skill, MCP server) on 2 or more days" },
-    efficiency: { todo: "raise the gate efficiency (cache hits and tool errors) to {need} (now {current})", unknown: "build up records for the gate efficiency (50 or more non-shell tool results)" },
+    steady_tool: { todo: "use a tool you set up (hook, skill, MCP server) on 2 or more days", partial: "use a tool you set up (hook, skill, MCP server) on 2 or more days (some records or settings could not be read, so not every day was counted)" },
+    efficiency: { todo: "raise the gate efficiency (cache hits and tool errors) to {need} (now {current})", unknown: "build up records for the gate efficiency ({what})" },
     cli_days: { todo: "use the CLI tools on {need} or more days in 30 (now {current})" },
     intensity: { todo: "raise the CLI intensity to {need} (now {current})", unknown: "use the CLI tools enough to measure intensity" },
     global_instructions: { todo: "write global instructions (200 bytes or more, not counting blank space)", unknown: "make the global instruction files readable" },
     project_instructions: { todo: "write project instructions in a project you work in (200 bytes or more, separate from the global file)", unknown: "make the project instruction files readable" },
-    setup_days: { todo: "use the tools you set up on {need} or more days in 30 (now {current})" },
+    setup_days: { todo: "use the tools you set up on {need} or more days in 30 (now {current})", partial: "use the tools you set up on {need} or more days in 30 ({current} found; some records or settings could not be read)" },
     safeguards: { todo: "keep a safeguard in every tool (no bypass mode, no full access without approval)", unknown: "make every tool's safety settings readable" },
     all_axes: { todo: "use the tools enough for all four dimensions to be measured" },
   },
   ko: {
-    instructions_or_tool: { todo: "지침 파일을 만들거나, 직접 맞춘 도구(훅·스킬·MCP 서버)를 이틀 이상 쓰기", unknown: "지침 파일을 읽을 수 있게 하거나, 직접 맞춘 도구를 이틀 이상 쓰기" },
+    instructions_or_tool: {
+      todo: "지침 파일을 만들거나, 직접 맞춘 도구(훅·스킬·MCP 서버)를 이틀 이상 쓰기",
+      unknown: "지침 파일을 읽을 수 있게 하거나, 직접 맞춘 도구를 이틀 이상 쓰기",
+      partial: "지침 파일을 만들거나, 직접 맞춘 도구를 이틀 이상 쓰기(기록이나 설정을 다 읽지 못해 쓴 날을 다 세지 못함)",
+    },
     instructions: { todo: "전역이나 프로젝트 지침 파일 만들기(공백을 뺀 글 200바이트 이상)", unknown: "지침 파일을 읽을 수 있게 하기" },
-    steady_tool: { todo: "직접 맞춘 도구(훅·스킬·MCP 서버)를 이틀 이상 쓰기" },
-    efficiency: { todo: "관문 효율(캐시 적중과 도구 오류)을 {need} 이상으로(지금 {current})", unknown: "관문 효율을 낼 기록 쌓기(셸 밖 도구 결과 50개 이상)" },
+    steady_tool: { todo: "직접 맞춘 도구(훅·스킬·MCP 서버)를 이틀 이상 쓰기", partial: "직접 맞춘 도구(훅·스킬·MCP 서버)를 이틀 이상 쓰기(기록이나 설정을 다 읽지 못해 쓴 날을 다 세지 못함)" },
+    efficiency: { todo: "관문 효율(캐시 적중과 도구 오류)을 {need} 이상으로(지금 {current})", unknown: "관문 효율을 낼 기록 쌓기({what})" },
     cli_days: { todo: "30일 가운데 CLI를 쓴 날 {need}일 이상(지금 {current}일)" },
     intensity: { todo: "CLI 강도를 {need} 이상으로(지금 {current})", unknown: "강도를 잴 만큼 CLI 쓰기" },
     global_instructions: { todo: "전역 지침 만들기(공백을 뺀 글 200바이트 이상)", unknown: "전역 지침 파일을 읽을 수 있게 하기" },
     project_instructions: { todo: "일하는 프로젝트에 프로젝트 지침 만들기(공백을 뺀 글 200바이트 이상, 전역 파일과 따로)", unknown: "프로젝트 지침 파일을 읽을 수 있게 하기" },
-    setup_days: { todo: "30일 가운데 직접 맞춘 도구를 쓴 날 {need}일 이상(지금 {current}일)" },
+    setup_days: { todo: "30일 가운데 직접 맞춘 도구를 쓴 날 {need}일 이상(지금 {current}일)", partial: "30일 가운데 직접 맞춘 도구를 쓴 날 {need}일 이상(찾은 날 {current}일, 기록이나 설정을 다 읽지 못함)" },
     safeguards: { todo: "도구마다 안전장치 두기(권한 우회 모드, 승인 없는 전면 허용을 쓰지 않기)", unknown: "도구마다 안전 설정을 읽을 수 있게 하기" },
     all_axes: { todo: "네 기준을 모두 잴 만큼 쓰기" },
   },
 };
 
+/** 관문 효율에 모자란 기록. 캐시 적중을 낼 토큰 기록과 도구 오류를 낼 셸 밖 결과 50개다(짝 5차) */
+const EFFICIENCY_GAP: Texts<Record<"cache" | "results", string>> = {
+  en: { cache: "responses with token records", results: "50 or more non-shell tool results" },
+  ko: { cache: "토큰 기록이 있는 응답", results: "셸 밖 도구 결과 50개 이상" },
+};
+
 /** 단계 조건 하나의 문장 */
 export function stageConditionText(condition: StageCondition, lang: Lang): string {
   const copy = STAGE_CONDITION_COPY[lang][condition.id];
-  return fill(condition.unknown && copy.unknown !== undefined ? copy.unknown : copy.todo, { need: condition.need ?? 0, current: condition.current ?? 0 });
+  const template = condition.unknown ? (condition.partial === true && copy.partial !== undefined ? copy.partial : (copy.unknown ?? copy.todo)) : copy.todo;
+  const what = (condition.missing ?? ["results"]).map((part) => EFFICIENCY_GAP[lang][part]).join(", ");
+  return fill(template, { need: condition.need ?? 0, current: condition.current ?? 0, what });
 }
 
 /**
@@ -80,7 +101,8 @@ export function nextGradeText(next: NextGrade, nameOf: (ruleId: RuleId) => strin
   const conditions = next.stage.conditions.map((condition) => stageConditionText(condition, lang)).join(copy.join);
   const ceiling = next.stage.stage === 4 ? copy.noCeiling : fill(copy.ceiling, { ceiling: next.stage.ceiling });
   const head = fill(copy.stage, { need: next.need, grade: next.grade, stage: next.stage.stage, ceiling, conditions });
-  if (next.steps.length === 0) return head + " " + copy.stageOnly;
+  // 차례가 없으면 평균이 이미 닿았거나, 고칠 수 있는 규칙이 남지 않았다(그대로 두기로 했거나 잴 수 없음). 둘을 가른다(짝 5차)
+  if (next.steps.length === 0) return head + " " + (next.reaches ? copy.stageOnly : fill(copy.stageShort, { mean: next.mean }));
   const last = next.steps.at(-1)!;
   return head + " " + fill(next.reaches ? copy.thenSteps : copy.thenPartial, { steps, last: last.mean });
 }

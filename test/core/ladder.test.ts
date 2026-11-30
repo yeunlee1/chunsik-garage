@@ -59,9 +59,10 @@ describe("지침과 실제로 쓰는 도구가 있으면 B까지다", () => {
     ["두 지침에 MCP 매일, 캐시 적중 50%(관문 효율 모자람)", { ...HEAVY, ...GUIDED, mcpDays: 24, cache: 0.5 }],
     ["두 지침에 MCP 매일, 셸 밖 도구 결과 48개(관문 효율 근거 부족)", { ...HEAVY, ...GUIDED, mcpDays: 24, resultsPerDay: 2 }],
   ])("%s", (_, user) => {
+    // 평균은 80 이상이어도 천장 79에 걸려 실제 등급이 B다(짝 5차: 상한만 보던 것을 등급까지 본다)
     const result = run(user);
-    expect(result.score).toMatchObject({ stage: 2, ceiling: 79 });
-    expect(result.score.aq).toBeLessThanOrEqual(79);
+    expect(result.score).toMatchObject({ stage: 2, ceiling: 79, aq: 79, grade: "B" });
+    expect(result.score.mean).toBeGreaterThanOrEqual(80);
   });
   it("근거가 모자란 것은 낭비가 많은 것과 다르다. 관문 효율이 없다고 적는다", () => {
     const result = run({ ...HEAVY, ...GUIDED, mcpDays: 24, resultsPerDay: 2 });
@@ -74,13 +75,17 @@ describe("거기에 낭비가 적고 꾸준히 쓰면 A까지다", () => {
   it.each([
     ["두 지침에 MCP 이틀, 많이·꾸준히(등급표의 A 줄 그대로)", { ...HEAVY, ...GUIDED, mcpDays: 2, setupFrom: 3 }],
     ["두 지침에 MCP 매일, 권한 우회 모드(안전장치 없음)", { ...HEAVY, ...GUIDED, mcpDays: 24, bypass: true }],
-    ["전역 지침만에 MCP 매일", { ...HEAVY, global: true, mcpDays: 24 }],
     ["두 지침에 훅과 MCP를 같은 이틀만(짝 3차의 96 S)", { ...HEAVY, ...GUIDED, mcpDays: 2, hookDays: 2, setupFrom: 5 }],
     ["두 지침에 MCP 11일", { ...HEAVY, ...GUIDED, mcpDays: 11 }],
   ])("%s", (_, user) => {
+    // 실제 등급까지 본다. 평균이 90을 넘어도 천장 89에 걸려 A다(짝 5차)
     const result = run(user);
-    expect(result.score).toMatchObject({ stage: 3, ceiling: 89 });
-    expect(result.score.aq).toBeLessThanOrEqual(89);
+    expect(result.score).toMatchObject({ stage: 3, ceiling: 89, aq: 89, grade: "A" });
+  });
+  it("천장은 상한이지 보장이 아니다. 전역 지침만 두면 3단계여도 프로젝트 지침이 없어 상황 적합이 0이라 B다", () => {
+    const result = run({ ...HEAVY, global: true, mcpDays: 24 });
+    expect(result.score).toMatchObject({ stage: 3, ceiling: 89, aq: 75, grade: "B" });
+    expect(result.axes.find((axis) => axis.axis === "fit")!.score).toBe(0);
   });
 });
 

@@ -40,8 +40,8 @@ afterEach(async () => {
 });
 
 describe("geminiServerRecordName", () => {
-  it("서버 이름을 도구 이름 규칙으로 바꾼 뒤 첫 밑줄 앞만 남긴다", () => {
-    expect([geminiServerRecordName("github"), geminiServerRecordName("my_srv"), geminiServerRecordName("a b"), geminiServerRecordName("x.y-z")]).toEqual(["github", "my", "a", "x.y-z"]);
+  it("서버 이름을 도구 이름 규칙으로 바꾼 이름을 통째로 쓴다. 해석기가 앞부분마다 세므로 밑줄이 든 서버끼리 가른다(짝 5차)", () => {
+    expect([geminiServerRecordName("github"), geminiServerRecordName("my_srv"), geminiServerRecordName("a b"), geminiServerRecordName("x.y-z")]).toEqual(["github", "my_srv", "a_b", "x.y-z"]);
   });
 });
 
@@ -76,7 +76,7 @@ describe("scanGeminiSetup", () => {
     expect(projectOf(facts, other).instructions.files).toEqual([]);
     expect(facts.mcpServers.map((server) => [server.name, server.scope, server.enabled, server.recordNames])).toEqual([
       ["ctx", "user", true, ["ctx"]],
-      ["my_srv", "user", false, ["my"]],
+      ["my_srv", "user", false, ["my_srv"]],
       ["projsrv", "project", true, ["projsrv"]],
     ]);
     expect(facts.secrets.map((secret) => secret.server)).toEqual(["ctx"]);

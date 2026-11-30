@@ -162,8 +162,10 @@ export interface ClaudeHooksFacts {
 export interface HookCommandOwner {
   /** hookFingerprint(명령 글) */
   fingerprint: string;
-  /** 사용자·프로젝트·로컬 설정 파일에 있다 */
-  inSettings: boolean;
+  /** 사용자 설정 파일에 있다(어느 프로젝트의 세션에서든 돈다) */
+  inUserSettings: boolean;
+  /** 이 명령을 프로젝트·로컬 설정 파일에 둔 프로젝트의 정규화한 뿌리(글자 차례). 그 프로젝트의 세션에서 돈 것만 사용자가 맞춘 것으로 본다(짝 5차) */
+  projectRoots: string[];
   /** 관리 정책 파일에 있다 */
   inManaged: boolean;
   /** 이 명령을 가진 깔린 플러그인('<이름>@<마켓>', 이름 차례). 켜짐은 따지지 않는다 */

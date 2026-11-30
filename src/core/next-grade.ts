@@ -44,6 +44,8 @@ export interface NextGrade {
   steps: NextGradeStep[];
   /** 필요한 단계 조건을 채운 뒤 마지막 차례의 평균이 다음 등급에 닿는다(단계 조건이 없으면 마지막 차례의 AQ가 닿는다) */
   reaches: boolean;
+  /** 지금의 네 기준 평균(고치기 전, 천장으로 자르기 전). 차례가 없을 때 단계만으로 닿는지 문장이 가른다(짝 5차) */
+  mean: number;
   /** 천장이 막아 채워야 하는 셋팅 단계. 없으면 null(규칙 2.0.0) */
   stage: NextGradeStage | null;
 }
@@ -105,5 +107,5 @@ export function nextGrade(
     steps.push({ ruleId: best.rule.ruleId, axis: best.rule.axis, aq, grade: gradeOf(aq).grade, mean: stepMean });
   }
   if (steps.length === 0 && stage === null) return null;
-  return { grade: target.grade, need: target.at - score.aq, steps, reaches: (steps.at(-1)?.mean ?? mean) >= target.at && Math.min(steps.at(-1)?.mean ?? mean, ceiling) >= target.at, stage };
+  return { grade: target.grade, need: target.at - score.aq, steps, reaches: (steps.at(-1)?.mean ?? mean) >= target.at && Math.min(steps.at(-1)?.mean ?? mean, ceiling) >= target.at, mean, stage };
 }

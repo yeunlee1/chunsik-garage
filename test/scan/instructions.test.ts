@@ -2,6 +2,7 @@
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
+import { fnv1a64 } from "../../src/adapters/common/hash.ts";
 import {
   countChars,
   countMentions,
@@ -56,7 +57,7 @@ describe("readInstructionSet", () => {
     const global = await readInstructionSet([join(root, "global", "CLAUDE.md")]);
     const project = await readInstructionSet([join(root, "proj", ".claude", "CLAUDE.md")], [], realPaths(global.set));
     expect(project.set.files).toEqual([
-      { path: join(root, "proj", ".claude", "CLAUDE.md"), realPath: normalizePath(join(root, "global", "CLAUDE.md")), bytes: Buffer.byteLength(line), contentBytes: Buffer.byteLength(line.replace(/\s/gu, "")), hasContent: true, sameAsGlobal: true },
+      { path: join(root, "proj", ".claude", "CLAUDE.md"), realPath: normalizePath(join(root, "global", "CLAUDE.md")), bytes: Buffer.byteLength(line), contentBytes: Buffer.byteLength(line.replace(/\s/gu, "")), contentDigest: fnv1a64(line.replace(/\s/gu, "")), hasContent: true, sameAsGlobal: true },
     ]);
     expect(project.set.lineHashes).toEqual([]);
     expect(global.set.lineHashes).toEqual([lineHash(line)]);

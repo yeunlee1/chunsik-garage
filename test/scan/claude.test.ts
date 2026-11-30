@@ -443,13 +443,23 @@ describe("scanClaudeSetup", () => {
     const claude = join(input.homedir, ".claude");
     const fp = (command: string) => hookFingerprint(command)!;
     const expected = [
-      { fingerprint: fp("node C:/secret/guard-secret.mjs"), inSettings: true, inManaged: false, plugins: [] },
-      { fingerprint: fp(`node ${join(claude, "skills", "hooked", "inject.mjs")}`), inSettings: true, inManaged: false, plugins: [] },
-      { fingerprint: fp("echo hi"), inSettings: false, inManaged: false, plugins: ["pa@m"] },
+      { fingerprint: fp("node C:/secret/guard-secret.mjs"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [] },
+      { fingerprint: fp(`node ${join(claude, "skills", "hooked", "inject.mjs")}`), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [] },
+      { fingerprint: fp("echo hi"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["pa@m"] },
       // 관리 정책이 강제로 켠 플러그인의 명령은 관리 쪽이다(짝 4차)
-      { fingerprint: fp("check.sh"), inSettings: false, inManaged: true, plugins: [] },
+      { fingerprint: fp("check.sh"), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [] },
     ].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
     expect(facts.hooks.commandOwners).toEqual(expected);
+  });
+  it("프로젝트·로컬 설정의 훅 명령은 그 프로젝트의 뿌리를 주인 자리로 적는다. 사용자 설정에도 있으면 둘 다 적는다(짝 5차)", async () => {
+    const proj = join(root, "work", "proj");
+    await put(join(proj, ".claude", "settings.json"), json({ hooks: { PostToolUse: [{ hooks: [{ type: "command", command: "lint-here" }] }] } }));
+    await put(join(proj, ".claude", "settings.local.json"), json({ hooks: { Stop: [{ hooks: [{ type: "command", command: "node C:/secret/guard-secret.mjs" }] }] } }));
+    const scanned = await scanClaudeSetup(input);
+    const root0 = scanned.projects.find((project) => project.root === proj)!.normRoot;
+    const owner = (command: string) => scanned.hooks.commandOwners.find((item) => item.fingerprint === hookFingerprint(command));
+    expect(owner("lint-here")).toMatchObject({ inUserSettings: false, projectRoots: [root0] });
+    expect(owner("node C:/secret/guard-secret.mjs")).toMatchObject({ inUserSettings: true, projectRoots: [root0] });
   });
   it("결과에는 설정의 값, 훅 명령, 권한 규칙, 지침과 스킬의 글, 메일이 남지 않는다", () => {
     const text = JSON.stringify(facts);

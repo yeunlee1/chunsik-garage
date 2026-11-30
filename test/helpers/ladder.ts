@@ -1,10 +1,10 @@
 // 등급표 기준 사용자를 짓는 도구(규칙 2.0.0). 쓰는 양, 지침, 날마다의 셋팅 사용을 따로 정해 평가 입력 묶음을 만든다
-import { fnv1a64 } from "../../src/adapters/common/hash.ts";
 import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import { CODEX_SHELL_TOOLS } from "../../src/adapters/codex/parser.ts";
 import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
 import type { EvaluationInput, ToolInput } from "../../src/core/evaluate.ts";
 import type { SelfIdentity } from "../../src/core/installs/candidates.ts";
+import { codexSkillPlaceKey } from "../../src/core/stage.ts";
 import { emptyInstructionSet, type InstructionSet } from "../../src/scan/instructions.ts";
 import type { GeminiSetupFacts, HookCommandOwner, McpFact, SkillFact } from "../../src/scan/types.ts";
 import { claudeTool, codexTool, evaluationInput, webTool } from "./evaluation.ts";
@@ -73,10 +73,10 @@ function guide(path: string, blank = false): InstructionSet {
 
 function hookOwners(): HookCommandOwner[] {
   return [
-    { fingerprint: fp(USER_HOOK), inSettings: true, inManaged: false, plugins: [] },
-    { fingerprint: fp(SELF_HOOK), inSettings: false, inManaged: false, plugins: [SELF_PLUGIN] },
-    { fingerprint: fp(LEGACY_HOOK), inSettings: false, inManaged: false, plugins: ["superpowers@superpowers-marketplace", SELF_PLUGIN] },
-    { fingerprint: fp(MANAGED_HOOK), inSettings: false, inManaged: true, plugins: [] },
+    { fingerprint: fp(USER_HOOK), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [] },
+    { fingerprint: fp(SELF_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [SELF_PLUGIN] },
+    { fingerprint: fp(LEGACY_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["superpowers@superpowers-marketplace", SELF_PLUGIN] },
+    { fingerprint: fp(MANAGED_HOOK), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [] },
   ].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
 }
 
@@ -104,13 +104,14 @@ function dayCell(user: LadderUser, tool: LadderTool, index: number): DayInput {
   };
   if (within(user.mcpDays)) cell.mcpCalls = { ...cell.mcpCalls, ctx: 1 };
   if (within(user.hostMcpDays)) cell.mcpCalls = { ...cell.mcpCalls, ide: 1 };
+  // Codex는 설치 자리의 SKILL.md를 읽은 명령(자리의 지문), Gemini CLI는 activate_skill 성공이다(짝 5차)
   if (within(user.skillDays)) {
-    if (tool === "claude-code") cell.skillSignals = { ...cell.skillSignals, helper: { tool: 1 } };
-    else cell.skillReads = { [fnv1a64("helper")]: 1 };
+    if (tool === "codex") cell.skillReads = { [codexSkillPlaceKey(`${CODEX_SKILLS}/helper`)!]: 1 };
+    else cell.skillSignals = { ...cell.skillSignals, helper: { tool: 1 } };
   }
   if (within(user.selfSkillDays)) {
-    if (tool === "claude-code") cell.skillSignals = { ...cell.skillSignals, "chunsik-garage:aq": { tool: 1 } };
-    else cell.skillReads = { ...cell.skillReads, [fnv1a64("aq")]: 1 };
+    if (tool === "codex") cell.skillReads = { ...cell.skillReads, [codexSkillPlaceKey(SELF_SKILL_PATH)!]: 1 };
+    else cell.skillSignals = { ...cell.skillSignals, [tool === "claude-code" ? "chunsik-garage:aq" : "aq"]: { tool: 1 } };
   }
   if (within(user.hookDays)) cell.hookCommands = { [fp(HOOK_COMMAND[user.hook ?? "user"])]: 1 };
   return cell;
@@ -126,11 +127,14 @@ function sessionsOf(user: LadderUser, tool: LadderTool, roots: readonly string[]
   }));
 }
 
+const CODEX_SKILLS = "/home/u/.codex/skills";
+const SELF_SKILL_PATH = "/home/u/plugins/chunsik-garage/skills/aq";
+
 function skillsOf(user: LadderUser, tool: LadderTool): SkillFact[] {
   const out: SkillFact[] = [];
-  const home = tool === "codex" ? "/home/u/.codex/skills" : "/home/u/.claude/skills";
+  const home = tool === "codex" ? CODEX_SKILLS : "/home/u/.claude/skills";
   if (user.skillInstalled || user.skillDays !== undefined) out.push(skill("helper", { path: `${home}/helper`, realPath: `${home}/helper` }));
-  if (user.selfSkillDays !== undefined) out.push(skill("aq", { scope: "plugin", pluginId: SELF_PLUGIN, recordNames: tool === "claude-code" ? ["chunsik-garage:aq"] : ["aq"], path: "/home/u/plugins/chunsik-garage/skills/aq", realPath: "/home/u/plugins/chunsik-garage/skills/aq" }));
+  if (user.selfSkillDays !== undefined) out.push(skill("aq", { scope: "plugin", pluginId: SELF_PLUGIN, recordNames: tool === "claude-code" ? ["chunsik-garage:aq"] : ["aq"], path: SELF_SKILL_PATH, realPath: SELF_SKILL_PATH }));
   return out;
 }
 const serversOf = (user: LadderUser): McpFact[] => (user.mcpDays !== undefined ? [mcpServer("ctx")] : []);

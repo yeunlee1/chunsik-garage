@@ -237,18 +237,20 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     ...allPlugins.flatMap((p) => p.hookEvents.flatMap(hookCommandTexts)),
   ].map(normalizedCommand);
   // 훅 명령의 주인(규칙 2.0.0). 글은 메모리에서 지문으로만 바꾸고 버린다. 모으는 곳은 위의 명령 글과 같다
-  const owners = new Map<string, { inSettings: boolean; inManaged: boolean; plugins: Set<string> }>();
-  const own = (events: unknown, mark: (owner: { inSettings: boolean; inManaged: boolean; plugins: Set<string> }) => void): void => {
+  type Owner = { inUserSettings: boolean; projectRoots: Set<string>; inManaged: boolean; plugins: Set<string> };
+  const owners = new Map<string, Owner>();
+  const own = (events: unknown, mark: (owner: Owner) => void): void => {
     for (const command of hookCommandStrings(events)) {
       const fingerprint = hookFingerprint(command);
       if (fingerprint === null) continue;
       let owner = owners.get(fingerprint);
-      if (owner === undefined) owners.set(fingerprint, (owner = { inSettings: false, inManaged: false, plugins: new Set() }));
+      if (owner === undefined) owners.set(fingerprint, (owner = { inUserSettings: false, projectRoots: new Set(), inManaged: false, plugins: new Set() }));
       mark(owner);
     }
   };
-  own(userView.hooks, (owner) => (owner.inSettings = true));
-  for (const c of contexts.values()) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => (owner.inSettings = true));
+  own(userView.hooks, (owner) => (owner.inUserSettings = true));
+  // 프로젝트·로컬 설정의 명령은 그 프로젝트의 것이다. 다른 프로젝트에서 돈 같은 명령의 주인으로 쓰지 않는다(짝 5차)
+  for (const [root, c] of contexts) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => owner.projectRoots.add(root));
   for (const { hooks } of managedLayer.hookSources) own(hooks, (owner) => (owner.inManaged = true));
   // 플러그인의 명령은 어느 맥락에서든 켜진 것만 그 플러그인의 것으로 둔다. 관리 정책이 강제로 켠 것은 사용자가 맞춘 것이 아니라 관리 쪽이다(짝 4차)
   for (const plugin of allPlugins) {
@@ -258,7 +260,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   }
   const commandOwners = [...owners.entries()]
     .sort(([a], [b]) => cmp(a, b))
-    .map(([fingerprint, owner]) => ({ fingerprint, inSettings: owner.inSettings, inManaged: owner.inManaged, plugins: [...owner.plugins].sort(cmp) }));
+    .map(([fingerprint, owner]) => ({ fingerprint, inUserSettings: owner.inUserSettings, projectRoots: [...owner.projectRoots].sort(cmp), inManaged: owner.inManaged, plugins: [...owner.plugins].sort(cmp) }));
   const mentionedByHook = (skill: SkillFolder): boolean => {
     const fragments = [normalizePath(skill.path), skill.realPath ?? "", `/skills/${skill.dirName}`].filter((f) => f !== "").map((f) => f.toLowerCase());
     return commandTexts.some((text) => fragments.some((fragment) => text.includes(fragment)));

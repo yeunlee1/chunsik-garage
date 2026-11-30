@@ -30,7 +30,7 @@ describe("정밀 점검 단서", () => {
   });
 
   it("두 도구의 전역 지침이 같은 원본이 아니고 겹치는 줄이 줄이 적은 쪽의 절반에 못 미치면 두 도구 단서를 낸다(설계 17, 「5단계 4부 계획 전 결정」 8번)", () => {
-    const file = (realPath: string) => ({ path: realPath, realPath, bytes: 10, contentBytes: 10, hasContent: true, sameAsGlobal: false });
+    const file = (realPath: string) => ({ path: realPath, realPath, bytes: 10, contentBytes: 10, contentDigest: null, hasContent: true, sameAsGlobal: false });
     const both = (claude: Partial<Parameters<typeof instructions>[0]>, codex: Partial<Parameters<typeof instructions>[0]>) =>
       deepHints(evaluationInput([claudeTool({ setup: { globalInstructions: instructions(claude) } }), codexTool({ setup: { globalInstructions: instructions(codex) } })])).filter((hint) => hint.kind === "tools_instructions_differ");
     // 넷 가운데 하나만 겹친다(절반에 못 미친다)
@@ -82,7 +82,7 @@ describe("정밀 점검 단서", () => {
 
 describe("정밀 점검의 파일 목록(7단계)", () => {
   it("내용이 있는 지침 파일을 낸다. 전역은 골라 두고 프로젝트는 고르지 않으며, 전역과 같은 파일과 두 도구가 같이 읽는 파일은 한 번만 낸다", () => {
-    const file = (path: string, input: { hasContent?: boolean; sameAsGlobal?: boolean } = {}) => ({ path, realPath: path, bytes: 10, contentBytes: 10, hasContent: true, sameAsGlobal: false, ...input });
+    const file = (path: string, input: { hasContent?: boolean; sameAsGlobal?: boolean } = {}) => ({ path, realPath: path, bytes: 10, contentBytes: 10, contentDigest: null, hasContent: true, sameAsGlobal: false, ...input });
     const claude = claudeTool({
       setup: {
         globalInstructions: instructions({ files: [file("/h/.claude/CLAUDE.md"), file("/h/.claude/empty.md", { hasContent: false })] }),

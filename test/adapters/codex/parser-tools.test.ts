@@ -23,21 +23,57 @@ const day = (lines: string[]) => run(lines).days["2026-11-10"]!;
 describe("스킬 파일 읽기(규칙 2.0.0)", () => {
   // Codex는 스킬을 쓸 때 SKILL.md를 여는 명령을 남긴다. 실행 명령에 나온 그 경로의 폴더 이름을 지문으로 날마다 센다. 셋팅 단계의 스킬 종류가 쓴다
   const exec = (callId: string, input: string, timestamp = T) => line("response_item", { type: "custom_tool_call", name: "exec", call_id: callId, input }, timestamp);
-  it("호출 글에 나온 skills/<이름>/SKILL.md의 이름을 호출마다 한 번씩 센다. 경로 구분은 빗금과 역빗금 둘 다다", () => {
+  // 자리는 '<위 폴더>/skills/<이름>'을 작은 글자로 바꾼 것의 지문이다. 평가가 깐 스킬의 설치 자리와 맞춘다(짝 5차)
+  const place = (text: string) => fnv1a64(text);
+  it("읽는 명령에 나온 <위 폴더>/skills/<이름>/SKILL.md의 자리를 호출마다 한 번씩 센다. 경로 구분은 빗금과 역빗금 둘 다다", () => {
     const cell = day([
       meta(),
       exec("c1", "Get-Content -Raw 'C:/Users/u/.codex/skills/pair-working/SKILL.md'; Get-Content 'C:/Users/u/.agents/skills/orca-cli/SKILL.md'"),
       exec("c2", "cat ~/.codex/skills/pair-working/SKILL.md ~/.codex/skills/pair-working/SKILL.md"),
       line("response_item", { type: "function_call", name: "shell", call_id: "c3", arguments: JSON.stringify({ command: ["powershell", "-c", String.raw`type C:\Users\u\.codex\skills\agent-desktop\SKILL.md`] }) }),
     ]);
-    expect(cell.skillReads).toEqual({ [fnv1a64("agent-desktop")]: 1, [fnv1a64("orca-cli")]: 1, [fnv1a64("pair-working")]: 2 });
+    expect(cell.skillReads).toEqual({ [place(".codex/skills/agent-desktop")]: 1, [place(".agents/skills/orca-cli")]: 1, [place(".codex/skills/pair-working")]: 2 });
     // 폴더 이름의 글은 요약에 남기지 않는다(짝 4차)
     expect(JSON.stringify(run([meta(), exec("c9", "cat ~/.codex/skills/secret-folder-77/SKILL.md")]))).not.toContain("secret-folder-77");
   });
   it("실행 명령이 아닌 호출(파일 고치기, 계획, 메모)에 경로가 나오기만 한 것은 세지 않는다(짝 4차)", () => {
     const other = (callId: string, name: string, input: string) => line("response_item", { type: "custom_tool_call", name, call_id: callId, input });
     const cell = day([meta(), other("c1", "apply_patch", "*** Update File: ~/.codex/skills/a/SKILL.md"), other("c2", "update_plan", "see ~/.codex/skills/b/SKILL.md"), exec("c3", "cat ~/.codex/skills/c/SKILL.md")]);
-    expect(cell.skillReads).toEqual({ [fnv1a64("c")]: 1 });
+    expect(cell.skillReads).toEqual({ [place(".codex/skills/c")]: 1 });
+  });
+  it("경로를 찍기만 하거나 다른 파일(.bak)이거나 명령이 아닌 칸(작업 폴더, 사유)에 나온 것은 세지 않는다(짝 5차)", () => {
+    const command = (callId: string, args: Record<string, unknown>) => line("response_item", { type: "function_call", name: "exec_command", call_id: callId, arguments: JSON.stringify(args) });
+    const raw = "/home/u/.codex/skills/helper/SKILL.md";
+    const cell = day([
+      meta(),
+      command("c1", { cmd: `Write-Output ${raw}` }),
+      command("c2", { cmd: `echo "${raw}"` }),
+      command("c3", { cmd: `Get-Content ${raw}.bak` }),
+      command("c4", { cmd: "pwd", workdir: raw, justification: `read ${raw}` }),
+      command("c5", { cmd: `Copy-Item ./SKILL.md ${raw}` }),
+      command("c6", { cmd: `cat notes.txt; Write-Output ${raw}` }),
+    ]);
+    expect(cell.skillReads).toEqual({});
+  });
+  it("파이프·여러 명령·빈칸이 든 따옴표 경로에서도 읽는 명령과 같은 마디면 센다(짝 5차)", () => {
+    const command = (callId: string, cmd: string) => line("response_item", { type: "function_call", name: "exec_command", call_id: callId, arguments: JSON.stringify({ cmd, workdir: "C:/work" }) });
+    const cell = day([
+      meta(),
+      command("c1", String.raw`Get-Content -Raw "C:\Users\John Doe\.codex\skills\helper\SKILL.md"`),
+      command("c2", "nl -ba /home/u/.codex/skills/helper/SKILL.md | sed -n '1,120p'"),
+      command("c3", "echo start; sed -n '1,200p' /home/u/.codex/skills/other/SKILL.md"),
+    ]);
+    expect(cell.skillReads).toEqual({ [place(".codex/skills/helper")]: 2, [place(".codex/skills/other")]: 1 });
+  });
+  it("코드 실행 도구의 코드 안 명령은 탈출 글자(\\n)를 풀어 가르고, 파일 읽기 함수(readFile)도 읽는 것으로 본다(짝 5차)", () => {
+    const code = (callId: string, input: string) => line("response_item", { type: "custom_tool_call", name: "exec", call_id: callId, input });
+    const cell = day([
+      meta(),
+      code("c1", String.raw`const out = await tools.exec_command({cmd:"git status --short\nGet-Content -LiteralPath '.agents/skills/team-style/SKILL.md' -Encoding UTF8"});`),
+      code("c2", String.raw`var txt = await fsx.readFile('C:\\Users\\nancy\\.codex\\skills\\helper\\SKILL.md', 'utf8');`),
+      code("c3", String.raw`await tools.exec_command({cmd:"git add -- .agents/skills/team-style/SKILL.md"}); console.log("done")`),
+    ]);
+    expect(cell.skillReads).toEqual({ [place(".agents/skills/team-style")]: 1, [place(".codex/skills/helper")]: 1 });
   });
   it("SKILL.md가 아닌 파일, skills 폴더가 아닌 곳, 글이 없는 호출은 세지 않는다", () => {
     const cell = day([meta(), exec("c1", "cat ~/.codex/skills/x/README.md ~/notes/SKILL.md"), line("response_item", { type: "custom_tool_call", name: "exec", call_id: "c2" })]);

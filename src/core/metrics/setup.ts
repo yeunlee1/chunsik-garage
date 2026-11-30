@@ -24,10 +24,28 @@ export const MIN_GLOBAL_INSTRUCTION_BYTES = 200;
 /** 지침이 있는지. present는 확인된 있음, absent는 다 읽고 확인된 없음, unknown은 모자라는데 읽지 못한 파일이나 폴더가 있어 모르는 것이다(규칙 2.0.0) */
 export type InstructionPresence = "present" | "absent" | "unknown";
 
-/** 전역 지침의 상태. 파일마다 공백을 뺀 내용의 바이트를 더해 200 이상이면 있다. 공백만 있는 파일, 공백으로 채운 파일은 지침이 아니다(규칙 2.0.0, 짝 1~3차) */
+/** 지침 파일 하나의 정체. 공백을 뺀 내용의 지문, 없으면 실제 경로, 그것도 없으면 경로다 */
+export const instructionKey = (file: InstructionSet["files"][number]): string => file.contentDigest ?? file.realPath ?? file.path;
+
+/**
+ * 파일들의 공백을 뺀 내용 바이트의 합. 같은 내용은 한 번만 더한다. 같은 파일을 연결 폴더나 하드 링크로 두 자리에서 읽어도, 복사해 두어도 한 번이다(짝 5차).
+ * 도구가 실제로 두 번 싣는 크기(지침의 무게, E 규칙)는 따로 보며 여기서 바꾸지 않는다
+ */
+export function uniqueContentBytes(files: readonly InstructionSet["files"][number][]): number {
+  const seen = new Set<string>();
+  let sum = 0;
+  for (const file of files) {
+    const key = instructionKey(file);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    sum += file.contentBytes;
+  }
+  return sum;
+}
+
+/** 전역 지침의 상태. 파일마다 공백을 뺀 내용의 바이트를 더해(같은 내용은 한 번) 200 이상이면 있다. 공백만 있는 파일, 공백으로 채운 파일은 지침이 아니다(규칙 2.0.0, 짝 1~3·5차) */
 export function globalInstructionPresence(set: InstructionSet): InstructionPresence {
-  const contentBytes = set.files.reduce((sum, file) => sum + file.contentBytes, 0);
-  if (contentBytes >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  if (uniqueContentBytes(set.files) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
   return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
 }
 

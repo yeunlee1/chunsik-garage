@@ -228,7 +228,8 @@ function scoreboard(measured2) {
     const candidates = rule2.tools.flatMap((tool) => tool.candidates);
     const category = categoryOf(spec, rule2, candidates);
     const raised = RULES.filter((other) => other.axis === spec.axis).map((other) => ({ weight: other.weight, score: other.id === spec.id ? 1 : rated.get(other.id).score, role: other.role }));
-    const gain = rule2.score !== null && settleScore(rule2.score) < 1 ? axisScore(raised) - scores.get(spec.axis) : null;
+    const [after, before] = [axisScore(raised), scores.get(spec.axis)];
+    const gain = rule2.score !== null && settleScore(rule2.score) < 1 && after !== null && before !== null ? after - before : null;
     return { ruleId: spec.id, axis: spec.axis, kind: spec.kind, weight: spec.weight, status: rule2.status, reason: rule2.reason, value: rule2.value, score: rule2.score, category, severity: severityOf(category, rule2.score, spec.weight), gain, evidence: rule2.evidence, tools: rule2.tools, candidates };
   });
   const axes = AXES.map((axis) => {
@@ -1047,9 +1048,20 @@ function maxVersion(values) {
 
 // src/core/metrics/setup.ts
 var MIN_GLOBAL_INSTRUCTION_BYTES = 200;
+var instructionKey = (file) => file.contentDigest ?? file.realPath ?? file.path;
+function uniqueContentBytes(files) {
+  const seen = /* @__PURE__ */ new Set();
+  let sum2 = 0;
+  for (const file of files) {
+    const key = instructionKey(file);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    sum2 += file.contentBytes;
+  }
+  return sum2;
+}
 function globalInstructionPresence(set) {
-  const contentBytes = set.files.reduce((sum2, file) => sum2 + file.contentBytes, 0);
-  if (contentBytes >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  if (uniqueContentBytes(set.files) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
   return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
 }
 var PROJECT_BYPASS_IGNORED_FROM = [2, 1, 257];
@@ -1250,6 +1262,7 @@ var isSelfPlugin = (id, ids, self) => ids.has(id) || self.pluginNames.includes(i
 function isSelfSkill(skill, ids, self) {
   return skill.realPath !== null && self.skillRealPaths.includes(skill.realPath) || skill.recordNames.some((name) => self.skillNames.includes(name)) || skill.pluginId !== null && isSelfPlugin(skill.pluginId, ids, self);
 }
+var GEMINI_BUILTIN_SKILLS = ["antigravity-support", "skill-creator"];
 function usedSkillNamesOf(tool, cell) {
   if (tool.tool === "claude-code") {
     return Object.keys(cell.skillSignals).filter((name) => {
@@ -1258,20 +1271,28 @@ function usedSkillNamesOf(tool, cell) {
     });
   }
   if (tool.tool === "codex") return positiveNames(cell.skillReads);
-  return [];
+  return Object.keys(cell.skillSignals).filter((name) => cell.skillSignals[name].tool > 0 && !GEMINI_BUILTIN_SKILLS.includes(name));
 }
-var skillMatches = (tool, skill, name) => tool === "codex" ? fingerprint64(lastSegment(skill.path)) === name || skill.recordNames.some((record) => fingerprint64(record) === name) : skill.recordNames.includes(name) || lastSegment(skill.path) === name;
-function hookVerdict(fingerprint, owners, ids, self) {
+function codexSkillPlaceKey(path) {
+  const parts = path.split(/[\\/]+/).filter((part) => part !== "");
+  if (parts.length < 3 || parts[parts.length - 2].toLowerCase() !== "skills") return null;
+  return fingerprint64(`${parts[parts.length - 3]}/skills/${parts[parts.length - 1]}`.toLowerCase());
+}
+var skillMatches = (tool, skill, name) => tool === "codex" ? codexSkillPlaceKey(skill.path) === name || skill.realPath !== null && codexSkillPlaceKey(skill.realPath) === name : skill.recordNames.includes(name) || lastSegment(skill.path) === name;
+function hookVerdict(fingerprint, owners, ids, self, root) {
   if (fingerprint === NO_COMMAND) return "unknown";
   if (fingerprint === LEGACY_SHARED_HOOK) return "ambiguous";
   const owner = owners.get(fingerprint);
   if (owner === void 0) return "unknown";
   const selfOwned = owner.plugins.some((id) => isSelfPlugin(id, ids, self));
-  const otherOwned = owner.inSettings || owner.plugins.some((id) => !isSelfPlugin(id, ids, self));
+  const inScope = owner.inUserSettings || root !== null && owner.projectRoots.includes(root);
+  const otherOwned = inScope || owner.plugins.some((id) => !isSelfPlugin(id, ids, self));
   if (owner.inManaged || selfOwned && otherOwned) return "ambiguous";
-  return otherOwned ? "other" : "self";
+  if (otherOwned) return "other";
+  return selfOwned ? "self" : "unknown";
 }
-function customUse(tools2, windows, self) {
+var serverInScope = (server, root) => server.scope !== "claude-ai" && (server.projectRoot === null || server.projectRoot === root);
+function customUse(tools2, windows, self, lookup = () => null) {
   const score = new Set(windows.scoreDates);
   const days = { hooks: /* @__PURE__ */ new Set(), skills: /* @__PURE__ */ new Set(), mcp: /* @__PURE__ */ new Set() };
   const ambiguousSkill = /* @__PURE__ */ new Set();
@@ -1285,15 +1306,17 @@ function customUse(tools2, windows, self) {
     const selfSkills = installed.filter((skill) => isSelfSkill(skill, ids, self));
     const otherSkills = installed.filter((skill) => !isSelfSkill(skill, ids, self));
     if (tool.tool === "claude-code") observable.hooks = true;
-    if (tool.tool === "claude-code" || tool.tool === "codex") observable.skills = true;
+    observable.skills = true;
     observable.mcp = true;
     for (const summary of summaries) {
+      const root = lookup(summary.cwd)?.normRoot ?? null;
+      const servers = tool.setup.mcpServers.filter((server) => serverInScope(server, root));
       for (const [date, cell] of Object.entries(summary.days)) {
         if (!score.has(date)) continue;
         if (tool.tool === "claude-code") {
           for (const [fingerprint, runs] of Object.entries(cell.hookCommands)) {
             if (runs <= 0) continue;
-            const verdict = hookVerdict(fingerprint, owners, ids, self);
+            const verdict = hookVerdict(fingerprint, owners, ids, self, root);
             if (verdict === "other") days.hooks.add(date);
             else if (verdict === "ambiguous") ambiguousHookRuns += runs;
             else if (verdict === "unknown") unknownHookRuns += runs;
@@ -1302,6 +1325,11 @@ function customUse(tools2, windows, self) {
         let clean2 = false;
         let mixed = false;
         for (const name of usedSkillNamesOf(tool, cell)) {
+          if (tool.tool === "gemini") {
+            if (self.skillNames.includes(name)) mixed = true;
+            else clean2 = true;
+            continue;
+          }
           if (!otherSkills.some((skill) => skillMatches(tool.tool, skill, name))) continue;
           if (selfSkills.some((skill) => skillMatches(tool.tool, skill, name))) mixed = true;
           else clean2 = true;
@@ -1309,7 +1337,7 @@ function customUse(tools2, windows, self) {
         if (clean2) days.skills.add(date);
         else if (mixed) ambiguousSkill.add(date);
         const called = /* @__PURE__ */ new Set([...positiveNames(cell.mcpCalls), ...positiveNames(cell.mcpAttributions)]);
-        if (called.size > 0 && tool.setup.mcpServers.some((server) => server.scope !== "claude-ai" && anyIn(server.recordNames, called))) days.mcp.add(date);
+        if (called.size > 0 && servers.some((server) => anyIn(server.recordNames, called))) days.mcp.add(date);
       }
     }
   }
@@ -1321,6 +1349,15 @@ function customUse(tools2, windows, self) {
     unknownHookRuns,
     ambiguousSkillDays: [...ambiguousSkill].filter((date) => !days.skills.has(date)).length
   };
+}
+function useObservationComplete(tool, complete) {
+  if (!complete.mcp) return false;
+  if (tool.tool === "gemini") return true;
+  if (tool.tool === "claude-code" && !complete.skills) return false;
+  const places = tool.setup.unreadableSkillPlaces;
+  if (places.user || places.projects.length > 0 || places.plugins.length > 0) return false;
+  if (tool.tool === "claude-code") return tool.setup.hooks.unreadableSettings.length === 0 && tool.setup.hooks.unreadablePlugins.length === 0;
+  return true;
 }
 function steadiness(use) {
   const steadyKinds = CUSTOM_KINDS.filter((kind) => use.days[kind].length >= STEADY_DAYS).length;
@@ -1336,38 +1373,43 @@ function s6(tools2, use, complete = true) {
   return scored(value, evidence);
 }
 var mergePresence = (states) => states.includes("present") ? "present" : states.includes("unknown") ? "unknown" : "absent";
-function projectPresence(set, globalRealPaths) {
-  const own = set.files.filter((file) => !file.sameAsGlobal && !(file.realPath !== null && globalRealPaths.has(file.realPath)));
-  if (own.reduce((sum2, file) => sum2 + file.contentBytes, 0) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+function projectPresence(set, global) {
+  const own = set.files.filter((file) => !file.sameAsGlobal && !(file.realPath !== null && global.realPaths.has(file.realPath)) && !global.keys.has(instructionKey(file)));
+  if (uniqueContentBytes(own) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
   return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
 }
 function instructionFacts(tools2, usage2) {
   const global = mergePresence(tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions)));
   const states = [];
+  const globalFiles = tools2.flatMap((tool) => tool.setup.globalInstructions.files);
+  const globals = { realPaths: new Set(globalFiles.flatMap((file) => file.realPath === null ? [] : [file.realPath])), keys: new Set(globalFiles.map(instructionKey)) };
   for (const tool of tools2) {
-    const realPaths2 = new Set(tool.setup.globalInstructions.files.flatMap((file) => file.realPath === null ? [] : [file.realPath]));
     const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
     for (const use of usage2.projects) {
       if (!(tool.tool in use.sessions)) continue;
       const project = projects.get(use.project.normRoot);
-      if (project !== void 0) states.push(projectPresence(project.instructions, realPaths2));
+      if (project !== void 0) states.push(projectPresence(project.instructions, globals));
     }
   }
   return { global, project: mergePresence(states) };
 }
 var atLeast = (id, current, need) => ({ id, met: current !== null && current >= need, unknown: current === null, current, need });
 var flag = (id, met, unknown = false) => ({ id, met, unknown: !met && unknown, current: null, need: null });
+var partialIf = (condition, incomplete) => incomplete && !condition.met ? { ...condition, unknown: true, partial: true } : condition;
 function stageOf(facts) {
   const instructed = facts.instructions.global === "present" || facts.instructions.project === "present";
   const instructionsUnknown = !instructed && (facts.instructions.global === "unknown" || facts.instructions.project === "unknown");
+  const useIncomplete = !facts.useComplete;
+  const efficiency = atLeast("efficiency", facts.gateEfficiency, GATE_EFFICIENCY);
   const conditions = {
-    1: [flag("instructions_or_tool", instructed || facts.steadyKinds >= 1, instructionsUnknown)],
-    2: [flag("instructions", instructed, instructionsUnknown), atLeast("steady_tool", facts.steadyKinds, 1)],
-    3: [atLeast("efficiency", facts.gateEfficiency, GATE_EFFICIENCY), atLeast("cli_days", facts.cliDays, STEADY_CLI_DAYS), atLeast("intensity", facts.gateIntensity, GATE_INTENSITY)],
+    // 지침을 읽지 못한 것이 까닭이면 그 문장을 쓴다. 지침이 확인되게 없고 쓴 날만 다 보지 못했으면 찾은 만큼만 센 것이다
+    1: [instructionsUnknown ? flag("instructions_or_tool", instructed || facts.steadyKinds >= 1, true) : partialIf(flag("instructions_or_tool", instructed || facts.steadyKinds >= 1), useIncomplete)],
+    2: [flag("instructions", instructed, instructionsUnknown), partialIf(atLeast("steady_tool", facts.steadyKinds, 1), useIncomplete)],
+    3: [efficiency.unknown ? { ...efficiency, missing: facts.gateEfficiencyMissing } : efficiency, atLeast("cli_days", facts.cliDays, STEADY_CLI_DAYS), atLeast("intensity", facts.gateIntensity, GATE_INTENSITY)],
     4: [
       flag("global_instructions", facts.instructions.global === "present", facts.instructions.global === "unknown"),
       flag("project_instructions", facts.instructions.project === "present", facts.instructions.project === "unknown"),
-      atLeast("setup_days", facts.setupDays, SETUP_DAYS_FOR_TOP),
+      partialIf(atLeast("setup_days", facts.setupDays, SETUP_DAYS_FOR_TOP), useIncomplete),
       flag("safeguards", facts.safeguardsConfirmed, facts.safeguardsUnknown),
       flag("all_axes", facts.allAxesMeasured)
     ]
@@ -1402,11 +1444,12 @@ function gateEfficiency(tools2) {
   }
   const cacheShare = all > 0 ? cacheRead / all : null;
   const errorShare = results >= MIN_TOOL_RESULTS ? errors / results : null;
-  if (cacheShare === null || errorShare === null) return { value: null, cacheShare, errorShare, results };
+  const missing = [...cacheShare === null ? ["cache"] : [], ...errorShare === null ? ["results"] : []];
+  if (cacheShare === null || errorShare === null) return { value: null, cacheShare, errorShare, results, missing };
   const e12 = ruleSpec("E1");
   const e22 = ruleSpec("E2");
   const value = roundHalfUp((ruleScore(cacheShare, e12.zeroAt, e12.fullAt) + ruleScore(errorShare, e22.zeroAt, e22.fullAt)) / 2 * 100);
-  return { value, cacheShare, errorShare, results };
+  return { value, cacheShare, errorShare, results, missing };
 }
 function cliDays(tools2) {
   return new Set(tools2.flatMap((tool) => tool.totals.mainSessions.flatMap((session) => session.activeDates))).size;
@@ -1559,16 +1602,20 @@ function evaluate(input) {
   const usages = scored2.map(({ input: tool, totals: totals2 }) => ({ tool: tool.tool, totals: totals2, coverage: tool.coverage }));
   const { S1, S2, S3, safeguards, setupProblems } = mergedSetupRules(setups);
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage2, input.projects);
-  const use = customUse(withSetup.map((tool, index) => ({ setup: setups[index], summaries: tool.input.summaries })), windows, input.self);
-  const S6 = s6(setups.length, use, withSetup.every((tool) => tool.input.complete.mcp && (tool.input.tool !== "claude-code" || tool.input.complete.skills)));
+  const use = customUse(withSetup.map((tool, index) => ({ setup: setups[index], summaries: tool.input.summaries })), windows, input.self, lookup);
+  const useComplete = withSetup.every((tool, index) => useObservationComplete(setups[index], tool.input.complete));
+  const S6 = s6(setups.length, use, useComplete);
   const measuredTools = [...judged.map((tool) => tool.measured), ...web].sort((a, b) => byText8(a.tool, b.tool));
   const board = scoreboard({ merged: { S1, S2, S3, S6, F3, F4, F6, ...intensityRules(usages, usage2) }, tools: measuredTools });
   const guard = safeguardFacts(safeguards);
+  const gate = gateEfficiency(setups);
   const stage = stageOf({
     instructions: instructionFacts(setups, usage2),
     ...steadiness(use),
+    useComplete,
     cliDays: cliDays(setups),
-    gateEfficiency: gateEfficiency(setups).value,
+    gateEfficiency: gate.value,
+    gateEfficiencyMissing: gate.missing,
     gateIntensity: gateIntensity(intensityRules(setups.map((tool) => ({ tool: tool.tool, totals: tool.totals, coverage: tool.coverage })), usage2)),
     safeguardsConfirmed: guard.confirmed,
     safeguardsUnknown: guard.unknown,
@@ -1612,8 +1659,8 @@ var AXIS_NAMES = {
   intensity: { en: "Intensity", ko: "\uAC15\uB3C4" }
 };
 var SUMMARY_COPY = {
-  en: { credentials: "{count} {count:place in your settings has|places in your settings have} an API key or token written as it is. See where in the report page and move {count:it|them} into environment variables.", best: "{name} {value}", gain: "{axis} up to +{gain}", gainBelow: "{axis} up to +{gain} \xB7 now {now}, rises only below {start}", gainAbove: "{axis} up to +{gain} \xB7 now {now}, rises only above {start}", gainBelowTools: "{axis} up to +{gain} \xB7 now {now}, each rises only below {start}", gainAboveTools: "{axis} up to +{gain} \xB7 now {now}, each rises only above {start}", toolJoin: " and ", unmeasured: "{candidates} to clean up \xB7 share not measured", otherTools: "{candidates} to clean up \xB7 share for {tools} not measured", candidates: "{candidates} to clean up", stage: "setup stage {stage} (ceiling {ceiling})", stageTop: "setup stage 4 (no ceiling)", stageCapped: "{base}, average {mean} held at the ceiling" },
-  ko: { credentials: "\uC124\uC815 {count}\uACF3\uC5D0 API \uD0A4\uB098 \uD1A0\uD070\uC774 \uADF8\uB300\uB85C \uC801\uD600 \uC788\uC2B5\uB2C8\uB2E4. \uACB0\uACFC \uD654\uBA74\uC5D0\uC11C \uC704\uCE58\uB97C \uBCF4\uACE0 \uD658\uACBD \uBCC0\uC218\uB85C \uC62E\uAE30\uC138\uC694.", best: "{name} {value}", gain: "{axis} \uCD5C\uB300 +{gain}", gainBelow: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAbove: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainBelowTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAboveTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", toolJoin: "\xB7", unmeasured: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", otherTools: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 {tools}\uC758 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", candidates: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C", stage: "\uC14B\uD305 {stage}\uB2E8\uACC4(\uCC9C\uC7A5 {ceiling}\uC810)", stageTop: "\uC14B\uD305 4\uB2E8\uACC4(\uCC9C\uC7A5 \uC5C6\uC74C)", stageCapped: "{base}, \uD3C9\uADE0 {mean}\uC810\uC774 \uCC9C\uC7A5\uC5D0 \uAC78\uB9BC" }
+  en: { credentials: "{count} {count:place in your settings has|places in your settings have} an API key or token written as it is. See where in the report page and move {count:it|them} into environment variables.", best: "{name} {value}", gain: "{axis} up to +{gain}", gainBelow: "{axis} up to +{gain} \xB7 now {now}, rises only below {start}", gainAbove: "{axis} up to +{gain} \xB7 now {now}, rises only above {start}", gainBelowTools: "{axis} up to +{gain} \xB7 now {now}, each rises only below {start}", gainAboveTools: "{axis} up to +{gain} \xB7 now {now}, each rises only above {start}", hintBelow: "now {now}, rises only below {start}", hintAbove: "now {now}, rises only above {start}", hintBelowTools: "now {now}, each rises only below {start}", hintAboveTools: "now {now}, each rises only above {start}", toolJoin: " and ", unmeasured: "{candidates} to clean up \xB7 share not measured", otherTools: "{candidates} to clean up \xB7 share for {tools} not measured", candidates: "{candidates} to clean up", stage: "setup stage {stage} (ceiling {ceiling})", stageTop: "setup stage 4 (no ceiling)", stageCapped: "{base}, average {mean} held at the ceiling" },
+  ko: { credentials: "\uC124\uC815 {count}\uACF3\uC5D0 API \uD0A4\uB098 \uD1A0\uD070\uC774 \uADF8\uB300\uB85C \uC801\uD600 \uC788\uC2B5\uB2C8\uB2E4. \uACB0\uACFC \uD654\uBA74\uC5D0\uC11C \uC704\uCE58\uB97C \uBCF4\uACE0 \uD658\uACBD \uBCC0\uC218\uB85C \uC62E\uAE30\uC138\uC694.", best: "{name} {value}", gain: "{axis} \uCD5C\uB300 +{gain}", gainBelow: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAbove: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainBelowTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAboveTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintBelow: "\uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintAbove: "\uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintBelowTools: "\uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintAboveTools: "\uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", toolJoin: "\xB7", unmeasured: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", otherTools: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 {tools}\uC758 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", candidates: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C", stage: "\uC14B\uD305 {stage}\uB2E8\uACC4(\uCC9C\uC7A5 {ceiling}\uC810)", stageTop: "\uC14B\uD305 4\uB2E8\uACC4(\uCC9C\uC7A5 \uC5C6\uC74C)", stageCapped: "{base}, \uD3C9\uADE0 {mean}\uC810\uC774 \uCC9C\uC7A5\uC5D0 \uAC78\uB9BC" }
 };
 var REASON_COPY = {
   unsupported: {
@@ -2474,7 +2521,7 @@ var SETUP_COPY = {
       fix: "Use the tools you set up on more days",
       problem: "The tools you set up add up to {value}.",
       prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on most days, or two kinds on two or more days each, reaches full marks.",
-      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 1 if they were used on 12 or more days in all, up to 2. Claude Code shows all three kinds. Codex shows skills by the skill files it opened (it has no other sign of a skill in use, so a file opened only to read it also counts) and MCP servers. Gemini CLI shows MCP servers. Hooks whose owner cannot be told, and MCP servers that are not in your settings, are not counted.",
+      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 1 if they were used on 12 or more days in all, up to 2. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill (it has no other sign of a skill in use, so reading it also counts; printing, copying, or checking the path does not) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers set only for another project, and MCP servers that are not in your settings are not counted.",
       evidence: "Days with hooks {hookDays} \xB7 days with skills {skillDays} \xB7 days with MCP servers {mcpDays} \xB7 days with any of them {setupDays} \xB7 kinds used on 2 or more days {steadyKinds} \xB7 hook runs with an unclear owner {ambiguousHookRuns} \xB7 hook runs with an unknown owner {unknownHookRuns}",
       unit: "{value:point|points} of 2",
       reasons: { no_data: NO_TOOL.en }
@@ -2486,7 +2533,7 @@ var SETUP_COPY = {
       fix: "\uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uB354 \uC5EC\uB7EC \uB0A0 \uC4F0\uAE30",
       problem: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uC758 \uC810\uC218\uAC00 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uC77C\uC5D0 \uB9DE\uB294 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uB9DE\uCD94\uACE0 \uC5EC\uB7EC \uB0A0 \uC4F0\uC138\uC694. \uD55C \uC885\uB958\uB97C \uAC70\uC758 \uB9E4\uC77C \uC4F0\uAC70\uB098, \uB450 \uC885\uB958\uB97C \uAC01\uAC01 \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uBA74 \uB9CC\uC810\uC785\uB2C8\uB2E4.",
-      method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 12\uC77C \uC774\uC0C1\uC774\uBA74 1\uC744 \uB354\uD55C \uAC12\uC785\uB2C8\uB2E4(2\uC5D0\uC11C \uC790\uB984). Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uC5F0 \uC2A4\uD0AC \uD30C\uC77C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5\uACFC \uC124\uC815\uC5D0 \uC5C6\uB294 MCP \uC11C\uBC84\uB294 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 12\uC77C \uC774\uC0C1\uC774\uBA74 1\uC744 \uB354\uD55C \uAC12\uC785\uB2C8\uB2E4(2\uC5D0\uC11C \uC790\uB984). Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uAE54\uB9B0 \uC2A4\uD0AC\uC758 SKILL.md\uB97C \uC77D\uB294 \uBA85\uB839\uC73C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4. \uACBD\uB85C\uB97C \uCC0D\uAC70\uB098 \uC62E\uAE30\uAC70\uB098 \uC788\uB294\uC9C0\uB9CC \uBCF8 \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uCF20 \uC2A4\uD0AC(\uB0B4\uC7A5 \uC2A4\uD0AC\uC740 \uBE8C)\uACFC MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5, \uB2E4\uB978 \uD504\uB85C\uC81D\uD2B8\uC5D0\uB9CC \uB454 \uD6C5\uACFC MCP \uC11C\uBC84, \uC124\uC815\uC5D0 \uC5C6\uB294 MCP \uC11C\uBC84\uB294 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       evidence: "\uD6C5\uC744 \uC4F4 \uB0A0 {hookDays} \xB7 \uC2A4\uD0AC\uC744 \uC4F4 \uB0A0 {skillDays} \xB7 MCP \uC11C\uBC84\uB97C \uC4F4 \uB0A0 {mcpDays} \xB7 \uD558\uB098\uB77C\uB3C4 \uC4F4 \uB0A0 {setupDays} \xB7 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958 {steadyKinds} \xB7 \uC8FC\uC778\uC774 \uBAA8\uD638\uD55C \uD6C5 \uC2E4\uD589 {ambiguousHookRuns} \xB7 \uC8FC\uC778\uC744 \uBAA8\uB974\uB294 \uD6C5 \uC2E4\uD589 {unknownHookRuns}",
       unit: "\uC810/2",
       reasons: { no_data: NO_TOOL.ko }
@@ -2659,6 +2706,7 @@ var COPY2 = {
     ceiling: "ceiling {ceiling}",
     noCeiling: "no ceiling",
     stageOnly: "Your average already reaches it.",
+    stageShort: "Your average is {mean}, so the stage alone does not reach it.",
     thenSteps: "Then fix in this order: {steps}.",
     thenPartial: "Then fix in this order: {steps}. These bring your average to {last}.",
     // 화살표와 숫자 사이는 보통 빈칸이다. 모델이 그대로 옮기기 쉽게 하고, 결과 화면이 둘을 묶어 떨어지지 않게 한다(0.3.0)
@@ -2674,41 +2722,56 @@ var COPY2 = {
     ceiling: "\uCC9C\uC7A5 {ceiling}\uC810",
     noCeiling: "\uCC9C\uC7A5 \uC5C6\uC74C",
     stageOnly: "\uB124 \uAE30\uC900 \uD3C9\uADE0\uC740 \uC774\uBBF8 \uB2FF\uC558\uC2B5\uB2C8\uB2E4.",
+    stageShort: "\uB124 \uAE30\uC900 \uD3C9\uADE0\uC774 {mean}\uC810\uC774\uB77C \uB2E8\uACC4\uB9CC \uCC44\uC6CC\uC11C\uB294 \uB2FF\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
     thenSteps: "\uADF8\uB2E4\uC74C \uACE0\uCE60 \uCC28\uB840: {steps}.",
     thenPartial: "\uADF8\uB2E4\uC74C \uACE0\uCE60 \uCC28\uB840: {steps}. \uC774\uAC83\uC73C\uB85C \uD3C9\uADE0\uC774 {last}\uC810\uC774 \uB429\uB2C8\uB2E4."
   }
 };
 var STAGE_CONDITION_COPY = {
   en: {
-    instructions_or_tool: { todo: "write an instruction file, or use a tool you set up (hook, skill, MCP server) on 2 or more days", unknown: "make the instruction files readable, or use a tool you set up on 2 or more days" },
+    instructions_or_tool: {
+      todo: "write an instruction file, or use a tool you set up (hook, skill, MCP server) on 2 or more days",
+      unknown: "make the instruction files readable, or use a tool you set up on 2 or more days",
+      partial: "write an instruction file, or use a tool you set up on 2 or more days (some records or settings could not be read, so not every day was counted)"
+    },
     instructions: { todo: "write a global or project instruction file (200 bytes or more, not counting blank space)", unknown: "make the instruction files readable" },
-    steady_tool: { todo: "use a tool you set up (hook, skill, MCP server) on 2 or more days" },
-    efficiency: { todo: "raise the gate efficiency (cache hits and tool errors) to {need} (now {current})", unknown: "build up records for the gate efficiency (50 or more non-shell tool results)" },
+    steady_tool: { todo: "use a tool you set up (hook, skill, MCP server) on 2 or more days", partial: "use a tool you set up (hook, skill, MCP server) on 2 or more days (some records or settings could not be read, so not every day was counted)" },
+    efficiency: { todo: "raise the gate efficiency (cache hits and tool errors) to {need} (now {current})", unknown: "build up records for the gate efficiency ({what})" },
     cli_days: { todo: "use the CLI tools on {need} or more days in 30 (now {current})" },
     intensity: { todo: "raise the CLI intensity to {need} (now {current})", unknown: "use the CLI tools enough to measure intensity" },
     global_instructions: { todo: "write global instructions (200 bytes or more, not counting blank space)", unknown: "make the global instruction files readable" },
     project_instructions: { todo: "write project instructions in a project you work in (200 bytes or more, separate from the global file)", unknown: "make the project instruction files readable" },
-    setup_days: { todo: "use the tools you set up on {need} or more days in 30 (now {current})" },
+    setup_days: { todo: "use the tools you set up on {need} or more days in 30 (now {current})", partial: "use the tools you set up on {need} or more days in 30 ({current} found; some records or settings could not be read)" },
     safeguards: { todo: "keep a safeguard in every tool (no bypass mode, no full access without approval)", unknown: "make every tool's safety settings readable" },
     all_axes: { todo: "use the tools enough for all four dimensions to be measured" }
   },
   ko: {
-    instructions_or_tool: { todo: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uB9CC\uB4E4\uAC70\uB098, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30", unknown: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAC70\uB098, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30" },
+    instructions_or_tool: {
+      todo: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uB9CC\uB4E4\uAC70\uB098, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30",
+      unknown: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAC70\uB098, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30",
+      partial: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uB9CC\uB4E4\uAC70\uB098, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30(\uAE30\uB85D\uC774\uB098 \uC124\uC815\uC744 \uB2E4 \uC77D\uC9C0 \uBABB\uD574 \uC4F4 \uB0A0\uC744 \uB2E4 \uC138\uC9C0 \uBABB\uD568)"
+    },
     instructions: { todo: "\uC804\uC5ED\uC774\uB098 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
-    steady_tool: { todo: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30" },
-    efficiency: { todo: "\uAD00\uBB38 \uD6A8\uC728(\uCE90\uC2DC \uC801\uC911\uACFC \uB3C4\uAD6C \uC624\uB958)\uC744 {need} \uC774\uC0C1\uC73C\uB85C(\uC9C0\uAE08 {current})", unknown: "\uAD00\uBB38 \uD6A8\uC728\uC744 \uB0BC \uAE30\uB85D \uC313\uAE30(\uC178 \uBC16 \uB3C4\uAD6C \uACB0\uACFC 50\uAC1C \uC774\uC0C1)" },
+    steady_tool: { todo: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30", partial: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30(\uAE30\uB85D\uC774\uB098 \uC124\uC815\uC744 \uB2E4 \uC77D\uC9C0 \uBABB\uD574 \uC4F4 \uB0A0\uC744 \uB2E4 \uC138\uC9C0 \uBABB\uD568)" },
+    efficiency: { todo: "\uAD00\uBB38 \uD6A8\uC728(\uCE90\uC2DC \uC801\uC911\uACFC \uB3C4\uAD6C \uC624\uB958)\uC744 {need} \uC774\uC0C1\uC73C\uB85C(\uC9C0\uAE08 {current})", unknown: "\uAD00\uBB38 \uD6A8\uC728\uC744 \uB0BC \uAE30\uB85D \uC313\uAE30({what})" },
     cli_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 CLI\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)" },
     intensity: { todo: "CLI \uAC15\uB3C4\uB97C {need} \uC774\uC0C1\uC73C\uB85C(\uC9C0\uAE08 {current})", unknown: "\uAC15\uB3C4\uB97C \uC7B4 \uB9CC\uD07C CLI \uC4F0\uAE30" },
     global_instructions: { todo: "\uC804\uC5ED \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
     project_instructions: { todo: "\uC77C\uD558\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1, \uC804\uC5ED \uD30C\uC77C\uACFC \uB530\uB85C)", unknown: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
-    setup_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)" },
+    setup_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)", partial: "30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uCC3E\uC740 \uB0A0 {current}\uC77C, \uAE30\uB85D\uC774\uB098 \uC124\uC815\uC744 \uB2E4 \uC77D\uC9C0 \uBABB\uD568)" },
     safeguards: { todo: "\uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804\uC7A5\uCE58 \uB450\uAE30(\uAD8C\uD55C \uC6B0\uD68C \uBAA8\uB4DC, \uC2B9\uC778 \uC5C6\uB294 \uC804\uBA74 \uD5C8\uC6A9\uC744 \uC4F0\uC9C0 \uC54A\uAE30)", unknown: "\uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804 \uC124\uC815\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
     all_axes: { todo: "\uB124 \uAE30\uC900\uC744 \uBAA8\uB450 \uC7B4 \uB9CC\uD07C \uC4F0\uAE30" }
   }
 };
+var EFFICIENCY_GAP = {
+  en: { cache: "responses with token records", results: "50 or more non-shell tool results" },
+  ko: { cache: "\uD1A0\uD070 \uAE30\uB85D\uC774 \uC788\uB294 \uC751\uB2F5", results: "\uC178 \uBC16 \uB3C4\uAD6C \uACB0\uACFC 50\uAC1C \uC774\uC0C1" }
+};
 function stageConditionText(condition, lang) {
   const copy2 = STAGE_CONDITION_COPY[lang][condition.id];
-  return fill(condition.unknown && copy2.unknown !== void 0 ? copy2.unknown : copy2.todo, { need: condition.need ?? 0, current: condition.current ?? 0 });
+  const template = condition.unknown ? condition.partial === true && copy2.partial !== void 0 ? copy2.partial : copy2.unknown ?? copy2.todo : copy2.todo;
+  const what = (condition.missing ?? ["results"]).map((part) => EFFICIENCY_GAP[lang][part]).join(", ");
+  return fill(template, { need: condition.need ?? 0, current: condition.current ?? 0, what });
 }
 function nextGradeText(next, nameOf, lang) {
   const copy2 = COPY2[lang];
@@ -2717,7 +2780,7 @@ function nextGradeText(next, nameOf, lang) {
   const conditions = next.stage.conditions.map((condition) => stageConditionText(condition, lang)).join(copy2.join);
   const ceiling = next.stage.stage === 4 ? copy2.noCeiling : fill(copy2.ceiling, { ceiling: next.stage.ceiling });
   const head = fill(copy2.stage, { need: next.need, grade: next.grade, stage: next.stage.stage, ceiling, conditions });
-  if (next.steps.length === 0) return head + " " + copy2.stageOnly;
+  if (next.steps.length === 0) return head + " " + (next.reaches ? copy2.stageOnly : fill(copy2.stageShort, { mean: next.mean }));
   const last = next.steps.at(-1);
   return head + " " + fill(next.reaches ? copy2.thenSteps : copy2.thenPartial, { steps, last: last.mean });
 }
@@ -2966,7 +3029,7 @@ function nextGrade(rules, score, exclude = /* @__PURE__ */ new Set(), stages = n
     steps.push({ ruleId: best.rule.ruleId, axis: best.rule.axis, aq, grade: gradeOf(aq).grade, mean: stepMean });
   }
   if (steps.length === 0 && stage === null) return null;
-  return { grade: target.grade, need: target.at - score.aq, steps, reaches: (steps.at(-1)?.mean ?? mean) >= target.at && Math.min(steps.at(-1)?.mean ?? mean, ceiling) >= target.at, stage };
+  return { grade: target.grade, need: target.at - score.aq, steps, reaches: (steps.at(-1)?.mean ?? mean) >= target.at && Math.min(steps.at(-1)?.mean ?? mean, ceiling) >= target.at, mean, stage };
 }
 
 // src/core/result/coverage.ts
@@ -3568,18 +3631,16 @@ function beyondZeroMark(ruleId, value) {
 }
 function fixDetail(fix, lang) {
   const copy2 = SUMMARY_COPY[lang];
+  const spec = ruleSpec(fix.ruleId);
+  const below = spec.zeroAt > spec.fullAt;
+  const perTool = fix.tools.length >= 2;
+  const beyond = perTool ? fix.tools.some((tool) => beyondZeroMark(fix.ruleId, tool.value)) : fix.value !== null && beyondZeroMark(fix.ruleId, fix.value);
+  const hint = fix.value !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond ? { now: perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy2.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang), start: ruleValueText(fix.ruleId, spec.zeroAt, lang) } : null;
   if (fix.gain !== null) {
-    const spec = ruleSpec(fix.ruleId);
-    const below = spec.zeroAt > spec.fullAt;
-    const perTool = fix.tools.length >= 2;
-    const beyond = perTool ? fix.tools.some((tool) => beyondZeroMark(fix.ruleId, tool.value)) : fix.value !== null && beyondZeroMark(fix.ruleId, fix.value);
-    if (fix.value !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond) {
-      const template = perTool ? below ? copy2.gainBelowTools : copy2.gainAboveTools : below ? copy2.gainBelow : copy2.gainAbove;
-      const now = perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy2.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang);
-      return fill(template, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain, now, start: ruleValueText(fix.ruleId, spec.zeroAt, lang) });
-    }
+    if (hint !== null) return fill(perTool ? below ? copy2.gainBelowTools : copy2.gainAboveTools : below ? copy2.gainBelow : copy2.gainAbove, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain, ...hint });
     return fill(copy2.gain, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain });
   }
+  if (fix.measured && hint !== null) return fill(perTool ? below ? copy2.hintBelowTools : copy2.hintAboveTools : below ? copy2.hintBelow : copy2.hintAbove, hint);
   if (!fix.measured) return fill(copy2.unmeasured, { candidates: fix.candidates });
   if (fix.unmeasuredTools.length > 0) return fill(copy2.otherTools, { candidates: fix.candidates, tools: fix.unmeasuredTools.map((tool) => TOOL_NAMES[tool][lang]).join(", ") });
   return fill(copy2.candidates, { candidates: fix.candidates });
@@ -3632,7 +3693,7 @@ function checkupSummary(result, reportPath) {
     axes: result.axes.map((axis) => ({ axis: axis.axis, score: axis.score })),
     best: strength === null ? null : { ruleId: strength.ruleId, axis: strength.axis, kind: strength.kind, value: strength.value },
     fixFirst,
-    nextGrade: result.nextGrade === null ? null : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, steps: result.nextGrade.steps.map((step) => ({ ...step })), stage: result.nextGrade.stage === null ? null : { ...result.nextGrade.stage, conditions: result.nextGrade.stage.conditions.map((condition) => ({ ...condition })) } },
+    nextGrade: result.nextGrade === null ? null : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, mean: result.nextGrade.mean, steps: result.nextGrade.steps.map((step) => ({ ...step })), stage: result.nextGrade.stage === null ? null : { ...result.nextGrade.stage, conditions: result.nextGrade.stage.conditions.map((condition) => ({ ...condition })) } },
     notices: result.notices.map(summaryNotice),
     credentialPlaces: result.details.credentialPlaces.map((place) => ({ ...place })),
     ignored: [...result.ignored],
@@ -3770,6 +3831,7 @@ var REPORT_COPY = {
   nextStageLeadTop: { en: "{need} {need:point|points} to grade {grade}. It needs setup stage 4 first (no ceiling).", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uBA3C\uC800 \uC14B\uD305 4\uB2E8\uACC4(\uCC9C\uC7A5 \uC5C6\uC74C)\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4." },
   nextStageTitle: { en: "Setup stage {stage}", ko: "\uC14B\uD305 {stage}\uB2E8\uACC4 \uC870\uAC74" },
   nextStageMet: { en: "Your average already reaches the grade once the stage is met.", ko: "\uB2E8\uACC4\uB9CC \uCC44\uC6B0\uBA74 \uC9C0\uAE08 \uD3C9\uADE0\uC73C\uB85C \uB2FF\uC2B5\uB2C8\uB2E4." },
+  nextStageShort: { en: "Your average is {mean}, so the stage alone does not reach the grade.", ko: "\uB124 \uAE30\uC900 \uD3C9\uADE0\uC774 {mean}\uC810\uC774\uB77C \uB2E8\uACC4\uB9CC \uCC44\uC6CC\uC11C\uB294 \uB2FF\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4." },
   stageLabel: { en: "Setup stage", ko: "\uC14B\uD305 \uB2E8\uACC4" },
   stageLine: { en: "Stage {stage} of 4 \xB7 ceiling {ceiling}", ko: "{stage}\uB2E8\uACC4(4\uB2E8\uACC4 \uC911) \xB7 \uCC9C\uC7A5 {ceiling}\uC810" },
   stageTop: { en: "Stage 4 of 4 \xB7 no ceiling", ko: "4\uB2E8\uACC4(4\uB2E8\uACC4 \uC911) \xB7 \uCC9C\uC7A5 \uC5C6\uC74C" },
@@ -4405,7 +4467,7 @@ table.tv td.n{font-family:var(--mono);text-align:right}
 .partial svg{margin-top:2px}
 .partial p{margin:0;font-size:14px;color:var(--ink)}
 .partial p+p{margin-top:4px}
-.next{border-top:1px dashed var(--mute);padding:22px 0 14px}.next .lead{margin:6px 0 0;font-size:14px;color:var(--ink2)}.next .need{margin:12px 0 0;padding:12px 14px;border:1px solid var(--hair);border-left:4px solid var(--teal);background:var(--wash)}.next .need b{font-size:15px}.next .need ul{margin:6px 0 0;padding:0 0 0 18px;font-size:14px;line-height:1.5}.next .need p{margin:6px 0 0;font-size:14px;color:var(--ink2)}.stagewrap{margin-top:12px}table.stages caption{text-align:left;font-size:13px;font-weight:700;color:var(--ink2);padding:0 0 6px}table.stages td{white-space:normal}.steps{margin:10px 0 0;padding:0;list-style:none;counter-reset:step}.step{counter-increment:step;position:relative;padding:12px 0 12px 36px;border-top:1px solid var(--hair)}.step:first-child{border-top:0}.step::before{content:counter(step);position:absolute;left:0;top:13px;width:24px;height:24px;border-radius:50%;background:var(--teal);color:#fff;font:700 12px/24px var(--mono);text-align:center}.step .sh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;align-items:baseline}.step .sh b{font-size:16px;line-height:1.35;letter-spacing:-.01em;flex:1 1 12em;min-width:0}.step .aq{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--up);white-space:nowrap}.step p{margin:4px 0 0;font-size:14px;color:var(--ink2)}.step p.fix{color:var(--ink)}.step .now{font-variant-numeric:tabular-nums}.how-score{border-top:1px dashed var(--mute);padding:22px 0 18px}.rulesum{margin:10px 0 0;padding:0 0 0 18px;display:grid;gap:4px;font-size:14px;color:var(--ink);line-height:1.5}.ruletable{margin-top:12px}.ruletable>summary{font-size:13px;font-weight:700;color:var(--ink2);cursor:pointer}.ruletable .tvwrap{max-height:none;margin-top:8px}table.rules tr.grp th{background:var(--wash);font-weight:800;color:var(--ink)}table.tv th.n{text-align:right;white-space:nowrap}table.rules td{white-space:nowrap}table.rules th[scope=row]{min-width:9em}.notices{border-top:1px dashed var(--mute);padding:18px 0 16px}
+.next{border-top:1px dashed var(--mute);padding:22px 0 14px}.next .lead{margin:6px 0 0;font-size:14px;color:var(--ink2)}.next .need{margin:12px 0 0;padding:12px 14px;border:1px solid var(--hair);border-left:4px solid var(--teal);background:var(--wash)}.next .need b{font-size:15px}.next .need ul{margin:6px 0 0;padding:0 0 0 18px;font-size:14px;line-height:1.5}.next .need p{margin:6px 0 0;font-size:14px;color:var(--ink2)}.stagewrap{margin-top:12px;max-height:none}table.stages caption{text-align:left;font-size:13px;font-weight:700;color:var(--ink2);padding:0 0 6px}table.stages td{white-space:normal}.steps{margin:10px 0 0;padding:0;list-style:none;counter-reset:step}.step{counter-increment:step;position:relative;padding:12px 0 12px 36px;border-top:1px solid var(--hair)}.step:first-child{border-top:0}.step::before{content:counter(step);position:absolute;left:0;top:13px;width:24px;height:24px;border-radius:50%;background:var(--teal);color:#fff;font:700 12px/24px var(--mono);text-align:center}.step .sh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;align-items:baseline}.step .sh b{font-size:16px;line-height:1.35;letter-spacing:-.01em;flex:1 1 12em;min-width:0}.step .aq{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--up);white-space:nowrap}.step p{margin:4px 0 0;font-size:14px;color:var(--ink2)}.step p.fix{color:var(--ink)}.step .now{font-variant-numeric:tabular-nums}.how-score{border-top:1px dashed var(--mute);padding:22px 0 18px}.rulesum{margin:10px 0 0;padding:0 0 0 18px;display:grid;gap:4px;font-size:14px;color:var(--ink);line-height:1.5}.ruletable{margin-top:12px}.ruletable>summary{font-size:13px;font-weight:700;color:var(--ink2);cursor:pointer}.ruletable .tvwrap{max-height:none;margin-top:8px}table.rules tr.grp th{background:var(--wash);font-weight:800;color:var(--ink)}table.tv th.n{text-align:right;white-space:nowrap}table.rules td{white-space:nowrap}table.rules th[scope=row]{min-width:9em}.notices{border-top:1px dashed var(--mute);padding:18px 0 16px}
 .notices ul{margin:10px 0 0;padding:0;list-style:none;display:grid;gap:8px}
 .notices li{display:grid;grid-template-columns:20px 1fr;gap:8px;font-size:14px;color:var(--ink)}
 .notices .spots{grid-column:2;margin:2px 0 0;gap:2px}
@@ -4539,7 +4601,7 @@ function nextPath(view, lang) {
   const lead = textsOf2(
     (l) => plan.stage !== null ? fill((plan.stage.stage === 4 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling }) : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === void 0 ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`)
   );
-  const need = plan.stage === null ? "" : `<div class="need"><b>${both(copy("nextStageTitle", { stage: plan.stage.stage }))}</b><ul>${plan.stage.conditions.map((condition) => `<li>${both(condition)}</li>`).join("")}</ul>${plan.steps.length === 0 ? `<p>${both(REPORT_COPY.nextStageMet)}</p>` : ""}</div>`;
+  const need = plan.stage === null ? "" : `<div class="need"><b>${both(copy("nextStageTitle", { stage: plan.stage.stage }))}</b><ul>${plan.stage.conditions.map((condition) => `<li>${both(condition)}</li>`).join("")}</ul>${plan.steps.length === 0 ? `<p>${both(plan.reaches ? REPORT_COPY.nextStageMet : copy("nextStageShort", { mean: plan.mean }))}</p>` : ""}</div>`;
   const steps = plan.steps.map((step) => {
     const finding = view.findings.find((candidate) => candidate.ruleId === step.ruleId);
     if (finding === void 0) return "";
@@ -4700,9 +4762,10 @@ function historyChart(view) {
   const lines = [...new Set(points.map((point) => point.segment))].map((id) => points.flatMap((point, index) => point.segment === id ? [`${x(index)},${y(point.aq)}`] : [])).filter((coords) => coords.length >= 2).map((coords) => `<polyline points="${coords.join(" ")}"/>`).join("");
   const dots = points.map((point, index) => `<circle cx="${x(index)}" cy="${y(point.aq)}" r="2.5"/>`).join("");
   const [before, last] = [points[points.length - 2], points[points.length - 1]];
+  const latestScored = view.history.at(-1)?.aq !== null;
   const delta = before.segment === last.segment ? last.aq - before.aq : null;
   const d = delta === null ? "" : delta > 0 ? `+${delta}` : String(delta);
-  const deltaLine = delta === null ? `<p class="histd">${both(REPORT_COPY.histNewRules)}</p>` : `<p class="histd">${both(copy("histDelta", { d }))}</p>`;
+  const deltaLine = !latestScored ? "" : delta === null ? `<p class="histd">${both(REPORT_COPY.histNewRules)}</p>` : `<p class="histd">${both(copy("histDelta", { d }))}</p>`;
   const many = new Set(points.map((point) => point.rulesVersion)).size > 1;
   const list = points.map((point) => many ? fill(REPORT_COPY.histPoint.ko, { aq: point.aq, v: point.rulesVersion }) : String(point.aq)).join(", ");
   const listEn = points.map((point) => many ? fill(REPORT_COPY.histPoint.en, { aq: point.aq, v: point.rulesVersion }) : String(point.aq)).join(", ");
@@ -4852,6 +4915,7 @@ function reportView(result, run2) {
       grade: result.nextGrade.grade,
       need: result.nextGrade.need,
       reaches: result.nextGrade.reaches,
+      mean: result.nextGrade.mean,
       steps: result.nextGrade.steps.map((step) => ({ ruleId: step.ruleId, aq: step.aq })),
       stage: result.nextGrade.stage === null ? null : { stage: result.nextGrade.stage.stage, ceiling: result.nextGrade.stage.ceiling, conditions: result.nextGrade.stage.conditions.map((condition) => ({ en: stageConditionText(condition, "en"), ko: stageConditionText(condition, "ko") })) }
     },
@@ -6797,15 +6861,38 @@ var EXEC_TOOLS = /* @__PURE__ */ new Map([
 var CODEX_SHELL_TOOLS = ["shell"];
 var NON_TOOL_ITEMS = /* @__PURE__ */ new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
 var CALL_TYPES = /* @__PURE__ */ new Set(["function_call", "custom_tool_call", "web_search_call"]);
-var SKILL_FILE = /[\\/]+skills[\\/]+([^\\/:*?"<>|'`$\s]+)[\\/]+SKILL\.md/gi;
-var EXEC_CALLS = /* @__PURE__ */ new Set(["exec", "shell", "exec_command", "local_shell", "unified_exec"]);
-function skillFileNames(text) {
-  if (!text.includes("SKILL.md")) return [];
-  const names2 = /* @__PURE__ */ new Set();
-  for (const match of text.matchAll(SKILL_FILE)) names2.add(match[1]);
-  return [...names2];
+var SKILL_FILE = /([^\\/:*?"<>|'`$\s]+)[\\/]+skills[\\/]+([^\\/:*?"<>|'`$\s]+)[\\/]+SKILL\.md(?![^\s"'`;|&)<>,\]}])/gi;
+var COMMAND_BREAK = /;|&&|\|\||\||\n|&/g;
+var READ_VERB = /(?:^|[\s"'(`=.])(?:cat|type|gc|get-content|sed|head|tail|less|more|nl|bat|awk|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile)(?=[\s"'`()]|$)/i;
+function unescapeCode(text) {
+  return text.replace(/\\(.)/gs, (_, next) => next === "n" ? "\n" : next === "t" ? "	" : next === "r" ? "\r" : next);
 }
-var CODEX_PARSER_VERSION = 4;
+var EXEC_CALLS = /* @__PURE__ */ new Set(["exec", "shell", "exec_command", "local_shell", "unified_exec"]);
+function commandTextOf(raw) {
+  let args;
+  try {
+    args = JSON.parse(raw);
+  } catch {
+    return unescapeCode(raw);
+  }
+  const textOf = (value) => typeof value === "string" ? value : Array.isArray(value) ? value.filter((part) => typeof part === "string").join(" ") : null;
+  if (typeof args !== "object" || args === null || Array.isArray(args)) return textOf(args) ?? "";
+  const record = args;
+  return ["cmd", "command", "input"].flatMap((key) => textOf(record[key]) ?? []).join("\n");
+}
+function skillFilePlaces(command) {
+  if (!/skill\.md/i.test(command)) return [];
+  const places = /* @__PURE__ */ new Set();
+  for (const match of command.matchAll(SKILL_FILE)) {
+    const at = match.index;
+    let start = 0;
+    for (const brk of command.slice(0, at).matchAll(COMMAND_BREAK)) start = brk.index + brk[0].length;
+    if (!READ_VERB.test(command.slice(start, at))) continue;
+    places.add(`${match[1]}/skills/${match[2]}`.toLowerCase());
+  }
+  return [...places];
+}
+var CODEX_PARSER_VERSION = 5;
 var SUB_THREAD_SOURCES = /* @__PURE__ */ new Set(["subagent", "guardian_review", "memory_consolidation"]);
 var obj2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
 var num2 = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -7020,10 +7107,10 @@ var CodexSessionParser = class {
         this.groupCalls.set(date, (this.groupCalls.get(date) ?? 0) + 1);
         const callName = str2(payload.name);
         const text = callName !== null && EXEC_CALLS.has(callName) ? typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null : null;
-        const names2 = text === null ? [] : skillFileNames(text);
-        if (names2.length > 0) {
+        const places = text === null ? [] : skillFilePlaces(commandTextOf(text));
+        if (places.length > 0) {
           const reads = this.day(date).skillReads;
-          for (const name of names2.map(fnv1a64)) reads[name] = (Object.hasOwn(reads, name) ? reads[name] : 0) + 1;
+          for (const place of places.map(fnv1a64)) reads[place] = (Object.hasOwn(reads, place) ? reads[place] : 0) + 1;
         }
       }
       return;
@@ -7223,7 +7310,7 @@ var GEMINI_USAGE_MARKERS = [
 ];
 
 // src/adapters/gemini/parser.ts
-var GEMINI_PARSER_VERSION = 2;
+var GEMINI_PARSER_VERSION = 3;
 var GEMINI_SHELL_TOOLS = ["run_shell_command"];
 var SUBAGENT_TOOLS2 = /* @__PURE__ */ new Set(["invoke_agent"]);
 var SKILL_TOOL = "activate_skill";
@@ -7250,6 +7337,17 @@ function geminiMcpServerKey(toolName) {
   const cut = rest.indexOf("_");
   const server = cut === -1 ? rest : rest.slice(0, cut);
   return server === "" ? null : server;
+}
+function geminiMcpServerCandidates(toolName) {
+  if (!toolName.startsWith(MCP_PREFIX)) return [];
+  const parts = toolName.slice(MCP_PREFIX.length).split("_");
+  if (parts.length === 1) return parts[0] === "" ? [] : [parts[0]];
+  const out = [];
+  for (let end = 1; end < parts.length; end++) {
+    const server = parts.slice(0, end).join("_");
+    if (server !== "") out.push(server);
+  }
+  return out;
 }
 var NOT_HUMAN_HEADS = ["/", "?", "<session_context>", "<hook_context>", "<state_snapshot>"];
 var humanText = (text) => {
@@ -7541,8 +7639,8 @@ var GeminiSessionParser = class {
       } else if (status === "cancelled") {
         counts.unknownDenial++;
       }
-      if (server !== null) bump2(day.mcpCalls, server);
-      if (name === SKILL_TOOL) {
+      for (const candidate of geminiMcpServerCandidates(name)) bump2(day.mcpCalls, candidate);
+      if (name === SKILL_TOOL && status === "success") {
         const skill = str3(obj3(call.args)?.name);
         if (skill !== null) this.skillSignal(day, skill).tool++;
       }
@@ -10284,7 +10382,8 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
     }
     const same = info.realPath !== null && sameAsGlobal.has(info.realPath);
     const bytes = Buffer.byteLength(read.text, "utf8");
-    set.files.push({ path, realPath: info.realPath, bytes, contentBytes: Buffer.byteLength(read.text.replace(/\s/gu, ""), "utf8"), hasContent: /\S/u.test(read.text), sameAsGlobal: same });
+    const content = read.text.replace(/\s/gu, "");
+    set.files.push({ path, realPath: info.realPath, bytes, contentBytes: Buffer.byteLength(content, "utf8"), contentDigest: fnv1a64(content), hasContent: /\S/u.test(read.text), sameAsGlobal: same });
     set.bytes += bytes;
     const chars = countChars(read.text);
     set.chars.ascii += chars.ascii;
@@ -11126,19 +11225,19 @@ async function scanClaudeSetup(input) {
       const fingerprint = hookFingerprint(command);
       if (fingerprint === null) continue;
       let owner = owners.get(fingerprint);
-      if (owner === void 0) owners.set(fingerprint, owner = { inSettings: false, inManaged: false, plugins: /* @__PURE__ */ new Set() });
+      if (owner === void 0) owners.set(fingerprint, owner = { inUserSettings: false, projectRoots: /* @__PURE__ */ new Set(), inManaged: false, plugins: /* @__PURE__ */ new Set() });
       mark(owner);
     }
   };
-  own(userView.hooks, (owner) => owner.inSettings = true);
-  for (const c of contexts.values()) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => owner.inSettings = true);
+  own(userView.hooks, (owner) => owner.inUserSettings = true);
+  for (const [root, c] of contexts) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => owner.projectRoots.add(root));
   for (const { hooks } of managedLayer.hookSources) own(hooks, (owner) => owner.inManaged = true);
   for (const plugin of allPlugins) {
     const forced = managedView.enabledPlugins[plugin.id] === true;
     if (!forced && !pluginContexts(plugin).some((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled))) continue;
     for (const events of plugin.hookEvents) own(events, (owner) => forced ? owner.inManaged = true : owner.plugins.add(plugin.id));
   }
-  const commandOwners = [...owners.entries()].sort(([a], [b]) => cmp2(a, b)).map(([fingerprint, owner]) => ({ fingerprint, inSettings: owner.inSettings, inManaged: owner.inManaged, plugins: [...owner.plugins].sort(cmp2) }));
+  const commandOwners = [...owners.entries()].sort(([a], [b]) => cmp2(a, b)).map(([fingerprint, owner]) => ({ fingerprint, inUserSettings: owner.inUserSettings, projectRoots: [...owner.projectRoots].sort(cmp2), inManaged: owner.inManaged, plugins: [...owner.plugins].sort(cmp2) }));
   const mentionedByHook = (skill) => {
     const fragments = [normalizePath(skill.path), skill.realPath ?? "", `/skills/${skill.dirName}`].filter((f) => f !== "").map((f) => f.toLowerCase());
     return commandTexts.some((text) => fragments.some((fragment) => text.includes(fragment)));
@@ -13347,9 +13446,7 @@ var cmp5 = (a, b) => (a ?? "") < (b ?? "") ? -1 : (a ?? "") > (b ?? "") ? 1 : 0;
 var SCOPE_ORDER6 = { user: 0, local: 1, project: 2, plugin: 3, "claude-ai": 4 };
 var known = (status) => status === "ok" || status === "missing";
 function geminiServerRecordName(name) {
-  const valid = name.replace(/[^a-zA-Z0-9_\-.:]/g, "_");
-  const cut = valid.indexOf("_");
-  return cut === -1 ? valid : valid.slice(0, cut);
+  return name.replace(/[^a-zA-Z0-9_\-.:]/g, "_");
 }
 async function realOrSelf(path) {
   if (await reachesNetwork(path)) return path;

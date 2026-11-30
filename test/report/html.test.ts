@@ -509,6 +509,16 @@ describe("점검 이력 그래프의 규칙 버전(규칙 2.0.0)", () => {
     expect(count(html, "<polyline")).toBe(0);
     expect(html).not.toContain("+3");
   });
+  it("이번 점검이 점수를 내지 않았으면 지난 두 점검의 차이를 이번 변화로 적지 않는다. 앞 버전의 선은 그대로 둔다(짝 5차)", () => {
+    const html = chart([
+      { at: "2026-11-01T00:00:00.000Z", aq: 60, rulesVersion: "1.0.0" },
+      { at: "2026-11-02T00:00:00.000Z", aq: 70, rulesVersion: "1.0.0" },
+      { at: "2026-11-03T00:00:00.000Z", aq: null, rulesVersion: "2.0.0" },
+    ]);
+    expect(count(html, "<polyline")).toBe(1);
+    expect(html).not.toContain(esc("지난 점검보다 +10"));
+    expect(html).not.toContain('class="histd"');
+  });
   it("읽기 보조 목록에 점마다 규칙 버전을 적는다", () => {
     const html = chart([
       { at: "2026-11-01T00:00:00.000Z", aq: 87, rulesVersion: "1.0.0" },

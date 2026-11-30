@@ -176,18 +176,21 @@ export function beyondZeroMark(ruleId: RuleId, value: number): boolean {
  */
 export function fixDetail(fix: FixDetailInput, lang: Lang): string {
   const copy = SUMMARY_COPY[lang];
+  const spec = ruleSpec(fix.ruleId);
+  const below = spec.zeroAt > spec.fullAt;
+  const perTool = fix.tools.length >= 2;
+  const beyond = perTool ? fix.tools.some((tool) => beyondZeroMark(fix.ruleId, tool.value)) : fix.value !== null && beyondZeroMark(fix.ruleId, fix.value);
+  // 0점이고 0점 기준보다 나쁘면 지금 값과 점수가 오르기 시작하는 값을 적는다. 예상 효과(기준 점수가 오르는 폭)는 셀 수 있을 때만 붙인다(짝 5차)
+  const hint =
+    fix.value !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond
+      ? { now: perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang), start: ruleValueText(fix.ruleId, spec.zeroAt, lang) }
+      : null;
   if (fix.gain !== null) {
-    const spec = ruleSpec(fix.ruleId);
-    const below = spec.zeroAt > spec.fullAt;
-    const perTool = fix.tools.length >= 2;
-    const beyond = perTool ? fix.tools.some((tool) => beyondZeroMark(fix.ruleId, tool.value)) : fix.value !== null && beyondZeroMark(fix.ruleId, fix.value);
-    if (fix.value !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond) {
-      const template = perTool ? (below ? copy.gainBelowTools : copy.gainAboveTools) : below ? copy.gainBelow : copy.gainAbove;
-      const now = perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang);
-      return fill(template, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain, now, start: ruleValueText(fix.ruleId, spec.zeroAt, lang) });
-    }
+    if (hint !== null) return fill(perTool ? (below ? copy.gainBelowTools : copy.gainAboveTools) : below ? copy.gainBelow : copy.gainAbove, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain, ...hint });
     return fill(copy.gain, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain });
   }
+  // 득점 규칙을 하나도 못 잰 기준이라 고쳐도 기준 점수가 없으면 효과 숫자 없이 값만 적는다
+  if (fix.measured && hint !== null) return fill(perTool ? (below ? copy.hintBelowTools : copy.hintAboveTools) : below ? copy.hintBelow : copy.hintAbove, hint);
   if (!fix.measured) return fill(copy.unmeasured, { candidates: fix.candidates });
   if (fix.unmeasuredTools.length > 0) return fill(copy.otherTools, { candidates: fix.candidates, tools: fix.unmeasuredTools.map((tool) => TOOL_NAMES[tool][lang]).join(", ") });
   return fill(copy.candidates, { candidates: fix.candidates });
@@ -248,7 +251,7 @@ export function checkupSummary(result: CheckupResult, reportPath: string | null)
     nextGrade:
       result.nextGrade === null
         ? null
-        : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, steps: result.nextGrade.steps.map((step) => ({ ...step })), stage: result.nextGrade.stage === null ? null : { ...result.nextGrade.stage, conditions: result.nextGrade.stage.conditions.map((condition) => ({ ...condition })) } },
+        : { grade: result.nextGrade.grade, need: result.nextGrade.need, reaches: result.nextGrade.reaches, mean: result.nextGrade.mean, steps: result.nextGrade.steps.map((step) => ({ ...step })), stage: result.nextGrade.stage === null ? null : { ...result.nextGrade.stage, conditions: result.nextGrade.stage.conditions.map((condition) => ({ ...condition })) } },
     notices: result.notices.map(summaryNotice),
     credentialPlaces: result.details.credentialPlaces.map((place) => ({ ...place })),
     ignored: [...result.ignored],

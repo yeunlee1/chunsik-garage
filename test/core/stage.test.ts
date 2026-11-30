@@ -7,10 +7,12 @@ import { CLAUDE_COVERAGE } from "../../src/adapters/claude/observation.ts";
 import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
 import type { ToolSetup } from "../../src/core/metrics/setup.ts";
 import { projectUsage, projectLookup } from "../../src/core/projects.ts";
-import { cliDays, customUse, gateEfficiency, instructionFacts, LEGACY_SHARED_HOOK, s6, safeguardFacts, stageOf, type StageFacts } from "../../src/core/stage.ts";
+import { cliDays, codexSkillPlaceKey, customUse, gateEfficiency, GEMINI_BUILTIN_SKILLS, instructionFacts, LEGACY_SHARED_HOOK, s6, safeguardFacts, stageOf, useObservationComplete, type StageFacts } from "../../src/core/stage.ts";
+import { stageConditionText } from "../../src/core/copy/next-grade.ts";
+import { globalInstructionPresence } from "../../src/core/metrics/setup.ts";
 import { toolTotals } from "../../src/core/totals.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts } from "../../src/scan/types.ts";
-import { codexFacts, facts, instructionFile, instructions, mcpServer, project, skill } from "../helpers/facts.ts";
+import { codexFacts, codexProject, facts, instructionFile, instructions, mcpServer, project, skill } from "../helpers/facts.ts";
 import { SELF } from "../helpers/ladder.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
@@ -42,10 +44,50 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     const use = customUse([claude({ skills }, [on("2026-11-10", { skillSignals: { aq: { tool: 1 } } }), on("2026-11-11", { skillSignals: { helper: { tool: 1 } } })])], windows, SELF);
     expect(use.days.skills).toEqual(["2026-11-11"]);
   });
-  it("Codex는 연 SKILL.md의 폴더 이름을 깐 스킬의 폴더 이름과 맞춘다. 깔지 않은 이름은 세지 않는다", () => {
-    const skills = [skill("helper", { path: "/home/u/.codex/skills/helper", recordNames: ["helper-skill"] })];
-    const use = customUse([codex({ skills }, [on("2026-11-10", { skillReads: { [fnv1a64("helper")]: 1 } }), on("2026-11-11", { skillReads: { [fnv1a64("stranger")]: 3 } })])], windows, SELF);
-    expect(use.days.skills).toEqual(["2026-11-10"]);
+  it("Codex는 읽은 SKILL.md의 자리(<위 폴더>/skills/<이름>)를 깐 스킬의 자리와 맞춘다. 이름만 같은 다른 자리와 깔지 않은 이름은 세지 않는다(짝 5차)", () => {
+    const skills = [skill("helper", { path: "/home/u/.codex/skills/helper", recordNames: ["helper-skill"] }), skill("linked", { path: "/home/u/.codex/skills/linked", realPath: "/home/u/dev/kit/skills/linked" })];
+    const key = (path: string) => codexSkillPlaceKey(path)!;
+    const use = customUse(
+      [
+        codex({ skills }, [
+          on("2026-11-10", { skillReads: { [key("C:/Users/u/.codex/skills/helper")]: 1 } }),
+          on("2026-11-11", { skillReads: { [key("/uninstalled/skills/helper")]: 2, [key("/home/u/.codex/skills/stranger")]: 3 } }),
+          on("2026-11-12", { skillReads: { [key("D:/dev/kit/skills/linked")]: 1 } }),
+        ]),
+      ],
+      windows,
+      SELF,
+    );
+    // 자리는 끝 셋만 견준다. 연결로 깐 스킬은 연결을 푼 실제 자리로 읽어도 그 스킬이다
+    expect(use.days.skills).toEqual(["2026-11-10", "2026-11-12"]);
+    expect([codexSkillPlaceKey("/home/u/.codex/skills/helper"), codexSkillPlaceKey("/home/u/.codex/helper"), codexSkillPlaceKey("helper")]).toEqual([fnv1a64(".codex/skills/helper"), null, null]);
+  });
+  it("Gemini CLI는 activate_skill 성공을 스킬 사용으로 센다. 내장 스킬과 이 도구의 스킬 이름은 빼고, 설치 목록은 보지 않는다(짝 5차)", () => {
+    // customUse가 Gemini CLI에서 보는 것은 도구 이름, 스킬·MCP 사실, 기록뿐이다
+    const sessions = [on("2026-11-10", { skillSignals: { "skill-creator": { tool: 1 } } }), on("2026-11-11", { skillSignals: { aq: { tool: 1 } } }), on("2026-11-12", { skillSignals: { "team-style": { tool: 1 } } })];
+    const gemini = { setup: { tool: "gemini", setup: { skills: [], mcpServers: [] } } as unknown as ToolSetup, summaries: sessions.map((s) => summary(s)) };
+    const use = customUse([gemini], windows, SELF);
+    expect(use.days.skills).toEqual(["2026-11-12"]);
+    expect(use.ambiguousSkillDays).toBe(1);
+    expect(GEMINI_BUILTIN_SKILLS).toEqual(["antigravity-support", "skill-creator"]);
+  });
+  it("프로젝트 설정의 훅과 프로젝트 범위의 MCP 서버는 그 프로젝트의 세션에서만 사용자가 맞춘 것으로 센다(짝 5차)", () => {
+    const fp = (command: string) => hookFingerprint(command)!;
+    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("lint-a"), inUserSettings: false, projectRoots: ["/work/a"], inManaged: false, plugins: [] }, { fingerprint: fp("guard-all"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [] }] };
+    const servers = [mcpServer("db", { scope: "project", projectRoot: "/work/a" })];
+    const cell = { responses: 1, hookCommands: { [fp("lint-a")]: 1 }, mcpCalls: { db: 1 } };
+    const sessions: SummaryInput[] = [
+      { cwd: "/work/a", days: { "2026-11-10": cell } },
+      { cwd: "/work/b", days: { "2026-11-11": cell } },
+      { cwd: "/work/b", days: { "2026-11-12": { responses: 1, hookCommands: { [fp("guard-all")]: 1 } } } },
+    ];
+    const roots: Record<string, string> = { "/work/a": "/work/a", "/work/b": "/work/b" };
+    const lookup = (cwd: string | null) => (cwd !== null && cwd in roots ? project(roots[cwd]!) : null);
+    const use = customUse([claude({ hooks, mcpServers: servers }, sessions)], windows, SELF, lookup);
+    // 다른 프로젝트(b)에서 돈 같은 명령은 누가 둔 것인지 모른다. 사용자 설정의 명령은 어느 프로젝트에서든 사용자 것이다
+    expect(use.days.hooks).toEqual(["2026-11-10", "2026-11-12"]);
+    expect(use.unknownHookRuns).toBe(1);
+    expect(use.days.mcp).toEqual(["2026-11-10"]);
   });
   it("점수 구간 밖의 날은 세지 않는다", () => {
     const use = customUse([claude({ mcpServers: [mcpServer("ctx")] }, [on("2026-10-01", { mcpCalls: { ctx: 1 } })])], windows, SELF);
@@ -102,7 +144,7 @@ describe("안전장치, 관문 효율, CLI 사용일", () => {
 });
 
 describe("단계", () => {
-  const FULL: StageFacts = { instructions: { global: "present", project: "present" }, steadyKinds: 2, setupDays: 20, cliDays: 20, gateEfficiency: 95, gateIntensity: 90, safeguardsConfirmed: true, safeguardsUnknown: false, allAxesMeasured: true };
+  const FULL: StageFacts = { instructions: { global: "present", project: "present" }, steadyKinds: 2, setupDays: 20, useComplete: true, cliDays: 20, gateEfficiency: 95, gateEfficiencyMissing: [], gateIntensity: 90, safeguardsConfirmed: true, safeguardsUnknown: false, allAxesMeasured: true };
   it("앞 단계의 조건을 모두 채워야 다음 단계다", () => {
     expect([
       stageOf({ ...FULL, instructions: { global: "absent", project: "absent" }, steadyKinds: 0 }).stage,
@@ -118,5 +160,55 @@ describe("단계", () => {
     const result = stageOf({ ...FULL, instructions: { global: "unknown", project: "absent" }, steadyKinds: 0 });
     expect(result.stage).toBe(0);
     expect(result.conditions[1]).toEqual([{ id: "instructions_or_tool", met: false, unknown: true, current: null, need: null }]);
+  });
+  it("쓴 날을 다 보지 못했으면 못 채운 셋팅 사용 조건은 0이 아니라 찾은 만큼만 센 모름이다. 채운 조건과 다른 조건은 그대로다(짝 5차)", () => {
+    const partial = stageOf({ ...FULL, steadyKinds: 0, setupDays: 3, useComplete: false });
+    expect(partial.stage).toBe(1);
+    expect(partial.conditions[2][1]).toEqual({ id: "steady_tool", met: false, unknown: true, partial: true, current: 0, need: 1 });
+    expect(partial.conditions[4][2]).toEqual({ id: "setup_days", met: false, unknown: true, partial: true, current: 3, need: 12 });
+    expect(stageOf({ ...FULL, useComplete: false }).conditions[2][1]).toEqual({ id: "steady_tool", met: true, unknown: false, current: 2, need: 1 });
+    const none = stageOf({ ...FULL, instructions: { global: "absent", project: "absent" }, steadyKinds: 0, useComplete: false });
+    expect(none.conditions[1]).toEqual([{ id: "instructions_or_tool", met: false, unknown: true, partial: true, current: null, need: null }]);
+    expect(stageConditionText(none.conditions[1][0]!, "ko")).toBe("지침 파일을 만들거나, 직접 맞춘 도구를 이틀 이상 쓰기(기록이나 설정을 다 읽지 못해 쓴 날을 다 세지 못함)");
+  });
+  it("관문 효율을 모르면 무엇이 모자란지(토큰 기록, 셸 밖 결과) 조건에 싣는다(짝 5차)", () => {
+    const cache = stageOf({ ...FULL, gateEfficiency: null, gateEfficiencyMissing: ["cache"] }).conditions[3][0]!;
+    expect(cache).toEqual({ id: "efficiency", met: false, unknown: true, current: null, need: 70, missing: ["cache"] });
+    expect(stageConditionText(cache, "ko")).toBe("관문 효율을 낼 기록 쌓기(토큰 기록이 있는 응답)");
+    expect(stageConditionText({ ...cache, missing: ["cache", "results"] }, "en")).toBe("build up records for the gate efficiency (responses with token records, 50 or more non-shell tool results)");
+    expect(stageOf(FULL).conditions[3][0]).toEqual({ id: "efficiency", met: true, unknown: false, current: 95, need: 70 });
+  });
+});
+
+describe("쓴 날을 볼 수 있었는가(짝 5차)", () => {
+  const complete = { skills: true, mcp: true };
+  it("기록 관측이 끝까지 되고 주인을 잇는 설정을 다 읽었어야 한다. Codex·Gemini CLI의 스킬 관측 표시는 보지 않는다", () => {
+    expect(useObservationComplete(claude({}).setup, complete)).toBe(true);
+    expect(useObservationComplete(claude({}).setup, { skills: false, mcp: true })).toBe(false);
+    expect(useObservationComplete(claude({ hooks: { ...facts().hooks, unreadableSettings: ["/home/u/.claude/settings.json"] } }).setup, complete)).toBe(false);
+    expect(useObservationComplete(claude({ unreadableSkillPlaces: { user: true, projects: [], plugins: [] } }).setup, complete)).toBe(false);
+    expect(useObservationComplete(codex({}).setup, { skills: false, mcp: true })).toBe(true);
+    expect(useObservationComplete(codex({ unreadableSkillPlaces: { user: false, projects: ["/work/a"], plugins: [] } }).setup, complete)).toBe(false);
+    expect(useObservationComplete(codex({}).setup, { skills: true, mcp: false })).toBe(false);
+  });
+});
+
+describe("같은 지침을 여러 자리에서 읽어도 한 번이다(짝 5차)", () => {
+  it("연결 폴더·하드 링크·복사로 같은 내용이 두 번 나와도 전역 지침의 크기는 한 번만 센다", () => {
+    const twice = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { contentBytes: 110, contentDigest: "d1" }), instructionFile("/home/u/.claude/rules/CLAUDE.md", { contentBytes: 110, contentDigest: "d1" })] });
+    expect(globalInstructionPresence(twice)).toBe("absent");
+    const two = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { contentBytes: 110, contentDigest: "d1" }), instructionFile("/home/u/.claude/rules/style.md", { contentBytes: 110, contentDigest: "d2" })] });
+    expect(globalInstructionPresence(two)).toBe("present");
+  });
+  it("전역 지침과 같은 내용을 프로젝트 자리에 두어도(하드 링크·복사) 프로젝트 지침이 아니다", () => {
+    const global = instructions({ files: [instructionFile("/home/u/.codex/AGENTS.md", { contentBytes: 300, contentDigest: "g" })] });
+    const copied = instructions({ files: [instructionFile("/work/a/AGENTS.md", { contentBytes: 300, contentDigest: "g" })] });
+    const own = instructions({ files: [instructionFile("/work/a/AGENTS.md", { contentBytes: 300, contentDigest: "p" })] });
+    const facts = (projectInstructions: typeof copied) => {
+      const tool = codex({ globalInstructions: global, projects: [codexProject("/work/a", { instructions: projectInstructions })] }, [{ tool: "codex", cwd: "/work/a", days: { "2026-11-10": { responses: 1 } } }]);
+      const usage = projectUsage([{ tool: "codex", totals: tool.setup.totals }], projectLookup([project("/work/a")], { "/work/a": "/work/a" }));
+      return instructionFacts([tool.setup], usage).project;
+    };
+    expect([facts(copied), facts(own)]).toEqual(["absent", "present"]);
   });
 });

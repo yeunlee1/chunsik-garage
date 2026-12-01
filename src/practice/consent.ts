@@ -1,0 +1,143 @@
+// 2교시 두 번의 동의: 원격 정책 조회 승인과 응시 승인. 승인은 Windows 기본 확인창에서 사람이 「예」를 눌렀을 때만이고 기본은 거절이다(인수·표준 입력·환경 변수로 받지 않는다)
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { costCapEnforcement } from "./plan.ts";
+import { runManaged, type ManagedResult, type ManagedSpec } from "./process.ts";
+import { approvePlan, createPlan, loadExam, loadPlan, startExam, supersedePlan, type PracticeClock } from "./state.ts";
+import type { PlanRecord, PracticeLang } from "./types.ts";
+
+export type ConsentStage = "policy" | "start";
+export type DialogAnswer = "yes" | "no" | "unavailable";
+export interface DialogRequest {
+  stage: ConsentStage;
+  title: string;
+  body: string;
+}
+export type Dialog = (request: DialogRequest) => Promise<DialogAnswer>;
+
+/** 설계 8절의 응시 동의문 */
+export const START_CONSENT: Record<PracticeLang, string> = {
+  ko: "평소 AI에게 버그 수정을 맡길 때와 같은 위험이 있습니다. AI가 만든 코드를 내 계정 권한으로 실행합니다. 시험 폴더 밖 파일 변경과 인터넷 연결을 모두 막을 수 없고, 평소 훅과 연결 도구(MCP)도 내 파일이나 서비스에 영향을 줄 수 있습니다. 취소하거나 시간이 다 돼도 따로 시작된 프로그램은 계속 돌 수 있습니다. 정비소가 확인하고 제어할 수 있는 자식만 종료할 수 있습니다. 코드·지침·도구가 읽은 업무 내용이 제공자나 연결 서비스에 전달되고 사용량이 들 수 있습니다. 이 조건으로 시작할까요?",
+  en: "As when you ask your AI to fix a bug, its code runs with your account permissions. It may change files outside the exam folder or use the network. Your hooks and MCP tools may affect files or connected services. A program started separately may keep running after cancellation or timeout. We can stop only child processes we can identify and control. Code, instructions or work data may reach providers or connected services and use your quota. Start the exam?",
+};
+
+/** 원격 정책 조회 동의문: 목적·수신 서비스·전송하는 인증 및 계정 정보의 범위 */
+export const POLICY_CONSENT: Record<PracticeLang, string> = {
+  ko: "실전 시험을 무인으로 볼 수 있는지 확인하려고 평소 Codex의 앱 서버로 설정과 관리 정책을 한 번 조회합니다. Codex가 평소 로그인으로 OpenAI 서비스(또는 회사가 정한 관리 정책 서버)에 접속할 수 있고, 이때 Codex가 평소 보내는 계정·인증 정보가 쓰입니다. 모델은 호출하지 않고 사용량은 들지 않습니다. 정비소는 응답 가운데 승인·샌드박스·권한 관련 값만 요약해 저장합니다. 조회할까요?",
+  en: "To check whether the exam can run unattended, we ask your usual Codex app server once for its settings and managed policy. Codex may contact OpenAI (or a policy server your organization set) with your usual sign-in, using the account and authentication data Codex normally sends. No model is called and no quota is used. The garage keeps only a summary of approval, sandbox and permission values from the answer. Run the check?",
+};
+
+const TITLES: Record<ConsentStage, Record<PracticeLang, string>> = {
+  policy: { ko: "춘식이 정비소 · 2교시 정책 조회", en: "Chunsik's Garage · Session 2 policy check" },
+  start: { ko: "춘식이 정비소 · 2교시 응시", en: "Chunsik's Garage · Session 2 exam" },
+};
+
+function planLines(plan: PlanRecord, lang: PracticeLang): string {
+  const c = plan.conditions;
+  const sessions = 3 * c.runs;
+  const cap = c.costCap === null ? (lang === "ko" ? "없음" : "none") : `${c.costCap.currency} ${c.costCap.amount}`;
+  return lang === "ko"
+    ? `계획 ${plan.planId}\n도구 Codex · ${c.os}\n세션 ${sessions}개(회차 ${c.runs}) · 비용 상한 ${cap}\n문항 ${c.suiteVersion} · 채점 ${c.examRulesVersion}`
+    : `Plan ${plan.planId}\nTool Codex · ${c.os}\n${sessions} sessions (${c.runs} run) · cost cap ${cap}\nSuite ${c.suiteVersion} · rules ${c.examRulesVersion}`;
+}
+
+export function dialogRequest(stage: ConsentStage, plan: PlanRecord, lang: PracticeLang): DialogRequest {
+  const text = stage === "policy" ? POLICY_CONSENT[lang] : START_CONSENT[lang];
+  return { stage, title: TITLES[stage][lang], body: `${planLines(plan, lang)}\n\n${text}` };
+}
+
+const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
+
+/** Windows PowerShell 경로(셸 함수·별칭을 거치지 않는다) */
+export const windowsPowerShell = (env: Record<string, string | undefined>): string => join(env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+
+/** 확인창 명령. 글은 base64로 넘겨 따옴표로 명령이 바뀌지 않게 하고, 기본 단추는 「아니요」다 */
+export function windowsDialogSpec(request: DialogRequest, env: Record<string, string | undefined>): Pick<ManagedSpec, "command" | "args"> {
+  const script = [
+    "Add-Type -AssemblyName PresentationFramework",
+    `$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(request.title)}'))`,
+    `$b=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(request.body)}'))`,
+    "$r=[System.Windows.MessageBox]::Show($b,$t,[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::No)",
+    "[Console]::Out.Write([string]$r)",
+  ].join("; ");
+  return { command: windowsPowerShell(env), args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script] };
+}
+
+/** Windows 기본 확인창. 창을 열 수 없거나 닫거나 시간이 지나면 unavailable(대기)이고, 「예」만 yes다 */
+export function windowsDialog(run: (spec: ManagedSpec) => Promise<ManagedResult> = runManaged, env: Record<string, string | undefined> = process.env): Dialog {
+  return async (request) => {
+    const passEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries(env)) if (typeof value === "string") passEnv[key] = value;
+    const result = await run({ ...windowsDialogSpec(request, env), env: passEnv, timeoutMs: 10 * 60_000, closeGraceMs: 5000 });
+    if (result.outcome !== "exited" || result.exit?.code !== 0) return "unavailable";
+    const answer = result.stdout.trim();
+    return answer === "Yes" ? "yes" : answer === "No" ? "no" : "unavailable";
+  };
+}
+
+/** 이 운영체제의 기본 확인창. 첫 시범은 Windows만이고 나머지는 창을 열 수 없는 것으로 본다 */
+export function defaultDialog(platform: NodeJS.Platform = process.platform): Dialog {
+  return platform === "win32" ? windowsDialog() : async () => "unavailable";
+}
+
+export type PolicyQuery = (plan: PlanRecord) => Promise<{ status: "ok"; version: string | null; summary: Record<string, unknown> } | { status: "unsupported" | "failed"; reason: string }>;
+
+export type PolicyStepOutcome =
+  | { status: "checked"; planId: string; previousPlanId: string; changes: string[] }
+  | { status: "declined" | "pending" | "missing" | "superseded" | "already_checked" | "broken" | "locked" | "stale" }
+  | { status: "unsupported" | "failed"; reason: string };
+
+/**
+ * 원격 정책 조회 단계: 확인창으로 조회를 승인받은 뒤에만 조회한다(모델 호출 0건). 조회 결과의 지문과 확인한 버전을 담은 새 계획을 만들고
+ * 이전 계획을 그 번호로 대체한다. 바뀐 조건을 돌려주며, 응시 승인은 새 계획에 따로 받는다.
+ */
+export async function runPolicyStep(options: { stateDir: string; planId: string; dialog: Dialog; query: PolicyQuery; clock: PracticeClock; lang: PracticeLang }): Promise<PolicyStepOutcome> {
+  const plan = await loadPlan(options.stateDir, options.planId);
+  if (plan === null) return { status: "missing" };
+  if (plan.supersededBy !== null) return { status: "superseded" };
+  if (plan.conditions.policy.status === "checked") return { status: "already_checked" };
+  const answer = await options.dialog(dialogRequest("policy", plan, options.lang));
+  if (answer !== "yes") return { status: answer === "no" ? "declined" : "pending" };
+  const approved = await approvePlan(options.stateDir, plan.planId, "policy", plan.fingerprint, options.clock);
+  if (approved !== "approved") return { status: approved === "invalid" ? "missing" : approved };
+  const result = await options.query(plan);
+  if (result.status !== "ok") return result;
+  const fingerprint = createHash("sha256").update(JSON.stringify(result.summary)).digest("hex");
+  const conditions = { ...plan.conditions, executable: { ...plan.conditions.executable, version: result.version }, policy: { status: "checked" as const, fingerprint } };
+  const changes: string[] = ["policy"];
+  if (result.version !== plan.conditions.executable.version) changes.push("executable.version");
+  const next = await createPlan(options.stateDir, conditions, options.clock);
+  const replaced = await supersedePlan(options.stateDir, plan.planId, next.planId, options.clock);
+  if (replaced !== "superseded") return { status: replaced === "busy" ? "locked" : replaced === "invalid" ? "missing" : replaced };
+  return { status: "checked", planId: next.planId, previousPlanId: plan.planId, changes };
+}
+
+export type StartStepOutcome =
+  | { status: "started"; examId: string; created: boolean }
+  | { status: "declined" | "pending" | "missing" | "superseded" | "policy_required" | "consent_required" | "cost_cap_unenforceable" | "cost_cap_unknown" | "not_approved" | "locked" | "storage_error" | "invalid" }
+  | { status: "busy" | "broken"; examId: string | null };
+
+/**
+ * 응시 단계: 정책을 확인한 계획만, 요구한 비용 상한을 제공자가 집행할 수 있을 때만, 지금 조건 지문이 계획과 같을 때만 확인창을 띄운다.
+ * 같은 계획을 이미 승인·시작했으면 창 없이 기존 시험 번호를 돌려준다. 이 단계는 모델을 부르지 않는다(감독자 기동은 시작한 뒤의 일이다).
+ */
+export async function runStartStep(options: { stateDir: string; planId: string; currentFingerprint: string; dialog: Dialog; clock: PracticeClock; lang: PracticeLang }): Promise<StartStepOutcome> {
+  const plan = await loadPlan(options.stateDir, options.planId);
+  if (plan === null) return { status: "missing" };
+  if (plan.supersededBy !== null) return { status: "superseded" };
+  if (plan.conditions.policy.status !== "checked") return { status: "policy_required" };
+  const enforcement = costCapEnforcement(plan.conditions.tool, plan.conditions.costCap);
+  if (enforcement === "unenforceable") return { status: "cost_cap_unenforceable" };
+  if (enforcement === "unknown") return { status: "cost_cap_unknown" };
+  if (options.currentFingerprint !== plan.fingerprint) return { status: "consent_required" };
+  const alreadyApproved = plan.approvals.start !== null && plan.approvals.start.fingerprint === plan.fingerprint;
+  if (!alreadyApproved) {
+    const answer = await options.dialog(dialogRequest("start", plan, options.lang));
+    if (answer !== "yes") return { status: answer === "no" ? "declined" : "pending" };
+    const approved = await approvePlan(options.stateDir, plan.planId, "start", plan.fingerprint, options.clock);
+    if (approved !== "approved") return { status: approved === "broken" || approved === "invalid" ? "missing" : approved === "stale" ? "consent_required" : approved };
+  }
+  const started = await startExam(options.stateDir, { planId: plan.planId, fingerprint: options.currentFingerprint }, options.clock);
+  if (started.status === "started" && !started.created && (await loadExam(options.stateDir, started.examId)) === null) return { status: "broken", examId: started.examId };
+  return started;
+}

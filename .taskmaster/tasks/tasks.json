@@ -971,19 +971,19 @@
           72
         ],
         "id": 73,
-        "status": "in-progress",
+        "status": "done",
         "title": "AQ 2교시 시범 구현 1~13단계",
         "description": "구현 계획 docs/superpowers/plans/2026-12-01-aq-practice-exam-plan.md의 1~13단계를 가짜 Codex·임시 홈·합성 자료로 구현한다. 14단계 실기기 확인과 0.7.0 배포는 실행 직전 사용자 승인을 받는다.",
         "testStrategy": "단계마다 시험을 먼저 쓰고 실패를 본 뒤 구현, npm run check 통과, 단계 커밋마다 짝 Codex(gpt-6.2-sol xhigh) 검토 필수 0건.",
-        "details": "2026-12-01 사용자 「좋아 구현 진행해」. 인수인계 Desktop/클로드 출력물/2026-12-01-AQ2교시시범구현-인수인계.md. 기록은 %LOCALAPPDATA%/짝작업/chunsik-garage/2026-12-01-2교시구현/.",
-        "updatedAt": "2026-12-01T08:29:50.606Z"
+        "details": "2026-12-01 사용자 「좋아 구현 진행해」. 인수인계 Desktop/클로드 출력물/2026-12-01-AQ2교시시범구현-인수인계.md. 기록은 %LOCALAPPDATA%/짝작업/chunsik-garage/2026-12-01-2교시구현/.\n2026-12-01 1~13단계 구현 끝. PR #41로 develop 병합(ba64063). 로컬 npm run check 통과(시험 2,482개 통과·1개 건너뜀, 묶음·버전 검사), 단계마다 짝 Codex 검토 반영. 14단계 실기기 확인과 0.7.0 배포는 사용자 승인 대기.",
+        "updatedAt": "2026-12-01T11:26:47.727Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "created": "2026-11-12T10:51:53.246Z",
       "lastModified": "2026-11-12T12:25:44.422Z",
-      "updated": "2026-11-15T23:47:59.746Z",
+      "updated": "2026-12-01T11:26:47.727Z",
       "taskCount": 7,
       "completedCount": 4,
       "tags": [

@@ -96,7 +96,7 @@ async function checkedWinner(stateDir: string, planId: string): Promise<string |
 }
 
 export type PolicyStepOutcome =
-  | { status: "checked"; planId: string; previousPlanId: string; changes: string[] }
+  | { status: "checked"; planId: string; previousPlanId: string; changes: string[]; summary: Record<string, unknown> | null }
   | { status: "declined" | "pending" | "missing" | "superseded" | "already_checked" | "broken" | "locked" | "stale" }
   | { status: "unsupported" | "failed"; reason: string };
 
@@ -119,7 +119,7 @@ export async function runPolicyStep(options: {
   if (plan === null) return { status: "missing" };
   const settled = async (): Promise<PolicyStepOutcome | null> => {
     const winner = await checkedWinner(options.stateDir, plan.planId);
-    return winner === null ? null : { status: "checked", planId: winner, previousPlanId: plan.planId, changes: [] };
+    return winner === null ? null : { status: "checked", planId: winner, previousPlanId: plan.planId, changes: [], summary: null };
   };
   if (plan.supersededBy !== null) return (await settled()) ?? { status: "superseded" };
   if (plan.conditions.policy.status === "checked") return { status: "already_checked" };
@@ -145,10 +145,10 @@ export async function runPolicyStep(options: {
     const winner = (await loadPlan(options.stateDir, plan.planId))?.supersededBy ?? null;
     if (winner === null) return { status: "broken" };
     await supersedePlan(options.stateDir, next.planId, winner, options.clock);
-    return { status: "checked", planId: winner, previousPlanId: plan.planId, changes };
+    return { status: "checked", planId: winner, previousPlanId: plan.planId, changes, summary: result.summary };
   }
   if (replaced !== "superseded") return { status: replaced === "busy" ? "locked" : replaced === "invalid" ? "missing" : replaced };
-  return { status: "checked", planId: next.planId, previousPlanId: plan.planId, changes };
+  return { status: "checked", planId: next.planId, previousPlanId: plan.planId, changes, summary: result.summary };
 }
 
 export type StartStepOutcome =

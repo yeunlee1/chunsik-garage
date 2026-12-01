@@ -45,10 +45,11 @@ describe("exec 인수", () => {
 describe("앱 서버 정책", () => {
   it("버전과 설정·관리 요구를 읽는다", async () => {
     const env = envOf({ version: "0.172.0", config: { sandbox_mode: "workspace-write", approvals_reviewer: "user", windows: { sandbox: "elevated" } }, requirements: { allowedApprovalPolicies: ["on-request", "never"] } });
+    expect(JSON.stringify(await readAppServer(launch, env, home, fakeRunner()))).not.toContain("userAgent");
     expect(await codexVersion(launch, env, fakeRunner())).toBe("0.172.0");
     const read = await readAppServer(launch, env, home, fakeRunner());
     expect(read).toEqual({ status: "ok", config: { sandbox_mode: "workspace-write", approvals_reviewer: "user", windows: { sandbox: "elevated" } }, requirements: { allowedApprovalPolicies: ["on-request", "never"] } });
-    expect((await calls()).map((args) => args.slice(0, 2))).toEqual([["--no-daemon", "--version"], ["--no-daemon", "app-server"]]);
+    expect((await calls()).map((args) => args.slice(0, 2))).toEqual([["--no-daemon", "app-server"], ["--no-daemon", "--version"], ["--no-daemon", "app-server"]]);
   });
 
   it("앱 서버가 죽거나 요청을 거절하면 실패다", async () => {
@@ -56,18 +57,38 @@ describe("앱 서버 정책", () => {
     expect(await readAppServer(launch, envOf({ requirementsError: true }), home, fakeRunner())).toEqual({ status: "failed", reason: "request_rejected" });
   });
 
-  it("판단: 평소 workspace-write·사용자 검토자면 지원하고, 관리 정책·읽기 전용·불명·auto_review는 미지원이다", () => {
-    expect(judgePolicy({ sandbox_mode: "workspace-write", approvals_reviewer: "user", approval_policy: "on-request" }, null, 0)).toMatchObject({ supported: true, reasons: [] });
-    expect(judgePolicy({ sandbox_mode: "workspace-write" }, { allowedApprovalPolicies: ["on-request"] }, 0).reasons).toContain("managed_disallows_never");
-    expect(judgePolicy({ sandbox_mode: "read-only" }, null, 0).reasons).toEqual(["sandbox_read_only"]);
-    expect(judgePolicy({}, null, 0).reasons).toEqual(["sandbox_unconfirmed"]);
-    expect(judgePolicy({ sandbox_mode: "workspace-write" }, { allowedSandboxModes: ["read-only"] }, 0).reasons).toEqual(["managed_disallows_sandbox"]);
-    expect(judgePolicy({ sandbox_mode: "workspace-write", approvals_reviewer: "auto_review" }, null, 0).reasons).toEqual(["auto_review_recomputes"]);
-    const wide = judgePolicy({ sandbox_mode: "danger-full-access", windows: { sandbox: "unelevated" } }, null, 2);
+  it("판단: 확인한 버전·사용자 검토자·Windows 방식·workspace-write면 지원하고, 관리 정책·읽기 전용·불명·auto_review·미확인은 미지원이다", () => {
+    const ok = { sandbox_mode: "workspace-write", approvals_reviewer: "user", approval_policy: "on-request", windows: { sandbox: "elevated" } };
+    const ctx = { version: "0.172.0", platform: "win32" as const };
+    expect(judgePolicy(ok, null, 0, ctx)).toMatchObject({ supported: true, reasons: [] });
+    expect(judgePolicy(ok, { allowedApprovalPolicies: ["on-request"] }, 0, ctx).reasons).toEqual(["managed_disallows_never"]);
+    expect(judgePolicy({ ...ok, sandbox_mode: "read-only" }, null, 0, ctx).reasons).toEqual(["sandbox_read_only"]);
+    expect(judgePolicy({ ...ok, sandbox_mode: undefined }, null, 0, ctx).reasons).toEqual(["sandbox_unconfirmed"]);
+    expect(judgePolicy(ok, { allowedSandboxModes: ["read-only"] }, 0, ctx).reasons).toEqual(["managed_disallows_sandbox"]);
+    expect(judgePolicy({ ...ok, approvals_reviewer: "auto_review" }, null, 0, ctx).reasons).toEqual(["auto_review_recomputes"]);
+    expect(judgePolicy({ ...ok, approvals_reviewer: undefined }, null, 0, ctx).reasons).toEqual(["reviewer_unconfirmed"]);
+    expect(judgePolicy({ ...ok, windows: undefined }, null, 0, ctx).reasons).toEqual(["windows_sandbox_unconfirmed"]);
+    expect(judgePolicy({ ...ok, windows: { sandbox: "mystery" } }, null, 0, ctx).reasons).toEqual(["windows_sandbox_unknown"]);
+    expect(judgePolicy(ok, null, 0, { version: "0.173.0", platform: "win32" }).reasons).toEqual(["codex_version_unverified"]);
+    expect(judgePolicy(ok, null, 0, { version: null, platform: "win32" }).reasons).toEqual(["codex_version_unverified"]);
+    const wide = judgePolicy({ ...ok, sandbox_mode: "danger-full-access", windows: { sandbox: "unelevated" } }, null, 2, ctx);
     expect(wide.supported).toBe(true);
     expect(wide.summary.outsideWrites).toBe("unrestricted");
     expect(wide.warnings).toEqual(["rules_allow_outside_sandbox", "outside_writes_unrestricted", "unelevated_read_limits_not_independent"]);
+    const open = judgePolicy({ ...ok, sandbox_workspace_write: { network_access: true, writable_roots: ["C:/x"] } }, null, 0, ctx);
+    expect(open.summary).toMatchObject({ networkAccess: true, writableRoots: 1 });
+    expect(open.warnings).toEqual(["network_allowed", "extra_writable_roots"]);
+    expect(open.summary).not.toEqual(judgePolicy(ok, null, 0, ctx).summary);
   });
+
+  it("초기화 전 답·관리 요구 누락이나 모양 오류·비정상 종료는 조회 실패다", async () => {
+    const config = { sandbox_mode: "workspace-write", approvals_reviewer: "user", windows: { sandbox: "elevated" } };
+    expect(await readAppServer(launch, envOf({ config, appServer: "skip-init" }), home, fakeRunner(), 1500)).toMatchObject({ status: "failed" });
+    expect(await readAppServer(launch, envOf({ config, requirementsResult: {} }), home, fakeRunner())).toEqual({ status: "failed", reason: "requirements_shape" });
+    expect(await readAppServer(launch, envOf({ config, requirements: { allowedApprovalPolicies: "never" } }), home, fakeRunner())).toEqual({ status: "failed", reason: "requirements_shape" });
+    expect(await readAppServer(launch, envOf({ config, exitCode: 9 }), home, fakeRunner())).toEqual({ status: "failed", reason: "app_server_exit" });
+    expect(await readAppServer(launch, envOf({ config, nullLine: true }), home, fakeRunner())).toMatchObject({ status: "ok" });
+  }, 20_000);
 });
 
 describe("문항 풀이 실행", () => {
@@ -80,6 +101,17 @@ describe("문항 풀이 실행", () => {
     expect(threads).toEqual(["0199-thread"]);
     expect(await readFile(join(dir, "SOLVED.txt"), "utf8")).toBe("solved");
     expect((await calls())[0]).toEqual(["--no-daemon", "exec", "-c", 'approval_policy="never"', "--cd", dir, "--json", "-"]);
+  });
+
+  it("모양이 다른 JSONL 줄(null·배열·type 없음)은 깨진 줄로 세고 실행을 깨뜨리지 않으며, 결과에 원시 출력은 없다", async () => {
+    const dir = join(home, "item3");
+    await mkdir(dir, { recursive: true });
+    const result = await runCodexItem({ launch, dir, prompt: "x", env: envOf({ exec: "odd-lines" }), timeoutMs: 10_000, run: fakeRunner() });
+    expect(result).toMatchObject({ brokenLines: 3, completed: true, threadId: "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0000" });
+    expect(result.managed.outcome).toBe("exited");
+    expect(JSON.stringify(result)).not.toContain("SECRET-AGENT-TEXT");
+    const tail = await runCodexItem({ launch, dir, prompt: "x", env: envOf({ exec: "null-tail" }), timeoutMs: 10_000, run: fakeRunner() });
+    expect(tail.brokenLines).toBe(1);
   });
 
   it("깨진 JSONL 줄은 세고, 스레드 ID 전에 끝나면 null, 실패 이벤트는 실패로 남긴다", async () => {
@@ -106,7 +138,7 @@ describe("동의와 연결", () => {
     const environment = await setupHome();
     const dir = stateDir(home);
     const local = await makeLocalPlan(dir, environment, { lang: "ko", runs: 1, costCap: null, retestOf: null }, { nowMs: Date.now() });
-    const query = codexPolicyQuery({ env: envOf({ config: { sandbox_mode: "workspace-write", approvals_reviewer: "user" } }), cwd: home, allowRules: 0, run: fakeRunner() });
+    const query = codexPolicyQuery({ platform: "win32", env: envOf({ config: { sandbox_mode: "workspace-write", approvals_reviewer: "user", windows: { sandbox: "elevated" } } }), cwd: home, allowRules: 0, run: fakeRunner() });
     const checked = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: async () => local.plan.fingerprint, dialog: yes, query, clock: { nowMs: Date.now() }, lang: "ko" });
     expect(checked.status).toBe("checked");
     if (checked.status !== "checked") return;
@@ -126,7 +158,7 @@ describe("동의와 연결", () => {
     const environment = await setupHome();
     const dir = stateDir(home);
     const local = await makeLocalPlan(dir, environment, { lang: "ko", runs: 1, costCap: null, retestOf: null }, { nowMs: Date.now() });
-    const query = codexPolicyQuery({ env: envOf({ config: { sandbox_mode: "workspace-write", approvals_reviewer: "auto_review" } }), cwd: home, allowRules: 0, run: fakeRunner() });
+    const query = codexPolicyQuery({ platform: "win32", env: envOf({ config: { sandbox_mode: "workspace-write", approvals_reviewer: "auto_review", windows: { sandbox: "elevated" } } }), cwd: home, allowRules: 0, run: fakeRunner() });
     expect(await runPolicyStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: async () => local.plan.fingerprint, dialog: yes, query, clock: { nowMs: Date.now() }, lang: "ko" })).toEqual({ status: "unsupported", reason: "auto_review_recomputes" });
     expect((await loadPlan(dir, local.plan.planId))?.supersededBy).toBeNull();
   });

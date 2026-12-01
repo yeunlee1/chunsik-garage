@@ -42,6 +42,7 @@ export type AppServerRead = { status: "ok"; config: Record<string, unknown>; req
 export async function readAppServer(launch: CodexLaunch, env: NodeJS.ProcessEnv, cwd: string, run: Runner = runManaged, timeoutMs = 60_000): Promise<AppServerRead> {
   let buffer = "";
   let stdin: NodeJS.WritableStream | null = null;
+  let initialized = false;
   const answers = new Map<number, { result?: unknown; error?: unknown }>();
   const send = (message: unknown): void => {
     stdin?.write(`${JSON.stringify(message)}\n`);
@@ -66,19 +67,25 @@ export async function readAppServer(launch: CodexLaunch, env: NodeJS.ProcessEnv,
         buffer = buffer.slice(newline + 1);
         newline = buffer.indexOf("\n");
         if (line === "") continue;
-        let message: { id?: unknown; result?: unknown; error?: unknown };
+        let parsed: unknown;
         try {
-          message = JSON.parse(line) as typeof message;
+          parsed = JSON.parse(line);
         } catch {
           continue;
         }
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
+        const message = parsed as { id?: unknown; result?: unknown; error?: unknown };
         if (typeof message.id !== "number") continue;
+        // 초기화 답을 받기 전의 다른 답은 받지 않는다
+        if (message.id !== 0 && !initialized) continue;
+        if (answers.has(message.id)) continue;
         answers.set(message.id, { result: message.result, error: message.error });
         if (message.id === 0) {
-          if (message.error !== undefined) {
+          if (message.error !== undefined || typeof message.result !== "object" || message.result === null) {
             stdin?.end();
             continue;
           }
+          initialized = true;
           send({ method: "initialized", params: {} });
           send({ method: "config/read", id: 1, params: { includeLayers: false, cwd } });
           send({ method: "configRequirements/read", id: 2, params: {} });
@@ -89,13 +96,27 @@ export async function readAppServer(launch: CodexLaunch, env: NodeJS.ProcessEnv,
   });
   const config = answers.get(1);
   const requirements = answers.get(2);
-  if (config === undefined || requirements === undefined) return { status: "failed", reason: result.outcome === "spawn_failed" ? "spawn_failed" : answers.get(0)?.error !== undefined ? "initialize_rejected" : `app_server_${result.outcome}` };
+  if (!initialized) return { status: "failed", reason: result.outcome === "spawn_failed" ? "spawn_failed" : answers.get(0) !== undefined ? "initialize_rejected" : `app_server_${result.outcome}` };
+  if (config === undefined || requirements === undefined) return { status: "failed", reason: `app_server_${result.outcome}` };
   if (config.error !== undefined || requirements.error !== undefined) return { status: "failed", reason: "request_rejected" };
+  // 두 답을 받은 뒤 표준 입력을 닫으면 앱 서버는 스스로 정상 종료해야 한다
+  if (result.outcome !== "exited" || result.exit?.code !== 0 || result.unreaped || result.outputIncomplete) return { status: "failed", reason: "app_server_exit" };
   const configValue = (config.result as { config?: unknown } | null)?.config;
-  const requirementsValue = (requirements.result as { requirements?: unknown } | null)?.requirements;
-  if (typeof configValue !== "object" || configValue === null) return { status: "failed", reason: "config_shape" };
-  return { status: "ok", config: configValue as Record<string, unknown>, requirements: typeof requirementsValue === "object" && requirementsValue !== null ? (requirementsValue as Record<string, unknown>) : null };
+  if (typeof configValue !== "object" || configValue === null || Array.isArray(configValue)) return { status: "failed", reason: "config_shape" };
+  const requirementsResult = requirements.result as Record<string, unknown> | null;
+  // 관리 요구는 키가 있어야 한다(null이면 요구 없음이라는 답, 없거나 모양이 다르면 확인 못 함)
+  if (typeof requirementsResult !== "object" || requirementsResult === null || !("requirements" in requirementsResult)) return { status: "failed", reason: "requirements_shape" };
+  const requirementsValue = requirementsResult.requirements;
+  if (requirementsValue !== null && (typeof requirementsValue !== "object" || Array.isArray(requirementsValue))) return { status: "failed", reason: "requirements_shape" };
+  const managed = requirementsValue as Record<string, unknown> | null;
+  for (const key of ["allowedApprovalPolicies", "allowedSandboxModes"]) {
+    if (managed !== null && managed[key] !== undefined && stringList(managed[key]) === null) return { status: "failed", reason: "requirements_shape" };
+  }
+  return { status: "ok", config: configValue as Record<string, unknown>, requirements: managed };
 }
+
+/** 무인 응시 인수와 승인 재계산을 소스로 확인한 Codex 버전. 다른 버전은 다시 확인하기 전까지 미지원이다 */
+export const VERIFIED_CODEX_VERSIONS: readonly string[] = ["0.172.0"];
 
 export interface PolicyJudgement {
   supported: boolean;
@@ -107,8 +128,12 @@ export interface PolicyJudgement {
     sandbox: string | null;
     windowsSandbox: string | null;
     outsideWrites: "restricted" | "unrestricted";
+    /** workspace-write의 네트워크 허용(설정 값, 없으면 null)과 추가로 쓸 수 있는 경로 수 */
+    networkAccess: boolean | null;
+    writableRoots: number;
     managedApprovals: string[] | null;
     managedSandboxes: string[] | null;
+    version: string | null;
   };
 }
 
@@ -119,9 +144,10 @@ const stringList = (value: unknown): string[] | null => (Array.isArray(value) &&
  * 관리 정책이 never를 막거나, 평소 샌드박스가 폴더 안 쓰기를 못 하거나 불명이거나 관리 정책과 맞지 않으면, 검토자가 auto_review라 0.172.0이 무인 기본값을 다시 계산해 실효값이 불명이면 미지원이다.
  * 평소 전면 허용이면 그대로 쓰되 밖 쓰기 제한 없음으로 알린다. 영구 신뢰·전면 허용·설정 재작성은 하지 않는다.
  */
-export function judgePolicy(config: Record<string, unknown>, requirements: Record<string, unknown> | null, allowRules: number): PolicyJudgement {
+export function judgePolicy(config: Record<string, unknown>, requirements: Record<string, unknown> | null, allowRules: number, context: { version: string | null; platform: NodeJS.Platform } = { version: "0.172.0", platform: "win32" }): PolicyJudgement {
   const reasons: string[] = [];
   const warnings: string[] = [];
+  if (context.version === null || !VERIFIED_CODEX_VERSIONS.includes(context.version)) reasons.push("codex_version_unverified");
   const reviewer = typeof config.approvals_reviewer === "string" ? config.approvals_reviewer : null;
   const sandbox = typeof config.sandbox_mode === "string" ? config.sandbox_mode : null;
   const windows = typeof config.windows === "object" && config.windows !== null ? (config.windows as Record<string, unknown>) : null;
@@ -134,7 +160,17 @@ export function judgePolicy(config: Record<string, unknown>, requirements: Recor
   else if (sandbox !== "workspace-write" && sandbox !== "danger-full-access") reasons.push("sandbox_unknown");
   if (sandbox !== null && managedSandboxes !== null && !managedSandboxes.includes(sandbox)) reasons.push("managed_disallows_sandbox");
   if (reviewer === "auto_review") reasons.push("auto_review_recomputes");
-  else if (reviewer !== null && reviewer !== "user") reasons.push("reviewer_unknown");
+  else if (reviewer === null) reasons.push("reviewer_unconfirmed");
+  else if (reviewer !== "user") reasons.push("reviewer_unknown");
+  if (context.platform === "win32") {
+    if (windowsSandbox === null) reasons.push("windows_sandbox_unconfirmed");
+    else if (windowsSandbox !== "elevated" && windowsSandbox !== "unelevated") reasons.push("windows_sandbox_unknown");
+  }
+  const workspaceWrite = typeof config.sandbox_workspace_write === "object" && config.sandbox_workspace_write !== null ? (config.sandbox_workspace_write as Record<string, unknown>) : null;
+  const networkAccess = typeof workspaceWrite?.network_access === "boolean" ? workspaceWrite.network_access : null;
+  const writableRoots = Array.isArray(workspaceWrite?.writable_roots) ? workspaceWrite.writable_roots.length : 0;
+  if (networkAccess === true) warnings.push("network_allowed");
+  if (writableRoots > 0) warnings.push("extra_writable_roots");
   if (allowRules > 0) warnings.push("rules_allow_outside_sandbox");
   if (sandbox === "danger-full-access") warnings.push("outside_writes_unrestricted");
   if (windowsSandbox === "unelevated") warnings.push("unelevated_read_limits_not_independent");
@@ -142,18 +178,18 @@ export function judgePolicy(config: Record<string, unknown>, requirements: Recor
     supported: reasons.length === 0,
     reasons,
     warnings,
-    summary: { approvalOverride: "never", reviewer, sandbox, windowsSandbox, outsideWrites: sandbox === "danger-full-access" ? "unrestricted" : "restricted", managedApprovals, managedSandboxes },
+    summary: { approvalOverride: "never", reviewer, sandbox, windowsSandbox, outsideWrites: sandbox === "danger-full-access" ? "unrestricted" : "restricted", networkAccess, writableRoots, managedApprovals, managedSandboxes, version: context.version },
   };
 }
 
 /** 정책 조회 단계에서 쓰는 조회 함수. 버전과 앱 서버 판단을 묶어 돌려준다 */
-export function codexPolicyQuery(options: { env: NodeJS.ProcessEnv; cwd: string; allowRules: number; run?: Runner }): PolicyQuery {
+export function codexPolicyQuery(options: { env: NodeJS.ProcessEnv; cwd: string; allowRules: number; run?: Runner; platform?: NodeJS.Platform }): PolicyQuery {
   return async (plan) => {
     const launch = launchOf(plan);
     const version = await codexVersion(launch, options.env, options.run);
     const read = await readAppServer(launch, options.env, options.cwd, options.run);
     if (read.status !== "ok") return { status: "failed", reason: read.reason };
-    const judgement = judgePolicy(read.config, read.requirements, options.allowRules);
+    const judgement = judgePolicy(read.config, read.requirements, options.allowRules, { version, platform: options.platform ?? process.platform });
     if (!judgement.supported) return { status: "unsupported", reason: judgement.reasons.join(",") };
     return { status: "ok", version, summary: { ...judgement.summary, warnings: judgement.warnings } };
   };
@@ -172,7 +208,8 @@ export interface CodexRun {
   failed: string | null;
   /** 풀리지 않은 JSONL 줄 수 */
   brokenLines: number;
-  managed: ManagedResult;
+  /** 실행 상태만(원시 표준 출력·오류는 넘기지 않는다) */
+  managed: Omit<ManagedResult, "stdout" | "stderr">;
 }
 
 const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0);
@@ -197,19 +234,24 @@ export async function runCodexItem(options: {
   const state = { threadId: null as string | null, usage: null as CodexUsage | null, completed: false, failed: null as string | null, brokenLines: 0 };
   const take = (line: string): void => {
     if (line.trim() === "") return;
-    let event: { type?: unknown; thread_id?: unknown; usage?: Record<string, unknown>; error?: unknown };
+    let parsed: unknown;
     try {
-      event = JSON.parse(line) as typeof event;
+      parsed = JSON.parse(line);
     } catch {
       state.brokenLines++;
       return;
     }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || typeof (parsed as { type?: unknown }).type !== "string") {
+      state.brokenLines++;
+      return;
+    }
+    const event = parsed as { type: string; thread_id?: unknown; usage?: unknown; error?: unknown };
     if (event.type === "thread.started" && typeof event.thread_id === "string" && state.threadId === null) {
       state.threadId = event.thread_id;
       options.onThread?.(event.thread_id);
     } else if (event.type === "turn.completed") {
       state.completed = true;
-      const usage = event.usage ?? {};
+      const usage = typeof event.usage === "object" && event.usage !== null ? (event.usage as Record<string, unknown>) : {};
       state.usage = { inputTokens: count(usage.input_tokens), cachedInputTokens: count(usage.cached_input_tokens), outputTokens: count(usage.output_tokens) };
     } else if (event.type === "turn.failed") state.failed ??= "turn_failed";
     else if (event.type === "error") state.failed ??= "error_event";
@@ -235,5 +277,6 @@ export async function runCodexItem(options: {
     },
   });
   take(buffer);
-  return { ...state, managed };
+  const { stdout: _stdout, stderr: _stderr, ...status } = managed;
+  return { ...state, managed: status };
 }

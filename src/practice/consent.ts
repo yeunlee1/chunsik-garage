@@ -87,6 +87,14 @@ export function defaultDialog(platform: NodeJS.Platform = process.platform): Dia
 
 export type PolicyQuery = (plan: PlanRecord) => Promise<{ status: "ok"; version: string | null; summary: Record<string, unknown> } | { status: "unsupported" | "failed"; reason: string }>;
 
+/** 정책 확인으로 대체된 계획이면 확인한 승자 계획의 번호를 돌려준다 */
+async function checkedWinner(stateDir: string, planId: string): Promise<string | null> {
+  const plan = await loadPlan(stateDir, planId);
+  if (plan === null || plan.supersededBy === null) return null;
+  const winner = await loadPlan(stateDir, plan.supersededBy);
+  return winner !== null && winner.supersededBy === null && winner.conditions.policy.status === "checked" ? winner.planId : null;
+}
+
 export type PolicyStepOutcome =
   | { status: "checked"; planId: string; previousPlanId: string; changes: string[] }
   | { status: "declined" | "pending" | "missing" | "superseded" | "already_checked" | "broken" | "locked" | "stale" }
@@ -109,7 +117,11 @@ export async function runPolicyStep(options: {
 }): Promise<PolicyStepOutcome> {
   const plan = await loadPlan(options.stateDir, options.planId);
   if (plan === null) return { status: "missing" };
-  if (plan.supersededBy !== null) return { status: "superseded" };
+  const settled = async (): Promise<PolicyStepOutcome | null> => {
+    const winner = await checkedWinner(options.stateDir, plan.planId);
+    return winner === null ? null : { status: "checked", planId: winner, previousPlanId: plan.planId, changes: [] };
+  };
+  if (plan.supersededBy !== null) return (await settled()) ?? { status: "superseded" };
   if (plan.conditions.policy.status === "checked") return { status: "already_checked" };
   if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "stale" };
   const answer = await options.dialog(dialogRequest("policy", plan, options.lang, options.notes));
@@ -117,6 +129,8 @@ export async function runPolicyStep(options: {
   // 창이 열린 동안 조건이 바뀌었으면 이 계획으로 조회하지 않는다(새 계획에 다시 동의)
   if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "stale" };
   const approved = await approvePlan(options.stateDir, plan.planId, "policy", plan.fingerprint, options.clock);
+  // 그사이 다른 조회가 이 계획을 확정했으면 그 번호를 쓴다
+  if (approved === "superseded") return (await settled()) ?? { status: "superseded" };
   if (approved !== "approved") return { status: approved === "invalid" ? "missing" : approved };
   const result = await options.query(plan);
   if (result.status !== "ok") return result;

@@ -267,6 +267,10 @@ describe("짝 검토 6단계 반례", () => {
     const second = await runPolicyStep({ ...base, query: fast });
     release();
     const one = await first;
+    // 늦은 쪽이 승인 전에 대체를 보든, 조회 뒤에 보든 같은 승자 번호를 받는다
+    const late = await runPolicyStep({ ...base, query: fast });
+    expect(late).toMatchObject({ status: "checked" });
+    if (late.status === "checked" && second.status === "checked") expect(late.planId).toBe(second.planId);
     expect(second.status).toBe("checked");
     expect(one.status).toBe("checked");
     if (one.status !== "checked" || second.status !== "checked") return;

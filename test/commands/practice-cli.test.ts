@@ -237,6 +237,25 @@ describe("aq practice 명령", () => {
     expect(existsSync(join(stale, ".aq-practice", "requests"))).toBe(false);
   });
 
+  it("조회에 쓰는 칸이 빠진 성적은 점검이 참조하지 않고 조회는 missing_result이며, 상태 문구는 단계를 한·영 말로 보인다", async () => {
+    const { context, calls } = setup("yes");
+    const checked = await checkedPlan(context);
+    await run(["practice", "start", "--plan", checked, "--confirm"], context);
+    const { examId, token } = calls.launches[0]!;
+    expect((await run(["practice", "status", examId, "--lang", "ko"], context)).body.text).toBe("Codex · 0/3 · 예약");
+    await run(["practice", "supervise", examId, "--token", token], context);
+    expect((await run(["practice", "status", examId, "--lang", "ko"], context)).body.text).toBe("Codex · 3/3 · 완료");
+    expect((await run(["practice", "status", examId, "--lang", "en"], context)).body.text).toBe("Codex · 3/3 · done");
+    const path = join(home, ".chunsik-garage", "practice", "exams", examId, "result.json");
+    const stored = JSON.parse(await readFile(path, "utf8"));
+    delete stored.tool;
+    await writeFile(path, JSON.stringify(stored));
+    expect((await run(["practice", "result", examId], context)).body.status).toBe("missing_result");
+    expect((await run(["checkup", "--no-save", "--no-open"], context)).body.run.practice).toBeUndefined();
+    // 성적이 없는 원시험과 재시험의 재시험은 원시험으로 받지 않는다
+    expect((await run(["practice", "plan", "--retest-of", examId], context)).body.status).toBe("retest_source_not_done");
+  }, 60_000);
+
   it("같은 원시험에 미리 만든 재시험 계획이 둘이어도 하나만 시작한다", async () => {
     const { context, calls } = setup("yes");
     const checked = await checkedPlan(context);

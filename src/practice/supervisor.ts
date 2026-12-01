@@ -50,11 +50,15 @@ export interface SupervisorDeps {
   setting?: ExamSetting;
 }
 
+/** 설정 파일과 실행 인수에 적힌 응시 조건(실제 실행에서 관측한 값이 아니다) */
 export interface ExamSetting {
   codexVersion: string | null;
   model: string | null;
   effort: string | null;
   sandbox: string | null;
+  reviewer?: string | null;
+  windowsSandbox?: string | null;
+  os?: string | null;
   approval: "never";
 }
 
@@ -557,11 +561,26 @@ export async function requestCancel(stateDir: string, examId: string, at: string
   return late ? "finished" : "requested";
 }
 
-/** 저장된 성적을 읽는다. 없거나 깨졌으면 null이다 */
+const isTool = (value: unknown): boolean => {
+  const tool = value as ExamResultFile["tool"] | null;
+  return typeof tool === "object" && tool !== null && (tool.total === null || typeof tool.total === "number") && typeof tool.measured === "number" && typeof tool.of === "number";
+};
+
+/** 성적 파일의 모양(조회에 쓰는 칸이 모두 있는지) */
+function isResultFile(value: ExamResultFile | null, examId: string): boolean {
+  if (typeof value !== "object" || value === null || value.examId !== examId || value.examSchema !== EXAM_SCHEMA) return false;
+  if (value.outcome !== "done" && value.outcome !== "cancelled") return false;
+  if (typeof value.finishedAt !== "string" || !Number.isFinite(Date.parse(value.finishedAt)) || typeof value.examRulesVersion !== "string" || typeof value.suiteVersion !== "string") return false;
+  if (!isTool(value.tool) || !Array.isArray(value.rounds) || !value.rounds.every((round) => typeof round?.round === "number" && isTool(round.tool))) return false;
+  if (!Array.isArray(value.items)) return false;
+  return value.items.every((item) => typeof item?.key === "string" && typeof item.round === "number" && typeof item.score === "object" && item.score !== null && typeof item.evidence === "object" && item.evidence !== null && Array.isArray(item.evidence.cases) && Array.isArray(item.evidence.regression) && Array.isArray(item.evidence.publicOriginal));
+}
+
+/** 저장된 성적을 읽는다. 없거나 깨졌거나 조회에 쓰는 칸이 빠졌으면 null이다 */
 export async function loadResult(stateDir: string, examId: string): Promise<ExamResultFile | null> {
   try {
     const value = JSON.parse(await readFile(resultPath(stateDir, examId), "utf8")) as ExamResultFile;
-    return value?.examId === examId && value.examSchema === EXAM_SCHEMA && Array.isArray(value.items) && Array.isArray(value.rounds) && (value.outcome === "done" || value.outcome === "cancelled") ? value : null;
+    return isResultFile(value, examId) ? value : null;
   } catch {
     return null;
   }

@@ -1,5 +1,5 @@
 // 2교시 자료의 보관 기한과 정리: 완료 30일 뒤 자세한 성적·영수증·문항 기록을 지우고 날짜·도구·버전·완주 여부 요약만 두며, 90일 뒤 그 회차를 지운다. 전체 정리는 진행 중 시험을 지키고 새 시작과 같은 잠금 안에서 한다
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectedRealDir, removeTree } from "../state/folder.ts";
@@ -36,7 +36,6 @@ const summaryPath = (stateDir: string, examId: string): string => join(examDir(s
 export async function loadSummary(stateDir: string, examId: string): Promise<ExamSummary | null> {
   if (!isPracticeId(examId)) return null;
   try {
-    const { readFile } = await import("node:fs/promises");
     const value = JSON.parse(await readFile(summaryPath(stateDir, examId), "utf8")) as ExamSummary;
     return value?.examId === examId && typeof value.finishedAt === "string" ? value : null;
   } catch {

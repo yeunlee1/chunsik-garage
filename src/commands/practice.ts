@@ -11,7 +11,7 @@ import { expiryOf, resultView } from "../practice/result.ts";
 import { loadSummary, prunePractice } from "../practice/retention.ts";
 import { examDir, isPracticeId, loadExam, loadItems, loadPlan, planFingerprint, readPracticeIndex } from "../practice/state.ts";
 import { loadResult, requestCancel, superviseExam } from "../practice/supervisor.ts";
-import type { PlanRecord, PracticeLang } from "../practice/types.ts";
+import type { ExamRecord, PlanRecord, PracticeLang } from "../practice/types.ts";
 import { isAlive, writeDurable } from "../tune/work.ts";
 import { normalizePath } from "../adapters/claude/locate.ts";
 
@@ -86,7 +86,9 @@ export async function runPracticePlan(ctx: PracticeContext, options: { tools: st
   if (options.retestOf !== null) {
     // 재시험은 끝난 원시험에 한 번(2회)만 만든다
     const original = isPracticeId(options.retestOf) ? await loadExam(ctx.stateDir, options.retestOf) : null;
-    if (original === null || original.phase !== "done") return { status: "retest_source_not_done" };
+    if (original === null || original.phase !== "done" || (await loadResult(ctx.stateDir, original.examId)) === null) return { status: "retest_source_not_done" };
+    const originalPlan = await loadPlan(ctx.stateDir, original.planId);
+    if (originalPlan === null || originalPlan.conditions.retestOf !== null) return { status: "retest_source_is_retest" };
     const index = await readPracticeIndex(ctx.stateDir);
     if (index.plans.some((plan) => plan.conditions.retestOf === options.retestOf && plan.supersededBy === null && index.exams.some((exam) => exam.planId === plan.planId))) return { status: "retest_already_used" };
     runs = 2;
@@ -225,7 +227,7 @@ export async function runPracticeSupervise(ctx: PracticeContext, examId: string,
   if (exam === null || plan === null) return { status: "missing" };
   const facts = await readLocalFacts(ctx.environment);
   const outcome = await superviseExam({
-    setting: { codexVersion: plan.conditions.executable.version, model: facts.config.model, effort: facts.config.effort, sandbox: facts.config.sandbox, approval: "never" },
+    setting: { codexVersion: plan.conditions.executable.version, model: shown(facts.config.model, MODEL_SHAPE), effort: known(facts.config.effort, EFFORTS), sandbox: known(facts.config.sandbox, SANDBOXES), reviewer: known(facts.config.reviewer, REVIEWERS), windowsSandbox: known(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, approval: "never" },
     stateDir: ctx.stateDir,
     examId,
     env: ctx.environment.env as NodeJS.ProcessEnv,
@@ -263,6 +265,15 @@ export async function runPracticePublic(ctx: PracticeContext) {
   return { code: allPass ? 0 : 1, body: response };
 }
 
+const PHASE_TEXT: Record<ExamRecord["phase"], Record<PracticeLang, string>> = {
+  reserved: { ko: "예약", en: "reserved" },
+  running: { ko: "진행 중", en: "running" },
+  grading: { ko: "채점 중", en: "grading" },
+  done: { ko: "완료", en: "done" },
+  cancelled: { ko: "취소", en: "cancelled" },
+  unmeasured: { ko: "미측정", en: "not measured" },
+};
+
 const ITEM_TEXT: Record<string, Record<PracticeLang, string>> = {
   ledger: { ko: "입고 집계", en: "receiving ledger" },
   queue: { ko: "배송 기능", en: "delivery feature" },
@@ -278,14 +289,14 @@ export async function runPracticeStatus(ctx: PracticeContext, examId: string) {
   const active = items.find((item) => item.phase === "registered" || item.phase === "delivered") ?? null;
   const doneCount = items.filter((item) => item.phase !== "registered" && item.phase !== "delivered" && item.phase !== "pending").length;
   const position = Math.min(total, doneCount + (active === null ? 0 : 1));
+  // 인도 전(준비)과 인도 뒤(풀이)를 가른다
+  const working = active !== null && (active.phase === "delivered" || Boolean(active.deliveredAt));
   const text =
     active === null
-      ? ctx.lang === "ko"
-        ? `Codex · ${position}/${total} · ${exam.phase}`
-        : `Codex · ${position}/${total} · ${exam.phase}`
+      ? `Codex · ${position}/${total} · ${PHASE_TEXT[exam.phase][ctx.lang]}`
       : ctx.lang === "ko"
-        ? `Codex · ${position}/${total} · ${ITEM_TEXT[active.key]!.ko} 수정 중`
-        : `Codex · ${position}/${total} · working on ${ITEM_TEXT[active.key]!.en}`;
+        ? `Codex · ${position}/${total} · ${ITEM_TEXT[active.key]!.ko} ${working ? "수정 중" : "준비 중"}`
+        : `Codex · ${position}/${total} · ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key]!.en}`;
   return { status: "ok", examId, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item) => ({ key: item.key, round: item.round ?? 1, phase: item.phase, reason: item.reason })), text };
 }
 
@@ -304,6 +315,7 @@ export async function runPracticeResult(ctx: PracticeContext, examId: string) {
     const summary = await loadSummary(ctx.stateDir, examId);
     const until = summary === null ? null : expiryOf(summary.finishedAt);
     if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { ...summary, summaryUntil: until.summaryUntil } };
+    if (exam.phase === "unmeasured") return { status: "unmeasured", reason: exam.reason };
     return { status: exam.phase === "done" || exam.phase === "cancelled" ? "missing_result" : "in_progress", phase: exam.phase };
   }
   const expiry = expiryOf(result.finishedAt);
@@ -407,7 +419,7 @@ export async function runPractice(args: PracticeArgs, ctx: PracticeContext): Pro
 /** 보관 기한(30일) 안의 가장 최근 성적의 번호·날짜. 읽기만 하고 아무것도 만들지 않는다 */
 export async function latestPracticeResult(stateDir: string, nowMs: number): Promise<{ examId: string; finishedAt: string } | null> {
   const index = await readPracticeIndex(stateDir);
-  const done = index.exams.filter((exam) => (exam.phase === "done" || exam.phase === "cancelled") && exam.finishedAt !== null).sort((a, b) => (a.examId < b.examId ? 1 : -1));
+  const done = index.exams.filter((exam) => (exam.phase === "done" || exam.phase === "cancelled") && exam.finishedAt !== null).sort((a, b) => Date.parse(b.finishedAt!) - Date.parse(a.finishedAt!) || (a.examId < b.examId ? 1 : -1));
   for (const exam of done) {
     const result = await loadResult(stateDir, exam.examId);
     if (result === null) continue;

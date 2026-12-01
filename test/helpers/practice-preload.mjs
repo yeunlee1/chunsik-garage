@@ -9,7 +9,8 @@ const node = norm(process.execPath);
 const codexExe = norm(process.env.AQ_TEST_CODEX_EXE ?? "");
 const fakeCodex = process.env.AQ_TEST_FAKE_CODEX ?? "";
 const answer = process.env.AQ_TEST_DIALOG ?? "No";
-const log = process.env.AQ_TEST_SPAWN_LOG ?? "";
+// 기록 경로는 이 사전 로드의 주소(?log=)에서 먼저 읽는다. 환경 변수가 빠진 자식에 사전 로드만 이어져도 실린 사실이 남는다
+const log = new URL(import.meta.url).searchParams.get("log") ?? process.env.AQ_TEST_SPAWN_LOG ?? "";
 const write = (entry) => {
   if (log !== "") appendFileSync(log, `${JSON.stringify({ pid: process.pid, ...entry })}\n`);
 };

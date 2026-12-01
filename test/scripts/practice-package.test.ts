@@ -53,7 +53,8 @@ const env = (dialog: "Yes" | "No"): NodeJS.ProcessEnv => ({
   USERPROFILE: home,
   HOME: home,
   PATH: join(home, "bin"),
-  NODE_OPTIONS: `--import=${pathToFileURL(resolve("test/helpers/practice-preload.mjs")).href}`,
+  // 기록 경로를 사전 로드 주소에 실어, 사전 로드가 어느 자식에 실리든 기록이 남게 한다
+  NODE_OPTIONS: `--import=${pathToFileURL(resolve("test/helpers/practice-preload.mjs")).href}?log=${encodeURIComponent(spawnLog)}`,
   AQ_TEST_CODEX_EXE: join(home, "bin", "codex.exe"),
   AQ_TEST_FAKE_CODEX: resolve("test/helpers/practice-codex.mjs"),
   AQ_TEST_DIALOG: dialog,
@@ -140,7 +141,11 @@ describe("포장한 한 파일의 2교시", () => {
     // 제출본을 숨은 사례로 채점했다: 사례가 있고 모두 통과해 동작 70점, 원본 공개 시험도 모두 통과
     const stored = JSON.parse(await readFile(join(state, "practice", "exams", examId, "result.json"), "utf8"));
     for (const item of stored.items) {
-      expect([item.key, item.evidence.state, item.evidence.cases.length > 0, item.evidence.cases.every((entry: { result: string }) => entry.result === "pass"), item.evidence.publicOriginal.every((entry: { status: string }) => entry.status === "pass"), item.score.behavior]).toEqual([item.key, "graded", true, true, true, 70]);
+      expect([item.key, item.evidence.state, item.evidence.cases.length > 0, item.evidence.cases.every((entry: { result: string }) => entry.result === "pass"), item.score.behavior]).toEqual([item.key, "graded", true, true, 70]);
+      // 제출 채점에서도 원본 공개 사례를 공개 응답과 같은 수만큼 돌려 모두 통과했다(0건이면 실패)
+      const answer = JSON.parse(answers.find((entry) => entry.item === item.key)!.stdout) as { cases: { source: string }[] };
+      const publicCount = answer.cases.filter((entry) => entry.source === "public").length;
+      expect([item.key, publicCount > 0, item.evidence.publicOriginal.length, item.evidence.publicOriginal.every((entry: { status: string }) => entry.status === "pass")]).toEqual([item.key, true, publicCount, true]);
       expect(item.evidence.publicEvidence).toBe("final_pass");
     }
     const result = aq(["practice", "result", examId, "--lang", "en"]);

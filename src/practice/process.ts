@@ -28,6 +28,8 @@ export interface ManagedSpec {
   env: Record<string, string>;
   cwd?: string;
   stdin?: string;
+  /** keep이면 표준 입력을 닫지 않는다(onSpawn에서 받은 자식에 이어 쓰고 닫는다). 기본은 stdin을 다 쓰고 닫는다 */
+  stdinMode?: "end" | "keep";
   /** 생성부터 이 시간이 지나면 끝낸다 */
   timeoutMs: number;
   /** 정리 한도. 끝내기를 시작한 때(시간 초과·취소·출력 한도) 또는 직접 자식이 스스로 끝난 때부터 이 시간 안에 결과를 확정한다. 기본 15초 */
@@ -301,7 +303,9 @@ export function runManaged(spec: ManagedSpec): Promise<ManagedResult> {
 
     if (proc.pid === undefined) return;
     state.pid = proc.pid;
-    proc.stdin?.end(spec.stdin ?? "");
+    if (spec.stdinMode === "keep") {
+      if (spec.stdin !== undefined) proc.stdin?.write(spec.stdin);
+    } else proc.stdin?.end(spec.stdin ?? "");
     if (spec.onSpawn !== undefined) {
       try {
         spec.onSpawn(proc);

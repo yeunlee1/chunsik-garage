@@ -22,8 +22,10 @@ export function gitSkeleton(platform: NodeJS.Platform = process.platform): { fil
 /** 파일 모음의 지문. 경로(/로 정규화) 차례로 경로·길이·바이트를 묶는다 */
 export function treeFingerprint(files: Record<string, string | Buffer>): string {
   const hash = createHash("sha256");
-  for (const path of Object.keys(files).map((key) => key.replace(/\\/g, "/")).sort()) {
-    const body = Buffer.isBuffer(files[path]) ? (files[path] as Buffer) : Buffer.from(files[path] as string, "utf8");
+  const entries = Object.entries(files)
+    .map(([key, value]) => [key.replace(/\\/g, "/"), Buffer.isBuffer(value) ? value : Buffer.from(value, "utf8")] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const [path, body] of entries) {
     hash.update(`${path}\0${body.length}\0`);
     hash.update(body);
   }

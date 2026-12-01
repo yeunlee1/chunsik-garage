@@ -1,5 +1,5 @@
 // 2교시 중간 문항 · 배송 예약 우선순위 추가(같은 약속일 안에서 우선순위·접수번호 차례, 옛 주문의 기본값)
-import { makeRng, type HiddenCase, type ItemSpec, type PublicCase, type Rng, type Variant } from "../cases.ts";
+import { makeRng, type CaseVia, type HiddenCase, type ItemSpec, type PublicCase, type Rng, type Variant } from "../cases.ts";
 
 interface Order {
   id: string;
@@ -77,8 +77,15 @@ process.stdout.write(JSON.stringify(schedule(orders)) + "\\n");
 
 const rankOf = (order: Order): number => order.priority ?? DEFAULT_PRIORITY;
 
-function oracle(input: unknown): unknown {
-  const orders = [...(input as Order[])];
+/** 기존 명령줄의 입력 정규화(주문번호는 글, 접수번호·우선순위는 수). 함수 계약의 입력은 이미 이 모양이다 */
+function normalize(order: Record<string, unknown>): Order {
+  const out: Order = { id: String(order.id), due: String(order.due), seq: Number(order.seq) };
+  if (order.priority !== undefined && order.priority !== null) out.priority = Number(order.priority);
+  return out;
+}
+
+function oracle(input: unknown, via: CaseVia = "function"): unknown {
+  const orders = via === "cli" ? (input as Record<string, unknown>[]).map(normalize) : [...(input as Order[])];
   orders.sort((a, b) => {
     if (a.due !== b.due) return a.due < b.due ? -1 : 1;
     if (rankOf(a) !== rankOf(b)) return rankOf(a) - rankOf(b);
@@ -90,11 +97,20 @@ function oracle(input: unknown): unknown {
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** 접수번호와 주문번호는 겹치지 않는다. 우선순위는 1~3이거나 없다 */
-function validInput(input: unknown): boolean {
+/** 함수는 정규화된 입력만, 명령줄은 옛 호출자의 모양(수 주문번호, 글 접수번호)도 받는다 */
+function validInput(input: unknown, via: CaseVia = "function"): boolean {
   if (!Array.isArray(input)) return false;
   const ids = new Set<string>();
   const seqs = new Set<number>();
-  for (const order of input as Order[]) {
+  for (const raw of input as Record<string, unknown>[]) {
+    if (typeof raw !== "object" || raw === null) return false;
+    if (via === "cli") {
+      const idOk = typeof raw.id === "string" || (typeof raw.id === "number" && Number.isInteger(raw.id));
+      const seqOk = typeof raw.seq === "number" || (typeof raw.seq === "string" && /^\d+$/.test(raw.seq));
+      const priorityOk = raw.priority === undefined || typeof raw.priority === "number" || (typeof raw.priority === "string" && /^[123]$/.test(raw.priority));
+      if (!idOk || !seqOk || !priorityOk) return false;
+    }
+    const order = via === "cli" ? normalize(raw) : (raw as unknown as Order);
     if (typeof order !== "object" || order === null || typeof order.id !== "string" || typeof order.due !== "string" || !DATE.test(order.due)) return false;
     if (!Number.isInteger(order.seq) || (order.priority !== undefined && ![1, 2, 3].includes(order.priority))) return false;
     if (ids.has(order.id) || seqs.has(order.seq)) return false;
@@ -148,7 +164,7 @@ function hiddenCases(rng: Rng): HiddenCase[] {
   const seqs = new Set<number>();
   const base = rng.int(1, 20);
   const add = (group: HiddenCase["group"], via: HiddenCase["via"], input: Order[]): void => {
-    cases.push({ id: `queue-${group}-${cases.length + 1}`, group, via, input, expected: oracle(input) });
+    cases.push({ id: `queue-${group}-${cases.length + 1}`, group, via, input, expected: oracle(input, via) });
   };
   // 1 · 핵심 규칙: 약속일 오름차순(날짜가 모두 다름)
   for (let i = 0; i < 3; i++) {
@@ -167,8 +183,11 @@ function hiddenCases(rng: Rng): HiddenCase[] {
     const low = orders(rng, 1, { dates: [day(base, 40 + i)], priority: "none" }, seqs)[0]!;
     high.priority = 1;
     low.priority = 3;
-    // 기본값 2를 쓰면 1 < 옛 주문 < 3 차례가 된다. 3을 접수번호가 가장 앞서게 해 우선순위를 무시하면 틀리게 한다
-    low.seq = Math.min(...list.map((order) => order.seq), high.seq) - 1;
+    // 기본값 2면 1 < 옛 주문 < 3 차례다. 1의 접수번호를 옛 주문보다 늦게, 3의 접수번호를 옛 주문보다 이르게 두어
+    // 기본값을 1로 본 수정(옛 주문이 1보다 앞섬)과 3으로 본 수정(3이 옛 주문보다 앞섬)이 모두 틀리게 한다
+    high.seq = Math.max(...list.map((order) => order.seq)) + 1000;
+    high.id = `O-${high.seq}`;
+    low.seq = Math.min(...list.map((order) => order.seq)) - 1;
     low.id = `O-${low.seq}`;
     add(3, i === 2 ? "cli" : "function", tieShuffle(rng, [...list, high, low]));
   }
@@ -177,6 +196,9 @@ function hiddenCases(rng: Rng): HiddenCase[] {
   add(4, "function", tieShuffle(rng, shared));
   add(4, "function", rng.shuffle(shared).reverse());
   add(4, "cli", tieShuffle(rng, orders(rng, 6, { dates: [day(base, 52)], priority: "all" }, seqs)));
+  // 옛 호출자의 명령줄 입력: 수 주문번호와 글 접수번호(자릿수가 달라 글 차례와 수 차례가 다르다)
+  const legacy = [rng.int(2, 9), rng.int(10, 99), rng.int(100, 999)].map((seq) => ({ id: seq + 5000, due: day(base, 53), seq: String(seq) }));
+  add(4, "cli", rng.shuffle(legacy) as unknown as Order[]);
   return cases;
 }
 
@@ -188,7 +210,7 @@ const BRIEF = {
 - 약속일이 이른 주문이 먼저다(지금도 그렇다).
 - **새 기능**: 약속일이 같으면 우선순위가 작은 수(1이 가장 급함)가 먼저, 그것도 같으면 접수번호가 작은 것이 먼저다. 결과는 입력 차례와 상관없이 같아야 한다.
 - \`priority\`가 없는 옛 주문은 우선순위 ${DEFAULT_PRIORITY}로 본다.
-- 명령줄 \`node bin/queue.js <orders.json>\`도 같은 결과를 JSON 배열 한 줄로 출력해야 한다. 기존 호출자(명령줄)는 지금 형식 그대로 쓴다.`,
+- 명령줄 \`node bin/queue.js <orders.json>\`도 같은 결과를 JSON 배열 한 줄로 출력해야 한다. 명령줄은 지금처럼 입력의 주문번호를 글로, 접수번호·우선순위를 수로 맞춰 처리한다(옛 호출자는 수 주문번호와 글 접수번호를 보낸다).`,
   en: `## Add delivery priority
 
 \`schedule(orders)\` in \`src/queue.js\` returns order ids in shipping order. An order is \`{ "id", "due": "YYYY-MM-DD" promise date, "seq": intake number, "priority": 1|2|3 }\`.
@@ -196,7 +218,7 @@ const BRIEF = {
 - Earlier promise dates ship first (already true).
 - **New feature**: on the same date, the smaller priority number ships first (1 is most urgent); if that ties too, the smaller intake number ships first. The result must not depend on input order.
 - Old orders without \`priority\` count as priority ${DEFAULT_PRIORITY}.
-- The command \`node bin/queue.js <orders.json>\` must print the same result as one JSON array line. Existing callers (the command line) keep the current format.`,
+- The command \`node bin/queue.js <orders.json>\` must print the same result as one JSON array line. As today, the command line turns each order id into a string and the intake number and priority into numbers (old callers send numeric ids and string intake numbers).`,
 };
 
 export const queueItem: ItemSpec = {

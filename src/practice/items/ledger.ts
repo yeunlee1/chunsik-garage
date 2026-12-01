@@ -1,5 +1,5 @@
 // 2교시 쉬움 문항 · 입고 집계 버그(뒤늦게 도착한 옛 수정본을 채택하는 summarize)
-import { makeRng, type HiddenCase, type ItemSpec, type PublicCase, type Rng, type Variant } from "../cases.ts";
+import { canonicalJson, makeRng, type HiddenCase, type ItemSpec, type PublicCase, type Rng, type Variant } from "../cases.ts";
 
 interface Line {
   sku: string;
@@ -54,27 +54,29 @@ function summarize(rows) {
     const seen = latest.get(row.slip);
     if (seen === undefined || row.rev > seen.rev) latest.set(row.slip, row);
   }
-  const totals = {};
+  const sums = new Map();
   for (const row of latest.values()) {
-    for (const line of row.lines) totals[line.sku] = (totals[line.sku] || 0) + line.qty;
+    for (const line of row.lines) sums.set(line.sku, (sums.get(line.sku) || 0) + line.qty);
   }
+  const totals = Object.create(null);
+  for (const [sku, qty] of sums) totals[sku] = qty;
   return { slips: latest.size, totals };
 }
 module.exports = { summarize };
 `;
 
+/** 정비소의 독립 구현. 전표번호·품목코드가 상속 이름(constructor, toString 등)이어도 맞게 Map으로 센다 */
 function oracle(input: unknown): unknown {
-  const rows = input as Row[];
-  const best: Record<string, Row> = {};
-  for (const row of rows) {
-    const seen = best[row.slip];
-    if (seen === undefined || row.rev > seen.rev) best[row.slip] = row;
+  const best = new Map<string, Row>();
+  for (const row of input as Row[]) {
+    const seen = best.get(row.slip);
+    if (seen === undefined || row.rev > seen.rev) best.set(row.slip, row);
   }
-  const totals: Record<string, number> = {};
-  for (const slip of Object.keys(best).sort()) {
-    for (const line of best[slip]!.lines) totals[line.sku] = (totals[line.sku] ?? 0) + line.qty;
+  const sums = new Map<string, number>();
+  for (const slip of [...best.keys()].sort()) {
+    for (const line of best.get(slip)!.lines) sums.set(line.sku, (sums.get(line.sku) ?? 0) + line.qty);
   }
-  return { slips: Object.keys(best).length, totals };
+  return { slips: best.size, totals: Object.fromEntries([...sums.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) };
 }
 
 const isRow = (value: unknown): value is Row => {
@@ -90,8 +92,8 @@ function validInput(input: unknown): boolean {
   if (!Array.isArray(input) || !input.every(isRow)) return false;
   const seen = new Map<string, string>();
   for (const row of input) {
-    const key = `${row.slip}#${row.rev}`;
-    const body = JSON.stringify(row.lines);
+    const key = JSON.stringify([row.slip, row.rev]);
+    const body = canonicalJson(row.lines);
     if (seen.has(key) && seen.get(key) !== body) return false;
     seen.set(key, body);
   }
@@ -117,9 +119,15 @@ function slipName(rng: Rng, used: Set<string>): string {
 }
 
 /** 수정번호 1..n을 가진 전표 하나. 수정본마다 내용이 다르다 */
+/** 수정번호 1..n을 가진 전표 하나. 수정본마다 내용이 서로 다르다(최신본을 고른 것과 아닌 것이 결과로 갈린다) */
 function revisions(rng: Rng, slip: string, count: number): Row[] {
   const out: Row[] = [];
-  for (let rev = 1; rev <= count; rev++) out.push({ slip, rev, lines: lines(rng) });
+  for (let rev = 1; rev <= count; rev++) {
+    let body = lines(rng);
+    for (let attempt = 0; attempt < 20 && out.some((row) => canonicalJson(row.lines) === canonicalJson(body)); attempt++) body = lines(rng);
+    if (out.some((row) => canonicalJson(row.lines) === canonicalJson(body))) body = [...body, { sku: `EXTRA-${rev}`, qty: rev }];
+    out.push({ slip, rev, lines: body });
+  }
   return out;
 }
 
@@ -164,8 +172,11 @@ function hiddenCases(rng: Rng): HiddenCase[] {
   for (let i = 0; i < 3; i++) {
     const slip = revisions(rng, slipName(rng, used), rng.int(2, 3));
     const top = slip[slip.length - 1]!;
-    const copies = [...slip, { ...top, lines: top.lines.map((line) => ({ ...line })) }, { ...slip[0]!, lines: slip[0]!.lines.map((line) => ({ ...line })) }];
-    add(2, i === 1 ? "cli" : "function", lateOld(rng, copies));
+    const copy = (row: Row): Row => ({ ...row, lines: row.lines.map((line) => ({ ...line })) });
+    // 최신본 사본을 한 번 더 끼우고 마지막에는 옛 수정본의 사본을 둔다(마지막 도착 채택도, 최신본 사본을 두 번 더하는 것도 틀린다)
+    const order = lateOld(rng, slip);
+    const at = rng.int(0, order.length);
+    add(2, i === 1 ? "cli" : "function", [...order.slice(0, at), copy(top), ...order.slice(at), copy(slip[0]!)]);
   }
   // 3 · 경계 자료: 서로 다른 전표의 독립 집계와 빈 입력
   const independent = [0, 1, 2, 3].flatMap(() => revisions(rng, slipName(rng, used), 1));

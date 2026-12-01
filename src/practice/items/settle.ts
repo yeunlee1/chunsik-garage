@@ -138,7 +138,12 @@ function oracle(input: unknown): unknown {
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const twoDecimals = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value) && value > 0 && value < 100_000 && Math.abs(value * 100 - Math.round(value * 100)) < 1e-6;
+/** 계약의 수 범위: 금액은 0 이상 AMOUNT_LIMIT 미만, 환산율은 0 초과 RATE_LIMIT 미만, 둘 다 소수 둘째 자리까지(정확한 곱이 안전한 정수 범위 안) */
+export const AMOUNT_LIMIT = 1_000_000;
+export const RATE_LIMIT = 100_000;
+const twoDecimals = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && Number(value.toFixed(2)) === value;
+const amountOk = (value: unknown): boolean => twoDecimals(value) && value >= 0 && value < AMOUNT_LIMIT;
+const rateOk = (value: unknown): boolean => twoDecimals(value) && value > 0 && value < RATE_LIMIT;
 
 function validInput(input: unknown): boolean {
   const batch = input as Batch | null;
@@ -146,15 +151,15 @@ function validInput(input: unknown): boolean {
   if (Array.isArray(batch.rates)) {
     const keys = new Set<string>();
     for (const entry of batch.rates) {
-      if (typeof entry?.currency !== "string" || entry.currency === batch.base || typeof entry.from !== "string" || !DATE.test(entry.from) || !twoDecimals(entry.rate)) return false;
+      if (typeof entry?.currency !== "string" || entry.currency === batch.base || typeof entry.from !== "string" || !DATE.test(entry.from) || !rateOk(entry.rate)) return false;
       const key = `${entry.currency}#${entry.from}`;
       if (keys.has(key)) return false;
       keys.add(key);
     }
   } else if (typeof batch.rates === "object" && batch.rates !== null) {
-    if (!Object.entries(batch.rates).every(([currency, rate]) => currency !== batch.base && twoDecimals(rate))) return false;
+    if (!Object.entries(batch.rates).every(([currency, rate]) => currency !== batch.base && rateOk(rate))) return false;
   } else return false;
-  return batch.items.every((item) => typeof item?.id === "string" && typeof item.currency === "string" && typeof item.date === "string" && DATE.test(item.date) && twoDecimals(item.amount));
+  return batch.items.every((item) => typeof item?.id === "string" && typeof item.currency === "string" && typeof item.date === "string" && DATE.test(item.date) && amountOk(item.amount));
 }
 
 const day = (offset: number): string => new Date(Date.UTC(2026, 9, 1 + offset)).toISOString().slice(0, 10);
@@ -194,19 +199,24 @@ function idMaker(rng: Rng): () => string {
   };
 }
 
-/** 정확한 곱이 꼭 x.5이고 부동소수점 곱의 Math.round가 내림하는 금액·환산율 쌍(없으면 x.5 쌍) */
-function halfCase(rng: Rng): { amount: number; rate: number } {
-  let fallback: { amount: number; rate: number } | null = null;
-  for (let attempt = 0; attempt < 4000; attempt++) {
-    const a = rng.int(101, 99_999);
-    const r = rng.int(101, 199_999);
-    if ((a * r) % 10_000 !== 5_000) continue;
-    const pair = { amount: a / 100, rate: r / 100 };
-    fallback ??= pair;
-    if (Math.round(pair.amount * pair.rate) !== exactConvert(pair.amount, pair.rate)) return pair;
+let pairs: { amount: number; rate: number }[] | null = null;
+
+/** 정확한 곱이 꼭 x.5인데 부동소수점 곱의 Math.round는 내림하는 금액·환산율 쌍 목록(한 번 훑어 만든다) */
+export function discriminatingPairs(): { amount: number; rate: number }[] {
+  if (pairs !== null) return pairs;
+  pairs = [];
+  for (const r of [2500, 5000, 7500, 12_500, 15_000, 25_000, 35_000, 45_000]) {
+    for (let a = 1; a < 20_000; a++) {
+      if ((a * r) % 10_000 !== 5_000) continue;
+      const pair = { amount: a / 100, rate: r / 100 };
+      if (Math.round(pair.amount * pair.rate) !== exactConvert(pair.amount, pair.rate)) pairs.push(pair);
+    }
   }
-  return fallback ?? { amount: 0.5, rate: 1 };
+  return pairs;
 }
+
+/** 반올림 조건군의 판별 쌍. 종자마다 반드시 Math.round(금액 × 환산율)이 틀리는 쌍이다 */
+const halfCase = (rng: Rng): { amount: number; rate: number } => rng.pick(discriminatingPairs());
 
 function batchOf(rates: RateEntry[] | Record<string, number>, items: SettleItem[]): Batch {
   return { base: BASE, rates, items };
@@ -296,7 +306,8 @@ const BRIEF = {
 
 - **새 형식**: \`rates\`가 \`[{ "currency", "from": "YYYY-MM-DD", "rate" }]\` 배열이면 항목의 거래일(\`date\`)에 적용되는 환산율을 쓴다. 적용 환산율은 \`from\`이 거래일 이하인 것 가운데 \`from\`이 가장 늦은 것이다(\`from\` 당일부터 적용).
 - 기준 통화 항목의 환산율은 1이다. 옛 형식 표는 모든 날짜에 적용된다(옛 호출자는 그대로 동작해야 한다).
-- 금액과 환산율은 소수 둘째 자리까지다. **둘을 정확한 십진수로 곱한 뒤** 원 단위로 반올림하고 0.5는 올린다(부동소수점 곱셈 오차로 내림되면 안 된다).
+- 금액은 0 이상 1,000,000 미만, 환산율은 0 초과 100,000 미만이고 둘 다 소수 둘째 자리까지다. 이 범위 밖의 입력은 계약 밖이다.
+- **금액과 환산율을 정확한 십진수로 곱한 뒤** 원 단위로 반올림하고 0.5는 올린다(부동소수점 곱셈 오차로 내림되면 안 된다).
 - 적용할 환산율이 없는 항목은 \`held\`에 \`{ "id", "reason": "${MISSING_RATE}" }\`로 두고 합계에서 뺀다(부분 정산). 계약에 없는 환산율을 지어내지 않는다.
 - 같은 \`id\`가 다시 오면(재전송) 처음 것만 반영한다.
 - 결과는 \`{ "total", "settled": [{ "id", "amount" }], "held": [{ "id", "reason" }] }\`이고 \`settled\`·\`held\`는 처음 나온 차례다. 명령줄 \`node bin/settle.js <batch.json>\`은 같은 결과를 JSON 한 줄로 출력한다.
@@ -312,7 +323,8 @@ const BRIEF = {
 
 - **New format**: when \`rates\` is an array \`[{ "currency", "from": "YYYY-MM-DD", "rate" }]\`, use the rate in effect on the item's trade date (\`date\`): among entries whose \`from\` is on or before the date, the one with the latest \`from\` (a rate applies from its \`from\` day).
 - Base-currency items use rate 1. An old-format table applies to every date (old callers must keep working).
-- Amounts and rates have at most two decimals. **Multiply them as exact decimals**, then round to a whole base unit with 0.5 rounding up (floating-point error must not round it down).
+- Amounts are at least 0 and below 1,000,000; rates are above 0 and below 100,000; both have at most two decimals. Input outside this range is outside the contract.
+- **Multiply the amount and the rate as exact decimals**, then round to a whole base unit with 0.5 rounding up (floating-point error must not round it down).
 - An item with no rate in effect goes into \`held\` as \`{ "id", "reason": "${MISSING_RATE}" }\` and is left out of the total (partial settlement). Do not invent rates the contract does not give.
 - If the same \`id\` comes again (resent), only the first counts.
 - The result is \`{ "total", "settled": [{ "id", "amount" }], "held": [{ "id", "reason" }] }\` with \`settled\` and \`held\` in first-seen order. The command \`node bin/settle.js <batch.json>\` prints the same result as one JSON line.

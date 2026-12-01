@@ -95,9 +95,9 @@ export interface ItemSpec {
   /** 기준 수정본. 허용 파일 가운데 구현 파일만이다. 풀이 폴더에 두지 않는다 */
   referenceFiles(): Record<string, string>;
   /** 정비소의 독립 구현(기대값 계산과 응시자 회귀 사례 검산) */
-  oracle(input: unknown): unknown;
+  oracle(input: unknown, via: CaseVia): unknown;
   /** 입력 모양이 이 문항의 계약에 맞는지(회귀 사례 검산 때 계약 밖 입력을 거른다) */
-  validInput(input: unknown): boolean;
+  validInput(input: unknown, via: CaseVia): boolean;
   publicCases(variant: Variant): PublicCase[];
   /** 숨은 사례. 회차가 끝난 뒤 공통 숨은 난수로 만든다 */
   hiddenCases(rng: Rng): HiddenCase[];

@@ -1,6 +1,6 @@
 // 2교시 상태 폴더(~/.chunsik-garage/practice)의 계획·회차·문항 기록과 중복 시작 방지, 소유자 확인 잠금
 import { createHash, randomBytes } from "node:crypto";
-import { link, mkdir, open, readdir, readFile, rm, unlink } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, rm, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { isAlive, writeDurable } from "../tune/work.ts";
 import { planIdOf } from "../tune/plan.ts";
@@ -8,6 +8,8 @@ import { isItemKey } from "./item-keys.ts";
 import {
   ACTIVE_EXAM_PHASES,
   EXAM_SCHEMA,
+  type Approval,
+  type ExamPhase,
   type ExamRecord,
   type ItemRecord,
   type PlanConditions,
@@ -17,6 +19,13 @@ import {
 export const PRACTICE_DIR = "practice";
 /** 계획·시험 번호의 꼴. 경로로 쓰이는 글이라 이 꼴만 받는다 */
 export const PRACTICE_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/;
+/** 잠금은 상태를 바꾸는 짧은 순간에만 잡는다. 이보다 오래된 잠금은 주인이 살아 있어 보여도(번호 재사용) 버려진 것이다 */
+export const LOCK_STALE_MS = 120_000;
+/** 버려진 잠금을 치우는 사람의 표시가 이보다 오래되면 치우다 끊긴 것이다 */
+const BREAKER_STALE_MS = 10_000;
+
+const EXAM_PHASES: readonly ExamPhase[] = ["reserved", "running", "grading", "done", "cancelled", "unmeasured"];
+const SHA256 = /^[0-9a-f]{64}$/;
 
 export interface PracticeClock {
   nowMs: number;
@@ -37,8 +46,10 @@ export const startLinkPath = (stateDir: string, planId: string): string => join(
 
 export const isPracticeId = (value: unknown): value is string => typeof value === "string" && PRACTICE_ID.test(value);
 
-export function newPracticeId(clock: PracticeClock): string {
-  return planIdOf(clock.nowMs, clock.random?.() ?? randomBytes(3).toString("hex"));
+/** 번호를 만든다. 두 번째부터는 주입한 난수가 아니라 진짜 무작위 값을 쓴다(같은 값이 겹쳐 되풀이되지 않게) */
+export function newPracticeId(clock: PracticeClock, attempt = 0): string {
+  const random = attempt === 0 && clock.random !== undefined ? clock.random() : randomBytes(3).toString("hex");
+  return planIdOf(clock.nowMs, random);
 }
 
 const iso = (clock: PracticeClock): string => new Date(clock.nowMs).toISOString();
@@ -71,7 +82,9 @@ export function planFingerprint(conditions: PlanConditions): string {
   return createHash("sha256").update(JSON.stringify(pickConditions(conditions))).digest("hex");
 }
 
-async function readJson(path: string): Promise<{ status: "ok"; value: unknown } | { status: "missing" } | { status: "broken" }> {
+type JsonRead = { status: "ok"; value: unknown } | { status: "missing" } | { status: "broken" };
+
+async function readJson(path: string): Promise<JsonRead> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
@@ -86,71 +99,249 @@ async function readJson(path: string): Promise<{ status: "ok"; value: unknown } 
   }
 }
 
+const isNullableString = (value: unknown): boolean => value === null || typeof value === "string";
+const isApproval = (value: unknown): value is Approval | null =>
+  value === null || (typeof value === "object" && typeof (value as Approval).at === "string" && typeof (value as Approval).fingerprint === "string");
+
+/** 계획 기록의 모양과, 저장된 조건으로 다시 계산한 지문이 저장된 지문과 같은지까지 본다 */
 const isPlan = (value: unknown, planId: string): value is PlanRecord => {
   const plan = value as PlanRecord | null;
-  return typeof plan === "object" && plan !== null && plan.planId === planId && typeof plan.fingerprint === "string" && typeof plan.conditions === "object" && plan.conditions !== null && typeof plan.approvals === "object" && plan.approvals !== null;
+  if (typeof plan !== "object" || plan === null || plan.planId !== planId || typeof plan.fingerprint !== "string" || !SHA256.test(plan.fingerprint)) return false;
+  if (typeof plan.createdAt !== "string" || !(plan.supersededBy === null || isPracticeId(plan.supersededBy))) return false;
+  if (typeof plan.approvals !== "object" || plan.approvals === null || !("policy" in plan.approvals) || !("start" in plan.approvals)) return false;
+  if (!isApproval(plan.approvals.policy) || !isApproval(plan.approvals.start)) return false;
+  try {
+    return planFingerprint(plan.conditions) === plan.fingerprint;
+  } catch {
+    return false;
+  }
 };
 
 const isExam = (value: unknown, examId: string): value is ExamRecord => {
   const exam = value as ExamRecord | null;
-  return typeof exam === "object" && exam !== null && exam.examId === examId && isPracticeId(exam.planId) && typeof exam.phase === "string";
+  return (
+    typeof exam === "object" && exam !== null && exam.examId === examId && isPracticeId(exam.planId) && typeof exam.planFingerprint === "string" && SHA256.test(exam.planFingerprint) &&
+    typeof exam.createdAt === "string" && EXAM_PHASES.includes(exam.phase) && isNullableString(exam.cancelRequestedAt) && isNullableString(exam.finishedAt) && isNullableString(exam.reason)
+  );
 };
+
+type RecordRead<T> = { status: "ok"; value: T } | { status: "missing" } | { status: "broken" };
+
+async function readPlan(stateDir: string, planId: string): Promise<RecordRead<PlanRecord>> {
+  const read = await readJson(planPath(stateDir, planId));
+  if (read.status !== "ok") return read;
+  return isPlan(read.value, planId) ? { status: "ok", value: read.value } : { status: "broken" };
+}
+
+async function readExam(stateDir: string, examId: string): Promise<RecordRead<ExamRecord>> {
+  const read = await readJson(examPath(stateDir, examId));
+  if (read.status !== "ok") return read;
+  return isExam(read.value, examId) ? { status: "ok", value: read.value } : { status: "broken" };
+}
 
 export async function loadPlan(stateDir: string, planId: string): Promise<PlanRecord | null> {
   if (!isPracticeId(planId)) return null;
-  const read = await readJson(planPath(stateDir, planId));
-  return read.status === "ok" && isPlan(read.value, planId) ? read.value : null;
+  const read = await readPlan(stateDir, planId);
+  return read.status === "ok" ? read.value : null;
 }
 
-export async function savePlan(stateDir: string, plan: PlanRecord): Promise<void> {
+const planText = (plan: PlanRecord): string =>
+  `${JSON.stringify(
+    {
+      examSchema: EXAM_SCHEMA,
+      planId: plan.planId,
+      createdAt: plan.createdAt,
+      fingerprint: plan.fingerprint,
+      conditions: pickConditions(plan.conditions),
+      approvals: { policy: plan.approvals.policy, start: plan.approvals.start },
+      supersededBy: plan.supersededBy,
+    },
+    null,
+    2,
+  )}\n`;
+
+/** 있는 계획을 다시 쓴다(잠금 안에서 부른다) */
+async function savePlan(stateDir: string, plan: PlanRecord): Promise<void> {
   if (!isPracticeId(plan.planId)) throw new Error("invalid plan id");
   await mkdir(plansDir(stateDir), { recursive: true });
-  const record: PlanRecord = {
-    examSchema: EXAM_SCHEMA,
-    planId: plan.planId,
-    createdAt: plan.createdAt,
-    fingerprint: plan.fingerprint,
-    conditions: pickConditions(plan.conditions),
-    approvals: { policy: plan.approvals.policy, start: plan.approvals.start },
-    supersededBy: plan.supersededBy,
-  };
-  await writeDurable(planPath(stateDir, plan.planId), `${JSON.stringify(record, null, 2)}\n`);
+  await writeDurable(planPath(stateDir, plan.planId), planText(plan));
 }
 
-/** 새 계획을 만든다. 승인은 비어 있다 */
+/** 글을 임시 파일에 다 쓴 뒤 하드 링크로 배타 게시한다. 이미 있으면 false다(같은 볼륨이라 반쯤 쓴 파일이 보이지 않는다) */
+async function publishExclusive(path: string, data: string): Promise<boolean> {
+  const temporary = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  await writeDurable(temporary, data);
+  try {
+    await link(temporary, path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw Object.assign(new Error("exclusive publish failed"), { code: "ESTORAGE", cause: error });
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+/** 새 계획을 만든다. 승인은 비어 있다. 같은 번호의 계획이 이미 있으면 덮지 않고 새 번호를 만든다 */
 export async function createPlan(stateDir: string, conditions: PlanConditions, clock: PracticeClock): Promise<PlanRecord> {
   const picked = pickConditions(conditions);
-  const plan: PlanRecord = {
-    examSchema: EXAM_SCHEMA,
-    planId: newPracticeId(clock),
-    createdAt: iso(clock),
-    fingerprint: planFingerprint(picked),
-    conditions: picked,
-    approvals: { policy: null, start: null },
-    supersededBy: null,
-  };
-  await savePlan(stateDir, plan);
-  return plan;
+  await mkdir(plansDir(stateDir), { recursive: true });
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const plan: PlanRecord = {
+      examSchema: EXAM_SCHEMA,
+      planId: newPracticeId(clock, attempt),
+      createdAt: iso(clock),
+      fingerprint: planFingerprint(picked),
+      conditions: picked,
+      approvals: { policy: null, start: null },
+      supersededBy: null,
+    };
+    if (await publishExclusive(planPath(stateDir, plan.planId), planText(plan))) return plan;
+  }
+  throw new Error("could not allocate a plan id");
 }
 
-export type ApproveOutcome = "approved" | "stale" | "superseded" | "invalid" | "missing";
+export interface PracticeLock {
+  release(): Promise<void>;
+}
 
-/** 사람이 승인한 단계를 계획에 적는다. 승인한 때의 지문이 계획 지문과 같을 때만 붙는다 */
-export async function approvePlan(stateDir: string, planId: string, stage: "policy" | "start", fingerprint: string, clock: PracticeClock): Promise<ApproveOutcome> {
+export interface LockOptions {
+  /** 잡을 때까지 기다리는 시간. 0이면 한 번만 해 본다 */
+  waitMs?: number;
+  alive?: (pid: number) => boolean;
+  /** 버려진 잠금을 봤을 때 치우기 직전에 부른다. 시험에서 경합을 만들 때만 쓴다 */
+  onStale?: () => Promise<void>;
+}
+
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+type LockSeen = { kind: "missing" } | { kind: "ok"; pid: number; token: string; atMs: number } | { kind: "unreadable"; mtimeMs: number };
+
+async function readLock(path: string): Promise<LockSeen> {
+  let mtimeMs: number;
+  try {
+    mtimeMs = (await stat(path)).mtimeMs;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" } : { kind: "unreadable", mtimeMs: Date.now() };
+  }
+  const read = await readJson(path);
+  if (read.status === "missing") return { kind: "missing" };
+  const value = read.status === "ok" ? (read.value as { pid?: unknown; token?: unknown; at?: unknown } | null) : null;
+  const atMs = typeof value?.at === "string" ? Date.parse(value.at) : Number.NaN;
+  if (typeof value?.pid === "number" && typeof value.token === "string" && Number.isFinite(atMs)) return { kind: "ok", pid: value.pid, token: value.token, atMs };
+  return { kind: "unreadable", mtimeMs };
+}
+
+const sameLock = (a: LockSeen, b: LockSeen): boolean =>
+  (a.kind === "ok" && b.kind === "ok" && a.token === b.token) || (a.kind === "unreadable" && b.kind === "unreadable" && a.mtimeMs === b.mtimeMs);
+
+/**
+ * 버려진 잠금을 치운다. 치우는 사람 표시(lock.break)를 배타 게시한 사람만, 잠금이 본 것 그대로인지 다시 확인한 뒤 지운다.
+ * 다른 사람이 이미 치우고 새로 잡은 잠금은 지우지 않는다. 지웠으면 true다. 실패는 던지지 않는다(부른 쪽이 기한을 지킨다).
+ */
+async function breakStale(path: string, seen: LockSeen): Promise<boolean> {
+  const breaker = `${path}.break`;
+  try {
+    const info = await stat(breaker);
+    if (Date.now() - info.mtimeMs > BREAKER_STALE_MS) await unlink(breaker);
+  } catch {
+    // 없거나 지우지 못함
+  }
+  let mine = false;
+  try {
+    mine = await publishExclusive(breaker, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+  } catch {
+    return false;
+  }
+  if (!mine) return false;
+  try {
+    if (!sameLock(seen, await readLock(path))) return false;
+    await unlink(path);
+    return true;
+  } catch {
+    // 지우지 못하면 그대로 둔다
+    return false;
+  } finally {
+    await unlink(breaker).catch(() => undefined);
+  }
+}
+
+/**
+ * 2교시 잠금(practice/lock)을 잡는다. 프로세스 번호·무작위 표식·시각을 다 쓴 파일만 배타 게시하고, 풀 때 표식이 자기 것일 때만 지운다.
+ * 주인 프로세스가 끝났거나, 잠금이 LOCK_STALE_MS보다 오래됐거나, 내용을 읽을 수 없는 채로 오래된 잠금은 치우고 다시 잡는다. 기한을 넘기면 null이다.
+ */
+export async function takePracticeLock(stateDir: string, options: LockOptions = {}): Promise<PracticeLock | null> {
+  const alive = options.alive ?? isAlive;
+  const path = join(practiceDir(stateDir), "lock");
+  const token = randomBytes(16).toString("hex");
+  const deadline = Date.now() + (options.waitMs ?? 3000);
+  await mkdir(practiceDir(stateDir), { recursive: true });
+  for (;;) {
+    if (await publishExclusive(path, JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() }))) {
+      return {
+        release: async () => {
+          const seen = await readLock(path);
+          if (seen.kind === "ok" && seen.token === token) await unlink(path).catch(() => undefined);
+        },
+      };
+    }
+    const seen = await readLock(path);
+    const now = Date.now();
+    const stale = seen.kind === "ok" ? !alive(seen.pid) || now - seen.atMs > LOCK_STALE_MS : seen.kind === "unreadable" && now - seen.mtimeMs > LOCK_STALE_MS;
+    if (stale) {
+      await options.onStale?.();
+      if (await breakStale(path, seen)) continue;
+    }
+    if (Date.now() >= deadline) return null;
+    if (seen.kind !== "missing") await delay(15);
+  }
+}
+
+async function withLock<T>(stateDir: string, options: LockOptions, body: () => Promise<T>): Promise<T | "locked"> {
+  const lock = await takePracticeLock(stateDir, options);
+  if (lock === null) return "locked";
+  try {
+    return await body();
+  } finally {
+    await lock.release();
+  }
+}
+
+export type ApproveOutcome = "approved" | "stale" | "superseded" | "invalid" | "missing" | "broken" | "locked";
+
+/** 사람이 승인한 단계를 계획에 적는다. 잠금 안에서 계획을 다시 읽고, 승인한 때의 지문이 저장 조건의 지문과 같을 때만 붙는다 */
+export async function approvePlan(stateDir: string, planId: string, stage: "policy" | "start", fingerprint: string, clock: PracticeClock, options: LockOptions = {}): Promise<ApproveOutcome> {
   if (!isPracticeId(planId)) return "invalid";
-  const plan = await loadPlan(stateDir, planId);
-  if (plan === null) return "missing";
-  if (plan.supersededBy !== null) return "superseded";
-  if (plan.fingerprint !== fingerprint) return "stale";
-  plan.approvals[stage] = { at: iso(clock), fingerprint };
-  await savePlan(stateDir, plan);
-  return "approved";
+  if ((await readPlan(stateDir, planId)).status === "missing") return "missing";
+  return withLock(stateDir, options, async (): Promise<ApproveOutcome> => {
+    const read = await readPlan(stateDir, planId);
+    if (read.status !== "ok") return read.status;
+    const plan = read.value;
+    if (plan.supersededBy !== null) return "superseded";
+    if (plan.fingerprint !== fingerprint) return "stale";
+    plan.approvals[stage] = { at: iso(clock), fingerprint };
+    await savePlan(stateDir, plan);
+    return "approved";
+  });
+}
+
+export type SupersedeOutcome = "superseded" | "invalid" | "missing" | "broken" | "locked";
+
+/** 조건이 바뀐 계획을 새 계획 번호로 대체한다. 대체된 계획은 승인·시작에 쓰이지 않는다 */
+export async function supersedePlan(stateDir: string, planId: string, by: string, options: LockOptions = {}): Promise<SupersedeOutcome> {
+  if (!isPracticeId(planId) || !isPracticeId(by) || planId === by) return "invalid";
+  return withLock(stateDir, options, async (): Promise<SupersedeOutcome> => {
+    const read = await readPlan(stateDir, planId);
+    if (read.status !== "ok") return read.status;
+    if (read.value.supersededBy === null) await savePlan(stateDir, { ...read.value, supersededBy: by });
+    return "superseded";
+  });
 }
 
 export async function loadExam(stateDir: string, examId: string): Promise<ExamRecord | null> {
   if (!isPracticeId(examId)) return null;
-  const read = await readJson(examPath(stateDir, examId));
-  return read.status === "ok" && isExam(read.value, examId) ? read.value : null;
+  const read = await readExam(stateDir, examId);
+  return read.status === "ok" ? read.value : null;
 }
 
 export async function saveExam(stateDir: string, exam: ExamRecord): Promise<void> {
@@ -159,13 +350,17 @@ export async function saveExam(stateDir: string, exam: ExamRecord): Promise<void
   await writeDurable(examPath(stateDir, exam.examId), `${JSON.stringify(exam, null, 2)}\n`);
 }
 
-/** 시험 기록을 읽어 고쳐 다시 쓴다. 없거나 깨졌으면 null이다 */
-export async function updateExam(stateDir: string, examId: string, change: (exam: ExamRecord) => ExamRecord): Promise<ExamRecord | null> {
-  const exam = await loadExam(stateDir, examId);
-  if (exam === null) return null;
-  const next = change(exam);
-  await saveExam(stateDir, next);
-  return next;
+/** 시험 기록을 잠금 안에서 읽어 고쳐 다시 쓴다. 없거나 깨졌거나 잠금을 못 잡으면 null이다 */
+export async function updateExam(stateDir: string, examId: string, change: (exam: ExamRecord) => ExamRecord, options: LockOptions = {}): Promise<ExamRecord | null> {
+  if (!isPracticeId(examId)) return null;
+  const result = await withLock(stateDir, options, async () => {
+    const read = await readExam(stateDir, examId);
+    if (read.status !== "ok") return null;
+    const next = change(read.value);
+    await saveExam(stateDir, next);
+    return next;
+  });
+  return result === "locked" ? null : result;
 }
 
 export async function saveItem(stateDir: string, item: ItemRecord): Promise<void> {
@@ -213,7 +408,7 @@ export interface PracticeIndex {
   exams: ExamRecord[];
 }
 
-/** 계획과 시험 기록을 읽기만 한다. 폴더가 없어도 아무것도 만들지 않는다 */
+/** 계획과 시험 기록을 읽기만 한다. 폴더가 없어도 아무것도 만들지 않는다. 모양이 어긋난 기록은 뺀다 */
 export async function readPracticeIndex(stateDir: string): Promise<PracticeIndex> {
   const plans: PlanRecord[] = [];
   for (const id of await listIds(plansDir(stateDir), ".json")) {
@@ -228,62 +423,48 @@ export async function readPracticeIndex(stateDir: string): Promise<PracticeIndex
   return { plans, exams };
 }
 
-export interface PracticeLock {
-  release(): Promise<void>;
+interface StartLink {
+  planId: string;
+  examId: string;
+  fingerprint: string;
 }
 
-export interface LockOptions {
-  /** 잡을 때까지 기다리는 시간. 0이면 한 번만 해 본다 */
-  waitMs?: number;
-  alive?: (pid: number) => boolean;
+async function readLink(stateDir: string, planId: string): Promise<RecordRead<StartLink>> {
+  const read = await readJson(startLinkPath(stateDir, planId));
+  if (read.status !== "ok") return read;
+  const value = read.value as Partial<StartLink> | null;
+  return value?.planId === planId && isPracticeId(value.examId) && typeof value.fingerprint === "string" ? { status: "ok", value: value as StartLink } : { status: "broken" };
 }
-
-const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * 2교시 잠금(practice/lock)을 잡는다. 내용에 프로세스 번호와 무작위 표식을 적고, 풀 때 표식이 자기 것일 때만 지운다.
- * 끝난 프로세스가 남긴 잠금은 지우고 다시 잡는다. 읽지 못하는 잠금은 살아 있는 것으로 본다.
+ * 진행 중인 회차를 모은다. 활성 단계의 시험 기록과, 연결만 게시되고 시험 기록이 아직 없는 예약(번호를 붙인 직후 끊긴 것)을 진행 중으로 센다.
+ * 시험 기록이 깨졌거나 모양이 어긋나 활성 여부를 알 수 없는 회차가 있으면 unknown에 담는다.
  */
-export async function takePracticeLock(stateDir: string, options: LockOptions = {}): Promise<PracticeLock | null> {
-  const alive = options.alive ?? isAlive;
-  const path = join(practiceDir(stateDir), "lock");
-  const token = randomBytes(16).toString("hex");
-  const deadline = Date.now() + (options.waitMs ?? 3000);
-  await mkdir(practiceDir(stateDir), { recursive: true });
-  for (;;) {
-    try {
-      const handle = await open(path, "wx");
-      try {
-        await handle.writeFile(JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() }));
-      } finally {
-        await handle.close();
-      }
-      return {
-        release: async () => {
-          const read = await readJson(path);
-          if (read.status === "ok" && (read.value as { token?: unknown })?.token === token) await unlink(path).catch(() => undefined);
-        },
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    const read = await readJson(path);
-    if (read.status === "ok") {
-      const pid = (read.value as { pid?: unknown })?.pid;
-      if (typeof pid === "number" && !alive(pid)) {
-        await unlink(path).catch(() => undefined);
-        continue;
-      }
-    }
-    if (Date.now() >= deadline) return null;
-    await delay(15);
+async function scanActive(stateDir: string): Promise<{ active: { examId: string; planId: string }[]; unknown: string[] }> {
+  const active: { examId: string; planId: string }[] = [];
+  const unknown: string[] = [];
+  const seen = new Set<string>();
+  for (const id of await listIds(examsDir(stateDir), "")) {
+    const read = await readExam(stateDir, id);
+    if (read.status === "missing") continue;
+    seen.add(id);
+    if (read.status === "broken") unknown.push(id);
+    else if (ACTIVE_EXAM_PHASES.includes(read.value.phase)) active.push({ examId: id, planId: read.value.planId });
   }
+  for (const planId of await listIds(startsDir(stateDir), ".json")) {
+    const read = await readLink(stateDir, planId);
+    if (read.status === "broken") unknown.push(`link:${planId}`);
+    if (read.status !== "ok" || seen.has(read.value.examId)) continue;
+    if ((await readExam(stateDir, read.value.examId)).status === "missing") active.push({ examId: read.value.examId, planId });
+  }
+  return { active, unknown };
 }
 
 export type StartOutcome =
   | { status: "started"; examId: string; created: boolean }
   | { status: "busy"; examId: string }
   | { status: "broken"; examId: string | null }
+  | { status: "storage_error" }
   | { status: "invalid" | "missing" | "not_approved" | "consent_required" | "superseded" | "locked" };
 
 export interface StartRequest {
@@ -292,67 +473,83 @@ export interface StartRequest {
   fingerprint: string;
 }
 
-/** 연결 글을 임시 파일에 다 쓴 뒤 하드 링크로 배타 게시한다. 이미 있으면 false다(같은 볼륨이라 반쯤 쓴 연결이 보이지 않는다) */
-async function publishExclusive(path: string, data: string): Promise<boolean> {
-  const temporary = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeDurable(temporary, data);
-  try {
-    await link(temporary, path);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw error;
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
 /**
  * 확정한 계획으로 시험 번호를 받는다. 같은 계획은 언제 불러도 같은 번호를 돌려준다(created=false).
- * 순서는 잠금 → 계획·승인·지문 확인 → 다른 활성 시험 확인 → 계획과 번호의 연결 배타 게시 → 시험 기록(예약) 쓰기다.
- * 연결만 남고 시험 기록이 없으면(번호를 붙인 직후 끊김) 그 번호로 예약 하나를 만든다. 깨진 시험 기록은 덮어쓰지 않는다.
+ * 잠금 안에서 계획·승인·지문을 다시 확인하고, 다른 계획의 진행 중인 회차(연결만 남은 예약 포함)나 상태를 알 수 없는 회차가 있으면 새 예약을 하지 않는다.
+ * 연결을 배타 게시한 뒤 시험 기록(예약)을 쓴다. 연결만 남고 시험 기록이 없으면 그 번호로 예약 하나를 만든다.
+ * 이미 있는 시험 기록은 그 계획·지문의 것일 때만 돌려주고, 깨진 기록은 덮어쓰지 않는다.
  */
 export async function startExam(stateDir: string, request: StartRequest, clock: PracticeClock, options: LockOptions = {}): Promise<StartOutcome> {
   if (!isPracticeId(request.planId)) return { status: "invalid" };
-  const plan = await loadPlan(stateDir, request.planId);
-  if (plan === null) return { status: "missing" };
-  if (plan.supersededBy !== null) return { status: "superseded" };
-  if (plan.approvals.start === null || plan.approvals.start.fingerprint !== plan.fingerprint) return { status: "not_approved" };
-  if (request.fingerprint !== plan.fingerprint) return { status: "consent_required" };
-  const lock = await takePracticeLock(stateDir, options);
-  if (lock === null) return { status: "locked" };
+  if ((await readPlan(stateDir, request.planId)).status === "missing") return { status: "missing" };
   try {
-    const linkPath = startLinkPath(stateDir, plan.planId);
-    let linked = await readJson(linkPath);
-    if (linked.status === "missing") {
-      for (const exam of (await readPracticeIndex(stateDir)).exams) {
-        if (exam.planId !== plan.planId && ACTIVE_EXAM_PHASES.includes(exam.phase)) return { status: "busy", examId: exam.examId };
+    const result = await withLock(stateDir, options, async (): Promise<StartOutcome> => {
+      const read = await readPlan(stateDir, request.planId);
+      if (read.status === "missing") return { status: "missing" };
+      if (read.status === "broken") return { status: "broken", examId: null };
+      const plan = read.value;
+      if (plan.supersededBy !== null) return { status: "superseded" };
+      if (plan.approvals.start === null || plan.approvals.start.fingerprint !== plan.fingerprint) return { status: "not_approved" };
+      if (request.fingerprint !== plan.fingerprint) return { status: "consent_required" };
+
+      const linked = await readLink(stateDir, plan.planId);
+      if (linked.status === "broken") return { status: "broken", examId: null };
+      if (linked.status === "ok") {
+        const { examId, fingerprint } = linked.value;
+        if (fingerprint !== plan.fingerprint) return { status: "broken", examId };
+        const existing = await readExam(stateDir, examId);
+        if (existing.status === "broken") return { status: "broken", examId };
+        if (existing.status === "ok") {
+          const exam = existing.value;
+          return exam.planId === plan.planId && exam.planFingerprint === plan.fingerprint ? { status: "started", examId, created: false } : { status: "broken", examId };
+        }
+        // 연결만 남은 예약을 되살린다. 다른 계획의 회차가 진행 중이면 기다린다
+        const scan = await scanActive(stateDir);
+        if (scan.unknown.length > 0) return { status: "broken", examId: scan.unknown[0]!.startsWith("link:") ? null : scan.unknown[0]! };
+        const other = scan.active.find((entry) => entry.planId !== plan.planId);
+        if (other !== undefined) return { status: "busy", examId: other.examId };
+        await saveExam(stateDir, reservation(plan, examId, clock));
+        return { status: "started", examId, created: true };
       }
+
+      const scan = await scanActive(stateDir);
+      if (scan.unknown.length > 0) return { status: "broken", examId: scan.unknown[0]!.startsWith("link:") ? null : scan.unknown[0]! };
+      const other = scan.active.find((entry) => entry.planId !== plan.planId);
+      if (other !== undefined) return { status: "busy", examId: other.examId };
       await mkdir(startsDir(stateDir), { recursive: true });
-      const examId = newPracticeId(clock);
-      await publishExclusive(linkPath, `${JSON.stringify({ planId: plan.planId, examId, fingerprint: plan.fingerprint })}\n`);
-      linked = await readJson(linkPath);
-    }
-    if (linked.status !== "ok") return { status: "broken", examId: null };
-    const value = linked.value as { planId?: unknown; examId?: unknown; fingerprint?: unknown };
-    if (value?.planId !== plan.planId || !isPracticeId(value.examId) || value.fingerprint !== plan.fingerprint) return { status: "broken", examId: null };
-    const examId = value.examId;
-    const existing = await readJson(examPath(stateDir, examId));
-    if (existing.status === "ok") return isExam(existing.value, examId) ? { status: "started", examId, created: false } : { status: "broken", examId };
-    if (existing.status === "broken") return { status: "broken", examId };
-    await saveExam(stateDir, {
-      examSchema: EXAM_SCHEMA,
-      examId,
-      planId: plan.planId,
-      planFingerprint: plan.fingerprint,
-      createdAt: iso(clock),
-      phase: "reserved",
-      cancelRequestedAt: null,
-      finishedAt: null,
-      reason: null,
+      let examId = "";
+      for (let attempt = 0; attempt < 8 && examId === ""; attempt++) {
+        const candidate = newPracticeId(clock, attempt);
+        try {
+          await stat(examDir(stateDir, candidate));
+        } catch {
+          examId = candidate;
+        }
+      }
+      if (examId === "") throw new Error("could not allocate an exam id");
+      if (!(await publishExclusive(startLinkPath(stateDir, plan.planId), `${JSON.stringify({ planId: plan.planId, examId, fingerprint: plan.fingerprint })}\n`))) {
+        return { status: "broken", examId: null };
+      }
+      await saveExam(stateDir, reservation(plan, examId, clock));
+      return { status: "started", examId, created: true };
     });
-    return { status: "started", examId, created: true };
-  } finally {
-    await lock.release();
+    return result === "locked" ? { status: "locked" } : result;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESTORAGE") return { status: "storage_error" };
+    throw error;
   }
+}
+
+function reservation(plan: PlanRecord, examId: string, clock: PracticeClock): ExamRecord {
+  return {
+    examSchema: EXAM_SCHEMA,
+    examId,
+    planId: plan.planId,
+    planFingerprint: plan.fingerprint,
+    createdAt: iso(clock),
+    phase: "reserved",
+    cancelRequestedAt: null,
+    finishedAt: null,
+    reason: null,
+  };
 }

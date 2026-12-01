@@ -1,6 +1,6 @@
 // 2교시 상태 저장 계약(옛 홈 그대로 열기, 같은 계획의 중복 시작, 번호를 붙인 직후 끊김, 소유자 잠금, 번호 검증)을 시험한다
 import { existsSync } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stateDir } from "../../src/state/folder.ts";
@@ -225,5 +225,140 @@ describe("잠금", () => {
     expect(lock).not.toBeNull();
     await lock!.release();
     expect(existsSync(path)).toBe(false);
+  });
+});
+
+describe("짝 검토 1차 반례", () => {
+  const lockPath = () => join(practiceDir(dir), "lock");
+  const writeLock = async (body: string, oldMs = 0) => {
+    await mkdir(practiceDir(dir), { recursive: true });
+    await writeFile(lockPath(), body);
+    if (oldMs > 0) {
+      const when = new Date(Date.now() - oldMs);
+      await utimes(lockPath(), when, when);
+    }
+  };
+
+  it("버려진 잠금을 두 사람이 같이 봐도 한 사람만 잡는다(먼저 잡은 사람의 잠금을 지우지 않는다)", async () => {
+    await writeLock(JSON.stringify({ pid: 999_999_998, token: "dead", at: new Date().toISOString() }));
+    const alive = (pid: number) => pid !== 999_999_998;
+    let a: Awaited<ReturnType<typeof takePracticeLock>> = null;
+    const b = await takePracticeLock(dir, {
+      waitMs: 60,
+      alive,
+      onStale: async () => {
+        if (a === null) a = await takePracticeLock(dir, { waitMs: 0, alive });
+      },
+    });
+    expect(a).not.toBeNull();
+    expect(b).toBeNull();
+    expect(JSON.parse(await readFile(lockPath(), "utf8")).pid).toBe(process.pid);
+    await a!.release();
+  });
+
+  it("내용을 못 읽는 잠금은 오래됐을 때만 치우고, 주인이 살아 있어도 오래된 잠금은 버려진 것이다", async () => {
+    await writeLock("");
+    expect(await takePracticeLock(dir, { waitMs: 30 })).toBeNull();
+    await writeLock("", 10 * 60_000);
+    const one = await takePracticeLock(dir, { waitMs: 0 });
+    expect(one).not.toBeNull();
+    await one!.release();
+    await writeLock(JSON.stringify({ pid: process.pid, token: "reused", at: new Date(Date.now() - 10 * 60_000).toISOString() }));
+    const two = await takePracticeLock(dir, { waitMs: 0, alive: () => true });
+    expect(two).not.toBeNull();
+    await two!.release();
+  });
+
+  it("치울 수 없는 잠금(폴더)이 있어도 기한 안에 돌아온다", async () => {
+    await mkdir(lockPath(), { recursive: true });
+    const when = new Date(Date.now() - 10 * 60_000);
+    await utimes(lockPath(), when, when);
+    const begun = Date.now();
+    expect(await takePracticeLock(dir, { waitMs: 50 })).toBeNull();
+    expect(Date.now() - begun).toBeLessThan(1500);
+  });
+
+  it("연결만 남은 예약도 진행 중으로 보아 다른 계획을 시작하지 않고, 되살린 뒤에도 활성 회차는 하나다", async () => {
+    const a = await approvedPlan();
+    const examId = "2026-12-01T09-00-00-000Z-0abc01";
+    await mkdir(join(practiceDir(dir), "starts"), { recursive: true });
+    await writeFile(startLinkPath(dir, a.planId), JSON.stringify({ planId: a.planId, examId, fingerprint: a.fingerprint }));
+    const b = await approvedPlan({ lang: "en" });
+    expect(await startExam(dir, { planId: b.planId, fingerprint: b.fingerprint }, clock())).toMatchObject({ status: "busy", examId });
+    expect(await startExam(dir, { planId: a.planId, fingerprint: a.fingerprint }, clock())).toMatchObject({ status: "started", examId, created: true });
+    const index = await readPracticeIndex(dir);
+    expect(index.exams.filter((exam) => exam.phase === "reserved").map((exam) => exam.examId)).toEqual([examId]);
+  });
+
+  it("승인 뒤 저장된 조건이 바뀐 계획은 깨진 것으로 보고 승인·시작하지 않는다", async () => {
+    const plan = await approvedPlan();
+    const path = join(practiceDir(dir), "plans", `${plan.planId}.json`);
+    const record = JSON.parse(await readFile(path, "utf8"));
+    record.conditions.runs = 2;
+    await writeFile(path, JSON.stringify(record));
+    expect(await approvePlan(dir, plan.planId, "start", plan.fingerprint, clock())).toBe("broken");
+    expect(await startExam(dir, { planId: plan.planId, fingerprint: plan.fingerprint }, clock())).toMatchObject({ status: "broken" });
+  });
+
+  it("잠금을 기다리는 사이 계획이 대체되면 시작하지 않는다", async () => {
+    const plan = await approvedPlan();
+    const held = await takePracticeLock(dir, { waitMs: 0 });
+    const pending = startExam(dir, { planId: plan.planId, fingerprint: plan.fingerprint }, clock(), { waitMs: 3000 });
+    const path = join(practiceDir(dir), "plans", `${plan.planId}.json`);
+    await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), supersededBy: "2026-12-01T09-00-00-000Z-fffff0" }));
+    await held!.release();
+    expect(await pending).toMatchObject({ status: "superseded" });
+    expect(existsSync(join(practiceDir(dir), "exams"))).toBe(false);
+  });
+
+  it("조회 승인과 응시 승인을 동시에 적어도 둘 다 남는다", async () => {
+    const plan = await createPlan(dir, conditions(), clock());
+    const results = await Promise.all([approvePlan(dir, plan.planId, "policy", plan.fingerprint, clock()), approvePlan(dir, plan.planId, "start", plan.fingerprint, clock())]);
+    expect(results).toEqual(["approved", "approved"]);
+    const loaded = await loadPlan(dir, plan.planId);
+    expect(loaded?.approvals.policy).not.toBeNull();
+    expect(loaded?.approvals.start).not.toBeNull();
+  });
+
+  it("연결이 다른 계획의 시험 번호를 가리키면 그 번호를 돌려주지 않는다", async () => {
+    const b = await approvedPlan({ lang: "en" });
+    const started = await startExam(dir, { planId: b.planId, fingerprint: b.fingerprint }, clock());
+    if (started.status !== "started") throw new Error("시작 실패");
+    await updateExam(dir, started.examId, (exam) => ({ ...exam, phase: "done" }));
+    const a = await approvedPlan();
+    await writeFile(startLinkPath(dir, a.planId), JSON.stringify({ planId: a.planId, examId: started.examId, fingerprint: a.fingerprint }));
+    expect(await startExam(dir, { planId: a.planId, fingerprint: a.fingerprint }, clock())).toMatchObject({ status: "broken", examId: started.examId });
+  });
+
+  it("번호가 우연히 겹쳐도 앞 계획·앞 시험을 덮지 않는다", async () => {
+    const fixed = { nowMs: T0, random: () => "00aa00" };
+    const first = await createPlan(dir, conditions(), fixed);
+    expect(await approvePlan(dir, first.planId, "start", first.fingerprint, fixed)).toBe("approved");
+    const second = await createPlan(dir, conditions({ lang: "en" }), fixed);
+    expect(second.planId).not.toBe(first.planId);
+    expect((await loadPlan(dir, first.planId))?.approvals.start).not.toBeNull();
+    const one = await startExam(dir, { planId: first.planId, fingerprint: first.fingerprint }, fixed);
+    if (one.status !== "started") throw new Error("시작 실패");
+    await updateExam(dir, one.examId, (exam) => ({ ...exam, phase: "done" }));
+    expect(await approvePlan(dir, second.planId, "start", second.fingerprint, fixed)).toBe("approved");
+    const two = await startExam(dir, { planId: second.planId, fingerprint: second.fingerprint }, fixed);
+    expect(two).toMatchObject({ status: "started", created: true });
+    if (two.status === "started") expect(two.examId).not.toBe(one.examId);
+    expect((await loadExam(dir, one.examId))?.planId).toBe(first.planId);
+  });
+
+  it("모양이 덜 된 계획·시험 기록은 정상으로 보지 않고, 활성 여부를 모르면 새 예약을 멈춘다", async () => {
+    const plan = await approvedPlan();
+    const path = join(practiceDir(dir), "plans", `${plan.planId}.json`);
+    await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), approvals: {} }));
+    expect(await loadPlan(dir, plan.planId)).toBeNull();
+    expect(await startExam(dir, { planId: plan.planId, fingerprint: plan.fingerprint }, clock())).toMatchObject({ status: "broken" });
+
+    const other = await approvedPlan({ lang: "en" });
+    const odd = "2026-12-01T09-00-00-000Z-0dd001";
+    await mkdir(join(practiceDir(dir), "exams", odd), { recursive: true });
+    await writeFile(join(practiceDir(dir), "exams", odd, "exam.json"), JSON.stringify({ examId: odd, planId: other.planId, phase: "runing" }));
+    expect(await loadExam(dir, odd)).toBeNull();
+    expect(await startExam(dir, { planId: other.planId, fingerprint: other.fingerprint }, clock())).toMatchObject({ status: "broken", examId: odd });
   });
 });

@@ -1,10 +1,10 @@
 // 2교시 상태 폴더(~/.chunsik-garage/practice)의 계획·회차·문항 기록과 중복 시작 방지, 소유자 확인 잠금
 import { createHash, randomBytes } from "node:crypto";
 import { link, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isAlive, writeDurable } from "../tune/work.ts";
 import { planIdOf } from "../tune/plan.ts";
-import { isItemKey } from "./item-keys.ts";
+import { isItemKey, type PracticeItemKey } from "./item-keys.ts";
 import {
   ACTIVE_EXAM_PHASES,
   EXAM_SCHEMA,
@@ -337,11 +337,15 @@ async function breakStale(path: string, seen: LockSeen, alive: (pid: number) => 
  * 오래돼 잠금을 잃은 주인은 held()로 알아채고 쓰지 않는다. 기한을 넘기면 null이다.
  */
 export async function takePracticeLock(stateDir: string, options: LockOptions = {}): Promise<PracticeLock | null> {
+  return takeFileLock(join(practiceDir(stateDir), "lock"), options);
+}
+
+/** 같은 방식(배타 게시·주인 확인·버려진 잠금만 치움)의 잠금을 다른 자리에 잡는다. 감독자 잠금(exams/<번호>/supervisor.lock)이 쓴다 */
+export async function takeFileLock(path: string, options: LockOptions = {}): Promise<PracticeLock | null> {
   const alive = options.alive ?? isAlive;
-  const path = join(practiceDir(stateDir), "lock");
   const token = randomBytes(16).toString("hex");
   const deadline = Date.now() + (options.waitMs ?? 3000);
-  await mkdir(practiceDir(stateDir), { recursive: true });
+  await mkdir(dirname(path), { recursive: true });
   for (;;) {
     if (await publishExclusive(path, JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() }))) {
       const held = async (): Promise<boolean> => {
@@ -480,6 +484,17 @@ export async function saveItem(stateDir: string, item: ItemRecord): Promise<void
   if (!isPracticeId(item.examId) || !isItemKey(item.key) || !Number.isInteger(round) || round < 1 || round > 3) throw new Error("invalid item");
   await mkdir(itemsDir(stateDir, item.examId), { recursive: true });
   await writeDurable(join(itemsDir(stateDir, item.examId), itemFileName(item.key, round)), `${JSON.stringify(item, null, 2)}\n`);
+}
+
+/** 문항 기록 한 칸: 파일이 없으면 absent, 있는데 읽지 못하거나 모양이 틀리면 broken이다(감독자가 새로 시작해도 되는지 가른다) */
+export async function readItemSlot(stateDir: string, examId: string, key: PracticeItemKey, round = 1): Promise<{ status: "absent" } | { status: "broken" } | { status: "ok"; item: ItemRecord }> {
+  if (!isPracticeId(examId)) return { status: "broken" };
+  const read = await readJson(join(itemsDir(stateDir, examId), itemFileName(key, round)));
+  if (read.status === "missing") return { status: "absent" };
+  if (read.status !== "ok") return { status: "broken" };
+  const item = read.value as ItemRecord | null;
+  if (typeof item !== "object" || item === null || item.examId !== examId || item.key !== key || (item.round ?? 1) !== round || typeof item.phase !== "string") return { status: "broken" };
+  return { status: "ok", item };
 }
 
 /** 문항 기록 전부(열쇠 차례). 풀리지 않는 것은 건너뛴다 */

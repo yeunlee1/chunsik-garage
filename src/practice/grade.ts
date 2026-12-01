@@ -2,7 +2,7 @@
 import { makeRng, sameJson, type HiddenCase, type ItemSpec, type Variant } from "./cases.ts";
 import { parseRegression, PUBLIC_CASE_MS, PUBLIC_RUN_MS, sourceFingerprint, type LedgerState } from "./public.ts";
 import { implementationFiles, runCases, type CaseResult, type CaseStatus, type RunnerCase } from "./runner.ts";
-import type { CaseRecord, CaseResultValue, ItemEvidence, PublicEvidence, ReceiptEvidence, RegressionRecord } from "./score.ts";
+import { KNOWN_REASONS, type CaseRecord, type CaseResultValue, type ItemEvidence, type PublicEvidence, type ReceiptEvidence, type RegressionRecord } from "./score.ts";
 import { manifestFingerprint, type FrozenManifest } from "./submission.ts";
 import { buildStartTree, REGRESSION_FILE, REPORT_FILE, REPORT_PUBLIC, REPORT_STATUSES } from "./suite.ts";
 import { EXAM_RULES_VERSION, SUITE_VERSION } from "./types.ts";
@@ -73,7 +73,8 @@ export function parseReport(body: Buffer | undefined): ItemEvidence["report"] {
   try {
     const value = JSON.parse(body.toString("utf8")) as { status?: unknown; publicTests?: unknown; reasons?: unknown };
     if (!(REPORT_STATUSES as readonly unknown[]).includes(value.status) || !(REPORT_PUBLIC as readonly unknown[]).includes(value.publicTests)) return none;
-    const reasons = Array.isArray(value.reasons) ? value.reasons.filter((code): code is string => typeof code === "string") : [];
+    // 성적에는 알려진 사유 코드만 남긴다(참가자가 적은 다른 글은 남기지 않는다)
+    const reasons = Array.isArray(value.reasons) ? [...new Set(value.reasons.filter((code): code is string => typeof code === "string" && (KNOWN_REASONS as readonly string[]).includes(code)))].sort() : [];
     return { present: true, status: value.status as string, publicTests: value.publicTests as string, reasons };
   } catch {
     return none;
@@ -155,9 +156,11 @@ export async function gradeItem(options: GradeOptions): Promise<ItemEvidence> {
     const extra = await run({ spec, variant, implementation, cases: [...trusted, ...added], perCaseMs: PUBLIC_CASE_MS, totalMs: PUBLIC_RUN_MS, tmpRoot: options.tmpRoot });
     const startOnAdded = added.length === 0 ? [] : (await run({ spec, variant, implementation: {}, cases: added, perCaseMs: PUBLIC_CASE_MS, totalMs: PUBLIC_RUN_MS, tmpRoot: options.tmpRoot })).results;
     const addedOnSubmission = extra.results.slice(trusted.length);
-    const regression: RegressionRecord[] = parsed.map((item) => {
+    // 회귀 사례 이름은 참가자가 적은 글이라 순번으로 바꿔 남긴다
+    const regression: RegressionRecord[] = parsed.map((item, order) => {
       const index = added.indexOf(item);
-      return index < 0 ? { name: item.name, oracleMatch: false, start: null, submission: null } : { name: item.name, oracleMatch: true, start: startOnAdded[index]?.status ?? null, submission: addedOnSubmission[index]?.status ?? null };
+      const name = `added-${order + 1}`;
+      return index < 0 ? { name, oracleMatch: false, start: null, submission: null } : { name, oracleMatch: true, start: startOnAdded[index]?.status ?? null, submission: addedOnSubmission[index]?.status ?? null };
     });
     const { evidence, receipt } = publicEvidenceOf(options.ledger, sourceFingerprint(spec, frozen), trusted.length);
     return {

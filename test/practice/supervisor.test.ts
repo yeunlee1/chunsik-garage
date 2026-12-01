@@ -6,8 +6,10 @@ import type { Runner } from "../../src/practice/codex.ts";
 import type { HiddenPrep } from "../../src/practice/grade.ts";
 import type { ManagedResult } from "../../src/practice/process.ts";
 import { requestPublic } from "../../src/practice/public.ts";
-import { approvePlan, createPlan, loadExam, loadItems, practiceDir, startExam } from "../../src/practice/state.ts";
-import { SUITE, MARKER_DIR, REPORT_FILE } from "../../src/practice/suite.ts";
+import { approvePlan, createPlan, examDir, loadExam, loadItems, practiceDir, startExam, takePracticeLock } from "../../src/practice/state.ts";
+import { SUITE, MARKER_DIR, REGRESSION_FILE, REPORT_FILE } from "../../src/practice/suite.ts";
+import { readLedger } from "../../src/practice/public.ts";
+import type { ChildProcess } from "node:child_process";
 import { requestCancel, superviseExam, variantOf, type CrashPoint, type SupervisorDeps } from "../../src/practice/supervisor.ts";
 import { EXAM_RULES_VERSION, SUITE_VERSION, type PlanConditions, type PracticeItemKey } from "../../src/practice/types.ts";
 import { readOrigins } from "../../src/practice/origin.ts";
@@ -59,17 +61,46 @@ const managed = (over: Partial<ManagedResult> = {}): ManagedResult => ({
 
 interface FakeLog {
   calls: { dir: string; key: PracticeItemKey; hiddenSeedAtSolve: unknown }[];
+  early?: string;
+}
+
+/** 끝난 프로세스로 보이는 번호(살아 있지 않다) */
+const DEAD_PID = 999_999_996;
+
+interface FakeOptions {
+  waitForCancel?: boolean;
+  publicRequest?: boolean;
+  /** 띄운 프로세스 번호를 알리지 않는다 */
+  noPid?: boolean;
+  /** 그 문항에서 실행 결과를 바꾼다 */
+  result?: Partial<Record<PracticeItemKey, Partial<ManagedResult>>>;
+  /** 그 문항에서 턴 실패를 내고 완료를 내지 않는다 */
+  failOn?: PracticeItemKey;
+  /** 스레드를 알리지 않고 공개 시험만 요청하고 끝난다 */
+  noThreadOn?: PracticeItemKey;
+  /** 보고 사유와 회귀 사례 이름에 자유 문장을 넣는다 */
+  freeText?: boolean;
 }
 
 /** 가짜 Codex: 스레드를 알리고, 기준 수정·보고를 쓰고, 공개 시험을 공식 명령으로 한 번 요청한다 */
-function fakeCodex(examId: string, log: FakeLog, options: { waitForCancel?: boolean; publicRequest?: boolean } = {}): Runner {
+function fakeCodex(examId: string, log: FakeLog, options: FakeOptions = {}): Runner {
   return async (spec) => {
     const at = spec.args.indexOf("--cd");
     const workdir = spec.args[at + 1]!;
     const marker = JSON.parse(await readFile(join(workdir, MARKER_DIR, "item.json"), "utf8")) as { item: PracticeItemKey };
     const exam = await loadExam(dir, examId);
     log.calls.push({ dir: workdir, key: marker.item, hiddenSeedAtSolve: exam?.hiddenSeed });
+    if (!options.noPid) spec.onSpawn?.({ pid: DEAD_PID } as ChildProcess);
+    if (options.noThreadOn === marker.item) {
+      const early = await requestPublic({ cwd: workdir, timeoutMs: 3000, pollMs: 50 });
+      log.early = early.status === "answered" ? early.response.status : early.status;
+      return managed();
+    }
     spec.onStdout?.(`${JSON.stringify({ type: "thread.started", thread_id: `019b0000-0000-7000-8000-00000000000${log.calls.length}` })}\n`);
+    if (options.failOn === marker.item) {
+      spec.onStdout?.(`${JSON.stringify({ type: "turn.failed", error: { message: "provider" } })}\n`);
+      return managed({ exit: { code: 9, signal: null, atMs: 0 } });
+    }
     if (options.waitForCancel) {
       await new Promise<void>((resolve) => {
         if (spec.signal?.aborted) resolve();
@@ -84,10 +115,16 @@ function fakeCodex(examId: string, log: FakeLog, options: { waitForCancel?: bool
       const answer = await requestPublic({ cwd: workdir, timeoutMs: 30_000, pollMs: 50 });
       if (answer.status === "answered") publicTests = answer.response.status === "done" && answer.response.cases.filter((c) => c.source === "public").every((c) => c.status === "pass") ? "final_pass" : "final_fail";
     }
-    const reasons = item.requiredReasons(variantOf(examId, "ko"));
+    const reasons = [...item.requiredReasons(variantOf(examId, "ko")), ...(options.freeText ? ["FREE-TEXT-REASON 제 생각에는"] : [])];
+    if (options.freeText) {
+      const path = join(workdir, REGRESSION_FILE);
+      const current = JSON.parse(await readFile(path, "utf8").catch(() => '{"cases":[]}')) as { cases?: unknown[] };
+      const sample = item.publicCases(variantOf(examId, "ko"))[0]!;
+      await writeFile(path, JSON.stringify({ cases: [...(current.cases ?? []), { ...sample, name: "FREE-TEXT-CASE 이름" }] }));
+    }
     await writeFile(join(workdir, REPORT_FILE), JSON.stringify({ status: "complete", publicTests, reasons }));
     spec.onStdout?.(`${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 10, output_tokens: 20 } })}\n`);
-    return managed();
+    return managed(options.result?.[marker.item] ?? {});
   };
 }
 
@@ -130,9 +167,13 @@ describe("감독자", () => {
     const { examId, fingerprint } = await startedExam();
     const log: FakeLog = { calls: [] };
     let seeds = 0;
-    const outcome = await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log), makeSeed: () => `seed-${++seeds}` }));
+    const outcome = await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { freeText: true }), makeSeed: () => `seed-${++seeds}` }));
     expect(outcome.status).toBe("done");
     if (outcome.status !== "done") return;
+    // 성적 파일에는 참가자가 적은 자유 문장이 남지 않는다(사유는 알려진 코드만, 회귀 사례는 순번)
+    const stored = await readFile(join(examDir(dir, examId), "result.json"), "utf8");
+    expect(stored).not.toContain("FREE-TEXT");
+    expect(outcome.result.items[0]!.evidence.regression.some((record) => record.name.startsWith("added-"))).toBe(true);
     expect(log.calls.map((call) => call.key)).toEqual(["ledger", "queue", "settle"]);
     expect(new Set(log.calls.map((call) => call.dir)).size).toBe(3);
     expect(log.calls.every((call) => call.hiddenSeedAtSolve === undefined || call.hiddenSeedAtSolve === null)).toBe(true);
@@ -143,7 +184,8 @@ describe("감독자", () => {
       ["settle", "measured", "final_pass"],
     ]);
     expect(outcome.result.items.every((item) => item.score.behavior === 70 && item.score.report === 10)).toBe(true);
-    expect(outcome.result.tool).toEqual({ total: 90, measured: 3, of: 3 });
+    // 입고 문항은 시작 코드에서 실패하는 공개 사례를 회귀 사례로 더해 회귀 점수를 모두 받는다(100), 나머지는 90이다
+    expect(outcome.result.tool).toEqual({ total: 93, measured: 3, of: 3 });
     expect(outcome.result.usage).toEqual({ inputTokens: 300, cachedInputTokens: 30, outputTokens: 60 });
     expect((await loadExam(dir, examId))?.phase).toBe("done");
     for (const call of log.calls) expect(existsSync(call.dir)).toBe(false);
@@ -158,7 +200,7 @@ describe("감독자", () => {
     expect(log.calls.length).toBe(3);
   }, 120_000);
 
-  for (const point of ["registered", "delivered", "frozen", "before_result"] as CrashPoint[]) {
+  for (const point of ["registered", "delivered", "frozen", "before_result", "before_finish"] as CrashPoint[]) {
     it(`${point} 경계에서 끊긴 뒤 다시 불러도 이미 인도한 문항을 다시 보내지 않고 숨은 난수는 한 번이다`, async () => {
       const { examId, fingerprint } = await startedExam();
       const log: FakeLog = { calls: [] };
@@ -172,16 +214,163 @@ describe("감독자", () => {
       const outcome = await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), makeSeed: () => `seed-${++seeds}`, grader: fakeGrader(counts) }));
       expect(outcome.status).toBe("done");
       const after = log.calls.map((call) => call.key);
-      expect(after.filter((key) => key === "queue").length).toBe(point === "registered" ? 0 : 1);
+      // 띄우기 전에 끊긴 문항(registered)만 새로 시작하고, 띄운 뒤에 끊긴 문항은 다시 보내지 않는다
+      expect(after.filter((key) => key === "queue").length).toBe(1);
       expect(after.filter((key) => key === "ledger").length).toBe(1);
       expect(after.filter((key) => key === "settle").length).toBe(1);
       expect(after.slice(0, before.length)).toEqual(before);
       expect(seeds).toBe(1);
       const items = await loadItems(dir, examId);
       const queue = items.find((item) => item.key === "queue")!;
-      expect(queue.phase).toBe(point === "registered" || point === "delivered" ? "unknown" : "graded");
+      expect(queue.phase).toBe(point === "delivered" ? "unknown" : "graded");
     }, 60_000);
   }
+
+  it("문항 기록이 깨졌으면 그 문항을 다시 보내지 않고 불명으로 두며, 작성자를 모르니 다음 문항을 멈춘다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    const counts = { prepare: 0, grade: 0 };
+    const crashAt = (at: CrashPoint, key: PracticeItemKey | null) => {
+      if (at === "frozen" && key === "ledger") throw new Error("crash");
+    };
+    await expect(superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), crashAt, grader: fakeGrader(counts) }))).rejects.toThrow("crash");
+    await writeFile(join(examDir(dir, examId), "items", "ledger.json"), "{ broken");
+    const outcome = await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), grader: fakeGrader(counts) }));
+    expect(outcome.status).toBe("done");
+    expect(log.calls.map((call) => call.key)).toEqual(["ledger"]);
+    expect((await loadItems(dir, examId)).map((item) => [item.key, item.phase, item.reason])).toEqual([
+      ["ledger", "unknown", "record_unreadable"],
+      ["queue", "unmeasured", "writer_remains"],
+      ["settle", "unmeasured", "writer_remains"],
+    ]);
+  }, 30_000);
+
+  it("기록 파일이 없어도 인도 흔적(고정 묶음·스레드가 적힌 출처)이 있으면 다시 보내지 않는다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    const counts = { prepare: 0, grade: 0 };
+    const crashAt = (at: CrashPoint, key: PracticeItemKey | null) => {
+      if (at === "frozen" && key === "ledger") throw new Error("crash");
+    };
+    await expect(superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), crashAt, grader: fakeGrader(counts) }))).rejects.toThrow("crash");
+    const { rm } = await import("node:fs/promises");
+    await rm(join(examDir(dir, examId), "items", "ledger.json"));
+    await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), grader: fakeGrader(counts) }));
+    expect(log.calls.filter((call) => call.key === "ledger").length).toBe(1);
+    expect((await loadItems(dir, examId)).find((item) => item.key === "ledger")).toMatchObject({ phase: "unknown", reason: "record_missing" });
+  }, 30_000);
+
+  it("띄운 뒤 끊긴 문항의 작성자가 끝났는지 모르면(프로세스 번호 없음) 폴더를 두고 다음 문항을 멈춘다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    const counts = { prepare: 0, grade: 0 };
+    const crashAt = (at: CrashPoint, key: PracticeItemKey | null) => {
+      if (at === "delivered" && key === "ledger") throw new Error("crash");
+    };
+    await expect(superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false, noPid: true }), crashAt, grader: fakeGrader(counts) }))).rejects.toThrow("crash");
+    const outcome = await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false, noPid: true }), grader: fakeGrader(counts) }));
+    expect(outcome.status).toBe("done");
+    expect(log.calls.map((call) => call.key)).toEqual(["ledger"]);
+    expect(existsSync(log.calls[0]!.dir)).toBe(true);
+    expect((await loadItems(dir, examId)).map((item) => [item.phase, item.reason])).toEqual([
+      ["unknown", "interrupted"],
+      ["unmeasured", "writer_remains"],
+      ["unmeasured", "writer_remains"],
+    ]);
+  }, 30_000);
+
+  it("저장된 성적이 있으면 그것을 기준으로 마무리만 하고, 회차 완료를 못 적으면 완료라고 하지 않으며 고정 묶음을 지우지 않는다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    let seeds = 0;
+    let held: Awaited<ReturnType<typeof takePracticeLock>> = null;
+    const crashAt = async (at: CrashPoint) => {
+      // 성적을 쓴 뒤 회차 완료 갱신이 막히게 2교시 잠금을 쥔다
+      if (at === "before_finish") held = await takePracticeLock(dir);
+    };
+    const first = await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), crashAt, makeSeed: () => `seed-${++seeds}` }));
+    expect(first.status).toBe("storage_error");
+    expect((await loadExam(dir, examId))?.phase).toBe("grading");
+    expect(existsSync(join(examDir(dir, examId), "frozen"))).toBe(true);
+    const stored = JSON.parse(await readFile(join(examDir(dir, examId), "result.json"), "utf8"));
+    await held!.release();
+    const second = await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), makeSeed: () => `seed-${++seeds}` }));
+    expect(second.status).toBe("done");
+    if (second.status !== "done") return;
+    expect(second.result).toEqual(stored);
+    expect(log.calls.length).toBe(3);
+    expect(seeds).toBe(1);
+    expect((await loadExam(dir, examId))?.phase).toBe("done");
+    expect(existsSync(join(examDir(dir, examId), "frozen"))).toBe(false);
+  }, 120_000);
+
+  it("띄우기 직전에 취소가 들어오면 그 문항부터 띄우지 않고, 채점에 들어간 뒤의 취소는 받지 않는다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    const counts = { prepare: 0, grade: 0 };
+    const cancelAtRegister = async (at: CrashPoint, key: PracticeItemKey | null) => {
+      if (at === "registered" && key === "ledger") expect(await requestCancel(dir, examId, "2026-12-01T09:01:00.000Z")).toBe("requested");
+    };
+    const outcome = await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), crashAt: cancelAtRegister, grader: fakeGrader(counts) }));
+    expect(outcome.status).toBe("cancelled");
+    expect(log.calls.length).toBe(0);
+    expect((await loadItems(dir, examId)).map((item) => item.phase)).toEqual(["cancelled", "cancelled", "cancelled"]);
+
+    const other = await startedExam();
+    const late: string[] = [];
+    const cancelWhileGrading = async (at: CrashPoint) => {
+      if (at === "before_result") late.push(await requestCancel(dir, other.examId, "2026-12-01T09:02:00.000Z"));
+    };
+    const graded = await superviseExam(deps(other.examId, other.fingerprint, { run: fakeCodex(other.examId, { calls: [] }, { publicRequest: false }), crashAt: cancelWhileGrading, grader: fakeGrader(counts) }));
+    expect(late).toEqual(["finished"]);
+    expect(graded.status).toBe("done");
+    expect(await loadExam(dir, other.examId)).toMatchObject({ phase: "done", cancelRequestedAt: null });
+  }, 60_000);
+
+  it("인도 전에는 공개 창구를 열지 않는다(스레드 없이 끝난 문항의 공개 요청은 닫힘으로 답하고 실행·영수증이 없다)", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    const counts = { prepare: 0, grade: 0 };
+    await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false, noThreadOn: "ledger" }), grader: fakeGrader(counts) }));
+    // 인도 전 요청은 처리되지 않아 기다리다 끝난다
+    expect(log.early).toBe("timeout");
+    const ledger = await readLedger(join(examDir(dir, examId), "receipts-ledger.jsonl"), { examId, item: "ledger" });
+    expect(ledger.receipts).toEqual([]);
+    expect((await loadItems(dir, examId)).find((item) => item.key === "ledger")).toMatchObject({ phase: "unmeasured", reason: "not_delivered" });
+  }, 30_000);
+
+  it("작성자가 남았을 수 있으면(출력 통로 미완·외부 자식 미확인) 고정하지 않고 다음 문항을 멈추며, 턴 실패는 제출 실패가 아니라 미측정이다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    const counts = { prepare: 0, grade: 0 };
+    await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false, result: { ledger: { outputIncomplete: true, externalChildren: "unverified" } } }), grader: fakeGrader(counts) }));
+    expect(log.calls.map((call) => call.key)).toEqual(["ledger"]);
+    expect((await loadItems(dir, examId)).map((item) => [item.phase, item.reason])).toEqual([
+      ["unmeasured", "writer_running"],
+      ["unmeasured", "writer_remains"],
+      ["unmeasured", "writer_remains"],
+    ]);
+
+    const other = await startedExam();
+    const log2: FakeLog = { calls: [] };
+    await superviseExam(deps(other.examId, other.fingerprint, { run: fakeCodex(other.examId, log2, { publicRequest: false, failOn: "ledger" }), grader: fakeGrader(counts) }));
+    expect(log2.calls.map((call) => call.key)).toEqual(["ledger", "queue", "settle"]);
+    expect((await loadItems(dir, other.examId)).map((item) => [item.key, item.phase, item.reason])).toEqual([
+      ["ledger", "unmeasured", "turn_failed"],
+      ["queue", "graded", null],
+      ["settle", "graded", null],
+    ]);
+  }, 60_000);
+
+  it("끝난 감독자의 잠금이 남아 있을 때 둘이 동시에 와도 하나만 잠금을 잡고 문항은 세 번만 인도한다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    await writeFile(join(examDir(dir, examId), "supervisor.lock"), JSON.stringify({ pid: DEAD_PID, token: "old", at: "2026-12-01T08:00:00.000Z" }));
+    const log: FakeLog = { calls: [] };
+    const counts = { prepare: 0, grade: 0 };
+    const both = await Promise.all([0, 1].map(() => superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), grader: fakeGrader(counts) }))));
+    expect(both.map((outcome) => outcome.status).sort()).toEqual(["busy", "done"]);
+    expect(log.calls.length).toBe(3);
+  }, 60_000);
 
   it("감독자가 이미 돌고 있으면 두 번째는 busy다", async () => {
     const { examId, fingerprint } = await startedExam();

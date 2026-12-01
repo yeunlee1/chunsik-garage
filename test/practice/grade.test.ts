@@ -60,9 +60,10 @@ describe("숨은 채점", () => {
     const files = filesOf({ "src/ledger.js": REFERENCE, "test/regression.json": JSON.stringify({ cases: [LATE_OLD, inOrder, wrong] }), "REPORT.json": report("complete", "final_pass") });
     const { evidence, score } = await grade(files, ledgerWith([receipt(sourceFingerprint(spec, files))]));
     expect(evidence.regression.map((record) => [record.name, record.oracleMatch, record.start, record.submission])).toEqual([
-      ["late-old", true, "fail", "pass"],
-      ["in-order", true, "pass", "pass"],
-      ["wrong-expected", false, null, null],
+      // 참가자가 붙인 이름은 성적에 남기지 않고 순번으로 바꾼다
+      ["added-1", true, "fail", "pass"],
+      ["added-2", true, "pass", "pass"],
+      ["added-3", false, null, null],
     ]);
     expect(evidence.receiptEvidence.receipt?.sourceFingerprint).toBe(sourceFingerprint(spec, files));
     const weak = await grade(filesOf({ "src/ledger.js": REFERENCE, "test/regression.json": JSON.stringify({ cases: [inOrder, wrong] }) }), ledgerWith([]));

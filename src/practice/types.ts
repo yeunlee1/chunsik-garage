@@ -93,6 +93,10 @@ export interface ItemRecord {
   key: PracticeItemKey;
   /** 회차(재시험 계획은 2회). 없으면 1회차다 */
   round?: number;
+  /** 응시 CLI를 띄우기 직전에 적는다. 없으면 띄우지 않은 것이 확실하다 */
+  launchedAt?: string | null;
+  /** 띄운 응시 CLI의 프로세스 번호(살아 있는지만 본다, 이 번호로 종료하지 않는다) */
+  writerPid?: number | null;
   phase: ItemPhase;
   updatedAt: string;
   reason: string | null;

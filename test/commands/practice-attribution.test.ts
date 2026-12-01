@@ -1,4 +1,5 @@
 // 2교시 시험 기록이 1교시 점검(점수·단계·이력·상태·관측)에 섞이지 않는지, 귀속이 불명이면 저장을 건너뛰고 다음 정상 점검이 대조군과 같은지 시험한다
+import { createHash } from "node:crypto";
 import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -27,14 +28,15 @@ const codexMeta = (id: string, cwd: string) => codexLine("session_meta", { id, c
 const codexUsage = (n: number) => ({ input_tokens: n, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 1, reasoning_output_tokens: 0, total_tokens: n + 1 });
 const codexTurn = (id: string, n: number) => [codexLine("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "fix" }] }), codexLine("token_usage_record", { response_id: id, usage: codexUsage(n), thread_token_usage: codexUsage(n) })];
 
-async function rollout(home: string, n: number, cwd: string, options: { mtimeMs?: number; nameTime?: string } = {}): Promise<number> {
+async function rollout(home: string, n: number, cwd: string, options: { mtimeMs?: number; nameTime?: string } = {}): Promise<{ bytes: number; digest: string }> {
   const dir = join(home, ".codex", "sessions", "2026", "11", "11");
   await mkdir(dir, { recursive: true });
   const path = join(dir, `rollout-2026-11-11T${options.nameTime ?? "12-00-00"}-${ID(n)}.jsonl`);
   await writeFile(path, `${[codexMeta(ID(n), cwd), ...codexTurn(`r${n}`, 100 * n)].join("\n")}\n`);
   const mtime = options.mtimeMs ?? FILE_TIME;
   await utimes(path, mtime / 1000, mtime / 1000);
-  return (await readFile(path)).length;
+  const body = await readFile(path);
+  return { bytes: body.length, digest: createHash("sha256").update(body).digest("hex") };
 }
 
 /** 같은 일반 기록을 가진 홈. Claude 세션 하나와 Codex 세션 둘 */
@@ -118,6 +120,14 @@ describe("1교시 점검과 2교시 시험 기록", () => {
     expect(unknown.run.saved).toBe(false);
     expect(unknown.run.notices).toContainEqual({ kind: "practice_unknown" });
     expect(unknown.run.text.notices.join(" ")).toContain("not saved");
+    expect(await before(exam)).toEqual(saved);
+    // 저장하지 않는 점검도 같은 AQ 보류와 알림을 보이고, 무관한 관측은 그대로 둔다
+    const temp = await runCheckup(options(exam, { save: false, clock: { nowMs: NOW + 60_000, timeZone: "Asia/Seoul" } }));
+    expect(temp.result.score).toMatchObject({ aq: null, tier: null });
+    expect(temp.result.score.withheld).toContain("practice_unknown");
+    expect(temp.run.notices).toEqual(expect.arrayContaining([{ kind: "not_saved" }, { kind: "practice_unknown" }]));
+    expect(temp.result.notices.find((notice) => notice.kind === "score_withheld")?.text.en).toContain("Practical exam records");
+    expect(temp.result.tools.filter((tool) => tool.detected).length).toBeGreaterThan(0);
     expect(await before(exam)).toEqual(saved);
     // 섞인 시험 스레드를 정리한 뒤(사용자가 일반 대화를 지운 상황) 두 홈의 같은 정상 점검
     const { rm } = await import("node:fs/promises");

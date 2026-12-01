@@ -1,4 +1,6 @@
 // 시험 기록의 출처 등록과 Codex 수집 전 가르기(일반만 A, 시험·진행 중·읽기 실패 사본을 더한 B, 일반 하나를 더한 C)를 같은 시계로 비교한다
+import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { mkdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -131,7 +133,8 @@ describe("수집 전 가르기", () => {
     const path = await rollout(7, [meta(ID(7), "C:/exam"), user("exam"), record("r7", 900)], { nameTime: "12-20-00", mtimeMs: FILE_TIME + 3_600_000 });
     const { stat, appendFile } = await import("node:fs/promises");
     const size = (await stat(path)).size;
-    const exclusion = { threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map([[ID(7), FILE_TIME]]), endBytes: new Map([[ID(7), size]]) };
+    const digest = createHash("sha256").update(await readFile(path)).digest("hex");
+    const exclusion = { threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map([[ID(7), FILE_TIME]]), endBytes: new Map([[ID(7), size]]), endDigest: new Map([[ID(7), digest]]) };
     const same = await collect(exclusion);
     expect(same.practice).toEqual({ excludedRecords: 1, mixedSessions: 0 });
     expect(same.summaries.map((summary) => summary.sessionId)).not.toContain(ID(7));
@@ -150,12 +153,33 @@ describe("수집 전 가르기", () => {
     const path = await rollout(27, examLines, { nameTime: "12-20-00" });
     const { stat, appendFile } = await import("node:fs/promises");
     const size = (await stat(path)).size;
+    const digest = createHash("sha256").update(await readFile(path)).digest("hex");
     await appendFile(path, `${user("later general")}\n${record("r7c", 40)}\n`);
-    const result = await collect({ threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map(), endBytes: new Map([[ID(7), size]]) });
+    const result = await collect({ threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map(), endBytes: new Map([[ID(7), size]]), endDigest: new Map([[ID(7), digest]]) });
     expect(result.detected).toBe(true);
     const tail = result.summaries.find((summary) => summary.sessionId === ID(7));
     expect(Object.values(tail!.days).reduce((sum, day) => sum + day.responses, 0)).toBe(1);
     expect(result.read.listedBytes).toBe((await stat(path)).size - size);
+  });
+
+  it("끝난 앞부분이 그 뒤에 바뀌었거나(끼워 넣은 줄) 작아졌으면 경계를 믿지 않고 귀속 불명이다", async () => {
+    const lines = [meta(ID(7), "C:/exam"), user("exam"), record("r7", 900)];
+    const path = await rollout(7, lines, { nameTime: "12-20-00" });
+    const { stat, writeFile: write } = await import("node:fs/promises");
+    const size = (await stat(path)).size;
+    const digest = createHash("sha256").update(await readFile(path)).digest("hex");
+    const exclusion = { threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map([[ID(7), FILE_TIME]]), endBytes: new Map([[ID(7), size]]), endDigest: new Map([[ID(7), digest]]) };
+    // 실제 일반 사용 없이 첫 메타 뒤에 정보 줄만 끼워 넣어 파일이 커진 경우
+    await write(path, `${[lines[0], line("event_msg", { type: "info", message: "x" }), ...lines.slice(1)].join("\n")}\n`);
+    const inserted = await collect(exclusion);
+    expect(inserted.practice.mixedSessions).toBe(1);
+    expect(inserted.summaries.map((summary) => summary.sessionId)).not.toContain(ID(7));
+    // 작아진 경우
+    await write(path, `${lines.slice(0, 2).join("\n")}\n`);
+    expect((await collect(exclusion)).practice.mixedSessions).toBe(1);
+    // 지문이 없는 경계는 쓰지 않는다(등록부에서 읽을 때도 지문이 있을 때만 경계를 쓴다)
+    const noDigest = codexExclusion({ records: [{ examId: "x", tool: "codex", entries: [{ item: "ledger", workspace: "C:/w", marker: "m", registeredAt: "2026-11-11T00:00:00.000Z", threadId: ID(9), endedAt: null, endBytes: 10 }] }], broken: [] });
+    expect(noDigest.endBytes?.size).toBe(0);
   });
 
   it("표식은 앞쪽 사용자 입력에서만 찾고 어시스턴트 출력에 인용된 것은 보지 않는다", async () => {

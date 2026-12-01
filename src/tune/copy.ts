@@ -167,7 +167,7 @@ export function tuneNoticeText(notice: TuneRunNotice, lang: Lang): string {
 }
 
 /** 적용·되돌리기·확인의 알림(16.5의 3.9, 16.7의 「적용되는 때」, 「6단계 2부 계획 전 결정」 9·10번) */
-export type WorkNotice = { kind: "reconciled"; count: number } | { kind: "overwritten"; path: string } | { kind: "replan" } | { kind: "new-session" } | { kind: "restart-codex" };
+export type WorkNotice = { kind: "reconciled"; count: number } | { kind: "overwritten"; path: string } | { kind: "replan" } | { kind: "new-session" } | { kind: "restart-codex" } | { kind: "practice-unknown" };
 
 /** 적용 안 됨의 까닭 가운데 문장이 따로 있는 것. 그 밖의 까닭은 쓰기의 오류 코드다 */
 type NotAppliedReason = "no-longer-candidate" | "plan-differs" | "changed-since-plan" | "changed-before-write" | "already-set" | "changed-since-apply" | "not-written" | "interrupted";
@@ -182,7 +182,7 @@ interface WorkCopy {
   notApplied: Record<NotAppliedReason, string>;
   writeFailed: string;
   notices: Record<WorkNotice["kind"], string>;
-  verify: { ok: string; changed: string; still: string };
+  verify: { ok: string; changed: string; still: string; unknown: string };
 }
 
 export const WORK_COPY: Texts<WorkCopy> = {
@@ -210,11 +210,13 @@ export const WORK_COPY: Texts<WorkCopy> = {
       replan: "Some items were not changed. Plan again with aq tune plan.",
       "new-session": "Claude Code sessions that are already open may not pick this up. Check in a new session.",
       "restart-codex": "Codex needs a restart to apply this.",
+      "practice-unknown": "Practical exam records could not be told apart from your usual use, so whether it is still off is not checked yet. Check again after the exam records are sorted out.",
     },
     verify: {
       ok: "Still off.",
       changed: "The value changed after the apply. Check the current settings.",
       still: "The file still has the value, but it is still on when judged again. Another settings layer, such as a project's settings, may turn it back on.",
+      unknown: "The file still has the value, but whether it is off could not be checked this time.",
     },
   },
   ko: {
@@ -241,11 +243,13 @@ export const WORK_COPY: Texts<WorkCopy> = {
       replan: "바꾸지 않은 항목이 있습니다. aq tune plan으로 다시 계획하세요.",
       "new-session": "Claude Code는 지금 떠 있는 세션에는 바로 적용되지 않을 수 있습니다. 새 세션에서 확인하세요.",
       "restart-codex": "Codex는 다시 시작해야 적용됩니다.",
+      "practice-unknown": "실전 시험 기록과 평소 사용을 가르지 못해 꺼진 채인지 아직 확인하지 못했습니다. 시험 기록이 정리된 뒤 다시 확인하세요.",
     },
     verify: {
       ok: "그대로 꺼져 있습니다.",
       changed: "바꾼 값이 그 뒤에 달라졌습니다. 지금 설정을 확인하세요.",
       still: "파일에는 그대로지만 다시 판정해도 켜져 있습니다. 다른 설정 층(프로젝트 설정 같은 것)이 다시 켜고 있을 수 있습니다.",
+      unknown: "파일에는 그대로지만 이번에는 꺼졌는지 확인하지 못했습니다.",
     },
   },
 };
@@ -283,8 +287,9 @@ export function workNoticeText(notice: WorkNotice, lang: Lang): string {
 }
 
 /** 확인의 결과 하나. 값이 그대로이고 다시 판정해도 어느 층에서도 켜져 있지 않으면 꺼진 것이다 */
-export function verifyText(result: { kept: boolean; stillOn: boolean }, lang: Lang): string {
+export function verifyText(result: { kept: boolean; stillOn: boolean | null }, lang: Lang): string {
   const copy = WORK_COPY[lang].verify;
   if (!result.kept) return copy.changed;
+  if (result.stillOn === null) return copy.unknown;
   return result.stillOn ? copy.still : copy.ok;
 }

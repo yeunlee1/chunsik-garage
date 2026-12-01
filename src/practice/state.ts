@@ -472,10 +472,14 @@ export async function updateExam(stateDir: string, examId: string, change: (exam
   return result === "locked" ? null : result;
 }
 
+/** 문항 기록 파일 이름. 1회차는 <열쇠>.json, 그 뒤 회차는 <열쇠>-r<회차>.json이다 */
+export const itemFileName = (key: string, round = 1): string => (round === 1 ? `${key}.json` : `${key}-r${round}.json`);
+
 export async function saveItem(stateDir: string, item: ItemRecord): Promise<void> {
-  if (!isPracticeId(item.examId) || !isItemKey(item.key)) throw new Error("invalid item");
+  const round = item.round ?? 1;
+  if (!isPracticeId(item.examId) || !isItemKey(item.key) || !Number.isInteger(round) || round < 1 || round > 3) throw new Error("invalid item");
   await mkdir(itemsDir(stateDir, item.examId), { recursive: true });
-  await writeDurable(join(itemsDir(stateDir, item.examId), `${item.key}.json`), `${JSON.stringify(item, null, 2)}\n`);
+  await writeDurable(join(itemsDir(stateDir, item.examId), itemFileName(item.key, round)), `${JSON.stringify(item, null, 2)}\n`);
 }
 
 /** 문항 기록 전부(열쇠 차례). 풀리지 않는 것은 건너뛴다 */
@@ -489,14 +493,17 @@ export async function loadItems(stateDir: string, examId: string): Promise<ItemR
   }
   const items: ItemRecord[] = [];
   for (const name of names.sort()) {
-    const key = name.endsWith(".json") ? name.slice(0, -5) : "";
-    if (!isItemKey(key)) continue;
+    const match = /^([a-z]+)(?:-r(\d))?\.json$/.exec(name);
+    if (match === null || !isItemKey(match[1])) continue;
+    const round = match[2] === undefined ? 1 : Number(match[2]);
     const read = await readJson(join(itemsDir(stateDir, examId), name));
     if (read.status !== "ok") continue;
     const item = read.value as ItemRecord;
-    if (item?.examId === examId && item.key === key) items.push(item);
+    if (item?.examId === examId && item.key === match[1] && (item.round ?? 1) === round) items.push(item);
   }
-  return items;
+  // 회차 차례, 그 안에서 문항 차례
+  const order = (item: ItemRecord): number => (item.round ?? 1) * 10 + ["ledger", "queue", "settle"].indexOf(item.key);
+  return items.sort((a, b) => order(a) - order(b));
 }
 
 /** 폴더의 번호 목록. 폴더가 없으면 빈 목록, 읽지 못하면 null이다 */

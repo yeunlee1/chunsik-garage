@@ -210,7 +210,8 @@ export const MIN_DAYS_FOR_AQ = 3;
 
 /** AQ를 내지 않은 까닭. 기록이 적거나(사람 요청, 사용한 날) 잰 기준이 하나도 없다 */
 /** no_setup_tools는 점수에 넣는 도구가 웹 채팅뿐이라 셋팅을 볼 수 있는 도구가 없는 것이다(0.5.0) */
-export type Withheld = "too_few_requests" | "too_few_days" | "no_axes" | "no_setup_tools";
+/** practice_unknown은 2교시 시험 기록과 평소 사용을 가르지 못해 점검 명령이 AQ를 보류한 것이다(0.7.0, 평가 산식은 이것을 내지 않는다) */
+export type Withheld = "too_few_requests" | "too_few_days" | "no_axes" | "no_setup_tools" | "practice_unknown";
 
 export interface Overall {
   /** min(네 기준 평균, 셋팅 단계의 천장)(규칙 2.0.0) */

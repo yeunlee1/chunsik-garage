@@ -119,7 +119,7 @@ function deps(examId: string, fingerprint: string, over: Partial<SupervisorDeps>
     publicCommand: 'node "aq.mjs" practice public',
     tmpRoot: tmp,
     budgets: { prepareMs: 20_000, solveMs: { ledger: 60_000, queue: 60_000, settle: 60_000 }, cleanupMs: 2000 },
-    rolloutBytes: async () => 1234,
+    rolloutBytes: async () => ({ bytes: 1234, digest: "d".repeat(64) }),
     cancelPollMs: 50,
     ...over,
   };

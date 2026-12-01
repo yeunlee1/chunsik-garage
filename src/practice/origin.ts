@@ -8,6 +8,8 @@ import { isPracticeId, practiceDir } from "./state.ts";
 
 export interface OriginEntry {
   item: PracticeItemKey;
+  /** 회차. 없으면 1회차다 */
+  round?: number;
   /** 문항 폴더의 실제 경로(정규화). 이 경로와 그 아래에서 시작한 세션이 시험 기록이다 */
   workspace: string;
   /** 첫 안내에 넣은 표식(복구용) */
@@ -19,6 +21,8 @@ export interface OriginEntry {
   endedAt: string | null;
   /** 문항이 끝났을 때 그 스레드 기록 파일의 바이트(종료 지문). 나중에 이보다 커졌으면 같은 스레드를 이어 쓴 것이다 */
   endBytes: number | null;
+  /** 끝났을 때 기록 앞부분(endBytes까지)의 SHA-256. 이것이 맞을 때만 뒤를 일반 재개로 나눈다 */
+  endDigest?: string | null;
 }
 
 export interface OriginRecord {
@@ -35,7 +39,8 @@ const isEntry = (value: unknown): value is OriginEntry => {
   return (
     typeof entry === "object" && entry !== null && isItemKey(entry.item) && typeof entry.workspace === "string" && typeof entry.marker === "string" && typeof entry.registeredAt === "string" &&
     (entry.threadId === null || typeof entry.threadId === "string") && (entry.endedAt === null || typeof entry.endedAt === "string") &&
-    (entry.endBytes === undefined || entry.endBytes === null || (Number.isInteger(entry.endBytes) && entry.endBytes >= 0))
+    (entry.endBytes === undefined || entry.endBytes === null || (Number.isInteger(entry.endBytes) && entry.endBytes >= 0)) &&
+    (entry.endDigest === undefined || entry.endDigest === null || (typeof entry.endDigest === "string" && /^[0-9a-f]{64}$/.test(entry.endDigest)))
   );
 };
 
@@ -64,21 +69,26 @@ async function update(stateDir: string, examId: string, change: (record: OriginR
 }
 
 /** 응시 CLI를 띄우기 전에 문항을 등록한다(같은 문항은 다시 등록해도 하나다) */
+const sameSlot = (entry: OriginEntry, item: PracticeItemKey, round: number): boolean => entry.item === item && (entry.round ?? 1) === round;
+
 export async function registerOrigin(stateDir: string, examId: string, entry: Omit<OriginEntry, "threadId" | "endedAt" | "endBytes" | "workspace"> & { workspace: string }): Promise<void> {
+  const round = entry.round ?? 1;
   await update(stateDir, examId, (record) => ({
     ...record,
-    entries: [...record.entries.filter((old) => old.item !== entry.item), { ...entry, workspace: normalizePath(entry.workspace), threadId: null, endedAt: null, endBytes: null }],
+    entries: [...record.entries.filter((old) => !sameSlot(old, entry.item, round)), { ...entry, round, workspace: normalizePath(entry.workspace), threadId: null, endedAt: null, endBytes: null }],
   }));
 }
 
 /** 첫 thread.started의 실제 ID를 보강한다 */
-export async function attachThread(stateDir: string, examId: string, item: PracticeItemKey, threadId: string): Promise<void> {
-  await update(stateDir, examId, (record) => ({ ...record, entries: record.entries.map((entry) => (entry.item === item && entry.threadId === null ? { ...entry, threadId } : entry)) }));
+export async function attachThread(stateDir: string, examId: string, item: PracticeItemKey, threadId: string, round = 1): Promise<void> {
+  await update(stateDir, examId, (record) => ({ ...record, entries: record.entries.map((entry) => (sameSlot(entry, item, round) && entry.threadId === null ? { ...entry, threadId } : entry)) }));
 }
 
 /** 문항이 끝난 시각과 그때 스레드 기록 파일의 바이트(알면)를 적는다 */
-export async function finishOrigin(stateDir: string, examId: string, item: PracticeItemKey, endedAt: string, endBytes: number | null = null): Promise<void> {
-  await update(stateDir, examId, (record) => ({ ...record, entries: record.entries.map((entry) => (entry.item === item ? { ...entry, endedAt, endBytes } : entry)) }));
+export async function finishOrigin(stateDir: string, examId: string, item: PracticeItemKey, endedAt: string, end: { bytes: number; digest: string } | null = null, round = 1): Promise<void> {
+  const endBytes = end?.bytes ?? null;
+  const endDigest = end?.digest ?? null;
+  await update(stateDir, examId, (record) => ({ ...record, entries: record.entries.map((entry) => (sameSlot(entry, item, round) ? { ...entry, endedAt, endBytes, endDigest } : entry)) }));
 }
 
 export interface OriginIndex {
@@ -118,6 +128,8 @@ export interface CodexExclusion {
   endedAtMs: ReadonlyMap<string, number>;
   /** 스레드마다 문항이 끝났을 때 기록 파일의 바이트. 있으면 시각 대신 이것으로 이어 쓰기를 판단한다 */
   endBytes?: ReadonlyMap<string, number>;
+  /** 스레드마다 끝났을 때 앞부분의 SHA-256. 지금 앞부분이 이와 다르면 경계를 믿지 않고 귀속 불명이다 */
+  endDigest?: ReadonlyMap<string, string>;
   /** 문항 폴더마다 등록한 시각(ms). 그보다 먼저 시작한 세션은 같은 폴더여도 시험이 아니다 */
   workspaceSince?: ReadonlyMap<string, number>;
   /** 첫 안내에 넣은 표식. cwd가 없는 기록은 이것으로 가른다 */
@@ -129,6 +141,7 @@ export function codexExclusion(index: OriginIndex): CodexExclusion {
   const workspaces: string[] = [];
   const endedAtMs = new Map<string, number>();
   const endBytes = new Map<string, number>();
+  const endDigest = new Map<string, string>();
   const workspaceSince = new Map<string, number>();
   const markers: string[] = [];
   for (const record of index.records) {
@@ -139,12 +152,16 @@ export function codexExclusion(index: OriginIndex): CodexExclusion {
       if (entry.marker !== "") markers.push(entry.marker);
       if (entry.threadId === null) continue;
       threadIds.add(entry.threadId);
-      if (typeof entry.endBytes === "number") endBytes.set(entry.threadId, entry.endBytes);
+      // 지문 없는 경계는 믿지 않는다(시각으로 섞임만 가른다)
+      if (typeof entry.endBytes === "number" && typeof entry.endDigest === "string") {
+        endBytes.set(entry.threadId, entry.endBytes);
+        endDigest.set(entry.threadId, entry.endDigest);
+      }
       const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
       if (Number.isFinite(ended)) endedAtMs.set(entry.threadId, ended);
     }
   }
-  return { threadIds, workspaces, endedAtMs, endBytes, workspaceSince, markers };
+  return { threadIds, workspaces, endedAtMs, endBytes, endDigest, workspaceSince, markers };
 }
 
 /** cwd가 든 시험 문항 폴더(정확한 경계로 본다). 없으면 null이다 */

@@ -6,6 +6,7 @@ import { runCheckup, type CheckupOptions } from "../../src/commands/checkup.ts";
 import { runTunePlan } from "../../src/commands/tune-plan.ts";
 import { runTuneApply, runTuneUndo, runTuneVerify, type TuneRunOptions } from "../../src/commands/tune-run.ts";
 import { fingerprintOf } from "../../src/tune/items.ts";
+import { practiceDir } from "../../src/practice/state.ts";
 import { loadWork, saveWork, takeLock } from "../../src/tune/work.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
@@ -134,6 +135,31 @@ describe("계획부터 되돌리기까지", () => {
     expect(applied.work.items.map((item) => [item.state, item.reason])).toEqual([["not_applied", "changed-since-plan"]]);
     expect(applied.run.notices.map((notice) => notice.kind)).toEqual(["replan"]);
     expect(await readFile(settings, "utf8")).toBe('{\n  "permissions": {"allow": []}\n}\n');
+  });
+});
+
+describe("2교시 시험 기록의 귀속 불명", () => {
+  const breakOrigins = async () => put(join(practiceDir(stateDir), "origins", "2026-12-01T09-00-00-000Z-0a0a0a.json"), "{ broken");
+
+  it("적용은 거절하고 파일을 바꾸지 않으며, 확인은 꺼졌는지 판정하지 않고(null) 확인 완료로 적지 않는다", async () => {
+    const planId = await planned();
+    const applied = await runTuneApply({ ...run(), planId, itemIds: [ITEM] });
+    const after = await readFile(settings, "utf8");
+    await breakOrigins();
+    const verified = await runTuneVerify({ ...run({ random: () => "000001" }), workId: applied.work.workId });
+    expect(verified.run.results).toEqual([{ id: ITEM, kept: true, stillOn: null }]);
+    expect(verified.run.text.items[ITEM]).toBe("파일에는 그대로지만 이번에는 꺼졌는지 확인하지 못했습니다.");
+    expect(verified.run.notices.map((notice) => notice.kind)).toContain("practice-unknown");
+    expect((await loadWork(stateDir, applied.work.workId))!.items[0]!.state).toBe("written");
+    expect(await readFile(settings, "utf8")).toBe(after);
+  });
+
+  it("귀속이 불명이면 새 적용은 그 까닭으로 거절한다", async () => {
+    const planId = await planned();
+    await breakOrigins();
+    const applied = await runTuneApply({ ...run(), planId, itemIds: [ITEM] });
+    expect(applied.work.items.map((item) => [item.state, item.reason])).toEqual([["rejected", "practice-attribution-unknown"]]);
+    expect(await readFile(settings, "utf8")).toBe(ORIGINAL);
   });
 });
 

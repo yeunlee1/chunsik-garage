@@ -109,7 +109,12 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
     webExports: webExports.entries,
     stateDir: options.stateDir,
   });
-  const evaluation = evaluate(gathered.input);
+  const evaluated = evaluate(gathered.input);
+  // 2교시 귀속 불명: 시험분이 섞였을 수 있는 AQ와 등급은 보류하고(저장하지 않는 점검도), 무관한 관측·근거는 그대로 둔다
+  const attributionUnknown = gathered.practice.attribution === "unknown";
+  const evaluation = attributionUnknown
+    ? { ...evaluated, score: { ...evaluated.score, aq: null, grade: null, tier: null, mean: null, stage: null, ceiling: null, withheld: [...evaluated.score.withheld, "practice_unknown" as const] } }
+    : evaluated;
   const result = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken, webExportsBroken: webExports.status === "broken" }, ignored: opened.broken ? [] : (opened.state.ignoredRules ?? []) });
   const stamp = resultStamp(options.clock.nowMs);
 
@@ -117,7 +122,7 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
   let saved = false;
   let resultPath: string | null = null;
   // 2교시 시험과 일반 사용이 섞였거나 출처를 확인하지 못하면 결과·상태·이력을 저장하지 않는다(설치 열쇠·마지막 점검 시각·알림·배지 근거를 지킨다)
-  if (options.save && gathered.practice.attribution === "unknown") notices.push({ kind: "practice_unknown" });
+  if (options.save && attributionUnknown) notices.push({ kind: "practice_unknown" });
   else if (options.save) {
     let step: "result" | "state" | "history" = "result";
     try {
@@ -144,6 +149,7 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
     }
   } else {
     notices.push({ kind: "not_saved" });
+    if (attributionUnknown) notices.push({ kind: "practice_unknown" });
   }
   if (resultPath === null) {
     try {

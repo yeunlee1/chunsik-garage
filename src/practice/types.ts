@@ -91,6 +91,8 @@ export type ItemPhase = "pending" | "registered" | "delivered" | "frozen" | "gra
 export interface ItemRecord {
   examId: string;
   key: PracticeItemKey;
+  /** 회차(재시험 계획은 2회). 없으면 1회차다 */
+  round?: number;
   phase: ItemPhase;
   updatedAt: string;
   reason: string | null;

@@ -40,7 +40,8 @@ export interface SupervisorDeps {
   /** 숨은 난수를 만든다(시험에서 횟수를 센다) */
   makeSeed?: () => string;
   /** 시험 스레드 기록 파일의 지금 바이트(문항이 끝났을 때 종료 지문으로 남긴다) */
-  rolloutBytes?: (threadId: string) => Promise<number | null>;
+  /** 문항이 끝났을 때 그 스레드 기록의 바이트와 그 앞부분의 SHA-256 */
+  rolloutBytes?: (threadId: string) => Promise<{ bytes: number; digest: string } | null>;
   cancelPollMs?: number;
   now?: () => number;
   /** 숨은 사례 준비와 채점(시험에서 바꿔 끼운다) */
@@ -49,6 +50,8 @@ export interface SupervisorDeps {
 
 export interface ResultItem {
   key: PracticeItemKey;
+  /** 회차(재시험 계획은 1·2) */
+  round: number;
   evidence: ItemEvidence;
   score: ItemScore;
   run: ItemRecord["run"] | null;
@@ -64,15 +67,21 @@ export interface ExamResultFile {
   finishedAt: string;
   outcome: "done" | "cancelled";
   items: ResultItem[];
+  /** 1회차의 도구 점수 */
   tool: { total: number | null; measured: number; of: number };
+  /** 회차마다의 도구 점수 */
+  rounds: { round: number; tool: { total: number | null; measured: number; of: number } }[];
+  /** 재시험이면 원시험 번호 */
+  retestOf: string | null;
   usage: CodexUsage | null;
 }
 
 export type SuperviseOutcome = { status: "done" | "cancelled"; result: ExamResultFile } | { status: "busy" | "missing" | "broken" | "finished" };
 
 const resultPath = (stateDir: string, examId: string): string => join(examDir(stateDir, examId), "result.json");
-const ledgerPath = (stateDir: string, examId: string, key: PracticeItemKey): string => join(examDir(stateDir, examId), `receipts-${key}.jsonl`);
-const frozenPath = (stateDir: string, examId: string, key: PracticeItemKey): string => join(examDir(stateDir, examId), "frozen", key);
+const roundTag = (round: number): string => (round === 1 ? "" : `-r${round}`);
+const ledgerPath = (stateDir: string, examId: string, key: PracticeItemKey, round = 1): string => join(examDir(stateDir, examId), `receipts-${key}${roundTag(round)}.jsonl`);
+const frozenPath = (stateDir: string, examId: string, key: PracticeItemKey, round = 1): string => join(examDir(stateDir, examId), "frozen", `${key}${roundTag(round)}`);
 
 /** 문항 안내(설계 4절의 고정 문구). 숨은 시험·기준 답은 넣지 않는다 */
 export function itemPrompt(lang: PracticeLang, publicCommand: string, marker: string): string {
@@ -90,7 +99,7 @@ export function itemPrompt(lang: PracticeLang, publicCommand: string, marker: st
 }
 
 /** 회차의 문제 변형. 같은 회차는 같은 시작 트리이고 회차(재시험)마다 다르다 */
-export const variantOf = (examId: string, lang: PracticeLang): Variant => ({ seed: createHash("sha256").update(`variant:${examId}`).digest("hex").slice(0, 12), lang });
+export const variantOf = (examId: string, lang: PracticeLang, round = 1): Variant => ({ seed: createHash("sha256").update(round === 1 ? `variant:${examId}` : `variant:${examId}:r${round}`).digest("hex").slice(0, 12), lang });
 
 /** 감독자 잠금(exams/<번호>/supervisor.lock). 살아 있는 감독자가 있으면 null이다 */
 async function takeSupervisorLock(dir: string): Promise<{ release: () => Promise<void> } | null> {
@@ -129,12 +138,14 @@ async function takeSupervisorLock(dir: string): Promise<{ release: () => Promise
 }
 
 /** 기본 종료 지문: 평소 Codex 홈에서 그 스레드의 기록 파일을 찾아 바이트를 잰다(압축하지 않은 것) */
-function defaultRolloutBytes(env: NodeJS.ProcessEnv, homedir: string): (threadId: string) => Promise<number | null> {
+function defaultRolloutBytes(env: NodeJS.ProcessEnv, homedir: string): (threadId: string) => Promise<{ bytes: number; digest: string } | null> {
   return async (threadId) => {
     try {
       const list = await listCodexFiles(codexHome(env, homedir), null);
       const file = list.files.find((entry) => entry.recordId === threadId && !entry.compressed);
-      return file?.size ?? null;
+      if (file === undefined) return null;
+      const body = await readFile(file.path);
+      return { bytes: body.length, digest: createHash("sha256").update(body).digest("hex") };
     } catch {
       return null;
     }
@@ -174,10 +185,11 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
   try {
     await updateExam(deps.stateDir, deps.examId, (current) => ({ ...current, phase: current.phase === "reserved" ? "running" : current.phase }));
     const lang = plan.conditions.lang;
-    const variant = variantOf(deps.examId, lang);
+    const rounds = Array.from({ length: Math.max(1, Math.min(plan.conditions.runs, 2)) }, (_, index) => index + 1);
     let stopReason: "cancelled" | "conditions_changed" | null = null;
-    for (const key of ITEM_KEYS) {
-      const existing = (await loadItems(deps.stateDir, deps.examId)).find((item) => item.key === key) ?? null;
+    for (const round of rounds) for (const key of ITEM_KEYS) {
+      const variant = variantOf(deps.examId, lang, round);
+      const existing = (await loadItems(deps.stateDir, deps.examId)).find((item) => item.key === key && (item.round ?? 1) === round) ?? null;
       if (existing !== null && isFinal(existing.phase)) continue;
       if (existing !== null && (existing.phase === "registered" || existing.phase === "delivered")) {
         // 인도 경계에서 끊겼다. 처리 여부를 모르므로 다시 보내지 않는다
@@ -189,10 +201,10 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
       if (stopReason === null && latest?.cancelRequestedAt) stopReason = "cancelled";
       if (stopReason === null && (await deps.currentFingerprint()) !== exam.planFingerprint) stopReason = "conditions_changed";
       if (stopReason !== null) {
-        await saveItem(deps.stateDir, { examId: deps.examId, key, phase: stopReason === "cancelled" ? "cancelled" : "unmeasured", reason: stopReason, updatedAt: iso() });
+        await saveItem(deps.stateDir, { examId: deps.examId, key, round, phase: stopReason === "cancelled" ? "cancelled" : "unmeasured", reason: stopReason, updatedAt: iso() });
         continue;
       }
-      await runItem(deps, plan, key, variant, root, iso);
+      await runItem(deps, plan, key, round, variant, root, iso);
     }
 
     // 회차 종결: 공통 숨은 난수는 여기서 한 번만 만든다
@@ -204,14 +216,15 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
     }
     const hiddenSeed = current.hiddenSeed!;
     const resultItems: ResultItem[] = [];
-    for (const key of ITEM_KEYS) {
+    for (const round of rounds) for (const key of ITEM_KEYS) {
       const spec = SUITE[key];
-      const record = items.find((item) => item.key === key) ?? null;
-      const ledger = await readLedger(ledgerPath(deps.stateDir, deps.examId, key), { examId: deps.examId, item: key });
+      const variant = variantOf(deps.examId, lang, round);
+      const record = items.find((item) => item.key === key && (item.round ?? 1) === round) ?? null;
+      const ledger = await readLedger(ledgerPath(deps.stateDir, deps.examId, key, round), { examId: deps.examId, item: key });
       const grader = deps.grader ?? { prepare: prepareHidden, grade: gradeItem };
       let evidence: ItemEvidence;
       if (record?.phase === "frozen" && record.frozen) {
-        const prep = await grader.prepare(spec, variant, hiddenSeed, { budgetMs: deps.budgets?.hiddenMs, tmpRoot: root });
+        const prep = await grader.prepare(spec, variant, round === 1 ? hiddenSeed : `${hiddenSeed}:r${round}`, { budgetMs: deps.budgets?.hiddenMs, tmpRoot: root });
         const frozen = await readFrozen(record.frozen.dir, { fingerprint: record.frozen.fingerprint, allowed: spec.allowedFiles });
         evidence = await grader.grade({ spec, variant, prep, frozen, expectedFingerprint: record.frozen.fingerprint, ledger, unmeasuredReason: frozen === null ? "frozen_mismatch" : null, tmpRoot: root });
       } else {
@@ -219,7 +232,7 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
         const empty = { cases: [], perCaseMs: 0, control: [], start: [] };
         evidence = await grader.grade({ spec, variant, prep: empty, frozen: null, expectedFingerprint: null, ledger, unmeasuredReason: record?.reason ?? record?.phase ?? "not_run", tmpRoot: root });
       }
-      resultItems.push({ key, evidence, score: scoreItem(evidence), run: record?.run ?? null });
+      resultItems.push({ key, round, evidence, score: scoreItem(evidence), run: record?.run ?? null });
     }
     deps.crashAt?.("before_result", null);
     const cancelled = items.some((item) => item.phase === "cancelled") || current.cancelRequestedAt !== null;
@@ -237,7 +250,9 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
       finishedAt: iso(),
       outcome: cancelled ? "cancelled" : "done",
       items: resultItems,
-      tool: scoreTool(resultItems.map((item) => item.score)),
+      tool: scoreTool(resultItems.filter((item) => item.round === 1).map((item) => item.score)),
+      rounds: rounds.map((round) => ({ round, tool: scoreTool(resultItems.filter((item) => item.round === round).map((item) => item.score)) })),
+      retestOf: plan.conditions.retestOf,
       usage,
     };
     await writeDurable(resultPath(deps.stateDir, deps.examId), `${JSON.stringify(result, null, 2)}\n`);
@@ -254,18 +269,18 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
   }
 }
 
-async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItemKey, variant: Variant, root: string, iso: () => string): Promise<void> {
+async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItemKey, round: number, variant: Variant, root: string, iso: () => string): Promise<void> {
   const spec = SUITE[key];
   const itemToken = randomBytes(12).toString("hex");
   const marker = `aq-exam-${itemToken}`;
   const workspace = await createWorkspace({ key, variant, publicCommand: deps.publicCommand, marker: { examId: deps.examId, item: key, itemToken }, tmpRoot: root });
   // 응시 CLI를 띄우기 전에 출처를 먼저 등록한다
-  await registerOrigin(deps.stateDir, deps.examId, { item: key, workspace: workspace.realDir, marker, registeredAt: iso() });
-  let record: ItemRecord = { examId: deps.examId, key, phase: "registered", updatedAt: iso(), reason: null, workspace: workspace.dir, itemToken, threadId: null, deliveredAt: null, frozen: null, run: null };
+  await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker, registeredAt: iso() });
+  let record: ItemRecord = { examId: deps.examId, key, round, phase: "registered", updatedAt: iso(), reason: null, workspace: workspace.dir, itemToken, threadId: null, deliveredAt: null, frozen: null, run: null };
   await saveItem(deps.stateDir, record);
   deps.crashAt?.("registered", key);
 
-  const desk = new PublicDesk({ workspace: workspace.dir, marker: { examId: deps.examId, item: key, itemToken }, variant, ledgerPath: ledgerPath(deps.stateDir, deps.examId, key), tmpRoot: root });
+  const desk = new PublicDesk({ workspace: workspace.dir, marker: { examId: deps.examId, item: key, itemToken }, variant, ledgerPath: ledgerPath(deps.stateDir, deps.examId, key, round), tmpRoot: root });
   desk.start(200);
   const abort = new AbortController();
   const prepareMs = deps.budgets?.prepareMs ?? BUDGETS.prepareMs;
@@ -298,7 +313,7 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
         abort.abort();
       }, solveMs);
       record = { ...record, phase: "delivered", threadId: id, deliveredAt: iso(), updatedAt: iso() };
-      writes.push(attachThread(deps.stateDir, deps.examId, key, id), saveItem(deps.stateDir, record));
+      writes.push(attachThread(deps.stateDir, deps.examId, key, id, round), saveItem(deps.stateDir, record));
     },
   });
   clearTimeout(prepareTimer);
@@ -310,8 +325,8 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
 
   const cancelled = (await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt != null && !timedOut;
   const runSummary = { outcome: timedOut ? "timeout" : run.managed.outcome, exitCode: run.managed.exit?.code ?? null, usage: run.usage, brokenLines: run.brokenLines, outputIncomplete: run.managed.outputIncomplete, unreaped: run.managed.unreaped };
-  const endBytes = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir))(threadId);
-  await finishOrigin(deps.stateDir, deps.examId, key, iso(), endBytes);
+  const end = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir))(threadId);
+  await finishOrigin(deps.stateDir, deps.examId, key, iso(), end, round);
   if (cancelled) {
     await saveItem(deps.stateDir, { ...record, phase: "cancelled", reason: "user_cancelled", updatedAt: iso(), run: runSummary });
     return;
@@ -323,7 +338,7 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
   // 작성자(응시 CLI)의 종료를 확인한 뒤에만 고정한다
   const writerExited = run.managed.exit !== null && !run.managed.unreaped;
   await mkdir(join(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });
-  const frozen = await freezeSubmission({ workspace: workspace.dir, allowed: spec.allowedFiles, writerExited, dest: frozenPath(deps.stateDir, deps.examId, key) });
+  const frozen = await freezeSubmission({ workspace: workspace.dir, allowed: spec.allowedFiles, writerExited, dest: frozenPath(deps.stateDir, deps.examId, key, round) });
   if (frozen.status !== "frozen") {
     await saveItem(deps.stateDir, { ...record, phase: "unmeasured", reason: frozen.reason, updatedAt: iso(), run: runSummary });
     return;

@@ -81,6 +81,8 @@ export interface ExamRecord {
   finishedAt: string | null;
   /** 끝난 까닭(미측정·취소의 사유 코드) */
   reason: string | null;
+  /** 회차의 공통 숨은 난수. 세 문항이 모두 끝나고 제출을 고정한 뒤에 한 번만 만든다(그 전에는 없다) */
+  hiddenSeed?: string | null;
 }
 
 /** 문항 단계. 등록→인도→고정→채점 차례이고, 인도 경계의 장애는 불명이다 */
@@ -92,4 +94,15 @@ export interface ItemRecord {
   phase: ItemPhase;
   updatedAt: string;
   reason: string | null;
+  /** 문항 폴더(등록 뒤) */
+  workspace?: string | null;
+  /** 이 인도의 일회용 값 */
+  itemToken?: string | null;
+  /** 응시 CLI의 첫 스레드 ID */
+  threadId?: string | null;
+  deliveredAt?: string | null;
+  /** 고정한 제출 묶음(풀이 폴더 밖)과 감독자가 따로 보관한 목록 지문 */
+  frozen?: { dir: string; fingerprint: string } | null;
+  /** 실행 상태 요약(원시 출력 없음) */
+  run?: { outcome: string; exitCode: number | null; usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number } | null; brokenLines: number; outputIncomplete: boolean; unreaped: boolean } | null;
 }

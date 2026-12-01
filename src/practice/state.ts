@@ -141,7 +141,7 @@ const isExam = (value: unknown, examId: string): value is ExamRecord => {
   const exam = value as ExamRecord | null;
   return (
     typeof exam === "object" && exam !== null && exam.examSchema === EXAM_SCHEMA && exam.examId === examId && isPracticeId(exam.planId) && typeof exam.planFingerprint === "string" && SHA256.test(exam.planFingerprint) &&
-    typeof exam.createdAt === "string" && EXAM_PHASES.includes(exam.phase) && isNullableString(exam.cancelRequestedAt) && isNullableString(exam.finishedAt) && isNullableString(exam.reason)
+    typeof exam.createdAt === "string" && EXAM_PHASES.includes(exam.phase) && isNullableString(exam.cancelRequestedAt) && isNullableString(exam.finishedAt) && isNullableString(exam.reason) && (exam.hiddenSeed === undefined || isNullableString(exam.hiddenSeed))
   );
 };
 

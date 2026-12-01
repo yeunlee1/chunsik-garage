@@ -36,6 +36,9 @@ export interface ConfigFacts {
   sandbox: string | null;
   reviewer: string | null;
   windowsSandbox: string | null;
+  /** 설정의 모델과 추론 강도(표시용, 설정 지문이 이미 덮는다) */
+  model: string | null;
+  effort: string | null;
   mcpServers: number;
   /** 사용자 명령 규칙 파일 수와 그 안의 허용(allow) 규칙 수 */
   rulesFiles: number;
@@ -292,6 +295,8 @@ async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFact
     sandbox: safety?.fullAccess ? "danger-full-access" : (safety?.sandbox ?? null),
     reviewer: doc !== null && typeof doc.approvals_reviewer === "string" ? doc.approvals_reviewer : null,
     windowsSandbox: windows !== null && typeof windows.sandbox === "string" ? windows.sandbox : null,
+    model: doc !== null && typeof doc.model === "string" ? doc.model.slice(0, 64) : null,
+    effort: doc !== null && typeof doc.model_reasoning_effort === "string" ? doc.model_reasoning_effort.slice(0, 16) : null,
     mcpServers: doc !== null && isTable(doc.mcp_servers) ? Object.keys(doc.mcp_servers).length : 0,
     rulesFiles,
     allowRules,
@@ -309,7 +314,7 @@ export async function readLocalFacts(environment: PlanEnvironment): Promise<Loca
       os: `${environment.platform} ${environment.osRelease}`,
       executable: { path: null, fingerprint: null },
       shell: { source: null, verifiedArgs: [], unverifiedArgs: [] },
-      config: { status: "unreadable", approval: null, sandbox: null, reviewer: null, windowsSandbox: null, mcpServers: 0, rulesFiles: 0, allowRules: 0, personalInstructions: false, hooks: { sources: 0, sessionStart: false, unreadable: 0 }, fingerprint: sha("remote-home") },
+      config: { status: "unreadable", approval: null, sandbox: null, reviewer: null, windowsSandbox: null, model: null, effort: null, mcpServers: 0, rulesFiles: 0, allowRules: 0, personalInstructions: false, hooks: { sources: 0, sessionStart: false, unreadable: 0 }, fingerprint: sha("remote-home") },
     };
   }
   const path = await findCodexExecutable(environment);

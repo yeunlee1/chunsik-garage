@@ -20,6 +20,7 @@ import { readWebExports } from "../state/web-exports.ts";
 import { nextNames, notifyNames } from "../hook/notify.ts";
 import { PROGRAM_VERSION } from "../version.ts";
 import { gatherCheckupInput } from "./checkup-input.ts";
+import { latestPracticeResult } from "./practice.ts";
 import { runNoticeText } from "./run-notices.ts";
 import { selfIdentity } from "./self.ts";
 
@@ -81,6 +82,8 @@ export interface RunRecord {
   notices: RunNotice[];
   /** 실행 알림의 문장(notices와 같은 차례, 요약의 언어) */
   text: { notices: string[] };
+  /** 보관 기한 안의 가장 최근 2교시 성적(번호·날짜만, 점수는 넣지 않는다). 없으면 칸이 없다 */
+  practice?: { examId: string; finishedAt: string };
 }
 
 export interface CheckupOutcome {
@@ -216,7 +219,8 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
   }
   if (reportPath !== null && options.open !== undefined && !(await options.open(reportPath))) notices.push({ kind: "report_unopened" });
 
-  const run: RunRecord = { durationMs: now() - started, cachedFiles: gathered.collected.claude.read.fromCache + gathered.collected.codex.read.fromCache + gathered.collected.gemini.read.fromCache, saved, reportPath, resultPath, notices, text: { notices: notices.map((notice) => runNoticeText(notice, options.lang)) } };
+  const latest = await latestPracticeResult(options.stateDir, options.clock.nowMs).catch(() => null);
+  const run: RunRecord = { durationMs: now() - started, cachedFiles: gathered.collected.claude.read.fromCache + gathered.collected.codex.read.fromCache + gathered.collected.gemini.read.fromCache, saved, reportPath, resultPath, notices, text: { notices: notices.map((notice) => runNoticeText(notice, options.lang)) }, ...(latest === null ? {} : { practice: latest }) };
   return { summary: checkupSummary(result, reportPath), run, result };
 }
 

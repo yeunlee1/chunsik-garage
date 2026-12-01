@@ -83,9 +83,11 @@ const posixGroup = process.platform !== "win32";
 function terminate(child: ChildProcess, force: boolean): boolean {
   if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return false;
   try {
-    if (posixGroup) process.kill(-child.pid, force ? "SIGKILL" : "SIGTERM");
-    else child.kill();
-    return true;
+    if (posixGroup) {
+      process.kill(-child.pid, force ? "SIGKILL" : "SIGTERM");
+      return true;
+    }
+    return child.kill();
   } catch {
     try {
       return child.kill(force ? "SIGKILL" : "SIGTERM");
@@ -135,6 +137,11 @@ export function runManaged(spec: ManagedSpec): Promise<ManagedResult> {
     const timers: NodeJS.Timeout[] = [];
     const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
     let child: ChildProcess | null = null;
+    let onStdoutData: (chunk: Buffer) => void = () => undefined;
+    let onStderrData: (chunk: Buffer) => void = () => undefined;
+    let onExit: (code: number | null, signal: NodeJS.Signals | null) => void = () => undefined;
+    let onClose: () => void = () => undefined;
+    let solveTimer: NodeJS.Timeout | null = null;
 
     const finish = (): void => {
       if (settled) return;
@@ -147,8 +154,11 @@ export function runManaged(spec: ManagedSpec): Promise<ManagedResult> {
         state.stderr += decoders.stderr.end();
       }
       if (child !== null) {
-        child.stdout?.removeAllListeners("data");
-        child.stderr?.removeAllListeners("data");
+        child.stdout?.off("data", onStdoutData);
+        child.stderr?.off("data", onStderrData);
+        child.off("exit", onExit);
+        child.off("close", onClose);
+        if (state.unreaped) child.unref();
         child.stdin?.destroy();
         child.stdout?.destroy();
         child.stderr?.destroy();
@@ -178,6 +188,16 @@ export function runManaged(spec: ManagedSpec): Promise<ManagedResult> {
     /** 끝내기: 사유를 한 번만 정하고, 살아 있으면 신호를 보낸 뒤 같은 정리 한도 안에서 한 번 강제한다 */
     const stop = (why: ManagedOutcome): void => {
       if (settled || reason !== null) return;
+      if (state.exit !== null && why !== "output_limit") {
+        // 직접 자식은 이미 스스로 끝났다. 취소는 남은 출력 통로 기다림만 끝내고 결과는 exited로 둔다
+        if (why === "cancelled" && !state.closed) {
+          state.outputIncomplete = true;
+          state.externalChildren = "unverified";
+          state.closeAtMs = Date.now();
+          finish();
+        }
+        return;
+      }
       reason = why;
       armDeadline();
       if (child === null || state.exit !== null) return;
@@ -189,7 +209,10 @@ export function runManaged(spec: ManagedSpec): Promise<ManagedResult> {
         setTimeout(
           () => {
             if (settled || state.exit !== null || child === null) return;
-            if (terminate(child, true)) state.signals++;
+            if (terminate(child, true)) {
+              state.signals++;
+              state.killed = true;
+            }
           },
           Math.max(1, Math.floor(closeGraceMs / 3)),
         ),
@@ -225,18 +248,21 @@ export function runManaged(spec: ManagedSpec): Promise<ManagedResult> {
         armDeadline();
       }
     });
-    proc.once("exit", (code, signal) => {
+    onExit = (code, signal) => {
       if (settled) return;
       state.exit = { code, signal, atMs: Date.now() };
+      if (solveTimer !== null) clearTimeout(solveTimer);
       armDeadline();
-    });
-    proc.once("close", () => {
+    };
+    proc.once("exit", onExit);
+    onClose = () => {
       if (settled) return;
       state.closed = true;
       state.closeAtMs = Date.now();
       if (state.exit === null && state.spawnError === null) state.exit = { code: proc.exitCode, signal: proc.signalCode, atMs: Date.now() };
       finish();
-    });
+    };
+    proc.once("close", onClose);
     proc.stdin?.on("error", (error: NodeJS.ErrnoException) => {
       state.stdinError ??= error.code ?? errorName(error);
     });
@@ -264,10 +290,13 @@ export function runManaged(spec: ManagedSpec): Promise<ManagedResult> {
         stop("output_limit");
       }
     };
-    proc.stdout?.on("data", collect("stdout"));
-    proc.stderr?.on("data", collect("stderr"));
+    onStdoutData = collect("stdout");
+    onStderrData = collect("stderr");
+    proc.stdout?.on("data", onStdoutData);
+    proc.stderr?.on("data", onStderrData);
 
-    timers.push(setTimeout(() => stop("timeout"), spec.timeoutMs));
+    solveTimer = setTimeout(() => stop("timeout"), spec.timeoutMs);
+    timers.push(solveTimer);
     spec.signal?.addEventListener("abort", onAbort, { once: true });
 
     if (proc.pid === undefined) return;

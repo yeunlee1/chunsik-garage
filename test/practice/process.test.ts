@@ -190,6 +190,50 @@ describe("실행과 종료", () => {
     expect(typeof result.stdinError).toBe("string");
   });
 
+  it("미회수로 확정하면 그 자식 핸들이 부모를 붙들지 않고, 신호 전달이 실패하면 보낸 것으로 세지 않는다", async () => {
+    const before = process.getActiveResourcesInfo().filter((name) => name === "ProcessWrap").length;
+    const result = await runManaged({
+      command: node,
+      args: [sample, "sleep", "1500"],
+      env,
+      timeoutMs: 100,
+      closeGraceMs: 300,
+      onSpawn: (child) => {
+        child.kill = () => false;
+      },
+    });
+    expect(result).toMatchObject({ outcome: "timeout", unreaped: true, signals: 0, killed: false });
+    expect(process.getActiveResourcesInfo().filter((name) => name === "ProcessWrap").length).toBeLessThanOrEqual(before);
+  });
+
+  it("직접 자식이 스스로 끝난 뒤에는 풀이 타이머가 사유를 바꾸지 않고, 취소는 통로 기다림만 끝낸다", async () => {
+    const late = await runManaged({ command: node, args: [sample, "grandchild-holds-pipe"], env, timeoutMs: 250, closeGraceMs: 5000 });
+    expect(late).toMatchObject({ outcome: "exited", signals: 0, killed: false, outputIncomplete: false });
+    const abort = new AbortController();
+    const pending = runManaged({ command: node, args: [sample, "grandchild-holds-pipe"], env, timeoutMs: 10_000, closeGraceMs: 5000, signal: abort.signal });
+    setTimeout(() => abort.abort(), 400);
+    const cancelled = await pending;
+    expect(cancelled).toMatchObject({ outcome: "exited", killed: false, outputIncomplete: true });
+    expect(cancelled.exit?.code).toBe(0);
+  });
+
+  it("onSpawn에서 단 출력 수신기는 확정 뒤에도 실행기가 지우지 않는다", async () => {
+    let mine: ((chunk: Buffer) => void) | null = null;
+    let stdout: import("node:stream").Readable | null = null;
+    await runManaged({
+      command: node,
+      args: [sample, "exit-fast"],
+      env,
+      timeoutMs: 5000,
+      onSpawn: (child) => {
+        stdout = child.stdout;
+        mine = () => undefined;
+        child.stdout?.on("data", mine);
+      },
+    });
+    expect(stdout!.listeners("data")).toContain(mine);
+  });
+
   it("취소와 정상 종료가 겹쳐도 결과는 하나이고 예외가 없다", async () => {
     const outcomes = new Set<string>();
     for (let i = 0; i < 5; i++) {

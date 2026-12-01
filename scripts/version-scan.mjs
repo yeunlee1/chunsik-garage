@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** 버전을 읽는 곳(저장소 뿌리에서의 경로)과 차례 */
-export const VERSION_FILES = ["package.json", "src/version.ts", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json", ".agents/plugins/marketplace.json"];
+export const VERSION_FILES = ["package.json", "src/version.ts", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json", ".agents/plugins/marketplace.json", "package-lock.json"];
 
 const SEMVER = /^\d+\.\d+\.\d+$/;
 /** 프로그램 안의 버전 줄. 줄의 맨 앞에서 시작해야 해서 주석에 적힌 꼴은 읽지 않는다 */
@@ -27,6 +27,11 @@ const READERS = {
   ".claude-plugin/marketplace.json": marketVersion,
   ".codex-plugin/plugin.json": (text) => JSON.parse(text).version,
   ".agents/plugins/marketplace.json": marketVersion,
+  // 잠금 파일은 뿌리 두 곳(version, packages[""].version)이 같을 때만 그 버전이다
+  "package-lock.json": (text) => {
+    const lock = JSON.parse(text);
+    return lock.version === lock.packages?.[""]?.version ? lock.version : undefined;
+  },
 };
 
 /** 뿌리 폴더에서 정한 차례로 버전을 읽는다. 읽지 못하면 version이 null이고 problem에 까닭을 적는다 */

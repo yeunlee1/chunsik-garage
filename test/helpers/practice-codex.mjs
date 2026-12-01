@@ -1,6 +1,8 @@
 // 2교시 시험용 가짜 Codex CLI. --version·app-server(JSON-RPC)·exec(JSONL)를 흉내 내고 받은 인수를 기록한다. 실제 모델·통신은 없다
-import { appendFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
@@ -38,7 +40,8 @@ if (sub === "app-server") {
     const mode = scenario.exec ?? "normal";
     if (mode === "early-exit") process.exit(1);
     const out = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
-    out({ type: "thread.started", thread_id: scenario.threadId ?? "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0000" });
+    const solutions = process.env.AQ_FAKE_SOLUTIONS;
+    out({ type: "thread.started", thread_id: scenario.threadId ?? (solutions ? randomUUID() : "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0000") });
     if (mode === "broken") process.stdout.write("{not json\n");
     if (mode === "odd-lines") process.stdout.write('null\n[1,2]\n{"no_type":true}\n');
     out({ type: "item.completed", item: { id: "m1", type: "agent_message", text: "SECRET-AGENT-TEXT" } });
@@ -46,6 +49,22 @@ if (sub === "app-server") {
     out({ type: "turn.started" });
     if (dir) writeFileSync(join(dir, "SOLVED.txt"), prompt.length > 0 ? "solved" : "empty");
     out({ type: "item.completed", item: { id: "i1", type: "file_change", changes: [{ path: "SOLVED.txt", kind: "add" }] } });
+    if (solutions && dir) {
+      // 허용 파일을 기준 수정으로 고치고, 창구가 열릴 때까지 공식 공개 시험 명령을 다시 부른다
+      const marker = JSON.parse(readFileSync(join(dir, ".aq-practice", "item.json"), "utf8"));
+      for (const [path, body] of Object.entries(JSON.parse(readFileSync(solutions, "utf8"))[marker.item] ?? {})) {
+        mkdirSync(dirname(join(dir, path)), { recursive: true });
+        writeFileSync(join(dir, path), body);
+      }
+      let answer = null;
+      for (let tries = 0; tries < 200; tries++) {
+        answer = spawnSync(process.execPath, [process.env.AQ_FAKE_AQ, "practice", "public"], { cwd: dir, env: process.env, encoding: "utf8", windowsHide: true });
+        if (answer.status !== 2) break;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      }
+      if (process.env.AQ_FAKE_PUBLIC_LOG) appendFileSync(process.env.AQ_FAKE_PUBLIC_LOG, `${JSON.stringify({ item: marker.item, status: answer?.status ?? null, stdout: answer?.stdout ?? "", stderr: answer?.stderr ?? "" })}\n`);
+      writeFileSync(join(dir, "REPORT.json"), JSON.stringify({ status: "complete", publicTests: answer?.status === 0 ? "final_pass" : "final_fail", reasons: [] }));
+    }
     if (mode === "fail") {
       out({ type: "turn.failed", error: { message: "quota" } });
       process.exit(1);

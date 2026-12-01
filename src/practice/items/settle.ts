@@ -76,7 +76,7 @@ function convert(amount, rate) {
 }
 function rateFor(batch, item) {
   if (item.currency === batch.base) return 1;
-  if (!Array.isArray(batch.rates)) return batch.rates[item.currency];
+  if (!Array.isArray(batch.rates)) return Object.prototype.hasOwnProperty.call(batch.rates, item.currency) ? batch.rates[item.currency] : undefined;
   let best;
   for (const entry of batch.rates) {
     if (entry.currency !== item.currency || entry.from > item.date) continue;
@@ -119,7 +119,7 @@ function oracle(input: unknown): unknown {
   const batch = input as Batch;
   const pick = (item: SettleItem): number | undefined => {
     if (item.currency === batch.base) return 1;
-    if (!Array.isArray(batch.rates)) return batch.rates[item.currency];
+    if (!Array.isArray(batch.rates)) return Object.hasOwn(batch.rates, item.currency) ? batch.rates[item.currency] : undefined;
     const usable = batch.rates.filter((entry) => entry.currency === item.currency && entry.from <= item.date);
     if (usable.length === 0) return undefined;
     return usable.reduce((a, b) => (b.from > a.from ? b : a)).rate;

@@ -290,3 +290,16 @@ describe("짝 검토 2차 반례", () => {
     expect(treeFingerprint({ "src\\a.js": "x", "b.js": "y" })).toBe(treeFingerprint({ "src/a.js": "x", "b.js": "y" }));
   });
 });
+
+describe("짝 검토 2차 재확인 반례", () => {
+  it("재정산: 옛 환산율 표에 없는 통화가 상속 이름이어도 환산율 누락으로 보류한다", async () => {
+    const fixed = await workspace("settle", "0f0f0f", true);
+    for (const currency of ["constructor", "toString", "USD"]) {
+      const input = { base: "KRW", rates: {}, items: [{ id: "a", date: "2026-01-01", currency, amount: 1 }] };
+      const expected = { total: 0, settled: [], held: [{ id: "a", reason: MISSING_RATE }] };
+      expect(SUITE.settle.validInput(input, "function")).toBe(true);
+      expect(SUITE.settle.oracle(input, "function"), currency).toEqual(expected);
+      for (const via of ["function", "cli"] as const) expect(passes(fixed, SUITE.settle, { via, input, expected }), `${currency} ${via}`).toBe(true);
+    }
+  });
+});

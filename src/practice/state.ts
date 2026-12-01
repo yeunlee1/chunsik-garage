@@ -19,7 +19,7 @@ import {
 export const PRACTICE_DIR = "practice";
 /** 계획·시험 번호의 꼴. 경로로 쓰이는 글이라 이 꼴만 받는다 */
 export const PRACTICE_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/;
-/** 잠금은 상태를 바꾸는 짧은 순간(수 밀리초)에만 잡는다. 이보다 오래된 잠금은 주인이 살아 있어 보여도(번호 재사용·멈춘 프로세스) 버려진 것이다 */
+/** 내용을 읽을 수 없는 잠금·표시는 이보다 오래됐을 때만 버려진 것으로 본다(게시는 내용을 다 쓴 뒤라 정상 주인의 것은 늘 읽힌다) */
 export const LOCK_STALE_MS = 10 * 60_000;
 
 const EXAM_PHASES: readonly ExamPhase[] = ["reserved", "running", "grading", "done", "cancelled", "unmeasured"];
@@ -281,8 +281,12 @@ async function retire(path: string, seen: LockSeen): Promise<boolean> {
   return false;
 }
 
+/**
+ * 버려졌는지: 읽히는 잠금·표시는 주인 프로세스가 끝났을 때만이다. 살아 있는 주인의 것은 오래돼도 치우지 않는다(주인이 다시 움직여 쓰면 배타성이 깨진다).
+ * 번호가 다른 프로세스에 재사용돼 살아 있어 보이면 그 프로세스가 끝날 때까지 잠금을 못 잡는다(안전한 쪽의 한계).
+ */
 const isStale = (seen: LockSeen, alive: (pid: number) => boolean, now: number): boolean =>
-  seen.kind === "ok" ? !alive(seen.pid) || now - seen.atMs > LOCK_STALE_MS : seen.kind === "unreadable" && now - seen.mtimeMs > LOCK_STALE_MS;
+  seen.kind === "ok" ? !alive(seen.pid) : seen.kind === "unreadable" && now - seen.mtimeMs > LOCK_STALE_MS;
 
 /**
  * 버려진 잠금을 치운다. 치우는 사람 표시(lock.break, 프로세스 번호와 표식)를 배타 게시한 한 사람만, 잠금이 본 것 그대로인지 다시 확인한 뒤 치운다.
@@ -313,7 +317,7 @@ async function breakStale(path: string, seen: LockSeen, alive: (pid: number) => 
 
 /**
  * 2교시 잠금(practice/lock)을 잡는다. 프로세스 번호·무작위 표식·시각을 다 쓴 파일만 배타 게시하고, 풀 때 표식이 자기 것일 때만 지운다.
- * 주인 프로세스가 끝났거나, 잠금이 LOCK_STALE_MS(10분)보다 오래됐거나(번호 재사용·멈춘 주인), 내용을 읽을 수 없는 채로 오래된 잠금은 치우고 다시 잡는다.
+ * 주인 프로세스가 끝났거나 내용을 읽을 수 없는 채로 LOCK_STALE_MS(10분)보다 오래된 잠금은 치우고 다시 잡는다. 살아 있는 주인의 잠금은 치우지 않는다.
  * 오래돼 잠금을 잃은 주인은 held()로 알아채고 쓰지 않는다. 기한을 넘기면 null이다.
  */
 export async function takePracticeLock(stateDir: string, options: LockOptions = {}): Promise<PracticeLock | null> {
@@ -398,8 +402,13 @@ export async function supersedePlan(stateDir: string, planId: string, by: string
     const linked = await readLink(stateDir, planId);
     if (linked.status === "broken") return "broken";
     if (linked.status === "ok") {
+      // 연결이 이 계획·지문의 것이고, 같은 시험 번호를 다른 계획의 연결이 가리키지 않을 때만 그 예약을 닫는다
+      if (linked.value.fingerprint !== read.value.fingerprint) return "broken";
+      const owners = await linkOwnersOf(stateDir, linked.value.examId);
+      if (owners === null || owners.some((owner) => owner !== planId)) return "broken";
       const exam = await readExam(stateDir, linked.value.examId);
       if (exam.status === "broken") return "broken";
+      if (exam.status === "ok" && (exam.value.planId !== planId || exam.value.planFingerprint !== read.value.fingerprint)) return "broken";
       if (exam.status === "ok" && ACTIVE_EXAM_PHASES.includes(exam.value.phase)) return "busy";
       if (exam.status === "missing") {
         await guard();
@@ -497,6 +506,19 @@ export async function readPracticeIndex(stateDir: string): Promise<PracticeIndex
     if (exam !== null) exams.push(exam);
   }
   return { plans, exams };
+}
+
+/** 이 시험 번호를 가리키는 연결의 계획 번호들. 연결 목록·내용을 읽지 못하면 null이다 */
+async function linkOwnersOf(stateDir: string, examId: string): Promise<string[] | null> {
+  const ids = await listIds(startsDir(stateDir), ".json");
+  if (ids === null) return null;
+  const owners: string[] = [];
+  for (const planId of ids) {
+    const read = await readLink(stateDir, planId);
+    if (read.status === "broken") return null;
+    if (read.status === "ok" && read.value.examId === examId) owners.push(planId);
+  }
+  return owners;
 }
 
 interface StartLink {

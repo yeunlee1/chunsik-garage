@@ -1,6 +1,6 @@
 // 2교시 상태 저장 계약(옛 홈 그대로 열기, 같은 계획의 중복 시작, 번호를 붙인 직후 끊김, 소유자 잠금, 번호 검증)을 시험한다
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stateDir } from "../../src/state/folder.ts";
@@ -258,7 +258,7 @@ describe("짝 검토 1차 반례", () => {
     await a!.release();
   });
 
-  it("내용을 못 읽는 잠금은 오래됐을 때만 치우고, 주인이 살아 있어도 오래된 잠금은 버려진 것이다", async () => {
+  it("내용을 못 읽는 잠금은 오래됐을 때만 치우고, 살아 있는 주인의 잠금은 오래돼도 치우지 않는다", async () => {
     await writeLock("");
     expect(await takePracticeLock(dir, { waitMs: 30 })).toBeNull();
     await writeLock("", 20 * 60_000);
@@ -266,9 +266,8 @@ describe("짝 검토 1차 반례", () => {
     expect(one).not.toBeNull();
     await one!.release();
     await writeLock(JSON.stringify({ pid: process.pid, token: "reused", at: new Date(Date.now() - 20 * 60_000).toISOString() }));
-    const two = await takePracticeLock(dir, { waitMs: 0, alive: () => true });
-    expect(two).not.toBeNull();
-    await two!.release();
+    expect(await takePracticeLock(dir, { waitMs: 0, alive: () => true })).toBeNull();
+    expect(JSON.parse(await readFile(lockPath(), "utf8")).token).toBe("reused");
   });
 
   it("잠금 자리에 이상한 것(폴더)이 있어도 기한 안에 돌아온다", async () => {
@@ -436,5 +435,33 @@ describe("짝 검토 1차 재확인 반례", () => {
     delete exam.examSchema;
     await writeFile(examFile, JSON.stringify(exam));
     expect(await startExam(dir, { planId: plan.planId, fingerprint: plan.fingerprint }, clock())).toMatchObject({ status: "broken", examId: started.examId });
+  });
+});
+
+describe("짝 검토 1차 2회 재확인 반례", () => {
+  const lockPath = () => join(practiceDir(dir), "lock");
+
+  it("살아 있는 주인의 치우는 사람 표시는 오래돼도 치우지 않는다", async () => {
+    await mkdir(practiceDir(dir), { recursive: true });
+    await writeFile(lockPath(), JSON.stringify({ pid: 999_999_995, token: "dead", at: new Date().toISOString() }));
+    await writeFile(`${lockPath()}.break`, JSON.stringify({ pid: process.pid, token: "breaker-old", at: new Date(Date.now() - 30 * 60_000).toISOString() }));
+    expect(await takePracticeLock(dir, { waitMs: 40, alive: (pid) => pid === process.pid })).toBeNull();
+    expect(JSON.parse(await readFile(`${lockPath()}.break`, "utf8")).token).toBe("breaker-old");
+  });
+
+  it("대체할 계획의 연결 지문이 다르거나 같은 시험 번호를 다른 계획이 가리키면 예약을 닫지 않는다", async () => {
+    const a = await approvedPlan();
+    const b = await approvedPlan({ lang: "en" });
+    const examId = "2026-12-01T09-00-00-000Z-0abc03";
+    await mkdir(join(practiceDir(dir), "starts"), { recursive: true });
+    await writeFile(startLinkPath(dir, b.planId), JSON.stringify({ planId: b.planId, examId, fingerprint: b.fingerprint }));
+    await writeFile(startLinkPath(dir, a.planId), JSON.stringify({ planId: a.planId, examId, fingerprint: "0".repeat(64) }));
+    const c = await createPlan(dir, conditions({ runs: 2 }), clock());
+    expect(await supersedePlan(dir, a.planId, c.planId, clock())).toBe("broken");
+    await writeFile(startLinkPath(dir, a.planId), JSON.stringify({ planId: a.planId, examId, fingerprint: a.fingerprint }));
+    expect(await supersedePlan(dir, a.planId, c.planId, clock())).toBe("broken");
+    expect(await loadExam(dir, examId)).toBeNull();
+    await rm(startLinkPath(dir, a.planId));
+    expect(await startExam(dir, { planId: b.planId, fingerprint: b.fingerprint }, clock())).toMatchObject({ status: "started", examId, created: true });
   });
 });

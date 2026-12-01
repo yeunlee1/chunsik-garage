@@ -2,6 +2,7 @@
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
+import { cleanAllPractice, prunePractice } from "../practice/retention.ts";
 import { expectedRealDir, removeTree, STATE_ENTRIES, treeSize, type CleanLevel, type StateEntrySpec } from "../state/folder.ts";
 
 export interface CleanItem {
@@ -24,6 +25,8 @@ export interface CleanReport {
   skipped: string[];
   /** 지우다가 오류가 난 항목과 오류 코드. 그 항목의 일부는 지워졌을 수 있다. 다른 항목은 계속 지운다(설계 20.1). EOUTSIDE는 지우는 도중에 상태 폴더 밖을 가리키게 된 것이다 */
   failed: { name: string; code: string }[];
+  /** 2교시 자료의 정리 결과. 전체 정리에서 진행 중 회차가 있거나 잠금을 못 잡으면 지우지 않는다. limit은 정리 뒤 과거 시험 구별의 한계다 */
+  practice?: { status: string; limit?: string };
 }
 
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
@@ -64,10 +67,25 @@ async function cleanReports(path: string, boundary: string): Promise<{ removed: 
 }
 
 /** 상태 폴더에 두는 것 하나를 수준에 따라 지우거나 남긴다. */
-async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, level: CleanLevel, report: CleanReport): Promise<void> {
+async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, level: CleanLevel, report: CleanReport, nowMs: number): Promise<void> {
   const path = join(dir, spec.name);
   const info = await lstatOrNull(path);
   if (info === null) return;
+  if (spec.name === "practice" && !info.isSymbolicLink()) {
+    if (level === "clean") {
+      // 보관 기한이 지난 것만 지운다
+      const pruned = await prunePractice(dir, nowMs);
+      report.practice = { status: pruned.status };
+      const size = await treeSize(path);
+      report.kept.push({ name: spec.name, files: size.files, bytes: size.bytes });
+      return;
+    }
+    const all = await cleanAllPractice(dir);
+    report.practice = { status: all.status, limit: all.limit };
+    if (all.status === "removed") report.removed.push({ name: spec.name, files: all.files, bytes: all.bytes });
+    else report.skipped.push(spec.name);
+    return;
+  }
   if (spec.name === "reports" && level === "clean") {
     // 가장 최근 점검의 결과를 남기며 지운다. 결과 폴더가 링크면 안을 지우지 않는다
     if (info.isSymbolicLink()) {
@@ -90,7 +108,7 @@ async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, l
   report.kept.push({ name: spec.name, files: size.files, bytes: size.bytes });
 }
 
-export async function clean(dir: string, level: CleanLevel): Promise<CleanReport> {
+export async function clean(dir: string, level: CleanLevel, nowMs: number = Date.now()): Promise<CleanReport> {
   const report: CleanReport = { dir, level, link: false, removed: [], kept: [], unlinked: [], skipped: [], failed: [] };
   const dirInfo = await lstatOrNull(dir);
   if (dirInfo === null) return report;
@@ -102,7 +120,7 @@ export async function clean(dir: string, level: CleanLevel): Promise<CleanReport
   }
   for (const spec of STATE_ENTRIES) {
     try {
-      await cleanEntry(dir, boundary, spec, level, report);
+      await cleanEntry(dir, boundary, spec, level, report, nowMs);
     } catch (error) {
       report.failed.push({ name: spec.name, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
     }

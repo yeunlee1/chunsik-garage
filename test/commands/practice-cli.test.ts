@@ -174,17 +174,18 @@ describe("aq practice 명령", () => {
 
     // 결과 다시 보기·상태는 모델을 부르지 않는다
     expect(calls.codex.length).toBe(3);
+    // 일반 점검의 실행 기록에는 성적의 번호·날짜만 붙고 점수는 들어가지 않는다
+    const checkup = await run(["checkup", "--no-save", "--no-open"], context);
+    expect(checkup.body.run.practice).toEqual({ examId, finishedAt: expect.any(String) });
+    expect(JSON.stringify(checkup.body.summary)).not.toContain(examId);
     // 30일이 지나면 숫자 성적 없이 요약만, 90일이 지나면 없다
     const later = { ...context, clock: { nowMs: NOW + 31 * 86_400_000, timeZone: "Asia/Seoul" } };
     const expired = await run(["practice", "result", examId], later);
     expect(expired.body.status).toBe("expired");
     expect(expired.text).not.toContain('"total"');
     expect((await run(["practice", "result", examId], { ...context, clock: { nowMs: NOW + 91 * 86_400_000, timeZone: "Asia/Seoul" } })).body.status).toBe("missing");
+    expect((await run(["checkup", "--no-save", "--no-open"], later)).body.run.practice).toBeUndefined();
 
-    // 일반 점검의 실행 기록에는 성적의 번호·날짜만 붙고 점수는 들어가지 않는다
-    const checkup = await run(["checkup", "--no-save", "--no-open"], context);
-    expect(checkup.body.run.practice).toEqual({ examId, finishedAt: expect.any(String) });
-    expect(JSON.stringify(checkup.body.summary)).not.toContain(examId);
   }, 120_000);
 
   it("재시험은 끝난 원시험에만 2회(6세션)로 계획하고, 원시험이 없으면 계획하지 않는다", async () => {

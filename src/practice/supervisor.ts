@@ -157,9 +157,12 @@ const writerGone = (item: ItemRecord): boolean => {
  * 이 시험의 문항 폴더만 지운다. 작성자가 끝난 것이 확인됐고, 실제 경로가 임시 루트 바로 아래의 그 문항 이름이며, 폴더 안 표식이 이 시험·문항·문항 표식과 같을 때만 지운다.
  * 하나라도 확인되지 않으면 두고 false다
  */
-async function removeWorkspace(record: ItemRecord, root: string): Promise<boolean> {
+async function removeWorkspace(record: ItemRecord, root: string, options: { expired?: boolean } = {}): Promise<boolean> {
   const path = record.workspace;
-  if (!path || !record.itemToken || !writerGone(record)) return false;
+  if (!path || !record.itemToken) return false;
+  // 보관 기한이 지난 회차는 직접 자식이 끝났으면 지운다(외부 작성자 미확인 표시가 있어도). 그 전에는 작성자 종료가 확인돼야 지운다
+  const gone = options.expired ? typeof record.writerPid !== "number" || !isAlive(record.writerPid) : writerGone(record);
+  if (!gone) return false;
   let real: string;
   let realRoot: string;
   try {
@@ -530,6 +533,13 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
   await persist({ ...record, phase: "frozen", frozen: { dir: frozen.dir, fingerprint: frozen.manifest.fingerprint }, updatedAt: iso(), run: runSummary });
   await deps.crashAt?.("frozen", key);
   return "frozen";
+}
+
+/** 보관 기한이 지난 회차의 남은 문항 폴더를 지운다(실제 경로·표식은 같은 방식으로 다시 확인한다) */
+export async function sweepExpiredWorkspaces(stateDir: string, examId: string, root: string): Promise<number> {
+  let removed = 0;
+  for (const record of await loadItems(stateDir, examId)) if (await removeWorkspace(record, root, { expired: true })) removed++;
+  return removed;
 }
 
 /** 이 시험에만 취소를 요청한다. 잠금 안에서 최신 상태를 다시 읽어, 채점에 들어갔거나 끝난 회차에는 적지 않는다. 여러 번 불러도 처음 요청 시각을 둔다 */

@@ -8,6 +8,7 @@ import { defaultDialog, dialogRequest, runPolicyStep, runStartStep, START_CONSEN
 import { conditionsFrom, costCapEnforcement, expectedLoad, makeLocalPlan, parseCostCap, readLocalFacts, unsupportedReason, type LocalFacts, type PlanEnvironment } from "../practice/plan.ts";
 import { requestPublic } from "../practice/public.ts";
 import { expiryOf, resultView } from "../practice/result.ts";
+import { loadSummary, prunePractice } from "../practice/retention.ts";
 import { examDir, isPracticeId, loadExam, loadItems, loadPlan, planFingerprint, readPracticeIndex } from "../practice/state.ts";
 import { loadResult, requestCancel, superviseExam } from "../practice/supervisor.ts";
 import type { PlanRecord, PracticeLang } from "../practice/types.ts";
@@ -207,9 +208,15 @@ export async function runPracticeResult(ctx: PracticeContext, examId: string) {
   const exam = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
   if (exam === null) return { status: "missing" };
   const result = await loadResult(ctx.stateDir, examId);
-  if (result === null) return { status: exam.phase === "done" || exam.phase === "cancelled" ? "missing_result" : "in_progress", phase: exam.phase };
-  const expiry = expiryOf(result.finishedAt);
   const now = ctx.nowMs();
+  if (result === null) {
+    // 자세한 성적을 지운 뒤에는 요약만(90일 안)
+    const summary = await loadSummary(ctx.stateDir, examId);
+    const until = summary === null ? null : expiryOf(summary.finishedAt);
+    if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { ...summary, summaryUntil: until.summaryUntil } };
+    return { status: exam.phase === "done" || exam.phase === "cancelled" ? "missing_result" : "in_progress", phase: exam.phase };
+  }
+  const expiry = expiryOf(result.finishedAt);
   // 30일이 지나면 숫자 성적과 근거를 보이지 않고 날짜·도구·버전·완주 여부만, 90일이 지나면 아무것도 보이지 않는다
   if (expiry === null || Date.parse(expiry.summaryUntil) <= now) return { status: "missing" };
   if (Date.parse(expiry.detailUntil) <= now) {
@@ -278,6 +285,8 @@ export function practiceArgs(rest: readonly string[]): PracticeArgs | null {
 /** 명령 하나를 돌려 표준 출력에 낼 것과 종료 코드를 돌려준다. 오류는 코드만 낸다(메시지에 경로·비밀이 섞이지 않게) */
 export async function runPractice(args: PracticeArgs, ctx: PracticeContext): Promise<{ code: number; body: unknown }> {
   try {
+    // 시작·조회 때 보관 기한이 지난 자료를 지운다(못 지워도 조회는 만료분을 보이지 않는다)
+    if (args.sub === "plan" || args.sub === "start" || args.sub === "status" || args.sub === "result") await prunePractice(ctx.stateDir, ctx.nowMs(), { tmpRoot: ctx.tmpdir }).catch(() => null);
     switch (args.sub) {
       case "plan":
         return { code: 0, body: await runPracticePlan(ctx, { tools: args.tools, maxCost: args.maxCost, retestOf: args.retestOf }) };

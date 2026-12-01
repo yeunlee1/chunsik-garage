@@ -118,7 +118,7 @@ async function run(command: string | undefined, rest: string[], context: CliCont
     return 0;
   }
   if (command === "clean" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--all"))) {
-    printJson(await clean(stateDir(context.homedir), rest[0] === "--all" ? "all" : "clean"));
+    printJson(await clean(stateDir(context.homedir), rest[0] === "--all" ? "all" : "clean", context.clock?.nowMs ?? Date.now()));
     return 0;
   }
   if (command === "badge") {

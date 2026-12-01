@@ -249,10 +249,14 @@ The practical exam lets Codex on Windows 11 solve three small Node.js tasks on i
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --max-cost <currency>:<amount> --lang <lang>
    ```
 
-   For a retest of an earlier exam the user names, run this instead. A retest runs the three tasks twice more:
+   For a retest of an earlier exam the user names, run this instead. A retest runs the three tasks twice more. If the user also asked for a cost limit, use the second command:
 
    ```bash
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --retest-of <exam ID> --lang <lang>
+   ```
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --retest-of <exam ID> --max-cost <currency>:<amount> --lang <lang>
    ```
 
    Relay what will run (the sessions and the minutes in the load), the settings found, the notes of what was not checked, and the cost cap. Say the usage is not known before it runs. Codex cannot enforce a cost limit, so a plan with one will not start; to change or drop the limit, make a new plan, and both approvals start over. If the status is `unsupported`, say why in one line and stop.

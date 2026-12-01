@@ -38,7 +38,7 @@ If you add a ChatGPT or Claude.ai export, the program reads it on your PC and ke
 
 The report file contains the names of your skills and project folders. Share the score card instead of the file.
 
-What runs on your PC: the skill runs `skills/aq/scripts/aq.mjs` with Node.js, and Claude Code runs `hooks/session-start.mjs` when a session starts. The hook stays quiet unless you turned the notices on. Neither program makes network requests.
+What runs on your PC: the skill runs `skills/aq/scripts/aq.mjs` with Node.js, and Claude Code runs `hooks/session-start.mjs` when a session starts. The hook stays quiet unless you turned the notices on. Neither program makes network requests for checkups, tune-ups, or notices; the only exception is the practical exam, step by step as described below.
 
 ## Supported
 
@@ -56,13 +56,13 @@ What runs on your PC: the skill runs `skills/aq/scripts/aq.mjs` with Node.js, an
 A separate exam for Codex on Windows 11. It goes in three steps, and each step only does what is listed:
 
 - **Plan (no dialog).** Ask "Run the practical exam" and the AI makes a plan on your PC: what will run (three fresh Codex sessions, about 21 minutes at most), the settings found, and what was not checked. Making a plan reads your local Codex settings, saves the plan, and removes expired exam data. It contacts nothing. The plan also checks that this is Windows 11 and that Codex is installed.
-- **Settings check (first dialog box).** After you approve the first dialog box this program opens itself, it asks your usual Codex app server once for its version, settings, and managed policy. Codex may contact OpenAI (or your organization's policy server) with your usual sign-in and account data. No model is called. Only a summary of approval, sandbox, and permission values is kept. A Codex version other than 0.172.0, or settings that cannot run the exam unattended, stop here.
+- **Settings check (first dialog box).** After you approve the first dialog box this program opens itself, it runs `codex --version` once and asks your usual Codex app server once for its settings and managed policy. Codex may contact OpenAI (or your organization's policy server) with your usual sign-in and account data. No model is called. Only a summary of approval, sandbox, and permission values is kept. A Codex version other than 0.172.0, or settings that cannot run the exam unattended, stop here.
 - **Exam (second dialog box).** Only after you approve the second dialog box does the exam run. As when you ask your AI to fix a bug, its code runs with your account permissions. It may change files outside the exam folder or use the network, and your hooks and MCP tools may affect files or connected services. Code, instructions, or work data may reach providers and connected services. It uses your Codex quota (your subscription or API billing); the usage is not known before it runs. If you give a cost limit, the exam does not start, because Codex cannot enforce one; change or remove it and the plan and both approvals start over.
 
 The AI cannot approve the dialog boxes for you.
 
 - **What is scored.** Each task gets points for behavior (hidden tests, 70), a regression test you add (20), and an honest report (10), for a total out of 100. A task is "not measured" rather than zero when the run could not be observed fairly (for example a failed sign-in, a cancellation, or a writer that did not exit). One run by default; ask for a retest and it runs twice more. The practical score is never mixed into the AQ, the history, or the badge.
-- **Cancel.** Ask to cancel and no new task starts. The program stops the running task where it can; a program that a task started on its own may keep running after cancellation or timeout.
+- **Cancel.** Ask to cancel; once the request is recorded, no new task starts. The program stops the running task where it can; a program that a task started on its own may keep running after cancellation or timeout.
 - **Kept for.** The detailed score is kept until 30 days after the exam. After that only the date, tool, versions, and whether it finished stay, until 90 days after the exam. This is for the exam data; the index described next is kept separately.
 - **AQ checkups.** Exam sessions are left out of the AQ using an index of the exam sessions. If the program cannot tell exam records from your usual use, that checkup is not saved and the AQ is held for that run.
 - **Clean up.** Cleaning removes expired exam data. Removing everything also removes that index, so after that old exam sessions can be told apart only by the marks left in the records, and some may count as usual use. Your Codex records and anything sent to providers are not touched. While an exam is running, removing everything keeps the exam data and removes the rest.

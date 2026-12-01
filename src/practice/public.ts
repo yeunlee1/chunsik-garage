@@ -166,7 +166,7 @@ function consistentEnd(line: Record<string, unknown>): boolean {
   const pass = (source?: string) => list.filter((entry) => entry.status === "pass" && (source === undefined || entry.source === source)).length;
   const of = (source: string) => list.filter((entry) => entry.source === source).length;
   if (line.status === "invalid_submission") return list.length === 0 && line.passed === 0 && line.total === 0;
-  if (line.status === "done" && (list.length === 0 || list.some((entry) => entry.status === "error" || entry.status === "skipped"))) return false;
+  if (line.status === "done" && (list.length === 0 || of("public") === 0 || list.some((entry) => entry.status === "error" || entry.status === "skipped"))) return false;
   return (
     line.total === list.length && line.passed === pass() && line.publicTotal === of("public") && line.publicPassed === pass("public") && line.regressionTotal === of("regression") && line.regressionPassed === pass("regression")
   );
@@ -401,6 +401,14 @@ export class PublicDesk {
 
   private async drain(): Promise<number> {
     await this.ready;
+    // 영수증은 있는데 응답이 없는 요청(응답 쓰기가 끊긴 것)은 다시 실행하지 않고 장부의 결과로 응답을 다시 쓴다
+    for (const receipt of this.ends.values()) {
+      try {
+        await readFile(join(this.dir(RESPONSES_DIR), `${receipt.requestId}.json`));
+      } catch {
+        await this.respond(responseOf(receipt));
+      }
+    }
     let names: string[];
     try {
       names = (await readdir(this.dir(REQUESTS_DIR))).filter((name) => name.endsWith(".json")).sort();

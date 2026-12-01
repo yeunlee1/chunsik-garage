@@ -187,12 +187,24 @@ describe("공개 시험 요청", () => {
       [open, start(1, "a"), end(1, "a", { passed: 1 }), close],
       [open, start(1, "a"), end(1, "a", { cases: [null] }), close],
       [open, start(1, "a"), end(1, "a", { publicVersion: "9.9.9" }), close],
+      [open, start(1, "a"), end(1, "a", { cases: [{ name: "r", source: "regression", status: "pass" }], passed: 1, total: 1, publicPassed: 0, publicTotal: 0, regressionPassed: 1, regressionTotal: 1 }), close],
     ]) {
       await write(lines);
       expect((await readLedger(path)).complete, JSON.stringify(lines).slice(0, 120)).toBe(false);
     }
     await write([open, start(1, "a"), end(1, "a"), start(2, "b"), close]);
     expect(await readLedger(path)).toMatchObject({ complete: false, interrupted: 1 });
+  });
+
+  it("응답 파일만 사라진 요청은 창구가 다음 처리 때 장부로 응답을 다시 써서 기다리던 응시자가 받는다", async () => {
+    const { dir, desk, ledgerPath, marker } = await setup();
+    await drop(dir, { ...marker, requestId: "6666666666666666" });
+    await desk.processPending();
+    await rm(join(dir, MARKER_DIR, "responses", "6666666666666666.json"));
+    await desk.processPending();
+    const response = JSON.parse(await import("node:fs/promises").then((fs) => fs.readFile(join(dir, MARKER_DIR, "responses", "6666666666666666.json"), "utf8")));
+    expect(response).toMatchObject({ status: "done", seq: 1 });
+    expect((await readLedger(ledgerPath)).starts).toBe(1);
   });
 
   it("영수증은 있는데 응답만 끊긴 요청을 다시 내면 실행하지 않고 같은 응답을 돌려준다", async () => {

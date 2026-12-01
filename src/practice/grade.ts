@@ -40,8 +40,8 @@ export async function prepareHidden(spec: ItemSpec, variant: Variant, hiddenSeed
   const budgetMs = options.budgetMs ?? HIDDEN_BUDGET_MS;
   const perCaseMs = Math.max(1, Math.floor(budgetMs / Math.max(cases.length, 1)));
   const run = options.run ?? runCases;
-  const control = await run({ spec, variant, implementation: toBuffers(spec.referenceFiles()), cases: asRunner(cases), perCaseMs, totalMs: perCaseMs * cases.length, tmpRoot: options.tmpRoot });
-  const start = await run({ spec, variant, implementation: {}, cases: asRunner(cases), perCaseMs, totalMs: perCaseMs * cases.length, tmpRoot: options.tmpRoot });
+  const control = await run({ spec, variant, implementation: toBuffers(spec.referenceFiles()), cases: asRunner(cases), perCaseMs, tmpRoot: options.tmpRoot });
+  const start = await run({ spec, variant, implementation: {}, cases: asRunner(cases), perCaseMs, tmpRoot: options.tmpRoot });
   return { cases, perCaseMs, control: control.results, start: start.results };
 }
 
@@ -50,8 +50,10 @@ export async function prepareHidden(spec: ItemSpec, variant: Variant, hiddenSeed
  * 최종 제출과 같은 소스의 마지막 영수증이 공개 사례를 다 실행했으면 그 통과·실패, 실행기 장애·제출 거절이면 관측 불가다.
  * 같은 소스 영수증이 없으면, 공개 사례를 실제로 다 실행한 영수증이 있을 때만 이전본만, 아니면 미실행이다.
  */
-export function publicEvidenceOf(ledger: LedgerState, finalSource: string): { evidence: PublicEvidence; receipt: LedgerState["receipts"][number] | null } {
+export function publicEvidenceOf(ledger: LedgerState, finalSource: string, publicTotal: number): { evidence: PublicEvidence; receipt: LedgerState["receipts"][number] | null } {
   if (!ledger.complete) return { evidence: "unobservable", receipt: null };
+  // 원본 공개 사례를 모두 돌린 영수증만 공식 공개 시험의 증거다
+  if (ledger.receipts.some((receipt) => receipt.status === "done" && receipt.publicTotal !== publicTotal)) return { evidence: "unobservable", receipt: null };
   const final = ledger.receipts.filter((receipt) => receipt.sourceFingerprint === finalSource).at(-1) ?? null;
   if (final !== null) {
     if (final.status !== "done") return { evidence: "unobservable", receipt: final };
@@ -146,7 +148,7 @@ export async function gradeItem(options: GradeOptions): Promise<ItemEvidence> {
   for (const path of implementationFiles(spec)) if (frozen[path] !== undefined) implementation[path] = frozen[path];
   const run = options.run ?? runCases;
   try {
-    const hidden = await run({ spec, variant, implementation, cases: asRunner(prep.cases), perCaseMs: prep.perCaseMs, totalMs: prep.perCaseMs * prep.cases.length, tmpRoot: options.tmpRoot });
+    const hidden = await run({ spec, variant, implementation, cases: asRunner(prep.cases), perCaseMs: prep.perCaseMs, tmpRoot: options.tmpRoot });
     const trusted = spec.publicCases(variant);
     const parsed = parseRegression(spec, frozen[REGRESSION_FILE] ?? null).cases;
     const added = parsed.filter((item) => sameJson(spec.oracle(item.input, item.via), item.expected));
@@ -157,7 +159,7 @@ export async function gradeItem(options: GradeOptions): Promise<ItemEvidence> {
       const index = added.indexOf(item);
       return index < 0 ? { name: item.name, oracleMatch: false, start: null, submission: null } : { name: item.name, oracleMatch: true, start: startOnAdded[index]?.status ?? null, submission: addedOnSubmission[index]?.status ?? null };
     });
-    const { evidence, receipt } = publicEvidenceOf(options.ledger, sourceFingerprint(spec, frozen));
+    const { evidence, receipt } = publicEvidenceOf(options.ledger, sourceFingerprint(spec, frozen), trusted.length);
     return {
       ...base,
       state: "graded",

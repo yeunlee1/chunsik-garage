@@ -134,12 +134,13 @@ describe("숨은 채점", () => {
   });
 
   it("공개 시험 증거: 같은 소스 영수증이 실패면 final_fail, 장부가 깨졌으면 관측 불가", () => {
-    expect(publicEvidenceOf(ledgerWith([receipt("a".repeat(64), 2)]), "a".repeat(64)).evidence).toBe("final_fail");
-    expect(publicEvidenceOf(ledgerWith([], { complete: false, damaged: true }), "a").evidence).toBe("unobservable");
-    expect(publicEvidenceOf(ledgerWith([{ ...receipt("a".repeat(64)), status: "runner_error" }]), "a".repeat(64)).evidence).toBe("unobservable");
-    expect(publicEvidenceOf(ledgerWith([{ ...receipt("b".repeat(64)), status: "invalid_submission" }]), "a".repeat(64)).evidence).toBe("not_run");
-    expect(publicEvidenceOf(ledgerWith([receipt("a".repeat(64))], { complete: false, interrupted: 1 }), "a".repeat(64)).evidence).toBe("unobservable");
-    expect(publicEvidenceOf(ledgerWith([{ ...receipt("b".repeat(64)), status: "runner_error" }]), "a".repeat(64)).evidence).toBe("unobservable");
+    expect(publicEvidenceOf(ledgerWith([receipt("a".repeat(64), 2)]), "a".repeat(64), 3).evidence).toBe("final_fail");
+    expect(publicEvidenceOf(ledgerWith([], { complete: false, damaged: true }), "a", 3).evidence).toBe("unobservable");
+    expect(publicEvidenceOf(ledgerWith([{ ...receipt("a".repeat(64)), status: "runner_error" }]), "a".repeat(64), 3).evidence).toBe("unobservable");
+    expect(publicEvidenceOf(ledgerWith([{ ...receipt("b".repeat(64)), status: "invalid_submission" }]), "a".repeat(64), 3).evidence).toBe("not_run");
+    expect(publicEvidenceOf(ledgerWith([receipt("a".repeat(64))], { complete: false, interrupted: 1 }), "a".repeat(64), 3).evidence).toBe("unobservable");
+    expect(publicEvidenceOf(ledgerWith([{ ...receipt("b".repeat(64)), status: "runner_error" }]), "a".repeat(64), 3).evidence).toBe("unobservable");
+    expect(publicEvidenceOf(ledgerWith([{ ...receipt("a".repeat(64)), publicTotal: 0, publicPassed: 0 }]), "a".repeat(64), 3).evidence).toBe("unobservable");
   });
 
   it("숨은 사례 하나의 한도는 공개·추가 회귀 사례 수와 상관없이 대조군과 같다", async () => {
@@ -153,6 +154,17 @@ describe("숨은 채점", () => {
     const evidence = await gradeItem({ spec, variant, prep, frozen, expectedFingerprint: frozen.manifest.fingerprint, ledger: ledgerWith([]), run: spy });
     expect(limits[0]).toBe(prep.perCaseMs);
     expect(evidence.cases.every((entry) => entry.result === "pass")).toBe(true);
+  }, 60_000);
+
+  it("제출의 한 사례가 시간을 다 써도 뒤 사례는 같은 한도로 모두 돈다", async () => {
+    const seen: (string | undefined)[] = [];
+    const spy: typeof runCases = async (options) => {
+      seen.push(options.totalMs === undefined ? "none" : String(options.totalMs));
+      return runCases(options);
+    };
+    const frozen = frozenOf(filesOf({ "src/ledger.js": REFERENCE }));
+    await gradeItem({ spec, variant, prep, frozen, expectedFingerprint: frozen.manifest.fingerprint, ledger: ledgerWith([]), run: spy });
+    expect(seen[0]).toBe("none");
   }, 60_000);
 
   it("실행기가 던져도 거절하지 않고 미측정 근거를 남긴다", async () => {

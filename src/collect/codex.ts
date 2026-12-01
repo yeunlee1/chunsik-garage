@@ -217,7 +217,14 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
   const examGroups = allGroups.filter((group) => examThread(group) !== null);
   let mixedSessions = 0;
   for (const group of examGroups) {
-    const ended = exclude!.endedAtMs.get(examThread(group)!);
+    const thread = examThread(group)!;
+    // 끝났을 때의 바이트를 알면 그보다 커졌는지로(옮기기·속성 바꾸기는 섞임이 아니다), 모르면 끝난 시각 뒤에 바뀌었는지로 본다
+    const endBytes = exclude!.endBytes?.get(thread);
+    if (endBytes !== undefined) {
+      if (group.copies.some((copy) => copy.size !== null && copy.size > endBytes)) mixedSessions++;
+      continue;
+    }
+    const ended = exclude!.endedAtMs.get(thread);
     const changed = Math.max(...group.copies.map((copy) => copy.changedMs ?? copy.mtimeMs ?? 0));
     if (ended !== undefined && changed > ended + MIXED_MARGIN_MS) mixedSessions++;
   }

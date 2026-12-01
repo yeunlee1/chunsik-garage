@@ -77,6 +77,7 @@ Notice line. Find the first kind in this table that is in the notices and do wha
 |---|---|
 | `report_failed` | the sentence of `report_failed` |
 | `save_failed` | the sentence of `save_failed` |
+| `practice_unknown` | the sentence of `practice_unknown` |
 | `result_unwritten` | the sentence of `result_unwritten` |
 | `not_saved` | the sentence of `not_saved`, unless the user asked not to save |
 | `report_unwritten` | none (the report line already says it) |

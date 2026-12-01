@@ -126,6 +126,17 @@ describe("수집 전 가르기", () => {
     expect(result.practice.mixedSessions).toBe(1);
   });
 
+  it("끝났을 때 바이트를 알면 옮기기·속성 바꾸기(시각만 늦음)는 섞임이 아니고 커졌을 때만 섞임이다", async () => {
+    await generalOnly();
+    const path = await rollout(7, [meta(ID(7), "C:/exam"), user("exam"), record("r7", 900)], { nameTime: "12-20-00", mtimeMs: FILE_TIME + 3_600_000 });
+    const { stat } = await import("node:fs/promises");
+    const size = (await stat(path)).size;
+    const same = await collect({ threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map([[ID(7), FILE_TIME]]), endBytes: new Map([[ID(7), size]]) });
+    expect(same.practice.mixedSessions).toBe(0);
+    const grown = await collect({ threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map([[ID(7), FILE_TIME]]), endBytes: new Map([[ID(7), size - 5]]) });
+    expect(grown.practice.mixedSessions).toBe(1);
+  });
+
   it("이름만 같은 일반 폴더(문항 폴더의 형제)는 시험으로 보지 않는다", async () => {
     const examWs = "c:/tmp/aq-practice-ledger-abc";
     await rollout(4, [meta(ID(4), "C:/tmp/aq-practice-ledger-abcdef"), user("general"), record("r4", 100)]);

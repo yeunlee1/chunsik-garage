@@ -271,6 +271,7 @@ describe("틀 그대로", () => {
     "|---|---|",
     "| `report_failed` | the sentence of `report_failed` |",
     "| `save_failed` | the sentence of `save_failed` |",
+    "| `practice_unknown` | the sentence of `practice_unknown` |",
     "| `result_unwritten` | the sentence of `result_unwritten` |",
     "| `not_saved` | the sentence of `not_saved`, unless the user asked not to save |",
     "| `report_unwritten` | none (the report line already says it) |",
@@ -337,14 +338,14 @@ describe("알림 표", () => {
     }
   });
 
-  it("알림 줄의 표는 실행 알림 여덟을 한 번씩 우선순위대로 두고, 행마다 그 종류의 문장을 쓰거나 아무것도 쓰지 않는다", () => {
+  it("알림 줄의 표는 실행 알림 아홉을 한 번씩 우선순위대로 두고, 행마다 그 종류의 문장을 쓰거나 아무것도 쓰지 않는다", () => {
     const rows = tableRows(notices, "| Kind | Notice line |");
-    expect(RUN_NOTICE_KINDS).toHaveLength(8);
-    expect(rows.map((row) => row[0])).toEqual(["`report_failed`", "`save_failed`", "`result_unwritten`", "`not_saved`", "`report_unwritten`", "`report_unopened`", "`prune_failed`", "`prune_skipped`"]);
+    expect(RUN_NOTICE_KINDS).toHaveLength(9);
+    expect(rows.map((row) => row[0])).toEqual(["`report_failed`", "`save_failed`", "`practice_unknown`", "`result_unwritten`", "`not_saved`", "`report_unwritten`", "`report_unopened`", "`prune_failed`", "`prune_skipped`"]);
     expect(new Set(rows.map((row) => row[0]!.slice(1, -1)))).toEqual(new Set(RUN_NOTICE_KINDS));
     for (const [kindCell, line] of rows) {
       const kind = kindCell!.slice(1, -1);
-      const writes = ["report_failed", "save_failed", "result_unwritten", "not_saved"].includes(kind);
+      const writes = ["report_failed", "save_failed", "practice_unknown", "result_unwritten", "not_saved"].includes(kind);
       expect([kind, writes ? line!.startsWith(`the sentence of \`${kind}\``) : line!.startsWith("none")]).toEqual([kind, true]);
       expect([kind, kindsIn(line!)]).toEqual([kind, writes ? [kind] : []]);
     }

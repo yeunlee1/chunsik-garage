@@ -45,6 +45,7 @@ export async function runDeepHints(options: DeepHintsOptions): Promise<DeepHints
     state: opened.state,
     self: await selfIdentity(options.entryFile),
     ...(options.managedDir === undefined ? {} : { managedDir: options.managedDir }),
+    stateDir: options.stateDir,
   });
   const hints = deepHints(gathered.input);
   return { hints, files: deepFiles(gathered.input), run: { durationMs: now() - started, text: { hints: hints.map((hint) => deepHintText(hint, options.lang)) } } };

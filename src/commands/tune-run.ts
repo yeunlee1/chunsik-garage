@@ -105,7 +105,7 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
     if (plan === null) throw failure("plan-not-found", `no saved plan: ${options.planId}`);
     const unknown = options.itemIds.filter((id) => !plan.items.some((item) => item.id === id));
     if (unknown.length > 0) throw failure("item-not-in-plan", `not in the plan: ${unknown.join(", ")}`);
-    const { items: fresh } = await judgeTune({ ...options, cache: true });
+    const { items: fresh, attributionUnknown } = await judgeTune({ ...options, cache: true });
     const work = newWork(options, "apply", plan.planId, null);
     for (const id of options.itemIds) {
       const planned = plan.items.find((item) => item.id === id)!;
@@ -114,7 +114,8 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
       const base = now ?? planned;
       let state: WorkItem["state"] = "planned";
       let reason: string | null = null;
-      if (now === undefined) [state, reason] = ["not_applied", "no-longer-candidate"];
+      if (attributionUnknown) [state, reason] = ["rejected", "practice-attribution-unknown"];
+      else if (now === undefined) [state, reason] = ["not_applied", "no-longer-candidate"];
       else if (now.blocked !== null) [state, reason] = ["rejected", now.blocked];
       else if (now.file !== planned.file || !isDeepStrictEqual(now.key, planned.key) || !isDeepStrictEqual(now.next, planned.next)) [state, reason] = ["not_applied", "plan-differs"];
       work.items.push({ id, unit: base.unit, tool: base.tool, target: base.target, file: base.file, key: base.key, before: "current" in base ? { present: true, value: base.current } : { present: false }, after: afterOf(base), state, reason });
@@ -193,7 +194,8 @@ export async function runTuneVerify(options: TuneRunOptions & { workId: string }
       if (!isUndoable(item)) continue;
       const slot = slotOf(await readTarget(item.file), item.key);
       const result = { id: item.id, kept: slot !== null && sameSlot(slot, item.after), stillOn: stillOn(item, judged) };
-      if (result.kept && !result.stillOn) item.state = "verified";
+      // 2교시 시험 기록의 귀속이 불명이면 후보가 안 보여도 확인을 끝내지 않는다
+      if (result.kept && !result.stillOn && !judged.attributionUnknown) item.state = "verified";
       results.push(result);
     }
     await saveWork(options.stateDir, target);

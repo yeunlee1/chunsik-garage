@@ -17,6 +17,8 @@ export interface OriginEntry {
   threadId: string | null;
   /** 문항이 끝난(제출을 고정한) 시각. 그 뒤에 같은 스레드가 쓰였으면 일반 사용과 섞인 것이다 */
   endedAt: string | null;
+  /** 문항이 끝났을 때 그 스레드 기록 파일의 바이트(종료 지문). 나중에 이보다 커졌으면 같은 스레드를 이어 쓴 것이다 */
+  endBytes: number | null;
 }
 
 export interface OriginRecord {
@@ -32,7 +34,8 @@ const isEntry = (value: unknown): value is OriginEntry => {
   const entry = value as OriginEntry | null;
   return (
     typeof entry === "object" && entry !== null && isItemKey(entry.item) && typeof entry.workspace === "string" && typeof entry.marker === "string" && typeof entry.registeredAt === "string" &&
-    (entry.threadId === null || typeof entry.threadId === "string") && (entry.endedAt === null || typeof entry.endedAt === "string")
+    (entry.threadId === null || typeof entry.threadId === "string") && (entry.endedAt === null || typeof entry.endedAt === "string") &&
+    (entry.endBytes === undefined || entry.endBytes === null || (Number.isInteger(entry.endBytes) && entry.endBytes >= 0))
   );
 };
 
@@ -61,10 +64,10 @@ async function update(stateDir: string, examId: string, change: (record: OriginR
 }
 
 /** 응시 CLI를 띄우기 전에 문항을 등록한다(같은 문항은 다시 등록해도 하나다) */
-export async function registerOrigin(stateDir: string, examId: string, entry: Omit<OriginEntry, "threadId" | "endedAt" | "workspace"> & { workspace: string }): Promise<void> {
+export async function registerOrigin(stateDir: string, examId: string, entry: Omit<OriginEntry, "threadId" | "endedAt" | "endBytes" | "workspace"> & { workspace: string }): Promise<void> {
   await update(stateDir, examId, (record) => ({
     ...record,
-    entries: [...record.entries.filter((old) => old.item !== entry.item), { ...entry, workspace: normalizePath(entry.workspace), threadId: null, endedAt: null }],
+    entries: [...record.entries.filter((old) => old.item !== entry.item), { ...entry, workspace: normalizePath(entry.workspace), threadId: null, endedAt: null, endBytes: null }],
   }));
 }
 
@@ -73,9 +76,9 @@ export async function attachThread(stateDir: string, examId: string, item: Pract
   await update(stateDir, examId, (record) => ({ ...record, entries: record.entries.map((entry) => (entry.item === item && entry.threadId === null ? { ...entry, threadId } : entry)) }));
 }
 
-/** 문항이 끝난 시각을 적는다 */
-export async function finishOrigin(stateDir: string, examId: string, item: PracticeItemKey, endedAt: string): Promise<void> {
-  await update(stateDir, examId, (record) => ({ ...record, entries: record.entries.map((entry) => (entry.item === item ? { ...entry, endedAt } : entry)) }));
+/** 문항이 끝난 시각과 그때 스레드 기록 파일의 바이트(알면)를 적는다 */
+export async function finishOrigin(stateDir: string, examId: string, item: PracticeItemKey, endedAt: string, endBytes: number | null = null): Promise<void> {
+  await update(stateDir, examId, (record) => ({ ...record, entries: record.entries.map((entry) => (entry.item === item ? { ...entry, endedAt, endBytes } : entry)) }));
 }
 
 export interface OriginIndex {
@@ -113,22 +116,26 @@ export interface CodexExclusion {
   workspaces: readonly string[];
   /** 스레드마다 문항이 끝난 시각(ms). 없으면 아직 진행 중이다 */
   endedAtMs: ReadonlyMap<string, number>;
+  /** 스레드마다 문항이 끝났을 때 기록 파일의 바이트. 있으면 시각 대신 이것으로 이어 쓰기를 판단한다 */
+  endBytes?: ReadonlyMap<string, number>;
 }
 
 export function codexExclusion(index: OriginIndex): CodexExclusion {
   const threadIds = new Set<string>();
   const workspaces: string[] = [];
   const endedAtMs = new Map<string, number>();
+  const endBytes = new Map<string, number>();
   for (const record of index.records) {
     for (const entry of record.entries) {
       workspaces.push(entry.workspace);
       if (entry.threadId === null) continue;
       threadIds.add(entry.threadId);
+      if (typeof entry.endBytes === "number") endBytes.set(entry.threadId, entry.endBytes);
       const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
       if (Number.isFinite(ended)) endedAtMs.set(entry.threadId, ended);
     }
   }
-  return { threadIds, workspaces, endedAtMs };
+  return { threadIds, workspaces, endedAtMs, endBytes };
 }
 
 /** cwd가 시험 문항 폴더이거나 그 아래인지(정확한 경계로 본다) */

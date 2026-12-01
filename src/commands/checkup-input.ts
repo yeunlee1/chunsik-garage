@@ -10,6 +10,7 @@ import { makeWindows } from "../adapters/common/dates.ts";
 import type { ToolCoverage } from "../adapters/types.ts";
 import { collectClaude, unreadableCount, type ClaudeCollectResult, type ClaudeReadStats, type EvalClock } from "../collect/claude.ts";
 import { codexUnreadableCount, collectCodex, type CodexCollectResult, type CodexReadStats } from "../collect/codex.ts";
+import { codexExclusion, readOrigins } from "../practice/origin.ts";
 import { collectGemini, type GeminiCollectResult } from "../collect/gemini.ts";
 import { collectWeb, type WebCollectResult } from "../collect/web.ts";
 import { WEB_COVERAGE, WEB_OBSERVATION } from "../adapters/web/observation.ts";
@@ -42,6 +43,8 @@ export interface CheckupInputOptions {
   managedDir?: string;
   /** 가져온 웹 채팅 내보내기 파일의 자리(상태 폴더의 web-exports.json). 주지 않으면 웹 채팅이 없는 점검이다 */
   webExports?: readonly WebExportEntry[];
+  /** 상태 폴더. 주면 2교시 출처 등록부를 읽어 시험 기록을 세기 전에 가른다(읽기만 한다) */
+  stateDir?: string;
 }
 
 export interface CheckupInput {
@@ -52,6 +55,11 @@ export interface CheckupInput {
   facts: { claude: ClaudeSetupFacts; codex: CodexSetupFacts; gemini: GeminiSetupFacts };
   /** 평가 결과에 싣는 수집 결과(도구마다). 캐시를 쓴 파일 수처럼 실행마다 다른 것은 뺐다 */
   tools: CollectedTool[];
+  /**
+   * 2교시 시험 기록 가르기. unknown이면 시험과 일반 사용이 섞였거나(문항이 끝난 뒤 바뀐 시험 스레드) 출처 등록부를 읽지 못해
+   * 관측·AQ에 시험이 섞였을 수 있으므로 저장하지 않는다
+   */
+  practice: { attribution: "clean" | "unknown"; excludedRecords: number; mixedSessions: number; brokenOrigins: number };
 }
 
 const CLAUDE_AI_PREFIX = "claude.ai ";
@@ -91,7 +99,9 @@ function codexSharedRead(read: CodexReadStats): Omit<ClaudeReadStats, "fromCache
 export async function gatherCheckupInput(options: CheckupInputOptions): Promise<CheckupInput> {
   const collectOptions = { env: options.env, homedir: options.homedir, clock: options.clock, cacheDir: options.cacheDir, rescan: options.rescan };
   const claude = await collectClaude(collectOptions);
-  const codex = await collectCodex(collectOptions);
+  const origins = options.stateDir === undefined ? null : await readOrigins(options.stateDir);
+  const exclude = origins === null || origins.records.length === 0 ? undefined : codexExclusion(origins);
+  const codex = await collectCodex(exclude === undefined ? collectOptions : { ...collectOptions, exclude });
   const gemini = await collectGemini(collectOptions);
   const web = await collectWeb(options.webExports ?? [], collectOptions);
 
@@ -196,5 +206,12 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
       return { tool: item.tool, detected: item.detected, visibleFrom: item.visibleFrom, overlappingSessions: 0, read, observation: { skills: WEB_OBSERVATION, mcp: WEB_OBSERVATION }, web: item.state };
     }),
   ];
-  return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools };
+  const brokenOrigins = origins?.broken.length ?? 0;
+  const practice = {
+    attribution: brokenOrigins > 0 || codex.practice.mixedSessions > 0 ? ("unknown" as const) : ("clean" as const),
+    excludedRecords: codex.practice.excludedRecords,
+    mixedSessions: codex.practice.mixedSessions,
+    brokenOrigins,
+  };
+  return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools, practice };
 }

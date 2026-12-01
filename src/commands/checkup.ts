@@ -54,6 +54,8 @@ export type RunNotice =
   | { kind: "prune_skipped"; what: "reports" | "cache"; link: "state" | "reports" | "cache" }
   /** 저장하지 않는 실행이다. 이력 비교와 캐시가 없다 */
   | { kind: "not_saved" }
+  /** 2교시 시험 기록이 일반 사용과 섞였거나 출처를 확인하지 못해 저장하지 않았다 */
+  | { kind: "practice_unknown" }
   /** OS 임시 폴더에도 평가 결과 파일을 쓰지 못했다 */
   | { kind: "result_unwritten"; code: string }
   /** 저장한 점검의 결과 화면을 결과 폴더에 쓰지 못했다. OS 임시 폴더에 쓴다 */
@@ -105,6 +107,7 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
     self: await selfIdentity(options.entryFile),
     ...(options.managedDir === undefined ? {} : { managedDir: options.managedDir }),
     webExports: webExports.entries,
+    stateDir: options.stateDir,
   });
   const evaluation = evaluate(gathered.input);
   const result = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken, webExportsBroken: webExports.status === "broken" }, ignored: opened.broken ? [] : (opened.state.ignoredRules ?? []) });
@@ -113,7 +116,9 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
   const notices: RunNotice[] = [];
   let saved = false;
   let resultPath: string | null = null;
-  if (options.save) {
+  // 2교시 시험과 일반 사용이 섞였거나 출처를 확인하지 못하면 결과·상태·이력을 저장하지 않는다(설치 열쇠·마지막 점검 시각·알림·배지 근거를 지킨다)
+  if (options.save && gathered.practice.attribution === "unknown") notices.push({ kind: "practice_unknown" });
+  else if (options.save) {
     let step: "result" | "state" | "history" = "result";
     try {
       resultPath = await writeResult(options.stateDir, stamp, result);

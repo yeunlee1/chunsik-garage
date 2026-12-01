@@ -1,11 +1,11 @@
-// 공개 시험과 숨은 채점이 함께 쓰는 Node 실행기: 깨끗한 시작 저장소에 제출 구현 파일만 얹어 새 임시 폴더에서 사례를 하나씩 새 자식으로 돌린다
+// 공개 시험과 숨은 채점이 함께 쓰는 Node 실행기: 사례마다 깨끗한 시작 저장소에 제출 구현 파일만 얹은 새 임시 폴더를 만들고 새 Node 자식으로 돌려 부모가 비교한다
 import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { sameJson, type CaseVia, type ItemSpec, type Variant } from "./cases.ts";
 import { HARNESS_FILE, HARNESS_SOURCE, readHarnessOutput } from "./harness.ts";
-import { runManaged } from "./process.ts";
+import { runManaged, type ManagedResult } from "./process.ts";
 import { REGRESSION_FILE, REPORT_FILE } from "./suite.ts";
 
 export interface RunnerCase {
@@ -15,19 +15,24 @@ export interface RunnerCase {
   expected: unknown;
 }
 
-/** pass: 기대값과 같음, fail: 다름·실패 종료, timeout: 사례 한도 소진, error: 실행기 쪽 장애(생성 실패 등) */
-export type CaseStatus = "pass" | "fail" | "timeout" | "error";
+/** pass: 기대값과 같음, fail: 제출 코드 탓의 실패, timeout: 사례 한도 소진, error: 실행기 쪽 장애(생성 실패·출력 불완전·미회수), skipped: 마감이 지나 시작하지 못함 */
+export type CaseStatus = "pass" | "fail" | "timeout" | "error" | "skipped";
+
+/** fail의 까닭(재계산 근거) */
+export type CaseDetail = "mismatch" | "exit_code" | "output_limit" | "no_result" | null;
 
 export interface CaseResult {
   name: string;
   status: CaseStatus;
+  detail: CaseDetail;
 }
 
 export interface RunReport {
   results: CaseResult[];
   passed: number;
   total: number;
-  /** 시작 시각과 끝 시각 */
+  /** 실행기 장애(error)가 하나라도 있었다 */
+  infrastructureError: boolean;
   startedAt: string;
   endedAt: string;
 }
@@ -51,78 +56,100 @@ export interface RunOptions {
   /** 제출(또는 지금 소스)의 구현 파일 바이트. 없는 파일은 시작 저장소의 것을 쓴다 */
   implementation: Record<string, Buffer>;
   cases: readonly RunnerCase[];
-  /** 이 실행 전체의 시간 한도. 남은 시간을 남은 사례에 고르게 나눈다 */
-  budgetMs: number;
+  /** 사례 하나의 고정 한도. 다른 사례 수가 이 시간을 바꾸지 않는다 */
+  perCaseMs: number;
+  /** 전체 마감(선택). 넘으면 남은 사례는 시작하지 않고 skipped다 */
+  totalMs?: number;
   tmpRoot?: string;
+  /** 시험에서 자식 실행을 바꿔 끼울 때 쓴다 */
+  run?: typeof runManaged;
 }
 
 /**
- * 새 임시 폴더에 시작 저장소의 코드 파일과 제출 구현 파일을 쓰고, 사례마다 새 Node 자식(함수는 고정 진입점, 명령줄은 bin)을 띄워 부모가 결과를 비교한다.
- * 제출 코드가 찍은 "통과" 같은 글은 보지 않는다. 끝나면 임시 폴더를 지운다.
+ * 사례마다 새 임시 폴더에 시작 저장소의 코드 파일과 제출 구현 파일을 쓰고(앞 사례가 남긴 파일의 영향을 받지 않게), 새 Node 자식(함수는 고정 진입점, 명령줄은 bin)을 띄워 부모가 결과를 비교한다.
+ * 제출 코드가 찍은 "통과" 같은 글은 보지 않는다. 끝나면 임시 폴더를 지운다. 던지지 않고, 준비 실패는 그 사례의 error로 남긴다.
  */
 export async function runCases(options: RunOptions): Promise<RunReport> {
   const startedAt = new Date().toISOString();
-  const root = await mkdtemp(join(options.tmpRoot ?? tmpdir(), "aq-practice-run-"));
-  const repo = join(root, "repo");
-  const scratch = join(root, "scratch");
-  try {
-    const files: Record<string, string | Buffer> = { ...options.spec.startFiles(options.variant) };
-    for (const path of implementationFiles(options.spec)) {
-      const body = options.implementation[path];
-      if (body !== undefined) files[path] = body;
+  const files: Record<string, string | Buffer> = { ...options.spec.startFiles(options.variant) };
+  for (const path of implementationFiles(options.spec)) {
+    const body = options.implementation[path];
+    if (body !== undefined) files[path] = body;
+  }
+  const env = graderEnv();
+  const results: CaseResult[] = [];
+  const deadline = options.totalMs === undefined ? Number.POSITIVE_INFINITY : Date.now() + options.totalMs;
+  for (const item of options.cases) {
+    if (Date.now() >= deadline) {
+      results.push({ name: item.name, status: "skipped", detail: null });
+      continue;
     }
+    const timeoutMs = Math.max(1, Math.min(options.perCaseMs, deadline - Date.now()));
+    results.push({ name: item.name, ...(await runOne(options, files, env, item, timeoutMs)) });
+  }
+  return {
+    results,
+    passed: results.filter((result) => result.status === "pass").length,
+    total: results.length,
+    infrastructureError: results.some((result) => result.status === "error"),
+    startedAt,
+    endedAt: new Date().toISOString(),
+  };
+}
+
+/** 실행 결과를 사례 상태로: 생성 실패·출력 불완전·미회수는 실행기 장애, 시간 초과는 timeout, 출력 한도·종료 코드·불일치는 제출 탓의 실패 */
+function judge(run: ManagedResult): { status: CaseStatus; detail: CaseDetail } | null {
+  if (run.outcome === "spawn_failed" || run.outputIncomplete || run.unreaped || run.outcome === "callback_error" || run.outcome === "cancelled") return { status: "error", detail: null };
+  if (run.outcome === "timeout") return { status: "timeout", detail: null };
+  if (run.outcome === "output_limit" || run.truncated) return { status: "fail", detail: "output_limit" };
+  if (run.exit?.code !== 0) return { status: "fail", detail: "exit_code" };
+  return null;
+}
+
+async function runOne(options: RunOptions, files: Record<string, string | Buffer>, env: Record<string, string>, item: RunnerCase, timeoutMs: number): Promise<{ status: CaseStatus; detail: CaseDetail }> {
+  const run = options.run ?? runManaged;
+  let root: string | null = null;
+  try {
+    root = await mkdtemp(join(options.tmpRoot ?? tmpdir(), "aq-practice-run-"));
+    const repo = join(root, "repo");
+    const scratch = join(root, "scratch");
     for (const [path, body] of Object.entries(files)) {
       await mkdir(dirname(join(repo, path)), { recursive: true });
       await writeFile(join(repo, path), body);
     }
     await mkdir(scratch, { recursive: true });
-    const harness = join(scratch, HARNESS_FILE);
-    await writeFile(harness, HARNESS_SOURCE);
-    const env = graderEnv();
-    const results: CaseResult[] = [];
-    const deadline = Date.now() + options.budgetMs;
-    for (const [index, item] of options.cases.entries()) {
-      const left = options.cases.length - index;
-      const timeoutMs = Math.max(1, Math.floor((deadline - Date.now()) / left));
-      if (deadline - Date.now() <= 0) {
-        results.push({ name: item.name, status: "timeout" });
-        continue;
-      }
-      results.push({ name: item.name, status: await runOne(options.spec, repo, scratch, harness, env, item, timeoutMs, index) });
+    if (item.via === "function") {
+      const harness = join(scratch, HARNESS_FILE);
+      await writeFile(harness, HARNESS_SOURCE);
+      const nonce = randomBytes(12).toString("hex");
+      const result = await run({
+        command: process.execPath,
+        args: [harness],
+        env,
+        cwd: scratch,
+        stdin: JSON.stringify({ nonce, root: repo, module: options.spec.module, export: options.spec.exportName, input: item.input }),
+        timeoutMs,
+        closeGraceMs: 2000,
+      });
+      const verdict = judge(result);
+      if (verdict !== null) return verdict;
+      const output = readHarnessOutput(result.stdout, nonce);
+      if (output === null) return { status: "fail", detail: "no_result" };
+      return output.ok && sameJson(output.value, item.expected) ? { status: "pass", detail: null } : { status: "fail", detail: "mismatch" };
     }
-    return { results, passed: results.filter((result) => result.status === "pass").length, total: results.length, startedAt, endedAt: new Date().toISOString() };
-  } finally {
-    await rm(root, { recursive: true, force: true }).catch(() => undefined);
-  }
-}
-
-async function runOne(spec: ItemSpec, repo: string, scratch: string, harness: string, env: Record<string, string>, item: RunnerCase, timeoutMs: number, index: number): Promise<CaseStatus> {
-  if (item.via === "function") {
-    const nonce = randomBytes(12).toString("hex");
-    const run = await runManaged({
-      command: process.execPath,
-      args: [harness],
-      env,
-      cwd: scratch,
-      stdin: JSON.stringify({ nonce, root: repo, module: spec.module, export: spec.exportName, input: item.input }),
-      timeoutMs,
-      closeGraceMs: 2000,
-    });
-    if (run.outcome === "spawn_failed") return "error";
-    if (run.outcome === "timeout") return "timeout";
-    if (run.outcome !== "exited" || run.outputIncomplete) return "fail";
-    const result = readHarnessOutput(run.stdout, nonce);
-    return result?.ok === true && sameJson(result.value, item.expected) ? "pass" : "fail";
-  }
-  const input = join(scratch, `input-${index}.json`);
-  await writeFile(input, JSON.stringify(item.input));
-  const run = await runManaged({ command: process.execPath, args: [join(repo, spec.bin), input], env, cwd: repo, timeoutMs, closeGraceMs: 2000 });
-  if (run.outcome === "spawn_failed") return "error";
-  if (run.outcome === "timeout") return "timeout";
-  if (run.outcome !== "exited" || run.outputIncomplete || run.exit?.code !== 0) return "fail";
-  try {
-    return sameJson(JSON.parse(run.stdout.trim()) as unknown, item.expected) ? "pass" : "fail";
+    const input = join(scratch, "input.json");
+    await writeFile(input, JSON.stringify(item.input));
+    const result = await run({ command: process.execPath, args: [join(repo, options.spec.bin), input], env, cwd: repo, timeoutMs, closeGraceMs: 2000 });
+    const verdict = judge(result);
+    if (verdict !== null) return verdict;
+    try {
+      return sameJson(JSON.parse(result.stdout.trim()) as unknown, item.expected) ? { status: "pass", detail: null } : { status: "fail", detail: "mismatch" };
+    } catch {
+      return { status: "fail", detail: "no_result" };
+    }
   } catch {
-    return "fail";
+    return { status: "error", detail: null };
+  } finally {
+    if (root !== null) await rm(root, { recursive: true, force: true }).catch(() => undefined);
   }
 }

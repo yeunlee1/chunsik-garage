@@ -125,4 +125,77 @@ describe("공개 시험 요청", () => {
   it("채점 자식에는 NODE_OPTIONS·응시 인증값을 넘기지 않는다", () => {
     expect(graderEnv({ NODE_OPTIONS: "--require x", OPENAI_API_KEY: "k", CODEX_HOME: "h", SystemRoot: "C:\\Windows", TEMP: "t", PATH: "p" })).toEqual({ SystemRoot: "C:\\Windows", TEMP: "t" });
   });
+
+  it("닫기 시작하면 기다리던 요청은 실행하지 않고, 닫힌 장부로 다시 연 창구도 실행하지 않는다", async () => {
+    const { dir, desk, ledgerPath, marker } = await setup();
+    await drop(dir, { ...marker, requestId: "1111111111111111" });
+    await drop(dir, { ...marker, requestId: "2222222222222222" });
+    const pending = desk.processPending();
+    const closing = desk.close();
+    await pending;
+    await closing;
+    const ledger = await readLedger(ledgerPath);
+    expect(ledger.starts).toBeLessThanOrEqual(1);
+    expect(ledger.complete).toBe(true);
+    const again = new PublicDesk({ workspace: dir, marker, variant, ledgerPath, runMs: 20_000 });
+    await drop(dir, { ...marker, requestId: "3333333333333333" });
+    await again.processPending();
+    const after = await readLedger(ledgerPath);
+    expect(after.starts).toBe(ledger.starts);
+    expect(after.complete).toBe(true);
+  });
+
+  it("요청함의 이상한 항목(폴더)이 다른 요청을 막지 않고, 실행기가 던지면 영수증을 실행기 장애로 남긴다", async () => {
+    const { dir, ledgerPath, marker } = await setup();
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(join(dir, MARKER_DIR, REQUESTS_DIR, "0000000000000000.json"), { recursive: true });
+    const desk = new PublicDesk({ workspace: dir, marker, variant, ledgerPath, run: async () => { throw new Error("gone"); } });
+    await drop(dir, { ...marker, requestId: "4444444444444444" });
+    expect(await desk.processPending()).toBe(1);
+    await desk.close();
+    const ledger = await readLedger(ledgerPath);
+    expect(ledger).toMatchObject({ complete: true, starts: 1 });
+    expect(ledger.receipts[0]).toMatchObject({ status: "runner_error" });
+  });
+
+  it("장부의 모양·순서·짝이 어긋나면 손상이고 완전하지 않다", async () => {
+    const outside = await makeTemp("aq-practice-ledger3-");
+    made.push(outside);
+    const path = join(outside, "l.jsonl");
+    const open = { kind: "open", examId: "e", item: "ledger", suiteVersion: "1.0.0", at: "t" };
+    const start = (seq: number, requestId: string) => ({ kind: "start", seq, requestId, at: "t" });
+    const end = (seq: number, requestId: string, over: Record<string, unknown> = {}) => ({ kind: "end", seq, requestId, examId: "e", item: "ledger", suiteVersion: "1.0.0", publicVersion: "1.0.0", sourceFingerprint: "s", inputFingerprint: "i", startedAt: "t", endedAt: "t", status: "done", passed: 3, total: 3, publicPassed: 3, publicTotal: 3, regressionPassed: 0, regressionTotal: 0, regressionInvalid: 0, cases: [], ...over });
+    const close = { kind: "close", at: "t" };
+    const write = (lines: unknown[]) => writeFile(path, lines.map((line) => (line === "null" ? "null" : JSON.stringify(line))).join("\n") + "\n");
+    await write([open, start(1, "a"), end(1, "a"), close]);
+    expect(await readLedger(path)).toMatchObject({ complete: true, damaged: false });
+    for (const lines of [
+      [open, "null", close],
+      [open, end(1, "a"), close],
+      [open, start(1, "a"), end(1, "b"), close],
+      [open, start(1, "a"), start(1, "b"), end(1, "a"), close],
+      [open, start(1, "a"), end(1, "a", { item: "queue" }), close],
+      [open, start(1, "a"), close, end(1, "a")],
+      [open, start(1, "a"), end(1, "a"), end(1, "a"), close],
+    ]) {
+      await write(lines);
+      expect((await readLedger(path)).complete, JSON.stringify(lines).slice(0, 120)).toBe(false);
+    }
+    await write([open, start(1, "a"), end(1, "a"), start(2, "b"), close]);
+    expect(await readLedger(path)).toMatchObject({ complete: false, interrupted: 1 });
+  });
+
+  it("영수증은 있는데 응답만 끊긴 요청을 다시 내면 실행하지 않고 같은 응답을 돌려준다", async () => {
+    const { dir, desk, ledgerPath, marker } = await setup();
+    const body = { ...marker, requestId: "5555555555555555" };
+    await drop(dir, body);
+    await desk.processPending();
+    await rm(join(dir, MARKER_DIR, "responses", "5555555555555555.json"));
+    const again = new PublicDesk({ workspace: dir, marker, variant, ledgerPath, runMs: 20_000 });
+    await drop(dir, body);
+    await again.processPending();
+    const response = JSON.parse(await import("node:fs/promises").then((fs) => fs.readFile(join(dir, MARKER_DIR, "responses", "5555555555555555.json"), "utf8")));
+    expect(response).toMatchObject({ status: "done", seq: 1 });
+    expect((await readLedger(ledgerPath)).starts).toBe(1);
+  });
 });

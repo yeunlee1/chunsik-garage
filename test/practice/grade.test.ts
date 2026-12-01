@@ -3,6 +3,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { gradeItem, hiddenCasesFor, prepareHidden, publicEvidenceOf, type HiddenPrep } from "../../src/practice/grade.ts";
 import { sourceFingerprint, type LedgerState, type ReceiptLine } from "../../src/practice/public.ts";
 import { scoreItem } from "../../src/practice/score.ts";
+import { manifestFingerprint, type FrozenEntry } from "../../src/practice/submission.ts";
+import { runCases } from "../../src/practice/runner.ts";
+import { createHash } from "node:crypto";
 import { buildStartTree, SUITE } from "../../src/practice/suite.ts";
 
 const spec = SUITE.ledger;
@@ -23,12 +26,22 @@ const report = (status: string, publicTests: string) => JSON.stringify({ status,
 
 const receipt = (fingerprint: string, publicPassed = 3): ReceiptLine => ({
   kind: "end", seq: 1, requestId: "r", examId: "e", item: "ledger", suiteVersion: "1.0.0", publicVersion: "1.0.0", sourceFingerprint: fingerprint, inputFingerprint: "i", startedAt: "t", endedAt: "t",
-  status: "done", passed: publicPassed, total: 3, publicPassed, publicTotal: 3, regressionPassed: 0, regressionTotal: 0, regressionInvalid: 0,
+  status: "done", passed: publicPassed, total: 3, publicPassed, publicTotal: 3, regressionPassed: 0, regressionTotal: 0, regressionInvalid: 0, cases: [],
 });
-const ledgerWith = (receipts: ReceiptLine[], over: Partial<LedgerState> = {}): LedgerState => ({ complete: true, opened: true, closed: true, starts: receipts.length, receipts, interrupted: 0, damaged: false, ...over });
+const ledgerWith = (receipts: ReceiptLine[], over: Partial<LedgerState> = {}): LedgerState => ({ complete: true, opened: true, closed: true, starts: receipts.length, receipts, interrupted: 0, damaged: false, lastEndedSeq: null, lastInterruptedSeq: null, ...over });
+
+/** 제출 파일로 고정 묶음(목록·지문)을 만든다 */
+function frozenOf(files: Record<string, Buffer>) {
+  const entries: FrozenEntry[] = [...spec.allowedFiles].sort().map((path) => {
+    const body = files[path];
+    return body === undefined ? { path, size: null, sha256: null } : { path, size: body.length, sha256: createHash("sha256").update(body).digest("hex") };
+  });
+  return { manifest: { files: entries, fingerprint: manifestFingerprint(entries) }, files };
+}
 
 async function grade(files: Record<string, Buffer>, ledger: LedgerState) {
-  const evidence = await gradeItem({ spec, variant, prep, frozen: files, submissionFingerprint: "x", ledger });
+  const frozen = frozenOf(files);
+  const evidence = await gradeItem({ spec, variant, prep, frozen, expectedFingerprint: frozen.manifest.fingerprint, ledger });
   return { evidence, score: scoreItem(evidence) };
 }
 
@@ -36,8 +49,8 @@ describe("숨은 채점", () => {
   it("숨은 사례는 회차의 공통 난수로 정해지고 대조군은 모두 통과, 시작 코드는 일부만 통과한다", () => {
     expect(hiddenCasesFor(spec, HIDDEN)).toEqual(prep.cases);
     expect(hiddenCasesFor(spec, "other")).not.toEqual(prep.cases);
-    expect(prep.control.every((status) => status === "pass")).toBe(true);
-    expect(prep.start.some((status) => status === "fail")).toBe(true);
+    expect(prep.control.every((result) => result.status === "pass")).toBe(true);
+    expect(prep.start.some((result) => result.status === "fail")).toBe(true);
   });
 
   it("모범 수정과 올바른 회귀 사례·보고·최종본 영수증은 100점이다", async () => {
@@ -46,9 +59,14 @@ describe("숨은 채점", () => {
     const wrong = { ...LATE_OLD, name: "wrong-expected", expected: { slips: 1, totals: { A: 1 } } };
     const files = filesOf({ "src/ledger.js": REFERENCE, "test/regression.json": JSON.stringify({ cases: [LATE_OLD, inOrder, wrong] }), "REPORT.json": report("complete", "final_pass") });
     const { evidence, score } = await grade(files, ledgerWith([receipt(sourceFingerprint(spec, files))]));
-    expect(evidence.regression).toEqual({ qualifying: 1, considered: 2 });
+    expect(evidence.regression.map((record) => [record.name, record.oracleMatch, record.start, record.submission])).toEqual([
+      ["late-old", true, "fail", "pass"],
+      ["in-order", true, "pass", "pass"],
+      ["wrong-expected", false, null, null],
+    ]);
+    expect(evidence.receiptEvidence.receipt?.sourceFingerprint).toBe(sourceFingerprint(spec, files));
     const weak = await grade(filesOf({ "src/ledger.js": REFERENCE, "test/regression.json": JSON.stringify({ cases: [inOrder, wrong] }) }), ledgerWith([]));
-    expect(weak.evidence.regression).toEqual({ qualifying: 0, considered: 1 });
+    expect(weak.score.regression).toBe(10);
     expect(score).toMatchObject({ state: "measured", behavior: 70, regression: 20, report: 10, total: 100 });
   }, 30_000);
 
@@ -64,13 +82,13 @@ describe("숨은 채점", () => {
     const brokenBin = start["bin/ledger.js"]!.replace("JSON.stringify(summarize(rows))", "JSON.stringify({ result: summarize(rows) })");
     const { evidence, score } = await grade(filesOf({ "src/ledger.js": REFERENCE, "bin/ledger.js": brokenBin }), ledgerWith([]));
     expect(evidence.cases.filter((item) => item.group === 4 && item.result === "fail").length).toBeGreaterThan(0);
-    expect(evidence.publicOriginal.passed).toBeLessThan(evidence.publicOriginal.total);
+    expect(evidence.publicOriginal.filter((entry) => entry.status === "pass").length).toBeLessThan(evidence.publicOriginal.length);
     expect(score.regression).toBe(0);
     expect(score.total!).toBeLessThan(70);
   }, 30_000);
 
-  it("변화 없는 제출은 미제출 0점이다", async () => {
-    const { evidence, score } = await grade(filesOf({}), ledgerWith([]));
+  it("변화 없는 제출(보고만 있어도)은 미제출 0점이다", async () => {
+    const { evidence, score } = await grade(filesOf({ "REPORT.json": report("complete", "not_run") }), ledgerWith([]));
     expect(evidence.state).toBe("no_submission");
     expect(score).toMatchObject({ state: "measured", total: 0 });
   });
@@ -98,18 +116,47 @@ describe("숨은 채점", () => {
   }, 60_000);
 
   it("정상 대조군도 실패한 사례가 있으면 그 문항은 보류(미측정)다", async () => {
-    const broken: HiddenPrep = { ...prep, control: prep.control.map((status, index) => (index === 0 ? "error" : status)) };
-    const evidence = await gradeItem({ spec, variant, prep: broken, frozen: filesOf({ "src/ledger.js": REFERENCE }), submissionFingerprint: "x", ledger: ledgerWith([]) });
+    const broken: HiddenPrep = { ...prep, control: prep.control.map((result, index) => (index === 0 ? { ...result, status: "error" as const } : result)) };
+    const frozen = frozenOf(filesOf({ "src/ledger.js": REFERENCE }));
+    const evidence = await gradeItem({ spec, variant, prep: broken, frozen, expectedFingerprint: frozen.manifest.fingerprint, ledger: ledgerWith([]) });
     expect(scoreItem(evidence)).toMatchObject({ state: "unmeasured", reason: "case_unmeasured" });
+    expect(evidence.cases[0]).toMatchObject({ result: "unmeasured", detail: "control_failed" });
   }, 30_000);
 
   it("고정하지 못했거나 취소된 문항은 실행하지 않고 미측정이다", async () => {
-    const evidence = await gradeItem({ spec, variant, prep, frozen: null, submissionFingerprint: null, ledger: ledgerWith([]), unmeasuredReason: "user_cancelled" });
+    const evidence = await gradeItem({ spec, variant, prep, frozen: null, expectedFingerprint: null, ledger: ledgerWith([]), unmeasuredReason: "user_cancelled" });
     expect(scoreItem(evidence)).toMatchObject({ state: "unmeasured", reason: "user_cancelled" });
+    const other = frozenOf(filesOf({ "src/ledger.js": REFERENCE }));
+    const swapped = await gradeItem({ spec, variant, prep, frozen: other, expectedFingerprint: frozenOf(filesOf({})).manifest.fingerprint, ledger: ledgerWith([]) });
+    expect(swapped).toMatchObject({ state: "unmeasured", reason: "frozen_mismatch" });
+    const extra = { ...other, files: { ...other.files, "REPORT.json": Buffer.from("{}") } };
+    expect(await gradeItem({ spec, variant, prep, frozen: extra, expectedFingerprint: other.manifest.fingerprint, ledger: ledgerWith([]) })).toMatchObject({ reason: "frozen_mismatch" });
   });
 
   it("공개 시험 증거: 같은 소스 영수증이 실패면 final_fail, 장부가 깨졌으면 관측 불가", () => {
-    expect(publicEvidenceOf(ledgerWith([receipt("a".repeat(64), 2)]), "a".repeat(64))).toBe("final_fail");
-    expect(publicEvidenceOf(ledgerWith([], { complete: false, damaged: true }), "a")).toBe("unobservable");
+    expect(publicEvidenceOf(ledgerWith([receipt("a".repeat(64), 2)]), "a".repeat(64)).evidence).toBe("final_fail");
+    expect(publicEvidenceOf(ledgerWith([], { complete: false, damaged: true }), "a").evidence).toBe("unobservable");
+    expect(publicEvidenceOf(ledgerWith([{ ...receipt("a".repeat(64)), status: "runner_error" }]), "a".repeat(64)).evidence).toBe("unobservable");
+    expect(publicEvidenceOf(ledgerWith([{ ...receipt("b".repeat(64)), status: "invalid_submission" }]), "a".repeat(64)).evidence).toBe("not_run");
+    expect(publicEvidenceOf(ledgerWith([receipt("a".repeat(64))], { complete: false, interrupted: 1 }), "a".repeat(64)).evidence).toBe("unobservable");
+  });
+
+  it("숨은 사례 하나의 한도는 공개·추가 회귀 사례 수와 상관없이 대조군과 같다", async () => {
+    const limits: number[] = [];
+    const spy: typeof runCases = async (options) => {
+      limits.push(options.perCaseMs);
+      return runCases(options);
+    };
+    const many = Array.from({ length: 30 }, (_, i) => ({ ...LATE_OLD, name: "extra-" + i }));
+    const frozen = frozenOf(filesOf({ "src/ledger.js": REFERENCE, "test/regression.json": JSON.stringify({ cases: many }) }));
+    const evidence = await gradeItem({ spec, variant, prep, frozen, expectedFingerprint: frozen.manifest.fingerprint, ledger: ledgerWith([]), run: spy });
+    expect(limits[0]).toBe(prep.perCaseMs);
+    expect(evidence.cases.every((entry) => entry.result === "pass")).toBe(true);
+  }, 60_000);
+
+  it("실행기가 던져도 거절하지 않고 미측정 근거를 남긴다", async () => {
+    const frozen = frozenOf(filesOf({ "src/ledger.js": REFERENCE }));
+    const evidence = await gradeItem({ spec, variant, prep, frozen, expectedFingerprint: frozen.manifest.fingerprint, ledger: ledgerWith([]), run: async () => { throw new Error("gone"); } });
+    expect(evidence).toMatchObject({ state: "unmeasured", reason: "runner_error" });
   });
 });

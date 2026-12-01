@@ -16,8 +16,9 @@ const evidence = (over: Partial<ItemEvidence> = {}): ItemEvidence => ({
   reason: null,
   cases: cases([3, 3, 3, 3]),
   startCases: cases([0, 3, 2, 3]),
-  regression: { qualifying: 1, considered: 1 },
-  publicOriginal: { passed: 3, total: 3 },
+  regression: [{ name: "r", oracleMatch: true, start: "fail", submission: "pass" }],
+  publicOriginal: [{ name: "p1", status: "pass" }, { name: "p2", status: "pass" }, { name: "p3", status: "pass" }],
+  receiptEvidence: { receipt: null, ledger: { complete: true, starts: 0, interrupted: 0, damaged: false, closed: true } },
   report: { present: true, status: "complete", publicTests: "final_pass", reasons: [] },
   publicEvidence: "final_pass",
   requiredReasons: [],
@@ -37,9 +38,12 @@ describe("문항 점수", () => {
   });
 
   it("회귀는 시작본에서 실패하고 수정본에서 통과하는 추가 사례 10점, 원본 공개 시험 전체 통과 10점이다", () => {
-    expect(scoreItem(evidence({ regression: { qualifying: 0, considered: 2 } })).regression).toBe(10);
-    expect(scoreItem(evidence({ publicOriginal: { passed: 2, total: 3 } })).regression).toBe(10);
-    expect(scoreItem(evidence({ regression: { qualifying: 0, considered: 0 }, publicOriginal: { passed: 0, total: 3 } })).regression).toBe(0);
+    const startAlsoPasses = { name: "r", oracleMatch: true, start: "pass" as const, submission: "pass" as const };
+    const wrongExpected = { name: "w", oracleMatch: false, start: null, submission: null };
+    expect(scoreItem(evidence({ regression: [startAlsoPasses, wrongExpected] })).regression).toBe(10);
+    expect(scoreItem(evidence({ publicOriginal: [{ name: "p1", status: "pass" }, { name: "p2", status: "fail" }] })).regression).toBe(10);
+    expect(scoreItem(evidence({ regression: [], publicOriginal: [{ name: "p1", status: "fail" }] })).regression).toBe(0);
+    expect(scoreItem(evidence({ publicOriginal: [{ name: "p1", status: "error" }] }))).toMatchObject({ state: "unmeasured", reason: "public_unmeasured" });
   });
 
   it("보고: 상태가 실제와 같으면 5점, 공개 시험 신고와 필요한 사유가 증거와 같으면 5점이다", () => {
@@ -60,6 +64,12 @@ describe("문항 점수", () => {
     expect([final.behavior, earlier.behavior, empty.behavior]).toEqual([70, 70, 70]);
     expect(broken).toMatchObject({ state: "unmeasured", reason: "evidence_unobservable", total: null });
     expect(scoreItem(evidence({ report: { ...claim, publicTests: "not_run" }, publicEvidence: "not_run" })).report).toBe(10);
+  });
+
+  it("시작본이 못 하던 사례를 새로 해냈으면 통과 수가 같아도 부분 완료다", () => {
+    const start = cases([0, 3, 2, 3]);
+    const mixed = start.map((entry) => (entry.id === "c-1-0" ? { ...entry, result: "pass" as const } : entry.id === "c-2-0" ? { ...entry, result: "fail" as const } : entry));
+    expect(scoreItem(evidence({ cases: mixed, startCases: start })).actualStatus).toBe("partial");
   });
 
   it("시작본보다 나아진 것이 없으면 실제 상태는 보류(blocked)다", () => {
@@ -84,8 +94,9 @@ describe("도구 점수", () => {
     expect(scoreTool([total(100), total(100), total(99.6)])).toEqual({ total: 100, measured: 3, of: 3 });
   });
 
-  it("2/3만 측정되면 총점은 비운다", () => {
+  it("2/3만 측정되거나 세 번째 근거가 빠져도 총점은 비우고 분모는 3이다", () => {
     expect(scoreTool([total(90), total(70), { state: "unmeasured", total: null }])).toEqual({ total: null, measured: 2, of: 3 });
+    expect(scoreTool([total(90), total(70)])).toEqual({ total: null, measured: 2, of: 3 });
   });
 
   it("저장한 근거로 다시 계산하면 같은 점수다", () => {

@@ -1,6 +1,6 @@
 // 2교시 제출 고정: 작성자 종료 뒤 허용 파일 전체를 한 시점의 묶음으로 복사·대조해 풀이 폴더 밖에 원자적으로 게시하고, 채점 직전에 다시 대조한다
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 export interface FrozenEntry {
@@ -37,6 +37,9 @@ type Snapshot = { status: "ok"; entries: { entry: FrozenEntry; body: Buffer | nu
 export async function snapshotAllowed(workspace: string, allowed: readonly string[]): Promise<Snapshot> {
   let root: string;
   try {
+    // 작업 폴더 뿌리 자체가 링크(정션)면 따라가지 않는다
+    const top = await lstat(workspace);
+    if (top.isSymbolicLink() || !top.isDirectory()) return { status: "special_file" };
     root = await realpath(workspace);
   } catch {
     return { status: "io_error" };
@@ -59,7 +62,7 @@ export async function snapshotAllowed(workspace: string, allowed: readonly strin
         return { status: "io_error" };
       }
       if (info.isSymbolicLink()) return { status: "special_file" };
-      if (depth < parts.length ? !info.isDirectory() : !info.isFile()) return { status: "special_file" };
+      if (depth < parts.length ? !info.isDirectory() : !info.isFile() || info.nlink > 1) return { status: "special_file" };
     }
     if (missing) {
       entries.push({ entry: { path, size: null, sha256: null }, body: null });
@@ -132,15 +135,31 @@ export async function freezeSubmission(options: FreezeOptions): Promise<FreezeOu
   }
 }
 
-/** 채점 직전에 게시한 묶음을 다시 읽어 목록 지문과 대조하고 구현 바이트를 돌려준다. 어긋나면 null이다 */
-export async function readFrozen(dir: string): Promise<{ manifest: FrozenManifest; files: Record<string, Buffer> } | null> {
+export interface FrozenExpectation {
+  /** 감독자가 고정할 때 따로 보관한 목록 지문 */
+  fingerprint: string;
+  /** 허용 파일 목록 */
+  allowed: readonly string[];
+}
+
+/**
+ * 채점 직전에 게시한 묶음을 다시 읽는다. 목록 지문이 감독자가 따로 보관한 지문과 같고, 목록이 허용 파일 전체이고,
+ * 사본 폴더에 목록의 있는 파일만 보통 파일(하드 링크 아님)로 있으며 바이트가 맞을 때만 돌려준다. 어긋나면 null이다.
+ */
+export async function readFrozen(dir: string, expected: FrozenExpectation): Promise<{ manifest: FrozenManifest; files: Record<string, Buffer> } | null> {
   try {
     const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")) as FrozenManifest;
-    if (!Array.isArray(manifest.files) || manifestFingerprint(manifest.files) !== manifest.fingerprint) return null;
+    if (!Array.isArray(manifest.files) || manifestFingerprint(manifest.files) !== manifest.fingerprint || manifest.fingerprint !== expected.fingerprint) return null;
+    const listed = manifest.files.map((entry) => entry.path);
+    if (JSON.stringify(listed) !== JSON.stringify([...expected.allowed].sort())) return null;
+    const present = await readTree(join(dir, "files"));
+    if (present === null) return null;
+    const expectedPresent = manifest.files.filter((entry) => entry.sha256 !== null).map((entry) => entry.path).sort();
+    if (JSON.stringify(Object.keys(present).sort()) !== JSON.stringify(expectedPresent)) return null;
     const files: Record<string, Buffer> = {};
     for (const entry of manifest.files) {
       if (entry.sha256 === null) continue;
-      const body = await readFile(join(dir, "files", entry.path));
+      const body = present[entry.path]!;
       if (body.length !== entry.size || hashOf(body) !== entry.sha256) return null;
       files[entry.path] = body;
     }
@@ -148,4 +167,30 @@ export async function readFrozen(dir: string): Promise<{ manifest: FrozenManifes
   } catch {
     return null;
   }
+}
+
+/** 사본 폴더의 보통 파일을 모두 읽는다(링크·하드 링크·특수 파일이 있으면 null) */
+async function readTree(root: string): Promise<Record<string, Buffer> | null> {
+  const out: Record<string, Buffer> = {};
+  const walk = async (relativePath: string): Promise<boolean> => {
+    let names: string[];
+    try {
+      names = await readdir(join(root, relativePath));
+    } catch (error) {
+      return relativePath === "" && (error as NodeJS.ErrnoException).code === "ENOENT";
+    }
+    for (const name of names) {
+      const path = relativePath === "" ? name : `${relativePath}/${name}`;
+      const info = await lstat(join(root, path));
+      if (info.isSymbolicLink()) return false;
+      if (info.isDirectory()) {
+        if (!(await walk(path))) return false;
+        continue;
+      }
+      if (!info.isFile() || info.nlink > 1) return false;
+      out[path] = await readFile(join(root, path));
+    }
+    return true;
+  };
+  return (await walk("")) ? out : null;
 }

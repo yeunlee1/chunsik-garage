@@ -1,18 +1,19 @@
-// 2교시 공식 공개 시험 요청: 응시자 쪽 요청(문항 폴더의 요청함·응답함)과 감독자 쪽 접수·실행·풀이 폴더 밖 영수증 장부
+// 2교시 공식 공개 시험 요청: 응시자 쪽 요청(문항 폴더의 요청함·응답함)과 감독자 쪽 접수·실행·풀이 폴더 밖 영수증 장부와 그 검증
 import { createHash, randomBytes } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, parse } from "node:path";
 import { isItemKey, type PracticeItemKey } from "./item-keys.ts";
-import { runCases, implementationFiles, type CaseStatus, type RunnerCase } from "./runner.ts";
+import { implementationFiles, runCases, type CaseStatus, type RunnerCase } from "./runner.ts";
 import { snapshotAllowed } from "./submission.ts";
-import { MARKER_DIR, PUBLIC_CASES_FILE, REGRESSION_FILE, SUITE, type ItemSpec, type PublicCase, type Variant } from "./suite.ts";
+import { MARKER_DIR, REGRESSION_FILE, SUITE, type ItemSpec, type PublicCase, type Variant } from "./suite.ts";
 import { SUITE_VERSION } from "./types.ts";
 
 export const REQUESTS_DIR = "requests";
 export const RESPONSES_DIR = "responses";
 const REQUEST_ID = /^[0-9a-f]{16}$/;
-/** 공개 시험 한 번의 시간 한도 */
+/** 공개 시험 한 번의 시간 한도와 사례 하나의 한도 */
 export const PUBLIC_RUN_MS = 60_000;
+export const PUBLIC_CASE_MS = 10_000;
 
 /** 문항 폴더의 표식(.aq-practice/item.json). 감독자가 문항을 인도할 때 쓴다 */
 export interface ItemMarker {
@@ -30,7 +31,7 @@ export interface PublicCaseResult {
 
 export interface PublicResponse {
   requestId: string;
-  status: "done" | "rejected" | "closed";
+  status: "done" | "rejected" | "closed" | "error";
   reason: string | null;
   /** 영수증 순번(실행한 요청만) */
   seq: number | null;
@@ -101,6 +102,9 @@ export async function requestPublic(options: ClientOptions): Promise<ClientOutco
   }
 }
 
+/** 영수증의 실행 결과: done(공개 사례를 모두 실행), invalid_submission(제출 폴더를 읽지 못해 실행 안 함), runner_error(실행기 장애로 결과가 온전하지 않음) */
+export type ReceiptStatus = "done" | "invalid_submission" | "runner_error";
+
 /** 장부 한 줄 */
 export type LedgerLine =
   | { kind: "open"; examId: string; item: PracticeItemKey; suiteVersion: string; at: string }
@@ -117,7 +121,7 @@ export type LedgerLine =
       inputFingerprint: string;
       startedAt: string;
       endedAt: string;
-      status: "done" | "invalid_submission";
+      status: ReceiptStatus;
       passed: number;
       total: number;
       publicPassed: number;
@@ -125,13 +129,15 @@ export type LedgerLine =
       regressionPassed: number;
       regressionTotal: number;
       regressionInvalid: number;
+      /** 응답에 돌려준 사례별 결과(응답 복구와 재계산 근거) */
+      cases: PublicCaseResult[];
     }
   | { kind: "close"; at: string };
 
 export type ReceiptLine = Extract<LedgerLine, { kind: "end" }>;
 
 export interface LedgerState {
-  /** 열림과 닫힘이 있고 모든 시작에 끝이 있다 */
+  /** 열림·닫힘이 있고, 모든 줄의 모양·순서·짝이 맞고, 모든 시작에 끝이 있다 */
   complete: boolean;
   opened: boolean;
   closed: boolean;
@@ -139,35 +145,100 @@ export interface LedgerState {
   receipts: ReceiptLine[];
   /** 끝이 없는 시작(실행 시작 뒤 결과가 끊긴 요청) */
   interrupted: number;
-  /** 풀리지 않는 줄이 있었다 */
+  /** 모양·순서·짝이 맞지 않는 줄이 있었다 */
   damaged: boolean;
+  /** 마지막 줄의 순번(끝이 있는 시작 가운데 마지막) */
+  lastEndedSeq: number | null;
+  /** 끊긴 시작 가운데 가장 늦은 순번 */
+  lastInterruptedSeq: number | null;
 }
 
-/** 영수증 장부를 읽어 완전성을 판단한다 */
-export async function readLedger(path: string): Promise<LedgerState> {
-  let text = "";
+const isStr = (value: unknown): value is string => typeof value === "string";
+const isCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+
+function validEnd(line: Record<string, unknown>): boolean {
+  return (
+    isCount(line.seq) && isStr(line.requestId) && isStr(line.examId) && isItemKey(line.item) && isStr(line.suiteVersion) && isStr(line.publicVersion) && isStr(line.sourceFingerprint) &&
+    isStr(line.inputFingerprint) && isStr(line.startedAt) && isStr(line.endedAt) && ["done", "invalid_submission", "runner_error"].includes(line.status as string) &&
+    [line.passed, line.total, line.publicPassed, line.publicTotal, line.regressionPassed, line.regressionTotal, line.regressionInvalid].every(isCount) && Array.isArray(line.cases)
+  );
+}
+
+/**
+ * 영수증 장부를 읽어 검증한다. 첫 줄은 열림(기대한 시험·문항·버전), 시작은 순번·요청 번호가 겹치지 않고 차례로 늘며, 끝은 앞의 같은 순번·요청 번호의 시작에만 한 번 붙고,
+ * 시험·문항·버전이 열림과 같고, 닫힘 뒤에는 줄이 없어야 한다. 하나라도 어긋나면 손상이다.
+ */
+export async function readLedger(path: string, expect?: { examId: string; item: PracticeItemKey }): Promise<LedgerState> {
+  const empty: LedgerState = { complete: false, opened: false, closed: false, starts: 0, receipts: [], interrupted: 0, damaged: false, lastEndedSeq: null, lastInterruptedSeq: null };
+  let text: string;
   try {
     text = await readFile(path, "utf8");
   } catch {
-    return { complete: false, opened: false, closed: false, starts: 0, receipts: [], interrupted: 0, damaged: false };
+    return empty;
   }
-  const lines: LedgerLine[] = [];
+  const state = { ...empty, receipts: [] as ReceiptLine[] };
   let damaged = false;
-  for (const raw of text.split("\n")) {
-    if (raw.trim() === "") continue;
+  let open: Extract<LedgerLine, { kind: "open" }> | null = null;
+  const starts = new Map<number, string>();
+  const ended = new Set<number>();
+  const requestIds = new Set<string>();
+  let lastSeq = 0;
+  const raws = text.split("\n").filter((raw) => raw.trim() !== "");
+  for (const [index, raw] of raws.entries()) {
+    let line: Record<string, unknown> | null = null;
     try {
-      lines.push(JSON.parse(raw) as LedgerLine);
+      const value: unknown = JSON.parse(raw);
+      line = typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
     } catch {
-      damaged = true;
+      line = null;
     }
+    if (line === null || state.closed) {
+      damaged = true;
+      continue;
+    }
+    if (line.kind === "open") {
+      if (index !== 0 || !isStr(line.examId) || !isItemKey(line.item) || !isStr(line.suiteVersion) || (expect !== undefined && (line.examId !== expect.examId || line.item !== expect.item))) damaged = true;
+      else open = line as Extract<LedgerLine, { kind: "open" }>;
+      continue;
+    }
+    if (open === null) {
+      damaged = true;
+      continue;
+    }
+    if (line.kind === "start") {
+      if (!isCount(line.seq) || !isStr(line.requestId) || line.seq !== lastSeq + 1 || requestIds.has(line.requestId)) {
+        damaged = true;
+        continue;
+      }
+      lastSeq = line.seq;
+      starts.set(line.seq, line.requestId);
+      requestIds.add(line.requestId);
+      continue;
+    }
+    if (line.kind === "end") {
+      if (!validEnd(line) || starts.get(line.seq as number) !== line.requestId || ended.has(line.seq as number) || line.examId !== open.examId || line.item !== open.item || line.suiteVersion !== open.suiteVersion) {
+        damaged = true;
+        continue;
+      }
+      ended.add(line.seq as number);
+      state.receipts.push(line as unknown as ReceiptLine);
+      continue;
+    }
+    if (line.kind === "close") {
+      state.closed = true;
+      continue;
+    }
+    damaged = true;
   }
-  const startSeqs = new Set(lines.filter((line) => line.kind === "start").map((line) => (line as { seq: number }).seq));
-  const receipts = lines.filter((line): line is ReceiptLine => line.kind === "end");
-  const ended = new Set(receipts.map((line) => line.seq));
-  const interrupted = [...startSeqs].filter((seq) => !ended.has(seq)).length;
-  const opened = lines[0]?.kind === "open";
-  const closed = lines.some((line) => line.kind === "close");
-  return { complete: opened && closed && interrupted === 0 && !damaged, opened, closed, starts: startSeqs.size, receipts, interrupted, damaged };
+  const interrupted = [...starts.keys()].filter((seq) => !ended.has(seq));
+  state.opened = open !== null;
+  state.starts = starts.size;
+  state.interrupted = interrupted.length;
+  state.damaged = damaged;
+  state.lastEndedSeq = ended.size === 0 ? null : Math.max(...ended);
+  state.lastInterruptedSeq = interrupted.length === 0 ? null : Math.max(...interrupted);
+  state.complete = state.opened && state.closed && state.interrupted === 0 && !damaged;
+  return state;
 }
 
 const fingerprintOf = (files: Record<string, Buffer | null>): string => {
@@ -213,12 +284,25 @@ export interface DeskOptions {
   /** 풀이 폴더 밖의 영수증 장부(JSONL) */
   ledgerPath: string;
   runMs?: number;
+  caseMs?: number;
   tmpRoot?: string;
+  /** 시험에서 실행기를 바꿔 끼울 때 쓴다 */
+  run?: typeof runCases;
 }
+
+const responseOf = (receipt: ReceiptLine): PublicResponse => ({
+  requestId: receipt.requestId,
+  status: receipt.status === "done" ? "done" : receipt.status === "invalid_submission" ? "rejected" : "error",
+  reason: receipt.status === "done" ? (receipt.regressionInvalid > 0 ? "regression_cases_skipped" : null) : receipt.status,
+  seq: receipt.seq,
+  passed: receipt.passed,
+  total: receipt.total,
+  cases: receipt.cases,
+});
 
 /**
  * 감독자 쪽 공개 시험 창구. 열린 문항의 요청만 한 번씩 접수하고, 지금 소스와 입력을 복사해 정비소 원본 공개 사례와 응시자 회귀 사례를 실행한다.
- * 실행 전에 장부에 시작을, 끝나면 영수증을 적고 응답함으로 결과를 돌려준다. 닫힌 뒤의 요청은 실행하지 않는다.
+ * 실행 전에 장부에 시작을, 끝나면 영수증을 적고 응답함으로 결과를 돌려준다. 닫기 시작한 뒤의 요청은 실행하지 않는다. 처리 중 오류는 던지지 않는다.
  */
 export class PublicDesk {
   private readonly spec: ItemSpec;
@@ -226,6 +310,7 @@ export class PublicDesk {
   private open = true;
   private seq = 0;
   private readonly handled = new Set<string>();
+  private readonly ends = new Map<string, ReceiptLine>();
   private loop: NodeJS.Timeout | null = null;
   private busy: Promise<number> | null = null;
   private ready: Promise<void>;
@@ -233,30 +318,44 @@ export class PublicDesk {
   constructor(private readonly options: DeskOptions) {
     this.spec = SUITE[options.marker.item];
     this.trusted = this.spec.publicCases(options.variant);
-    this.ready = this.restore();
+    this.ready = this.restore().catch(() => {
+      this.open = false;
+    });
   }
 
-  /** 끊겼다 다시 연 창구면 장부에서 처리한 요청과 순번을 되살리고, 처음이면 열림을 적는다 */
+  /** 끊겼다 다시 연 창구면 장부에서 처리한 요청·순번·영수증과 닫힘을 되살리고, 처음이면 열림을 적는다 */
   private async restore(): Promise<void> {
     await mkdir(dirname(this.options.ledgerPath), { recursive: true });
-    const state = await readLedger(this.options.ledgerPath);
-    if (!state.opened) {
-      const open: LedgerLine = { kind: "open", examId: this.options.marker.examId, item: this.options.marker.item, suiteVersion: SUITE_VERSION, at: new Date().toISOString() };
-      await appendFile(this.options.ledgerPath, `${JSON.stringify(open)}\n`);
-      return;
+    const marker = this.options.marker;
+    const state = await readLedger(this.options.ledgerPath, { examId: marker.examId, item: marker.item });
+    if (!state.opened && !state.damaged) {
+      let exists = true;
+      try {
+        await readFile(this.options.ledgerPath);
+      } catch {
+        exists = false;
+      }
+      if (!exists) {
+        const open: LedgerLine = { kind: "open", examId: marker.examId, item: marker.item, suiteVersion: SUITE_VERSION, at: new Date().toISOString() };
+        await appendFile(this.options.ledgerPath, `${JSON.stringify(open)}\n`);
+        return;
+      }
     }
+    // 열림이 없거나 손상된 장부는 이어 쓰지 않는다. 닫힌 장부는 닫힌 채로 둔다
+    if (!state.opened || state.damaged || state.closed) this.open = false;
     const text = await readFile(this.options.ledgerPath, "utf8");
     for (const raw of text.split("\n")) {
       try {
-        const line = JSON.parse(raw) as LedgerLine;
-        if (line.kind === "start") {
+        const line = JSON.parse(raw) as LedgerLine | null;
+        if (line?.kind === "start" && typeof line.requestId === "string") {
           this.handled.add(line.requestId);
-          this.seq = Math.max(this.seq, line.seq);
+          this.seq = Math.max(this.seq, Number(line.seq) || 0);
         }
       } catch {
-        // 깨진 줄은 readLedger가 센다
+        // 손상은 readLedger가 판단했다
       }
     }
+    for (const receipt of state.receipts) this.ends.set(receipt.requestId, receipt);
   }
 
   private dir(name: string): string {
@@ -264,16 +363,22 @@ export class PublicDesk {
   }
 
   private async respond(response: PublicResponse): Promise<void> {
-    await mkdir(this.dir(RESPONSES_DIR), { recursive: true });
-    await writeAtomic(join(this.dir(RESPONSES_DIR), `${response.requestId}.json`), `${JSON.stringify(response)}\n`);
+    try {
+      await mkdir(this.dir(RESPONSES_DIR), { recursive: true });
+      await writeAtomic(join(this.dir(RESPONSES_DIR), `${response.requestId}.json`), `${JSON.stringify(response)}\n`);
+    } catch {
+      // 응답을 못 써도 장부가 근거다
+    }
   }
 
-  /** 지금 요청함에 있는 요청을 차례로 처리하고 처리한(응답한) 수를 돌려준다 */
+  /** 지금 요청함에 있는 요청을 차례로 처리하고 처리한(응답한) 수를 돌려준다. 거절하지 않는다 */
   async processPending(): Promise<number> {
     if (this.busy !== null) return this.busy;
-    this.busy = this.drain().finally(() => {
-      this.busy = null;
-    });
+    this.busy = this.drain()
+      .catch(() => 0)
+      .finally(() => {
+        this.busy = null;
+      });
     return this.busy;
   }
 
@@ -291,14 +396,21 @@ export class PublicDesk {
       const requestId = name.slice(0, -".json".length);
       let request: Record<string, unknown> | null = null;
       try {
-        request = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+        const value: unknown = JSON.parse(await readFile(path, "utf8"));
+        request = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+        await rm(path, { force: true });
       } catch {
-        request = null;
+        // 폴더 같은 이상한 항목은 건너뛰고 다른 요청을 처리한다
+        continue;
       }
-      await rm(path, { force: true });
       if (!REQUEST_ID.test(requestId) || request === null || request.requestId !== requestId) continue;
       count++;
-      if (this.handled.has(requestId)) continue;
+      if (this.handled.has(requestId)) {
+        // 이미 처리한 요청: 영수증이 있으면 같은 응답을 다시 쓴다(응답만 끊긴 경우), 실행은 다시 하지 않는다
+        const receipt = this.ends.get(requestId);
+        if (receipt !== undefined) await this.respond(responseOf(receipt));
+        continue;
+      }
       this.handled.add(requestId);
       const empty = { requestId, seq: null, passed: 0, total: 0, cases: [] };
       if (!this.open) {
@@ -320,48 +432,45 @@ export class PublicDesk {
     const startedAt = new Date().toISOString();
     const start: LedgerLine = { kind: "start", seq, requestId, at: startedAt };
     await appendFile(this.options.ledgerPath, `${JSON.stringify(start)}\n`);
+    const base = { kind: "end" as const, seq, requestId, examId: this.options.marker.examId, item: this.options.marker.item, suiteVersion: SUITE_VERSION, publicVersion: SUITE_VERSION, startedAt };
+    const finishWith = async (end: ReceiptLine): Promise<PublicResponse> => {
+      await appendFile(this.options.ledgerPath, `${JSON.stringify(end)}\n`);
+      this.ends.set(requestId, end);
+      return responseOf(end);
+    };
+    const zero = { passed: 0, total: 0, publicPassed: 0, publicTotal: 0, regressionPassed: 0, regressionTotal: 0, regressionInvalid: 0, cases: [] as PublicCaseResult[] };
     const allowed = [...implementationFiles(this.spec), REGRESSION_FILE];
     const snapshot = await snapshotAllowed(this.options.workspace, allowed);
-    const base = {
-      kind: "end" as const,
-      seq,
-      requestId,
-      examId: this.options.marker.examId,
-      item: this.options.marker.item,
-      suiteVersion: SUITE_VERSION,
-      publicVersion: SUITE_VERSION,
-      startedAt,
-    };
-    if (snapshot.status !== "ok") {
-      const end: LedgerLine = { ...base, sourceFingerprint: "-", inputFingerprint: "-", endedAt: new Date().toISOString(), status: "invalid_submission", passed: 0, total: 0, publicPassed: 0, publicTotal: 0, regressionPassed: 0, regressionTotal: 0, regressionInvalid: 0 };
-      await appendFile(this.options.ledgerPath, `${JSON.stringify(end)}\n`);
-      return { requestId, status: "rejected", reason: snapshot.status, seq, passed: 0, total: 0, cases: [] };
-    }
+    if (snapshot.status !== "ok") return finishWith({ ...base, ...zero, sourceFingerprint: "-", inputFingerprint: "-", endedAt: new Date().toISOString(), status: "invalid_submission" });
     const bodies = Object.fromEntries(snapshot.entries.map(({ entry, body }) => [entry.path, body]));
     const implementation: Record<string, Buffer> = {};
     for (const path of implementationFiles(this.spec)) if (bodies[path]) implementation[path] = bodies[path]!;
     const regression = parseRegression(this.spec, bodies[REGRESSION_FILE] ?? null);
     const cases: RunnerCase[] = [...this.trusted, ...regression.cases];
-    const report = await runCases({ spec: this.spec, variant: this.options.variant, implementation, cases, budgetMs: this.options.runMs ?? PUBLIC_RUN_MS, tmpRoot: this.options.tmpRoot });
+    const fingerprints = { sourceFingerprint: sourceFingerprint(this.spec, bodies), inputFingerprint: fingerprintOf({ [REGRESSION_FILE]: bodies[REGRESSION_FILE] ?? null }) };
+    const run = this.options.run ?? runCases;
+    let report: Awaited<ReturnType<typeof runCases>>;
+    try {
+      report = await run({ spec: this.spec, variant: this.options.variant, implementation, cases, perCaseMs: this.options.caseMs ?? PUBLIC_CASE_MS, totalMs: this.options.runMs ?? PUBLIC_RUN_MS, tmpRoot: this.options.tmpRoot });
+    } catch {
+      return finishWith({ ...base, ...zero, ...fingerprints, endedAt: new Date().toISOString(), status: "runner_error" });
+    }
     const results: PublicCaseResult[] = report.results.map((result, index) => ({ name: result.name, source: index < this.trusted.length ? "public" : "regression", status: result.status }));
-    const publicPassed = results.filter((result) => result.source === "public" && result.status === "pass").length;
-    const regressionPassed = results.filter((result) => result.source === "regression" && result.status === "pass").length;
-    const end: LedgerLine = {
+    const incomplete = report.infrastructureError || results.some((result) => result.status === "skipped");
+    return finishWith({
       ...base,
-      sourceFingerprint: sourceFingerprint(this.spec, bodies),
-      inputFingerprint: fingerprintOf({ [REGRESSION_FILE]: bodies[REGRESSION_FILE] ?? null }),
+      ...fingerprints,
       endedAt: new Date().toISOString(),
-      status: "done",
+      status: incomplete ? "runner_error" : "done",
       passed: report.passed,
       total: report.total,
-      publicPassed,
+      publicPassed: results.filter((result) => result.source === "public" && result.status === "pass").length,
       publicTotal: this.trusted.length,
-      regressionPassed,
+      regressionPassed: results.filter((result) => result.source === "regression" && result.status === "pass").length,
       regressionTotal: regression.cases.length,
       regressionInvalid: regression.invalid,
-    };
-    await appendFile(this.options.ledgerPath, `${JSON.stringify(end)}\n`);
-    return { requestId, status: "done", reason: regression.invalid > 0 ? "regression_cases_skipped" : null, seq, passed: report.passed, total: report.total, cases: results };
+      cases: results,
+    });
   }
 
   /** 요청함을 주기적으로 본다 */
@@ -373,18 +482,19 @@ export class PublicDesk {
   }
 
   /**
-   * 새 요청을 닫는다. 진행 중인 실행은 끝까지 기다리고, 닫힌 뒤 남은 요청에는 닫힘으로 답한 뒤 장부에 닫힘을 적는다.
+   * 새 요청을 닫는다. 들어오는 즉시 새 실행을 막고, 진행 중인 실행은 끝까지 기다린 뒤, 남은 요청에는 닫힘으로 답하고 장부에 닫힘을 적는다.
    */
   async close(): Promise<void> {
+    this.open = false;
     if (this.loop !== null) clearInterval(this.loop);
     this.loop = null;
-    if (this.busy !== null) await this.busy.catch(() => 0);
-    this.open = false;
+    await this.ready;
+    if (this.busy !== null) await this.busy;
     await this.processPending();
-    const close: LedgerLine = { kind: "close", at: new Date().toISOString() };
-    await appendFile(this.options.ledgerPath, `${JSON.stringify(close)}\n`);
+    const state = await readLedger(this.options.ledgerPath, { examId: this.options.marker.examId, item: this.options.marker.item });
+    if (state.opened && !state.closed) {
+      const close: LedgerLine = { kind: "close", at: new Date().toISOString() };
+      await appendFile(this.options.ledgerPath, `${JSON.stringify(close)}\n`).catch(() => undefined);
+    }
   }
-
-  /** 공개 사례 원본 파일의 이름(안내용) */
-  static readonly publicCasesFile = PUBLIC_CASES_FILE;
 }

@@ -1,6 +1,6 @@
 // 제출 고정(작성자 종료 뒤 한 시점 묶음, 늦은 쓰기로 섞인 복사본 거절, 링크·폴더 밖 경로 거절, 채점 직전 재대조)을 시험한다
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { link, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { SUITE } from "../../src/practice/suite.ts";
@@ -38,7 +38,7 @@ describe("제출 고정", () => {
     if (frozen.status !== "frozen") return;
     expect(frozen.manifest.files.map((entry) => entry.path)).toEqual([...allowed].sort());
     expect(frozen.manifest.files.find((entry) => entry.path === "REPORT.json")).toMatchObject({ size: null, sha256: null });
-    const read = await readFrozen(dest);
+    const read = await readFrozen(dest, { fingerprint: frozen.manifest.fingerprint, allowed });
     expect(read?.files["src/ledger.js"]?.toString()).toContain("slips: 0");
     expect(Object.keys(read!.files)).not.toContain("README.md");
   });
@@ -91,7 +91,27 @@ describe("제출 고정", () => {
     const { dir, dest } = await setup();
     const frozen = await freezeSubmission({ workspace: dir, allowed, writerExited: true, dest });
     expect(frozen.status).toBe("frozen");
+    if (frozen.status !== "frozen") return;
+    const expected = { fingerprint: frozen.manifest.fingerprint, allowed };
+    expect(await readFrozen(dest, expected)).not.toBeNull();
+    expect(await readFrozen(dest, { ...expected, fingerprint: "0".repeat(64) })).toBeNull();
+    await writeFile(join(dest, "files", "REPORT.json"), "{}");
+    expect(await readFrozen(dest, expected)).toBeNull();
+    await rm(join(dest, "files", "REPORT.json"));
     await writeFile(join(dest, "files", "src/ledger.js"), "tampered");
-    expect(await readFrozen(dest)).toBeNull();
+    expect(await readFrozen(dest, expected)).toBeNull();
+  });
+
+  it("작업 폴더 뿌리가 정션이거나 허용 파일이 하드 링크면 거절한다", async () => {
+    const { dir, dest } = await setup();
+    const holder = await makeTemp("aq-practice-holder-");
+    made.push(holder);
+    await linkDir(dir, join(holder, "ws"));
+    expect(await freezeSubmission({ workspace: join(holder, "ws"), allowed, writerExited: true, dest })).toEqual({ status: "unmeasured", reason: "special_file" });
+    const outside = join(holder, "secret.js");
+    await writeFile(outside, "outside");
+    await rm(join(dir, "src/ledger.js"));
+    await link(outside, join(dir, "src/ledger.js"));
+    expect(await freezeSubmission({ workspace: dir, allowed, writerExited: true, dest })).toEqual({ status: "unmeasured", reason: "special_file" });
   });
 });

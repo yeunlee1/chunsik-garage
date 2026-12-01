@@ -44,6 +44,8 @@ export interface PlanConditions {
   lang: PracticeLang;
   /** 재시험이면 원시험 번호 */
   retestOf: string | null;
+  /** 원격 관리 정책: 로컬 계획은 확인 대기, 조회 승인 뒤 확인한 결과의 지문이 들어간 새 계획이 된다 */
+  policy: { status: "pending" | "checked"; fingerprint: string | null };
 }
 
 export interface Approval {

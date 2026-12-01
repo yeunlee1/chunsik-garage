@@ -139,6 +139,7 @@ describe("숨은 채점", () => {
     expect(publicEvidenceOf(ledgerWith([{ ...receipt("a".repeat(64)), status: "runner_error" }]), "a".repeat(64)).evidence).toBe("unobservable");
     expect(publicEvidenceOf(ledgerWith([{ ...receipt("b".repeat(64)), status: "invalid_submission" }]), "a".repeat(64)).evidence).toBe("not_run");
     expect(publicEvidenceOf(ledgerWith([receipt("a".repeat(64))], { complete: false, interrupted: 1 }), "a".repeat(64)).evidence).toBe("unobservable");
+    expect(publicEvidenceOf(ledgerWith([{ ...receipt("b".repeat(64)), status: "runner_error" }]), "a".repeat(64)).evidence).toBe("unobservable");
   });
 
   it("숨은 사례 하나의 한도는 공개·추가 회귀 사례 수와 상관없이 대조군과 같다", async () => {

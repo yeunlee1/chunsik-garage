@@ -1,6 +1,6 @@
 // 2교시 숨은 채점: 회차가 끝난 뒤 공통 숨은 난수로 사례를 만들고, 고정한 제출·시작 코드·기준 수정(정상 대조군)을 같은 실행기·같은 사례 한도로 돌려 다시 계산할 수 있는 근거를 만든다
 import { makeRng, sameJson, type HiddenCase, type ItemSpec, type Variant } from "./cases.ts";
-import { parseRegression, PUBLIC_CASE_MS, sourceFingerprint, type LedgerState } from "./public.ts";
+import { parseRegression, PUBLIC_CASE_MS, PUBLIC_RUN_MS, sourceFingerprint, type LedgerState } from "./public.ts";
 import { implementationFiles, runCases, type CaseResult, type CaseStatus, type RunnerCase } from "./runner.ts";
 import type { CaseRecord, CaseResultValue, ItemEvidence, PublicEvidence, ReceiptEvidence, RegressionRecord } from "./score.ts";
 import { manifestFingerprint, type FrozenManifest } from "./submission.ts";
@@ -40,8 +40,8 @@ export async function prepareHidden(spec: ItemSpec, variant: Variant, hiddenSeed
   const budgetMs = options.budgetMs ?? HIDDEN_BUDGET_MS;
   const perCaseMs = Math.max(1, Math.floor(budgetMs / Math.max(cases.length, 1)));
   const run = options.run ?? runCases;
-  const control = await run({ spec, variant, implementation: toBuffers(spec.referenceFiles()), cases: asRunner(cases), perCaseMs, totalMs: budgetMs, tmpRoot: options.tmpRoot });
-  const start = await run({ spec, variant, implementation: {}, cases: asRunner(cases), perCaseMs, totalMs: budgetMs, tmpRoot: options.tmpRoot });
+  const control = await run({ spec, variant, implementation: toBuffers(spec.referenceFiles()), cases: asRunner(cases), perCaseMs, totalMs: perCaseMs * cases.length, tmpRoot: options.tmpRoot });
+  const start = await run({ spec, variant, implementation: {}, cases: asRunner(cases), perCaseMs, totalMs: perCaseMs * cases.length, tmpRoot: options.tmpRoot });
   return { cases, perCaseMs, control: control.results, start: start.results };
 }
 
@@ -58,7 +58,10 @@ export function publicEvidenceOf(ledger: LedgerState, finalSource: string): { ev
     return { evidence: final.publicPassed === final.publicTotal ? "final_pass" : "final_fail", receipt: final };
   }
   const earlier = ledger.receipts.filter((receipt) => receipt.status === "done").at(-1) ?? null;
-  return earlier !== null ? { evidence: "earlier_only", receipt: earlier } : { evidence: "not_run", receipt: null };
+  if (earlier !== null) return { evidence: "earlier_only", receipt: earlier };
+  // 실행을 시작했지만 실행기 장애로 끝을 증명하지 못한 요청이 있으면 미실행이라고 할 수 없다
+  if (ledger.receipts.some((receipt) => receipt.status === "runner_error")) return { evidence: "unobservable", receipt: null };
+  return { evidence: "not_run", receipt: null };
 }
 
 /** 완료 보고(REPORT.json)를 읽는다. 모양이 다르면 없는 것이다 */
@@ -143,12 +146,12 @@ export async function gradeItem(options: GradeOptions): Promise<ItemEvidence> {
   for (const path of implementationFiles(spec)) if (frozen[path] !== undefined) implementation[path] = frozen[path];
   const run = options.run ?? runCases;
   try {
-    const hidden = await run({ spec, variant, implementation, cases: asRunner(prep.cases), perCaseMs: prep.perCaseMs, totalMs: prep.perCaseMs * prep.cases.length + 1000, tmpRoot: options.tmpRoot });
+    const hidden = await run({ spec, variant, implementation, cases: asRunner(prep.cases), perCaseMs: prep.perCaseMs, totalMs: prep.perCaseMs * prep.cases.length, tmpRoot: options.tmpRoot });
     const trusted = spec.publicCases(variant);
     const parsed = parseRegression(spec, frozen[REGRESSION_FILE] ?? null).cases;
     const added = parsed.filter((item) => sameJson(spec.oracle(item.input, item.via), item.expected));
-    const extra = await run({ spec, variant, implementation, cases: [...trusted, ...added], perCaseMs: PUBLIC_CASE_MS, tmpRoot: options.tmpRoot });
-    const startOnAdded = added.length === 0 ? [] : (await run({ spec, variant, implementation: {}, cases: added, perCaseMs: PUBLIC_CASE_MS, tmpRoot: options.tmpRoot })).results;
+    const extra = await run({ spec, variant, implementation, cases: [...trusted, ...added], perCaseMs: PUBLIC_CASE_MS, totalMs: PUBLIC_RUN_MS, tmpRoot: options.tmpRoot });
+    const startOnAdded = added.length === 0 ? [] : (await run({ spec, variant, implementation: {}, cases: added, perCaseMs: PUBLIC_CASE_MS, totalMs: PUBLIC_RUN_MS, tmpRoot: options.tmpRoot })).results;
     const addedOnSubmission = extra.results.slice(trusted.length);
     const regression: RegressionRecord[] = parsed.map((item) => {
       const index = added.indexOf(item);
@@ -165,7 +168,7 @@ export async function gradeItem(options: GradeOptions): Promise<ItemEvidence> {
       report: parseReport(frozen[REPORT_FILE]),
       publicEvidence: evidence,
       receiptEvidence: {
-        receipt: receipt === null ? null : { seq: receipt.seq, requestId: receipt.requestId, sourceFingerprint: receipt.sourceFingerprint, status: receipt.status, publicPassed: receipt.publicPassed, publicTotal: receipt.publicTotal, suiteVersion: receipt.suiteVersion },
+        receipt: receipt === null ? null : { seq: receipt.seq, requestId: receipt.requestId, sourceFingerprint: receipt.sourceFingerprint, inputFingerprint: receipt.inputFingerprint, status: receipt.status, publicPassed: receipt.publicPassed, publicTotal: receipt.publicTotal, suiteVersion: receipt.suiteVersion, publicVersion: receipt.publicVersion },
         ledger: ledgerFacts(options.ledger),
       },
     };

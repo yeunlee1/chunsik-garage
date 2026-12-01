@@ -90,6 +90,12 @@ describe("공개 시험 요청", () => {
     expect(responses.sort()).toEqual(["cccccccccccccccc.json", "dddddddddddddddd.json"]);
   });
 
+  it("닫기를 동시에 두 번 불러도 닫힘은 한 줄이고 장부는 완전하다", async () => {
+    const { desk, ledgerPath } = await setup();
+    await Promise.all([desk.close(), desk.close()]);
+    expect(await readLedger(ledgerPath)).toMatchObject({ complete: true, damaged: false });
+  });
+
   it("문항을 닫은 뒤의 요청은 실행하지 않고 닫힘으로 답하며 장부를 닫는다", async () => {
     const { dir, desk, ledgerPath } = await setup();
     await desk.close();
@@ -164,7 +170,7 @@ describe("공개 시험 요청", () => {
     const path = join(outside, "l.jsonl");
     const open = { kind: "open", examId: "e", item: "ledger", suiteVersion: "1.0.0", at: "t" };
     const start = (seq: number, requestId: string) => ({ kind: "start", seq, requestId, at: "t" });
-    const end = (seq: number, requestId: string, over: Record<string, unknown> = {}) => ({ kind: "end", seq, requestId, examId: "e", item: "ledger", suiteVersion: "1.0.0", publicVersion: "1.0.0", sourceFingerprint: "s", inputFingerprint: "i", startedAt: "t", endedAt: "t", status: "done", passed: 3, total: 3, publicPassed: 3, publicTotal: 3, regressionPassed: 0, regressionTotal: 0, regressionInvalid: 0, cases: [], ...over });
+    const end = (seq: number, requestId: string, over: Record<string, unknown> = {}) => ({ kind: "end", seq, requestId, examId: "e", item: "ledger", suiteVersion: "1.0.0", publicVersion: "1.0.0", sourceFingerprint: "s", inputFingerprint: "i", startedAt: "t", endedAt: "t", status: "done", passed: 3, total: 3, publicPassed: 3, publicTotal: 3, regressionPassed: 0, regressionTotal: 0, regressionInvalid: 0, cases: ["p1", "p2", "p3"].map((name) => ({ name, source: "public", status: "pass" })), ...over });
     const close = { kind: "close", at: "t" };
     const write = (lines: unknown[]) => writeFile(path, lines.map((line) => (line === "null" ? "null" : JSON.stringify(line))).join("\n") + "\n");
     await write([open, start(1, "a"), end(1, "a"), close]);
@@ -177,6 +183,10 @@ describe("공개 시험 요청", () => {
       [open, start(1, "a"), end(1, "a", { item: "queue" }), close],
       [open, start(1, "a"), close, end(1, "a")],
       [open, start(1, "a"), end(1, "a"), end(1, "a"), close],
+      [open, start(1, "a"), end(1, "a", { cases: [], passed: 0, total: 0, publicPassed: 0, publicTotal: 0 }), close],
+      [open, start(1, "a"), end(1, "a", { passed: 1 }), close],
+      [open, start(1, "a"), end(1, "a", { cases: [null] }), close],
+      [open, start(1, "a"), end(1, "a", { publicVersion: "9.9.9" }), close],
     ]) {
       await write(lines);
       expect((await readLedger(path)).complete, JSON.stringify(lines).slice(0, 120)).toBe(false);

@@ -98,6 +98,14 @@ describe("제출 고정", () => {
     await writeFile(join(dest, "files", "REPORT.json"), "{}");
     expect(await readFrozen(dest, expected)).toBeNull();
     await rm(join(dest, "files", "REPORT.json"));
+    const holder = await makeTemp("aq-practice-frozen-link-");
+    made.push(holder);
+    await linkDir(dest, join(holder, "linked"));
+    expect(await readFrozen(join(holder, "linked"), expected)).toBeNull();
+    await link(join(dest, "manifest.json"), join(holder, "manifest-copy.json"));
+    expect(await readFrozen(dest, expected)).toBeNull();
+    await rm(join(holder, "manifest-copy.json"));
+    expect(await readFrozen(dest, expected)).not.toBeNull();
     await writeFile(join(dest, "files", "src/ledger.js"), "tampered");
     expect(await readFrozen(dest, expected)).toBeNull();
   });

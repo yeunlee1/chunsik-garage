@@ -148,6 +148,16 @@ export interface FrozenExpectation {
  */
 export async function readFrozen(dir: string, expected: FrozenExpectation): Promise<{ manifest: FrozenManifest; files: Record<string, Buffer> } | null> {
   try {
+    const top = await lstat(dir);
+    if (top.isSymbolicLink() || !top.isDirectory()) return null;
+    const manifestInfo = await lstat(join(dir, "manifest.json"));
+    if (manifestInfo.isSymbolicLink() || !manifestInfo.isFile() || manifestInfo.nlink > 1) return null;
+    try {
+      const filesInfo = await lstat(join(dir, "files"));
+      if (filesInfo.isSymbolicLink() || !filesInfo.isDirectory()) return null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
+    }
     const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")) as FrozenManifest;
     if (!Array.isArray(manifest.files) || manifestFingerprint(manifest.files) !== manifest.fingerprint || manifest.fingerprint !== expected.fingerprint) return null;
     const listed = manifest.files.map((entry) => entry.path);

@@ -58,7 +58,7 @@ export interface RunOptions {
   cases: readonly RunnerCase[];
   /** 사례 하나의 고정 한도. 다른 사례 수가 이 시간을 바꾸지 않는다 */
   perCaseMs: number;
-  /** 전체 마감(선택). 넘으면 남은 사례는 시작하지 않고 skipped다 */
+  /** 전체 마감(선택). 남은 시간이 사례 한도보다 적으면 그 사례부터 시작하지 않고 skipped다 */
   totalMs?: number;
   tmpRoot?: string;
   /** 시험에서 자식 실행을 바꿔 끼울 때 쓴다 */
@@ -80,12 +80,12 @@ export async function runCases(options: RunOptions): Promise<RunReport> {
   const results: CaseResult[] = [];
   const deadline = options.totalMs === undefined ? Number.POSITIVE_INFINITY : Date.now() + options.totalMs;
   for (const item of options.cases) {
-    if (Date.now() >= deadline) {
+    // 사례마다 같은 한도를 준다. 남은 시간이 한도보다 적으면 깎아서 돌리지 않고 시작하지 않은 것(skipped)으로 둔다
+    if (deadline - Date.now() < options.perCaseMs) {
       results.push({ name: item.name, status: "skipped", detail: null });
       continue;
     }
-    const timeoutMs = Math.max(1, Math.min(options.perCaseMs, deadline - Date.now()));
-    results.push({ name: item.name, ...(await runOne(options, files, env, item, timeoutMs)) });
+    results.push({ name: item.name, ...(await runOne(options, files, env, item, options.perCaseMs)) });
   }
   return {
     results,
@@ -99,7 +99,7 @@ export async function runCases(options: RunOptions): Promise<RunReport> {
 
 /** 실행 결과를 사례 상태로: 생성 실패·출력 불완전·미회수는 실행기 장애, 시간 초과는 timeout, 출력 한도·종료 코드·불일치는 제출 탓의 실패 */
 function judge(run: ManagedResult): { status: CaseStatus; detail: CaseDetail } | null {
-  if (run.outcome === "spawn_failed" || run.outputIncomplete || run.unreaped || run.outcome === "callback_error" || run.outcome === "cancelled") return { status: "error", detail: null };
+  if (run.outcome === "spawn_failed" || run.outputIncomplete || run.unreaped || run.outcome === "callback_error" || run.outcome === "cancelled" || run.stdinError !== null) return { status: "error", detail: null };
   if (run.outcome === "timeout") return { status: "timeout", detail: null };
   if (run.outcome === "output_limit" || run.truncated) return { status: "fail", detail: "output_limit" };
   if (run.exit?.code !== 0) return { status: "fail", detail: "exit_code" };

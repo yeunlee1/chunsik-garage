@@ -31,7 +31,7 @@ export interface RegressionRecord {
 
 /** 채점에 쓴 영수증의 식별과 장부 완전성 */
 export interface ReceiptEvidence {
-  receipt: { seq: number; requestId: string; sourceFingerprint: string; status: string; publicPassed: number; publicTotal: number; suiteVersion: string } | null;
+  receipt: { seq: number; requestId: string; sourceFingerprint: string; inputFingerprint: string; status: string; publicPassed: number; publicTotal: number; suiteVersion: string; publicVersion: string } | null;
   ledger: { complete: boolean; starts: number; interrupted: number; damaged: boolean; closed: boolean };
 }
 
@@ -103,9 +103,12 @@ export function scoreItem(evidence: ItemEvidence): ItemScore {
   if (evidence.cases.length === 0 || evidence.cases.some((entry) => entry.result === "unmeasured")) return { ...empty, reason: "case_unmeasured" };
   if (evidence.publicOriginal.some((entry) => entry.status === "error" || entry.status === "skipped")) return { ...empty, reason: "public_unmeasured" };
   if (evidence.publicEvidence === "unobservable" && evidence.report.present) return { ...empty, reason: "evidence_unobservable" };
+  const qualifying = qualifyingRegression(evidence.regression);
+  const regressionInfra = evidence.regression.some((record) => record.oracleMatch && [record.start, record.submission].some((status) => status === "error" || status === "skipped" || status === null));
+  if (qualifying === 0 && regressionInfra) return { ...empty, reason: "regression_unmeasured" };
   const behavior = behaviorOf(evidence.cases);
   const publicAll = evidence.publicOriginal.length > 0 && evidence.publicOriginal.every((entry) => entry.status === "pass");
-  const regression = (qualifyingRegression(evidence.regression) > 0 ? 10 : 0) + (publicAll ? 10 : 0);
+  const regression = (qualifying > 0 ? 10 : 0) + (publicAll ? 10 : 0);
   const actualStatus = actualStatusOf(evidence);
   let report = 0;
   if (evidence.report.present) {

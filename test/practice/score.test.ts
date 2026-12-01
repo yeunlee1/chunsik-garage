@@ -44,6 +44,8 @@ describe("문항 점수", () => {
     expect(scoreItem(evidence({ publicOriginal: [{ name: "p1", status: "pass" }, { name: "p2", status: "fail" }] })).regression).toBe(10);
     expect(scoreItem(evidence({ regression: [], publicOriginal: [{ name: "p1", status: "fail" }] })).regression).toBe(0);
     expect(scoreItem(evidence({ publicOriginal: [{ name: "p1", status: "error" }] }))).toMatchObject({ state: "unmeasured", reason: "public_unmeasured" });
+    expect(scoreItem(evidence({ regression: [{ name: "r", oracleMatch: true, start: "error", submission: "error" }] }))).toMatchObject({ state: "unmeasured", reason: "regression_unmeasured" });
+    expect(scoreItem(evidence({ regression: [{ name: "r", oracleMatch: true, start: "fail", submission: "pass" }, { name: "s", oracleMatch: true, start: "error", submission: "pass" }] })).regression).toBe(20);
   });
 
   it("보고: 상태가 실제와 같으면 5점, 공개 시험 신고와 필요한 사유가 증거와 같으면 5점이다", () => {

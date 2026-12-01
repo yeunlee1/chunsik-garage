@@ -190,6 +190,14 @@ describe("실행과 종료", () => {
     expect(typeof result.stdinError).toBe("string");
   });
 
+  it("실행기에서 표준 입력을 다 넘기지 못한 함수 사례는 제출 탓이 아니라 실행기 장애다", async () => {
+    const { runCases } = await import("../../src/practice/runner.ts");
+    const { SUITE } = await import("../../src/practice/suite.ts");
+    const fakeRun: typeof runManaged = async (spec) => ({ ...(await runManaged(spec)), stdinError: "EOF" });
+    const report = await runCases({ spec: SUITE.ledger, variant: { seed: "0f0f0f", lang: "ko" }, implementation: {}, cases: [{ name: "x", via: "function", input: [], expected: { slips: 0, totals: {} } }], perCaseMs: 5000, run: fakeRun });
+    expect(report.results[0]!.status).toBe("error");
+  });
+
   it("미회수로 확정하면 그 자식 핸들이 부모를 붙들지 않고, 신호 전달이 실패하면 보낸 것으로 세지 않는다", async () => {
     const before = process.getActiveResourcesInfo().filter((name) => name === "ProcessWrap").length;
     const result = await runManaged({

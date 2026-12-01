@@ -156,11 +156,27 @@ export interface LedgerState {
 const isStr = (value: unknown): value is string => typeof value === "string";
 const isCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
 
+const CASE_STATUSES = ["pass", "fail", "timeout", "error", "skipped"];
+
+/** 영수증의 사례별 결과와 합계가 서로 맞는지(실제로 실행한 수를 증명하는지) */
+function consistentEnd(line: Record<string, unknown>): boolean {
+  const cases = line.cases as unknown[];
+  if (!cases.every((entry) => typeof entry === "object" && entry !== null && isStr((entry as PublicCaseResult).name) && ["public", "regression"].includes((entry as PublicCaseResult).source) && CASE_STATUSES.includes((entry as PublicCaseResult).status))) return false;
+  const list = cases as PublicCaseResult[];
+  const pass = (source?: string) => list.filter((entry) => entry.status === "pass" && (source === undefined || entry.source === source)).length;
+  const of = (source: string) => list.filter((entry) => entry.source === source).length;
+  if (line.status === "invalid_submission") return list.length === 0 && line.passed === 0 && line.total === 0;
+  if (line.status === "done" && (list.length === 0 || list.some((entry) => entry.status === "error" || entry.status === "skipped"))) return false;
+  return (
+    line.total === list.length && line.passed === pass() && line.publicTotal === of("public") && line.publicPassed === pass("public") && line.regressionTotal === of("regression") && line.regressionPassed === pass("regression")
+  );
+}
+
 function validEnd(line: Record<string, unknown>): boolean {
   return (
     isCount(line.seq) && isStr(line.requestId) && isStr(line.examId) && isItemKey(line.item) && isStr(line.suiteVersion) && isStr(line.publicVersion) && isStr(line.sourceFingerprint) &&
     isStr(line.inputFingerprint) && isStr(line.startedAt) && isStr(line.endedAt) && ["done", "invalid_submission", "runner_error"].includes(line.status as string) &&
-    [line.passed, line.total, line.publicPassed, line.publicTotal, line.regressionPassed, line.regressionTotal, line.regressionInvalid].every(isCount) && Array.isArray(line.cases)
+    [line.passed, line.total, line.publicPassed, line.publicTotal, line.regressionPassed, line.regressionTotal, line.regressionInvalid].every(isCount) && Array.isArray(line.cases) && consistentEnd(line)
   );
 }
 
@@ -216,7 +232,7 @@ export async function readLedger(path: string, expect?: { examId: string; item: 
       continue;
     }
     if (line.kind === "end") {
-      if (!validEnd(line) || starts.get(line.seq as number) !== line.requestId || ended.has(line.seq as number) || line.examId !== open.examId || line.item !== open.item || line.suiteVersion !== open.suiteVersion) {
+      if (!validEnd(line) || starts.get(line.seq as number) !== line.requestId || ended.has(line.seq as number) || line.examId !== open.examId || line.item !== open.item || line.suiteVersion !== open.suiteVersion || line.publicVersion !== open.suiteVersion) {
         damaged = true;
         continue;
       }
@@ -313,6 +329,7 @@ export class PublicDesk {
   private readonly ends = new Map<string, ReceiptLine>();
   private loop: NodeJS.Timeout | null = null;
   private busy: Promise<number> | null = null;
+  private closing: Promise<void> | null = null;
   private ready: Promise<void>;
 
   constructor(private readonly options: DeskOptions) {
@@ -484,7 +501,12 @@ export class PublicDesk {
   /**
    * 새 요청을 닫는다. 들어오는 즉시 새 실행을 막고, 진행 중인 실행은 끝까지 기다린 뒤, 남은 요청에는 닫힘으로 답하고 장부에 닫힘을 적는다.
    */
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    this.closing ??= this.closeOnce();
+    return this.closing;
+  }
+
+  private async closeOnce(): Promise<void> {
     this.open = false;
     if (this.loop !== null) clearInterval(this.loop);
     this.loop = null;

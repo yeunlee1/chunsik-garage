@@ -16,7 +16,9 @@ import {
   readPracticeIndex,
   saveItem,
   startExam,
+  PRACTICE_ID,
   startLinkPath,
+  supersedePlan,
   takePracticeLock,
   updateExam,
 } from "../../src/practice/state.ts";
@@ -259,23 +261,26 @@ describe("짝 검토 1차 반례", () => {
   it("내용을 못 읽는 잠금은 오래됐을 때만 치우고, 주인이 살아 있어도 오래된 잠금은 버려진 것이다", async () => {
     await writeLock("");
     expect(await takePracticeLock(dir, { waitMs: 30 })).toBeNull();
-    await writeLock("", 10 * 60_000);
+    await writeLock("", 20 * 60_000);
     const one = await takePracticeLock(dir, { waitMs: 0 });
     expect(one).not.toBeNull();
     await one!.release();
-    await writeLock(JSON.stringify({ pid: process.pid, token: "reused", at: new Date(Date.now() - 10 * 60_000).toISOString() }));
+    await writeLock(JSON.stringify({ pid: process.pid, token: "reused", at: new Date(Date.now() - 20 * 60_000).toISOString() }));
     const two = await takePracticeLock(dir, { waitMs: 0, alive: () => true });
     expect(two).not.toBeNull();
     await two!.release();
   });
 
-  it("치울 수 없는 잠금(폴더)이 있어도 기한 안에 돌아온다", async () => {
-    await mkdir(lockPath(), { recursive: true });
-    const when = new Date(Date.now() - 10 * 60_000);
-    await utimes(lockPath(), when, when);
+  it("잠금 자리에 이상한 것(폴더)이 있어도 기한 안에 돌아온다", async () => {
+    await mkdir(join(lockPath(), "inner"), { recursive: true });
     const begun = Date.now();
     expect(await takePracticeLock(dir, { waitMs: 50 })).toBeNull();
     expect(Date.now() - begun).toBeLessThan(1500);
+    const when = new Date(Date.now() - 20 * 60_000);
+    await utimes(lockPath(), when, when);
+    const lock = await takePracticeLock(dir, { waitMs: 50 });
+    expect(Date.now() - begun).toBeLessThan(3000);
+    await lock?.release();
   });
 
   it("연결만 남은 예약도 진행 중으로 보아 다른 계획을 시작하지 않고, 되살린 뒤에도 활성 회차는 하나다", async () => {
@@ -360,5 +365,76 @@ describe("짝 검토 1차 반례", () => {
     await writeFile(join(practiceDir(dir), "exams", odd, "exam.json"), JSON.stringify({ examId: odd, planId: other.planId, phase: "runing" }));
     expect(await loadExam(dir, odd)).toBeNull();
     expect(await startExam(dir, { planId: other.planId, fingerprint: other.fingerprint }, clock())).toMatchObject({ status: "broken", examId: odd });
+  });
+});
+
+describe("짝 검토 1차 재확인 반례", () => {
+  const lockPath = () => join(practiceDir(dir), "lock");
+
+  it("살아 있는 주인의 잠금은 몇 분 지나도(10분 미만) 치우지 않는다", async () => {
+    await mkdir(practiceDir(dir), { recursive: true });
+    await writeFile(lockPath(), JSON.stringify({ pid: process.pid, token: "busy", at: new Date(Date.now() - 3 * 60_000).toISOString() }));
+    expect(await takePracticeLock(dir, { waitMs: 30, alive: () => true })).toBeNull();
+    expect(JSON.parse(await readFile(lockPath(), "utf8")).token).toBe("busy");
+  });
+
+  it("치우는 사람 표시가 살아 있으면 건드리지 않고, 주인이 끝났으면 치운 뒤 잠금을 잡는다", async () => {
+    await mkdir(practiceDir(dir), { recursive: true });
+    await writeFile(lockPath(), JSON.stringify({ pid: 999_999_997, token: "dead", at: new Date().toISOString() }));
+    await writeFile(`${lockPath()}.break`, JSON.stringify({ pid: process.pid, token: "breaker-alive", at: new Date().toISOString() }));
+    const alive = (pid: number) => pid === process.pid;
+    expect(await takePracticeLock(dir, { waitMs: 40, alive })).toBeNull();
+    expect(JSON.parse(await readFile(`${lockPath()}.break`, "utf8")).token).toBe("breaker-alive");
+    await writeFile(`${lockPath()}.break`, JSON.stringify({ pid: 999_999_996, token: "breaker-dead", at: new Date().toISOString() }));
+    const lock = await takePracticeLock(dir, { waitMs: 200, alive });
+    expect(lock).not.toBeNull();
+    expect(existsSync(`${lockPath()}.break`)).toBe(false);
+    await lock!.release();
+  });
+
+  it("연결만 남은 계획을 대체하면 그 예약을 취소로 닫아 새 계획이 시작된다", async () => {
+    const a = await approvedPlan();
+    const examId = "2026-12-01T09-00-00-000Z-0abc02";
+    await mkdir(join(practiceDir(dir), "starts"), { recursive: true });
+    await writeFile(startLinkPath(dir, a.planId), JSON.stringify({ planId: a.planId, examId, fingerprint: a.fingerprint }));
+    const b = await approvedPlan({ lang: "en" });
+    expect(await supersedePlan(dir, a.planId, b.planId, clock())).toBe("superseded");
+    expect((await loadExam(dir, examId))).toMatchObject({ phase: "cancelled", reason: "superseded_before_start" });
+    expect(await startExam(dir, { planId: a.planId, fingerprint: a.fingerprint }, clock())).toMatchObject({ status: "superseded" });
+    expect(await startExam(dir, { planId: b.planId, fingerprint: b.fingerprint }, clock())).toMatchObject({ status: "started", created: true });
+  });
+
+  it("진행 중인 회차가 있는 계획은 대체하지 않는다", async () => {
+    const a = await approvedPlan();
+    const started = await startExam(dir, { planId: a.planId, fingerprint: a.fingerprint }, clock());
+    expect(started.status).toBe("started");
+    const b = await createPlan(dir, conditions({ lang: "en" }), clock());
+    expect(await supersedePlan(dir, a.planId, b.planId, clock())).toBe("busy");
+  });
+
+  it("주입한 난수가 번호 꼴이 아니면 무작위 값으로 바꿔 쓴다", async () => {
+    const plan = await createPlan(dir, conditions(), { nowMs: T0, random: () => "zzzzzz" });
+    expect(plan.planId).toMatch(PRACTICE_ID);
+    expect(await approvePlan(dir, plan.planId, "start", plan.fingerprint, { nowMs: T0, random: () => "zzzzzz" })).toBe("approved");
+    const started = await startExam(dir, { planId: plan.planId, fingerprint: plan.fingerprint }, { nowMs: T0, random: () => "../../" });
+    expect(started).toMatchObject({ status: "started", created: true });
+  });
+
+  it("형식 버전이 다르거나 조건 자료형이 어긋난 계획, 형식 버전이 없는 시험 기록은 깨진 것이다", async () => {
+    const plan = await approvedPlan();
+    const path = join(practiceDir(dir), "plans", `${plan.planId}.json`);
+    const original = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(path, JSON.stringify({ ...original, examSchema: 999 }));
+    expect(await loadPlan(dir, plan.planId)).toBeNull();
+    await writeFile(path, JSON.stringify({ ...original, conditions: { ...original.conditions, runs: "1" } }));
+    expect(await loadPlan(dir, plan.planId)).toBeNull();
+    await writeFile(path, JSON.stringify(original));
+    const started = await startExam(dir, { planId: plan.planId, fingerprint: plan.fingerprint }, clock());
+    if (started.status !== "started") throw new Error("시작 실패");
+    const examFile = join(practiceDir(dir), "exams", started.examId, "exam.json");
+    const exam = JSON.parse(await readFile(examFile, "utf8"));
+    delete exam.examSchema;
+    await writeFile(examFile, JSON.stringify(exam));
+    expect(await startExam(dir, { planId: plan.planId, fingerprint: plan.fingerprint }, clock())).toMatchObject({ status: "broken", examId: started.examId });
   });
 });

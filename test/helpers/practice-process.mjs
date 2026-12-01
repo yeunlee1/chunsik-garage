@@ -24,6 +24,24 @@ switch (mode) {
     setTimeout(() => process.exit(0), 50);
     break;
   }
+  case "grandchild-then-sleep": {
+    // 통로를 쥔 손자(약 2초)를 남기고 직접 자식은 오래 잔다(시간 초과로 끝내게 한다)
+    if (process.platform === "win32") spawn("cmd.exe", ["/d", "/c", "ping -n 3 127.0.0.1 >nul"], { stdio: "inherit", windowsHide: true });
+    else spawn("sleep", ["2"], { stdio: "inherit" });
+    setTimeout(() => process.exit(0), 4000);
+    break;
+  }
+  case "exact": {
+    // 정확히 n바이트를 쓰고 자체 종료 시간까지 기다린다
+    selfLimit(4000);
+    process.stdout.write("y".repeat(Number(process.argv[3])));
+    setTimeout(() => {}, 4000);
+    break;
+  }
+  case "ignore-stdin":
+    process.stdout.write("ok");
+    process.exit(0);
+    break;
   case "flood": {
     selfLimit(5000);
     const chunk = "x".repeat(64 * 1024);

@@ -123,6 +123,73 @@ describe("실행과 종료", () => {
     expect(never).toMatchObject({ outcome: "cancelled", spawnError: null, exit: null, killed: false });
   });
 
+  it("끝내기를 시작한 때부터 정리 한도 하나 안에 확정하고, 확정한 결과는 늦은 이벤트로 바뀌지 않는다", async () => {
+    const result = await runManaged({ command: node, args: [sample, "grandchild-then-sleep"], env, timeoutMs: 150, closeGraceMs: 400 });
+    const settledAt = Date.now();
+    expect(result.outcome).toBe("timeout");
+    expect(result.outputIncomplete).toBe(true);
+    expect(settledAt - result.startedAtMs).toBeLessThan(150 + 400 + 400);
+    const snapshot = JSON.stringify(result);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(JSON.stringify(result)).toBe(snapshot);
+  });
+
+  it("끝내라는 신호가 먹지 않아도 정리 한도에 미회수로 확정하고, 자식이 나중에 끝나도 결과는 그대로다", async () => {
+    let pid = 0;
+    const result = await runManaged({
+      command: node,
+      args: [sample, "sleep", "1500"],
+      env,
+      timeoutMs: 100,
+      closeGraceMs: 300,
+      onSpawn: (child) => {
+        pid = child.pid!;
+        // 신호 전달이 실패하는 상황을 흉내 낸다(Windows 분기는 child.kill을 쓴다)
+        child.kill = () => true;
+      },
+    });
+    const settledAt = Date.now();
+    expect(result).toMatchObject({ outcome: "timeout", unreaped: true, exit: null, externalChildren: "unverified" });
+    expect(settledAt - result.startedAtMs).toBeLessThan(100 + 300 + 300);
+    const snapshot = JSON.stringify(result);
+    while (isAlive(pid)) await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(JSON.stringify(result)).toBe(snapshot);
+  });
+
+  it("onSpawn 안의 취소도 받고, 콜백이 던지면 거절하지 않고 자식을 끝낸 뒤 callback_error다", async () => {
+    const abort = new AbortController();
+    const cancelled = await runManaged({ command: node, args: [sample, "sleep", "4000"], env, timeoutMs: 5000, signal: abort.signal, onSpawn: () => abort.abort() });
+    expect(cancelled).toMatchObject({ outcome: "cancelled", killed: true });
+    const thrown = await runManaged({ command: node, args: [sample, "sleep", "4000"], env, timeoutMs: 5000, onSpawn: () => { throw new TypeError("boom"); } });
+    expect(thrown).toMatchObject({ outcome: "callback_error", callbackError: "TypeError", killed: true });
+    expect(thrown.exit).not.toBeNull();
+    const fromStdout = await runManaged({ command: node, args: [sample, "exact", "10"], env, timeoutMs: 5000, onStdout: () => { throw new RangeError("bad"); } });
+    expect(fromStdout).toMatchObject({ outcome: "callback_error", callbackError: "RangeError" });
+  });
+
+  it("출력이 정확히 한도에 닿아도 끝내기를 시작하고, 버린 바이트가 없으면 잘림은 아니다", async () => {
+    const result = await runManaged({ command: node, args: [sample, "exact", "5000"], env, timeoutMs: 5000, maxOutputBytes: 5000 });
+    expect(result).toMatchObject({ outcome: "output_limit", limitReached: true, truncated: false, killed: true });
+    expect(result.stdout.length).toBe(5000);
+  });
+
+  it("생성 실패는 실제로 닫힌 시각을 남기고, 동기 생성 오류는 닫힘 없이 spawn_failed다", async () => {
+    const missing = await runManaged({ command: join(import.meta.dirname, "no-such-program.exe"), args: [], env, timeoutMs: 2000 });
+    expect(missing.outcome).toBe("spawn_failed");
+    expect(missing.closed === (missing.closeAtMs !== null)).toBe(true);
+    const invalid = await runManaged({ command: node, args: ["bad\u0000arg"], env, timeoutMs: 2000 });
+    expect(invalid).toMatchObject({ outcome: "spawn_failed", closed: false, closeAtMs: null, exit: null });
+    expect(invalid.spawnError).not.toBeNull();
+  });
+
+  it("자식이 표준 입력을 읽지 않고 끝나 입력을 다 넘기지 못하면 그 오류를 남긴다", async () => {
+    const result = await runManaged({ command: node, args: [sample, "ignore-stdin"], env, timeoutMs: 5000, stdin: "z".repeat(16 * 1024 * 1024) });
+    expect(result.outcome).toBe("exited");
+    expect(result.stdout).toBe("ok");
+    expect(typeof result.stdinError).toBe("string");
+  });
+
   it("취소와 정상 종료가 겹쳐도 결과는 하나이고 예외가 없다", async () => {
     const outcomes = new Set<string>();
     for (let i = 0; i < 5; i++) {

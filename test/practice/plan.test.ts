@@ -114,6 +114,8 @@ describe("로컬 계획", () => {
   it("실행 파일이 없거나 Windows가 아니면 미지원 사유를 보인다", async () => {
     expect((await makeLocalPlan(dir, { ...environment, env: { PATH: join(home, "none") } }, options, clock())).unsupported).toBe("codex_not_found");
     expect((await makeLocalPlan(dir, { ...environment, platform: "darwin" }, options, clock())).unsupported).toBe("os_not_supported_yet");
+    expect((await makeLocalPlan(dir, { ...environment, osRelease: "10.0.19045" }, options, clock())).unsupported).toBe("windows_version_not_supported");
+    expect((await makeLocalPlan(dir, { ...environment, osRelease: "garbage" }, options, clock())).unsupported).toBe("windows_version_not_supported");
   });
 
   it("셸 정의에서 codex에 보태는 인수를 읽고 확인한 인수만 넘긴다", () => {

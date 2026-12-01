@@ -65,7 +65,12 @@ describe("머리말", () => {
   it("허락 규칙은 명령별이다. 일반 점검과 로컬 실전 계획은 묻지 않고 돌고, 실전 정책 조회·응시·조회·취소·내부 명령은 규칙에 없다(0.7.0)", () => {
     const rules = [...head["allowed-tools"]!.matchAll(/Bash\(([^)]*)\)/g)].map((match) => match[1]!);
     expect(head["allowed-tools"]!.replace(/Bash\([^)]*\)/g, "").replace(/[,\s]/g, "")).toBe("");
-    const allowed = (command: string): boolean => rules.some((rule) => (rule.endsWith(" *") ? command.startsWith(rule.slice(0, -1)) : command === rule));
+    // 끝의 " *"는 인자가 없는 맨 명령에도 맞는다(공식 와일드카드 규칙)
+    const allowed = (command: string): boolean => rules.some((rule) => (rule.endsWith(" *") ? command === rule.slice(0, -2) || command.startsWith(rule.slice(0, -1)) : command === rule));
+    expect(allowed(`${COMMAND} practice plan`)).toBe(true);
+    expect(allowed(`${COMMAND} practice`)).toBe(false);
+    expect(allowed(`${COMMAND} practice planx`)).toBe(false);
+    expect(allowed(`${COMMAND} practiceplan`)).toBe(false);
     expect(rules).toContain(`${COMMAND} checkup *`);
     expect(allowed(`${COMMAND} checkup --lang ko`)).toBe(true);
     expect(allowed(`${COMMAND} practice plan --lang ko`)).toBe(true);
@@ -344,7 +349,7 @@ describe("알림 표", () => {
     const known = new Set<string>([...RUN_NOTICE_KINDS, ...NOTICE_KINDS]);
     const practice = section("## 13. Practical exam (pilot)");
     for (const kind of kindsIn(body.replace(practice, ""))) expect([kind, known.has(kind)]).toEqual([kind, true]);
-    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "retest_already_used"]);
+    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "retest_already_used", "consent_required"]);
     for (const kind of kindsIn(practice)) expect([kind, practiceStatuses.has(kind)]).toEqual([kind, true]);
     expect(kindsIn(section("## 3. What to tell the user"))).toEqual(["score_withheld"]);
   });

@@ -174,6 +174,7 @@ This never changes the score. Do it only when the user asks for a deep checkup o
 
 3. Relay what was removed and what was kept. Never delete files in that folder yourself.
 4. `clean --all` also forgets the web chat exports the user added (section 12). The export files themselves are not touched.
+5. `clean --all` also removes the practical exam data (section 13), including the index that leaves exam sessions out of later checkups. Before running it, tell the user that after this, old exam sessions can be told apart only by the marks left in the records and some may count as usual use, and that the Codex records and anything sent to providers stay. While an exam is running, the practical exam data is kept and the rest is removed. Plain `clean` removes only expired practical exam data.
 
 ## 9. AQ badge
 
@@ -238,10 +239,14 @@ The checkup can also count the user's web chats from the data export file the us
 
 The practical exam lets Codex on Windows 11 solve three small Node.js tasks on its own in fresh sessions and gives a separate score out of 100. It runs real Codex sessions with the user's own settings and uses the user's quota, so start it only when the user asks for it. Only making a plan runs without asking; every other practical exam command asks the user for permission, and the settings check and the exam each open a dialog box on the user's screen that only the user can approve.
 
-1. Make a plan. This reads local files only:
+1. Make a plan. This contacts nothing: it reads the local Codex settings, saves the plan on this PC, and removes expired practical exam data under the retention rule. If the user asked for a cost limit, use the second command with the currency and amount the user gave (for example KRW:5000):
 
    ```bash
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --lang <lang>
+   ```
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --max-cost <currency>:<amount> --lang <lang>
    ```
 
    For a retest of an earlier exam the user names, run this instead. A retest runs the three tasks twice more:
@@ -250,7 +255,7 @@ The practical exam lets Codex on Windows 11 solve three small Node.js tasks on i
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --retest-of <exam ID> --lang <lang>
    ```
 
-   Relay what will run (the sessions and the minutes in the load), the settings found, the notes of what was not checked, and the cost cap. If the status is `unsupported`, say why in one line and stop.
+   Relay what will run (the sessions and the minutes in the load), the settings found, the notes of what was not checked, and the cost cap. Say the usage is not known before it runs. Codex cannot enforce a cost limit, so a plan with one will not start; to change or drop the limit, make a new plan, and both approvals start over. If the status is `unsupported`, say why in one line and stop.
 2. Settings check. Show the user the consent text of the plan in full and ask whether to run the check. Only if the user says yes, run the command below. The program opens a dialog box; tell the user to answer it there. Never approve it for the user and never run this command without the user's yes:
 
    ```bash
@@ -264,7 +269,7 @@ The practical exam lets Codex on Windows 11 solve three small Node.js tasks on i
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice start --plan <plan ID> --confirm --lang <lang>
    ```
 
-   On `started`, give the exam ID and say the exam runs in the background. `cost_cap_unenforceable` means Codex cannot enforce the cost cap the user asked for, so nothing started. `launch_failed` means the exam program could not start; offer to run the same command again. `retest_already_used` means that exam already had its retest.
+   On `started`, give the exam ID and say the exam runs in the background. `declined` means the user said no in the dialog box; `pending` means it could not be shown or was closed. `consent_required` means the settings changed since the plan, so make a new plan. `cost_cap_unenforceable` means Codex cannot enforce the cost cap the user asked for, so nothing started. `launch_failed` means the exam program could not start; offer to run the same command again. `retest_already_used` means that exam already had its retest.
 4. Progress, cancel, and result, when the user asks:
 
    ```bash
@@ -279,6 +284,6 @@ The practical exam lets Codex on Windows 11 solve three small Node.js tasks on i
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice result <exam ID> --lang <lang>
    ```
 
-   Relay the status text as it is. For the result, relay the headline, then for each task its title, status, the points for behavior, regression, and report out of their maximums, and the next step. If there is a comparison, relay its runs by date, and the median, lowest, and highest only when the output gives them. Say the score is kept until the date in the expiry. `expired` means only the date, tool, and whether it finished remain. Never compute, round, or change a number.
+   Relay the status text as it is. For cancel, `requested` means no new task will start and the running task is being stopped where the program can; `finished` means the exam had already finished or started grading; `busy` means try again in a moment. For the result, relay the headline, then for each task its title, status, the points for behavior, regression, and report out of their maximums, and the next step. If there is a comparison, relay its runs by date, and the median, lowest, and highest only when the output gives them. Say the score is kept until the date in the expiry. `expired` means only the date, tool, and whether it finished remain. Never compute, round, or change a number.
 5. The practical score is separate from the AQ. Never add it to the AQ, the history, or the badge, and never compare the two as one score.
 6. Never run `practice public` or `practice supervise` yourself. They are for the exam program and the model taking the exam.

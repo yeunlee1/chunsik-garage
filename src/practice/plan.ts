@@ -376,8 +376,13 @@ export function expectedLoad(runs: number): { sessions: number; solveMs: number;
 }
 
 /** 지원 여부: Windows·codex.exe·설정을 읽을 수 있을 때만 이 시범의 대상이다 */
+/** Windows 11의 첫 빌드. 그보다 낮거나 알 수 없으면 시범 범위(Windows 11) 밖이다 */
+const WINDOWS_11_BUILD = 22000;
+
 export function unsupportedReason(facts: LocalFacts, platform: NodeJS.Platform): string | null {
   if (platform !== "win32") return "os_not_supported_yet";
+  const build = /\b10\.0\.(\d+)\b/.exec(facts.os);
+  if (build === null || Number(build[1]) < WINDOWS_11_BUILD) return "windows_version_not_supported";
   if (facts.executable.path === null) return "codex_not_found";
   if (facts.config.status === "unparsable") return "config_unparsable";
   if (facts.config.status === "unreadable") return "config_unreadable";

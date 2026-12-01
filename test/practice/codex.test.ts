@@ -79,6 +79,10 @@ describe("앱 서버 정책", () => {
     expect(open.summary).toMatchObject({ networkAccess: true, writableRoots: 1 });
     expect(open.warnings).toEqual(["network_allowed", "extra_writable_roots"]);
     expect(open.summary).not.toEqual(judgePolicy(ok, null, 0, ctx).summary);
+    const other = judgePolicy({ ...ok, sandbox_workspace_write: { network_access: true, writable_roots: ["C:/y"] } }, null, 0, ctx);
+    expect(other.summary.writableRoots).toBe(1);
+    expect(other.summary.writableRootsDigest).not.toBe(open.summary.writableRootsDigest);
+    expect(judgePolicy(ok, null, 0, { version: "0.172.0-beta.1", platform: "win32" }).reasons).toEqual(["codex_version_unverified"]);
   });
 
   it("초기화 전 답·관리 요구 누락이나 모양 오류·비정상 종료는 조회 실패다", async () => {
@@ -88,6 +92,9 @@ describe("앱 서버 정책", () => {
     expect(await readAppServer(launch, envOf({ config, requirements: { allowedApprovalPolicies: "never" } }), home, fakeRunner())).toEqual({ status: "failed", reason: "requirements_shape" });
     expect(await readAppServer(launch, envOf({ config, exitCode: 9 }), home, fakeRunner())).toEqual({ status: "failed", reason: "app_server_exit" });
     expect(await readAppServer(launch, envOf({ config, nullLine: true }), home, fakeRunner())).toMatchObject({ status: "ok" });
+    expect(await readAppServer(launch, envOf({ config, initResult: [] }), home, fakeRunner(), 1500)).toMatchObject({ status: "failed" });
+    expect(await readAppServer(launch, envOf({ config, initResult: {} }), home, fakeRunner(), 1500)).toMatchObject({ status: "failed" });
+    expect(await codexVersion(launch, envOf({ version: "0.172.0-beta.1" }), fakeRunner())).toBe("0.172.0-beta.1");
   }, 20_000);
 });
 

@@ -1,4 +1,5 @@
 // 2교시 Codex 어댑터: 동의 뒤 앱 서버로 설정·관리 정책을 읽어 무인 응시 가능 여부를 판단하고, 평소 설정의 codex exec를 고정 인수로 띄워 JSONL에서 허용한 필드만 읽는다
+import { createHash } from "node:crypto";
 import { PROGRAM_VERSION } from "../version.ts";
 import type { PolicyQuery } from "./consent.ts";
 import { runManaged, type ManagedResult, type ManagedSpec } from "./process.ts";
@@ -30,7 +31,8 @@ const cleanEnv = (env: NodeJS.ProcessEnv): Record<string, string> => {
 export async function codexVersion(launch: CodexLaunch, env: NodeJS.ProcessEnv, run: Runner = runManaged): Promise<string | null> {
   const result = await run({ command: launch.executable, args: [...launch.shellArgs, "--version"], env: cleanEnv(env), timeoutMs: 30_000, closeGraceMs: 5000 });
   if (result.outcome !== "exited" || result.exit?.code !== 0) return null;
-  return /\b(\d+\.\d+\.\d+)\b/.exec(result.stdout)?.[1] ?? null;
+  const match = /(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/.exec(result.stdout);
+  return match?.[1] ?? null;
 }
 
 export type AppServerRead = { status: "ok"; config: Record<string, unknown>; requirements: Record<string, unknown> | null } | { status: "failed"; reason: string };
@@ -81,7 +83,8 @@ export async function readAppServer(launch: CodexLaunch, env: NodeJS.ProcessEnv,
         if (answers.has(message.id)) continue;
         answers.set(message.id, { result: message.result, error: message.error });
         if (message.id === 0) {
-          if (message.error !== undefined || typeof message.result !== "object" || message.result === null) {
+          const init = message.result as { userAgent?: unknown } | null;
+          if (message.error !== undefined || typeof init !== "object" || init === null || Array.isArray(init) || typeof init.userAgent !== "string") {
             stdin?.end();
             continue;
           }
@@ -131,6 +134,8 @@ export interface PolicyJudgement {
     /** workspace-write의 네트워크 허용(설정 값, 없으면 null)과 추가로 쓸 수 있는 경로 수 */
     networkAccess: boolean | null;
     writableRoots: number;
+    /** 추가 쓰기 경로 목록의 지문(같은 개수의 다른 경로를 가른다, 경로 원문은 두지 않는다) */
+    writableRootsDigest: string | null;
     managedApprovals: string[] | null;
     managedSandboxes: string[] | null;
     version: string | null;
@@ -168,7 +173,9 @@ export function judgePolicy(config: Record<string, unknown>, requirements: Recor
   }
   const workspaceWrite = typeof config.sandbox_workspace_write === "object" && config.sandbox_workspace_write !== null ? (config.sandbox_workspace_write as Record<string, unknown>) : null;
   const networkAccess = typeof workspaceWrite?.network_access === "boolean" ? workspaceWrite.network_access : null;
-  const writableRoots = Array.isArray(workspaceWrite?.writable_roots) ? workspaceWrite.writable_roots.length : 0;
+  const roots = Array.isArray(workspaceWrite?.writable_roots) ? workspaceWrite.writable_roots.map(String).sort() : [];
+  const writableRoots = roots.length;
+  const writableRootsDigest = roots.length === 0 ? null : createHash("sha256").update(JSON.stringify(roots)).digest("hex");
   if (networkAccess === true) warnings.push("network_allowed");
   if (writableRoots > 0) warnings.push("extra_writable_roots");
   if (allowRules > 0) warnings.push("rules_allow_outside_sandbox");
@@ -178,7 +185,7 @@ export function judgePolicy(config: Record<string, unknown>, requirements: Recor
     supported: reasons.length === 0,
     reasons,
     warnings,
-    summary: { approvalOverride: "never", reviewer, sandbox, windowsSandbox, outsideWrites: sandbox === "danger-full-access" ? "unrestricted" : "restricted", networkAccess, writableRoots, managedApprovals, managedSandboxes, version: context.version },
+    summary: { approvalOverride: "never", reviewer, sandbox, windowsSandbox, outsideWrites: sandbox === "danger-full-access" ? "unrestricted" : "restricted", networkAccess, writableRoots, writableRootsDigest, managedApprovals, managedSandboxes, version: context.version },
   };
 }
 

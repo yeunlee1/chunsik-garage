@@ -145,6 +145,26 @@ describe("수집 전 가르기", () => {
     expect(grown.read.files).toBe(same.read.files + 1);
   });
 
+  it("본문 ID로만 찾은 시험 스레드도 끝난 바이트 뒤의 일반분을 살리고, 일반분만 세며 도구를 쓴 것으로 본다", async () => {
+    const examLines = [meta(ID(7), "C:/exam"), user("exam"), record("r7", 900)];
+    const path = await rollout(27, examLines, { nameTime: "12-20-00" });
+    const { stat, appendFile } = await import("node:fs/promises");
+    const size = (await stat(path)).size;
+    await appendFile(path, `${user("later general")}\n${record("r7c", 40)}\n`);
+    const result = await collect({ threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map(), endBytes: new Map([[ID(7), size]]) });
+    expect(result.detected).toBe(true);
+    const tail = result.summaries.find((summary) => summary.sessionId === ID(7));
+    expect(Object.values(tail!.days).reduce((sum, day) => sum + day.responses, 0)).toBe(1);
+    expect(result.read.listedBytes).toBe((await stat(path)).size - size);
+  });
+
+  it("표식은 앞쪽 사용자 입력에서만 찾고 어시스턴트 출력에 인용된 것은 보지 않는다", async () => {
+    const assistantLine = line("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "quoting aq-exam-marker-999" }] });
+    await rollout(31, [line("session_meta", { id: ID(31), cli_version: "0.172.0", thread_source: "user" }), user("my usual work"), assistantLine, record("r31", 100)]);
+    const result = await collect({ threadIds: new Set(), workspaces: [], endedAtMs: new Map(), markers: ["aq-exam-marker-999"] });
+    expect(result.summaries.map((summary) => summary.sessionId)).toEqual([ID(31)]);
+  });
+
   it("본문의 세션 ID가 등록된 시험 스레드면 파일 이름이 달라도 시험이다", async () => {
     await generalOnly();
     const a = general(await collect({ threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map() }));

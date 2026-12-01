@@ -25,7 +25,7 @@ if (sub === "app-server") {
   rl.on("line", (line) => {
     const message = JSON.parse(line);
     if (scenario.nullLine && message.method === "initialize") process.stdout.write("null\n");
-    if (message.method === "initialize" && scenario.appServer !== "skip-init") send({ id: message.id, result: { userAgent: "fake" } });
+    if (message.method === "initialize" && scenario.appServer !== "skip-init") send({ id: message.id, result: scenario.initResult ?? { userAgent: "fake" } });
     else if (message.method === "config/read") send({ id: message.id, result: { config: scenario.config ?? {} } });
     else if (message.method === "configRequirements/read") send(scenario.requirementsError ? { id: message.id, error: { code: -1, message: "denied" } } : { id: message.id, result: scenario.requirementsResult ?? { requirements: scenario.requirements ?? null } });
   });

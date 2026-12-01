@@ -46,15 +46,31 @@ async function prefixPrints(file: CodexLogFile, endBytes: number, options: Codex
   }
 }
 
-/** 기록에 표식 가운데 하나가 있는지(크기 한도 안에서만 본다) */
+/** 기록의 앞쪽 사용자 입력(세 개까지)에 첫 안내 표식이 있는지(크기 한도 안에서만, 어시스턴트 출력에 인용된 것은 보지 않는다) */
 async function hasMarker(path: string, size: number | null, markers: readonly string[]): Promise<boolean> {
   if (markers.length === 0 || size === null || size > MARKER_SCAN_LIMIT) return false;
+  let text: string;
   try {
-    const text = (await readBytes(path)).toString("utf8");
-    return markers.some((marker) => text.includes(marker));
+    text = (await readBytes(path)).toString("utf8");
   } catch {
     return false;
   }
+  let seen = 0;
+  for (const raw of text.split("\n")) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    const payload = typeof parsed === "object" && parsed !== null ? (parsed as { payload?: { type?: unknown; role?: unknown; content?: unknown; message?: unknown } }).payload : undefined;
+    const isUser = (payload?.type === "message" && payload.role === "user") || payload?.type === "user_message";
+    if (!isUser) continue;
+    const body = JSON.stringify(payload.content ?? payload.message ?? "");
+    if (markers.some((marker) => body.includes(marker))) return true;
+    if (++seen >= 3) return false;
+  }
+  return false;
 }
 
 export const CODEX_PARSER_ID = `codex@${CODEX_PARSER_VERSION}`;
@@ -295,6 +311,9 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
       if (typeof result === "string") continue;
       if (exclude.threadIds.has(result.summary.sessionId)) {
         examByContent.add(group);
+        const endBytes = exclude.endBytes?.get(result.summary.sessionId);
+        const copy = result.file;
+        if (endBytes !== undefined && !copy.compressed && copy.size !== null && copy.size > endBytes) resumed.push({ group, copy, endBytes });
         continue;
       }
       const root = workspaceOf(result.summary.cwd, exclude.workspaces);
@@ -358,12 +377,14 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
       const prefix = await prefixPrints(copy, endBytes, options);
       const parsed = await parseCopy(copy, prefix, options);
       const record: RecordRead = { canonical: copy, file: copy, key: null, ...parsed, digest: sharedDigest(parsed.prints, prefix), fromCache: false, storable: false, failed: false };
+      // 읽은 양은 끝난 바이트 뒤의 일반분만 센다
+      record.bytesRead = Math.max(0, (copy.size ?? 0) - endBytes);
       prefixOf.set(record, prefix);
       reads.push(record);
       readOf.set(group, record);
       counted.push(group);
       read.files++;
-      read.listedBytes += copy.size ?? 0;
+      read.listedBytes += Math.max(0, (copy.size ?? 0) - endBytes);
     } catch {
       mixedSessions++;
     }
@@ -521,7 +542,7 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
     tool: "codex",
     home,
     // 시험 기록만 있으면(평소에 쓴 기록이 없으면) 이 도구를 평소 쓴 것으로 보지 않는다
-    detected: list.sessionsFound && !(allGroups.length > 0 && groups.length - examByContent.size === 0),
+    detected: list.sessionsFound && !(allGroups.length > 0 && groups.length - examByContent.size === 0 && prefixOf.size === 0),
     summaries,
     read,
     visibleFrom: visibleFrom(summaries, read.olderThanWindow, windows.collectDates[0]!),

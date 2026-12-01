@@ -81,8 +81,8 @@ async function addExam(home: string, mixed: boolean) {
   await registerOrigin(state, EXAM, { item: "ledger", workspace: ws, marker: "m", registeredAt: T });
   await attachThread(state, EXAM, "ledger", ID(7));
   const bytes = await rollout(home, 7, ws, { nameTime: "12-20-00" });
-  // 섞인 경우는 문항이 끝난 뒤 같은 스레드에 일반 대화가 이어진 것(끝났을 때보다 기록이 커짐)
-  await finishOrigin(state, EXAM, "ledger", new Date(FILE_TIME).toISOString(), mixed ? bytes - 10 : bytes);
+  // 섞였을 수 있는 경우: 끝난 바이트를 남기지 못했고 끝난 시각 뒤에 바뀐 시험 스레드(나눌 수 없어 귀속 불명)
+  await finishOrigin(state, EXAM, "ledger", new Date(FILE_TIME).toISOString(), mixed ? null : bytes);
   // 스레드 ID를 등록하기 전에 끊긴 시험 세션(cwd로만 가른다)
   await rollout(home, 8, join(ws, "src"), { nameTime: "12-30-00" });
 }

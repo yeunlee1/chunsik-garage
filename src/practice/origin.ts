@@ -118,6 +118,10 @@ export interface CodexExclusion {
   endedAtMs: ReadonlyMap<string, number>;
   /** 스레드마다 문항이 끝났을 때 기록 파일의 바이트. 있으면 시각 대신 이것으로 이어 쓰기를 판단한다 */
   endBytes?: ReadonlyMap<string, number>;
+  /** 문항 폴더마다 등록한 시각(ms). 그보다 먼저 시작한 세션은 같은 폴더여도 시험이 아니다 */
+  workspaceSince?: ReadonlyMap<string, number>;
+  /** 첫 안내에 넣은 표식. cwd가 없는 기록은 이것으로 가른다 */
+  markers?: readonly string[];
 }
 
 export function codexExclusion(index: OriginIndex): CodexExclusion {
@@ -125,9 +129,14 @@ export function codexExclusion(index: OriginIndex): CodexExclusion {
   const workspaces: string[] = [];
   const endedAtMs = new Map<string, number>();
   const endBytes = new Map<string, number>();
+  const workspaceSince = new Map<string, number>();
+  const markers: string[] = [];
   for (const record of index.records) {
     for (const entry of record.entries) {
       workspaces.push(entry.workspace);
+      const since = Date.parse(entry.registeredAt);
+      if (Number.isFinite(since)) workspaceSince.set(entry.workspace, since);
+      if (entry.marker !== "") markers.push(entry.marker);
       if (entry.threadId === null) continue;
       threadIds.add(entry.threadId);
       if (typeof entry.endBytes === "number") endBytes.set(entry.threadId, entry.endBytes);
@@ -135,12 +144,17 @@ export function codexExclusion(index: OriginIndex): CodexExclusion {
       if (Number.isFinite(ended)) endedAtMs.set(entry.threadId, ended);
     }
   }
-  return { threadIds, workspaces, endedAtMs, endBytes };
+  return { threadIds, workspaces, endedAtMs, endBytes, workspaceSince, markers };
 }
 
-/** cwd가 시험 문항 폴더이거나 그 아래인지(정확한 경계로 본다) */
-export function insideWorkspace(cwd: string | null, workspaces: readonly string[]): boolean {
-  if (cwd === null) return false;
+/** cwd가 든 시험 문항 폴더(정확한 경계로 본다). 없으면 null이다 */
+export function workspaceOf(cwd: string | null, workspaces: readonly string[]): string | null {
+  if (cwd === null) return null;
   const path = normalizePath(cwd);
-  return workspaces.some((root) => path === root || path.startsWith(`${root}/`));
+  return workspaces.find((root) => path === root || path.startsWith(`${root}/`)) ?? null;
+}
+
+/** cwd가 시험 문항 폴더이거나 그 아래인지 */
+export function insideWorkspace(cwd: string | null, workspaces: readonly string[]): boolean {
+  return workspaceOf(cwd, workspaces) !== null;
 }

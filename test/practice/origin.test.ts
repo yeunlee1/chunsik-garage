@@ -126,15 +126,40 @@ describe("수집 전 가르기", () => {
     expect(result.practice.mixedSessions).toBe(1);
   });
 
-  it("끝났을 때 바이트를 알면 옮기기·속성 바꾸기(시각만 늦음)는 섞임이 아니고 커졌을 때만 섞임이다", async () => {
+  it("끝났을 때 바이트를 알면 시각만 늦은 것은 섞임이 아니고, 이어 쓴 일반 대화는 앞부분을 빼고 일반으로 센다", async () => {
     await generalOnly();
     const path = await rollout(7, [meta(ID(7), "C:/exam"), user("exam"), record("r7", 900)], { nameTime: "12-20-00", mtimeMs: FILE_TIME + 3_600_000 });
-    const { stat } = await import("node:fs/promises");
+    const { stat, appendFile } = await import("node:fs/promises");
     const size = (await stat(path)).size;
-    const same = await collect({ threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map([[ID(7), FILE_TIME]]), endBytes: new Map([[ID(7), size]]) });
-    expect(same.practice.mixedSessions).toBe(0);
-    const grown = await collect({ threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map([[ID(7), FILE_TIME]]), endBytes: new Map([[ID(7), size - 5]]) });
-    expect(grown.practice.mixedSessions).toBe(1);
+    const exclusion = { threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map([[ID(7), FILE_TIME]]), endBytes: new Map([[ID(7), size]]) };
+    const same = await collect(exclusion);
+    expect(same.practice).toEqual({ excludedRecords: 1, mixedSessions: 0 });
+    expect(same.summaries.map((summary) => summary.sessionId)).not.toContain(ID(7));
+    await appendFile(path, `${user("general follow-up")}\n${record("r7b", 50)}\n`);
+    const grown = await collect(exclusion);
+    expect(grown.practice.mixedSessions).toBe(0);
+    const tail = grown.summaries.find((summary) => summary.sessionId === ID(7));
+    expect(tail).toBeDefined();
+    const responses = Object.values(tail!.days).reduce((sum, day) => sum + day.responses, 0);
+    expect(responses).toBe(1);
+    expect(grown.read.files).toBe(same.read.files + 1);
+  });
+
+  it("본문의 세션 ID가 등록된 시험 스레드면 파일 이름이 달라도 시험이다", async () => {
+    await generalOnly();
+    const a = general(await collect({ threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map() }));
+    await rollout(17, [meta(ID(7), "C:/exam"), user("exam copy"), record("r17", 400)], { nameTime: "12-50-00" });
+    const b = general(await collect({ threadIds: new Set([ID(7)]), workspaces: [], endedAtMs: new Map() }));
+    expect(b).toEqual(a);
+  });
+
+  it("스레드 ID 없이 끊긴 시험: 등록보다 먼저 만든 같은 폴더의 일반 기록은 일반이고, cwd가 없으면 첫 안내 표식으로 가른다", async () => {
+    const ws = "c:/tmp/aq-practice-ledger-xyz";
+    await rollout(21, [meta(ID(21), ws), user("before registration"), record("r21", 100)], { nameTime: "11-00-00", mtimeMs: FILE_TIME - 3_600_000 });
+    await rollout(22, [line("session_meta", { id: ID(22), cli_version: "0.172.0", thread_source: "user" }), user("aq-exam-marker-123 fix the ledger"), record("r22", 100)], { nameTime: "12-05-00" });
+    const result = await collect({ threadIds: new Set(), workspaces: [ws], endedAtMs: new Map(), workspaceSince: new Map([[ws, FILE_TIME - 60_000]]), markers: ["aq-exam-marker-123"] });
+    expect(result.summaries.map((summary) => summary.sessionId)).toEqual([ID(21)]);
+    expect(result.practice.excludedRecords).toBe(1);
   });
 
   it("이름만 같은 일반 폴더(문항 폴더의 형제)는 시험으로 보지 않는다", async () => {

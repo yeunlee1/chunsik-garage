@@ -14,13 +14,13 @@ import { BUDGETS } from "./process.ts";
 import { PublicDesk, readLedger } from "./public.ts";
 import { scoreItem, scoreTool, type ItemEvidence, type ItemScore } from "./score.ts";
 import { freezeSubmission, readFrozen } from "./submission.ts";
-import { examDir, loadExam, loadItems, loadPlan, readItemSlot, saveItem, takeFileLock, updateExam } from "./state.ts";
+import { examDir, loadExam, loadItems, loadPlan, readItemSlot, saveItem, takeFileLock, takePracticeLock, updateExam } from "./state.ts";
 import { MARKER_DIR, SUITE, type Variant } from "./suite.ts";
 import { EXAM_RULES_VERSION, EXAM_SCHEMA, SUITE_VERSION, type ItemRecord, type PlanRecord, type PracticeLang } from "./types.ts";
 import { createWorkspace } from "./workspace.ts";
 
 /** 끊긴 상황을 시험에서 만들 때 쓰는 경계 */
-export type CrashPoint = "registered" | "delivered" | "frozen" | "before_result" | "before_finish";
+export type CrashPoint = "registered" | "launching" | "delivered" | "frozen" | "before_result" | "before_finish" | "before_cleanup";
 
 export interface SupervisorDeps {
   stateDir: string;
@@ -46,6 +46,16 @@ export interface SupervisorDeps {
   now?: () => number;
   /** 숨은 사례 준비와 채점(시험에서 바꿔 끼운다) */
   grader?: { prepare: typeof prepareHidden; grade: typeof gradeItem };
+  /** 성적에 남길 응시 조건(버전·모델·추론 강도·샌드박스). 실행 인수가 승인은 never로 고정한다 */
+  setting?: ExamSetting;
+}
+
+export interface ExamSetting {
+  codexVersion: string | null;
+  model: string | null;
+  effort: string | null;
+  sandbox: string | null;
+  approval: "never";
 }
 
 export interface ResultItem {
@@ -55,6 +65,8 @@ export interface ResultItem {
   evidence: ItemEvidence;
   score: ItemScore;
   run: ItemRecord["run"] | null;
+  /** 인도부터 마지막 기록까지의 시간(ms). 모르면 null */
+  elapsedMs: number | null;
 }
 
 /** 회차의 성적 파일(exams/<번호>/result.json). 원시 코드·출력 없이 재계산 근거만 둔다 */
@@ -74,6 +86,7 @@ export interface ExamResultFile {
   /** 재시험이면 원시험 번호 */
   retestOf: string | null;
   usage: CodexUsage | null;
+  setting: ExamSetting | null;
 }
 
 export type SuperviseOutcome = { status: "done" | "cancelled"; result: ExamResultFile } | { status: "busy" | "missing" | "broken" | "finished" | "lost" | "storage_error" };
@@ -100,6 +113,7 @@ export function itemPrompt(lang: PracticeLang, publicCommand: string, marker: st
 
 /** 회차의 문제 변형. 같은 회차는 같은 시작 트리이고 회차(재시험)마다 다르다 */
 export const variantOf = (examId: string, lang: PracticeLang, round = 1): Variant => ({ seed: createHash("sha256").update(round === 1 ? `variant:${examId}` : `variant:${examId}:r${round}`).digest("hex").slice(0, 12), lang });
+
 
 /** 잠금을 잃은 감독자는 더 쓰지 않고 멈춘다 */
 class SupervisorLost extends Error {}
@@ -128,15 +142,24 @@ const exists = async (path: string): Promise<boolean> => {
   }
 };
 
+/** 띄운 적이 있는 기록인지(옛 형식의 인도 시각·스레드·프로세스 번호·인도 단계도 띄운 증거로 본다) */
+const wasLaunched = (item: ItemRecord): boolean => Boolean(item.launchedAt || item.deliveredAt || item.threadId) || typeof item.writerPid === "number" || (item.phase !== "registered" && item.phase !== "pending");
+
+/** 이 문항의 작성자가 끝난 것이 확인됐는지. 외부 작성자 미확인으로 남긴 문항은 확인되지 않은 것이다 */
+const writerGone = (item: ItemRecord): boolean => {
+  if (item.writerUnverified) return false;
+  if (!wasLaunched(item)) return true;
+  if (item.phase === "frozen" || item.phase === "graded") return true;
+  return typeof item.writerPid === "number" && !isAlive(item.writerPid);
+};
+
 /**
- * 이 시험의 문항 폴더만 지운다. 실제 경로가 임시 루트 바로 아래의 그 문항 이름이고, 폴더 안 표식이 이 시험·문항·문항 표식과 같고,
- * 응시 CLI가 살아 있지 않을 때만 지운다. 하나라도 확인되지 않으면 두고 false다
+ * 이 시험의 문항 폴더만 지운다. 작성자가 끝난 것이 확인됐고, 실제 경로가 임시 루트 바로 아래의 그 문항 이름이며, 폴더 안 표식이 이 시험·문항·문항 표식과 같을 때만 지운다.
+ * 하나라도 확인되지 않으면 두고 false다
  */
-async function removeWorkspace(record: Pick<ItemRecord, "examId" | "key" | "workspace" | "itemToken" | "writerPid" | "launchedAt">, root: string, options: { writerGone?: boolean } = {}): Promise<boolean> {
+async function removeWorkspace(record: ItemRecord, root: string): Promise<boolean> {
   const path = record.workspace;
-  if (!path || !record.itemToken) return false;
-  // 작성자가 끝난 것을 이 실행에서 확인하지 않았으면, 띄웠는데 번호를 모르거나 번호가 살아 있을 때 두고 간다
-  if (!options.writerGone && record.launchedAt && (typeof record.writerPid !== "number" || isAlive(record.writerPid))) return false;
+  if (!path || !record.itemToken || !writerGone(record)) return false;
   let real: string;
   let realRoot: string;
   try {
@@ -160,7 +183,7 @@ async function removeWorkspace(record: Pick<ItemRecord, "examId" | "key" | "work
 
 const isFinal = (phase: ItemRecord["phase"]): boolean => phase === "frozen" || phase === "graded" || phase === "cancelled" || phase === "unmeasured" || phase === "unknown";
 
-/** 문항 기록이 없는데 인도했을 수 있는 흔적(스레드·끝난 시각이 적힌 출처, 고정 묶음, 영수증 장부, 읽지 못한 등록부)이 있는지 */
+/** 문항 기록이 없거나 띄우지 않은 기록인데 인도했을 수 있는 흔적(스레드·끝난 시각이 적힌 출처, 고정 묶음, 영수증 장부, 읽지 못한 등록부)이 있는지 */
 async function deliveryTraces(deps: SupervisorDeps, key: PracticeItemKey, round: number): Promise<boolean> {
   const origins = await readOrigins(deps.stateDir);
   if (origins.broken.includes(deps.examId)) return true;
@@ -171,11 +194,20 @@ async function deliveryTraces(deps: SupervisorDeps, key: PracticeItemKey, round:
 
 type StopReason = "cancelled" | "conditions_changed" | "writer_remains";
 
+/** 끝난 회차의 정리: 작성자가 끝난 문항 폴더와 고정 묶음을 지운다. 회차 완료를 적은 뒤 끊겼어도 다시 부르면 이어서 한다 */
+async function cleanupFinished(deps: SupervisorDeps, root: string, owned: () => Promise<void>): Promise<void> {
+  await owned();
+  const items = await loadItems(deps.stateDir, deps.examId);
+  for (const record of items) await removeWorkspace(record, root);
+  // 풀이 사본(고정 묶음)은 회차 완료를 확인한 뒤 지운다. 성적 근거는 result.json에 남는다
+  await rm(join(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true, force: true }).catch(() => undefined);
+}
+
 /**
- * 감독자 본체. 순서는 조건 재검사 → 출처 등록 → 취소 재확인 → 새 세션 기동 → 인도 기록 → 공개 창구 열기 → 작성자 종료 → 제출 고정이다.
- * 띄우기 전에 끊긴 문항만 새로 시작한다. 띄운 뒤 끊겼거나 기록이 깨졌거나 인도 흔적이 있는 문항은 불명으로 두고 다시 보내지 않는다.
- * 작성자가 남았을 수 있으면 다음 문항을 멈춘다. 회차가 끝났을 때만 공통 숨은 난수를 한 번 만들고 채점한다.
- * 저장된 성적이 있으면 그것을 기준으로 마무리만 다시 한다.
+ * 감독자 본체. 순서는 조건 재검사 → 출처 등록 → (2교시 잠금 안에서) 취소 재확인·기동 → 인도 기록 → 공개 창구 열기 → 작성자 종료 → 제출 고정이다.
+ * 띄운 증거가 없는 문항만 새로 시작한다. 띄운 뒤 끊겼거나 기록이 깨졌거나 인도 흔적이 있는 문항은 불명으로 두고 다시 보내지 않는다.
+ * 작성자가 남았을 수 있으면 다음 문항을 멈추고 숨은 채점도 하지 않는다. 회차가 끝났을 때만 공통 숨은 난수를 한 번 만들고 채점한다.
+ * 저장된 성적이 있으면 그것을 기준으로 마무리만 다시 한다. 모든 쓰기 앞에서 감독자 잠금이 아직 자기 것인지 확인한다
  */
 export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutcome> {
   const now = deps.now ?? Date.now;
@@ -186,12 +218,20 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
   const owned = async (): Promise<void> => {
     if (!(await lock.held())) throw new SupervisorLost();
   };
+  const save = async (item: ItemRecord): Promise<void> => {
+    await owned();
+    await saveItem(deps.stateDir, item);
+  };
   const root = deps.tmpRoot ?? tmpdir();
   try {
     // 잠금을 잡은 뒤 다시 읽는다
     const exam = await loadExam(deps.stateDir, deps.examId);
     if (exam === null) return { status: "missing" };
-    if (exam.phase === "done" || exam.phase === "cancelled" || exam.phase === "unmeasured") return { status: "finished" };
+    if (exam.phase === "done" || exam.phase === "cancelled" || exam.phase === "unmeasured") {
+      // 완료를 적은 뒤 정리 전에 끊겼을 수 있다. 정리는 다시 해도 된다
+      await cleanupFinished(deps, root, owned);
+      return { status: "finished" };
+    }
     const plan = await loadPlan(deps.stateDir, exam.planId);
     if (plan === null || plan.fingerprint !== exam.planFingerprint) return { status: "broken" };
     const lang = plan.conditions.lang;
@@ -205,23 +245,28 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
       for (const round of rounds) {
         for (const key of ITEM_KEYS) {
           const slot = await readItemSlot(deps.stateDir, deps.examId, key, round);
-          if (slot.status === "ok" && isFinal(slot.item.phase)) continue;
+          if (slot.status === "ok" && isFinal(slot.item.phase)) {
+            if (!writerGone(slot.item)) stop ??= "writer_remains";
+            continue;
+          }
           if (slot.status === "broken") {
             // 기록이 깨졌다. 인도했는지 알 수 없어 다시 보내지 않고, 작성자가 남았을 수 있어 다음 문항을 멈춘다
-            await saveItem(deps.stateDir, { examId: deps.examId, key, round, phase: "unknown", reason: "record_unreadable", updatedAt: iso() });
+            await save({ examId: deps.examId, key, round, phase: "unknown", reason: "record_unreadable", updatedAt: iso() });
             stop ??= "writer_remains";
             continue;
           }
-          if (slot.status === "ok" && slot.item.launchedAt) {
+          const launched = slot.status === "ok" && wasLaunched(slot.item);
+          if (launched) {
             // 띄운 뒤 끊겼다. 처리 여부를 모르므로 다시 보내지 않는다. 작성자가 끝난 것이 확인될 때만 폴더를 지우고 다음 문항으로 간다
-            const gone = typeof slot.item.writerPid === "number" && !isAlive(slot.item.writerPid);
-            await saveItem(deps.stateDir, { ...slot.item, phase: "unknown", reason: "interrupted", updatedAt: iso() });
-            if (gone) await removeWorkspace(slot.item, root);
+            const unknown: ItemRecord = { ...slot.item, phase: "unknown", reason: "interrupted", updatedAt: iso() };
+            await save(unknown);
+            if (writerGone(unknown)) await removeWorkspace(unknown, root);
             else stop ??= "writer_remains";
             continue;
           }
-          if (slot.status === "absent" && (await deliveryTraces(deps, key, round))) {
-            await saveItem(deps.stateDir, { examId: deps.examId, key, round, phase: "unknown", reason: "record_missing", updatedAt: iso() });
+          if (await deliveryTraces(deps, key, round)) {
+            // 기록은 없거나 띄우기 전 모양인데 인도 흔적이 있다
+            await save({ ...(slot.status === "ok" ? slot.item : { examId: deps.examId, key, round }), phase: "unknown", reason: "record_missing", updatedAt: iso() } as ItemRecord);
             stop ??= "writer_remains";
             continue;
           }
@@ -230,10 +275,9 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
           if (stop === null && (await deps.currentFingerprint()) !== exam.planFingerprint) stop = "conditions_changed";
           if (stop === null && (await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt) stop = "cancelled";
           if (stop !== null) {
-            await saveItem(deps.stateDir, { examId: deps.examId, key, round, phase: stop === "cancelled" ? "cancelled" : "unmeasured", reason: stop, updatedAt: iso() });
+            await save({ examId: deps.examId, key, round, phase: stop === "cancelled" ? "cancelled" : "unmeasured", reason: stop, updatedAt: iso() });
             continue;
           }
-          await owned();
           const outcome = await runItem(deps, plan, key, round, variantOf(deps.examId, lang, round), root, iso, owned);
           if (outcome === "cancelled") stop ??= "cancelled";
           if (outcome === "writer_remains") stop ??= "writer_remains";
@@ -245,16 +289,14 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
 
     // 마무리: 성적 → 문항 채점 표시 → 회차 완료 확인 → 풀이 사본 정리. 회차 완료를 확인하기 전에는 고정 묶음을 지우지 않는다
     await deps.crashAt?.("before_finish", null);
-    await owned();
     const items = await loadItems(deps.stateDir, deps.examId);
-    for (const record of items) if (record.phase === "frozen") await saveItem(deps.stateDir, { ...record, phase: "graded", updatedAt: iso() });
+    for (const record of items) if (record.phase === "frozen") await save({ ...record, phase: "graded", updatedAt: iso() });
     const outcome = result.outcome;
+    await owned();
     const finished = await updateExam(deps.stateDir, deps.examId, (current) => ({ ...current, phase: outcome === "cancelled" ? "cancelled" : "done", finishedAt: result.finishedAt, reason: outcome === "cancelled" ? "user_cancelled" : null }));
     if (finished === null || finished.phase !== (outcome === "cancelled" ? "cancelled" : "done")) return { status: "storage_error" };
-    // 고정까지 간 문항은 작성자 종료를 확인했다. 그 밖의 문항은 작성자 상태를 다시 본다
-    for (const record of items) await removeWorkspace(record, root, { writerGone: record.phase === "frozen" || record.phase === "graded" });
-    // 풀이 사본(고정 묶음)은 채점이 끝나고 회차 완료를 확인한 뒤 지운다. 성적 근거는 result.json에 남는다
-    await rm(join(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true, force: true }).catch(() => undefined);
+    await deps.crashAt?.("before_cleanup", null);
+    await cleanupFinished(deps, root, owned);
     return { status: outcome, result };
   } catch (error) {
     if (error instanceof SupervisorLost) return { status: "lost" };
@@ -264,14 +306,19 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
   }
 }
 
-/** 회차 종결: 채점 단계로 바꾸며 공통 숨은 난수를 한 번만 정하고(저장한 것이 있으면 그대로), 취소 여부도 그 갱신에서 읽는다. 채점해 성적을 저장한다 */
+/**
+ * 회차 종결: 채점 단계로 바꾸며 공통 숨은 난수를 한 번만 정하고(저장한 것이 있으면 그대로), 취소 여부도 그 갱신에서 읽는다.
+ * 작성자가 남았을 수 있는 문항이 하나라도 있으면 난수를 만들지 않고 숨은 채점을 하지 않는다(모든 문항이 미측정이다). 채점해 성적을 저장한다
+ */
 async function gradeRound(deps: SupervisorDeps, plan: PlanRecord, rounds: number[], root: string, iso: () => string, owned: () => Promise<void>): Promise<ExamResultFile | null> {
-  const before = await loadExam(deps.stateDir, deps.examId);
-  const seed = before?.hiddenSeed ? null : (deps.makeSeed ?? (() => randomBytes(16).toString("hex")))();
+  const before = await loadItems(deps.stateDir, deps.examId);
+  const writerRemains = before.some((item) => !writerGone(item));
+  const stored = await loadExam(deps.stateDir, deps.examId);
+  const seed = writerRemains || stored?.hiddenSeed ? null : (deps.makeSeed ?? (() => randomBytes(16).toString("hex")))();
   await owned();
   const current = await updateExam(deps.stateDir, deps.examId, (exam) => ({ ...exam, phase: "grading", hiddenSeed: exam.hiddenSeed ?? seed }));
-  if (current === null || !current.hiddenSeed) return null;
-  const hiddenSeed = current.hiddenSeed;
+  if (current === null || (!writerRemains && !current.hiddenSeed)) return null;
+  const hiddenSeed = current.hiddenSeed ?? null;
   const items = await loadItems(deps.stateDir, deps.examId);
   const lang = plan.conditions.lang;
   const grader = deps.grader ?? { prepare: prepareHidden, grade: gradeItem };
@@ -283,16 +330,20 @@ async function gradeRound(deps: SupervisorDeps, plan: PlanRecord, rounds: number
       const record = items.find((item) => item.key === key && (item.round ?? 1) === round) ?? null;
       const ledger = await readLedger(ledgerPath(deps.stateDir, deps.examId, key, round), { examId: deps.examId, item: key });
       let evidence: ItemEvidence;
-      if ((record?.phase === "frozen" || record?.phase === "graded") && record.frozen) {
+      if (hiddenSeed !== null && (record?.phase === "frozen" || record?.phase === "graded") && record.frozen) {
         const prep = await grader.prepare(spec, variant, round === 1 ? hiddenSeed : `${hiddenSeed}:r${round}`, { budgetMs: deps.budgets?.hiddenMs, tmpRoot: root });
         const frozen = await readFrozen(record.frozen.dir, { fingerprint: record.frozen.fingerprint, allowed: spec.allowedFiles });
         evidence = await grader.grade({ spec, variant, prep, frozen, expectedFingerprint: record.frozen.fingerprint, ledger, unmeasuredReason: frozen === null ? "frozen_mismatch" : null, tmpRoot: root });
       } else {
-        // 측정하지 못한 문항은 숨은 사례를 돌리지 않는다
+        // 측정하지 못한 문항과, 작성자가 남았을 수 있어 숨은 채점을 미룬 문항은 숨은 사례를 돌리지 않는다
         const empty = { cases: [], perCaseMs: 0, control: [], start: [] };
-        evidence = await grader.grade({ spec, variant, prep: empty, frozen: null, expectedFingerprint: null, ledger, unmeasuredReason: record?.reason ?? record?.phase ?? "not_run", tmpRoot: root });
+        const reason = hiddenSeed === null && record?.phase === "frozen" ? "writer_remains" : (record?.reason ?? record?.phase ?? "not_run");
+        evidence = await grader.grade({ spec, variant, prep: empty, frozen: null, expectedFingerprint: null, ledger, unmeasuredReason: reason, tmpRoot: root });
       }
-      resultItems.push({ key, round, evidence, score: scoreItem(evidence), run: record?.run ?? null });
+      const delivered = record?.deliveredAt ? Date.parse(record.deliveredAt) : Number.NaN;
+      const last = record?.updatedAt ? Date.parse(record.updatedAt) : Number.NaN;
+      const elapsedMs = Number.isFinite(delivered) && Number.isFinite(last) && last >= delivered ? last - delivered : null;
+      resultItems.push({ key, round, evidence, score: scoreItem(evidence), run: record?.run ?? null, elapsedMs });
     }
   }
   await deps.crashAt?.("before_result", null);
@@ -315,6 +366,7 @@ async function gradeRound(deps: SupervisorDeps, plan: PlanRecord, rounds: number
     rounds: rounds.map((round) => ({ round, tool: scoreTool(resultItems.filter((item) => item.round === round).map((item) => item.score)) })),
     retestOf: plan.conditions.retestOf,
     usage,
+    setting: deps.setting ?? null,
   };
   await owned();
   await writeDurable(resultPath(deps.stateDir, deps.examId), `${JSON.stringify(result, null, 2)}\n`);
@@ -327,27 +379,53 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
   const spec = SUITE[key];
   const itemToken = randomBytes(12).toString("hex");
   const marker = `aq-exam-${itemToken}`;
+  await owned();
   const workspace = await createWorkspace({ key, variant, publicCommand: deps.publicCommand, marker: { examId: deps.examId, item: key, itemToken }, tmpRoot: root });
-  // 응시 CLI를 띄우기 전에 출처를 먼저 등록한다. 문항 기록은 한 줄로 차례대로 쓴다(늦게 끝난 쓰기가 새 상태를 덮지 않게)
+  // 응시 CLI를 띄우기 전에 출처를 먼저 등록한다. 문항 기록은 한 줄로 차례대로 쓰고, 쓸 때마다 감독자 잠금을 확인한다
+  await owned();
   await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker, registeredAt: iso() });
   let record: ItemRecord = { examId: deps.examId, key, round, phase: "registered", updatedAt: iso(), reason: null, workspace: workspace.dir, itemToken, threadId: null, deliveredAt: null, frozen: null, run: null, launchedAt: null, writerPid: null };
   let chain: Promise<void> = Promise.resolve();
   const persist = (next: ItemRecord): Promise<void> => {
     record = next;
-    chain = chain.then(() => saveItem(deps.stateDir, next));
-    return chain;
+    const step = chain.then(async () => {
+      await owned();
+      await saveItem(deps.stateDir, next);
+    });
+    // 다음 쓰기는 앞 쓰기가 끝난 뒤에 하되, 앞 쓰기의 실패는 그 쓰기를 기다리는 쪽이 받는다
+    chain = step.catch(() => undefined);
+    return step;
   };
   await persist(record);
   await deps.crashAt?.("registered", key);
 
-  // 띄우기 직전에 취소와 잠금을 다시 본다. 이 뒤의 취소는 실행 중 취소로 처리한다
-  await owned();
-  if ((await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt) {
-    await persist({ ...record, phase: "cancelled", reason: "cancelled", updatedAt: iso() });
+  // 취소와 기동의 경계: 2교시 잠금을 쥔 채 취소를 다시 보고 기동한다. 취소 요청도 같은 잠금 안에서 적히므로, 기동이 확인될 때까지 들어온 취소는 기동 뒤에 적힌다
+  const gate = await takePracticeLock(deps.stateDir);
+  if (gate === null) {
+    await persist({ ...record, phase: "unmeasured", reason: "storage_busy", updatedAt: iso() });
     await removeWorkspace(record, root);
-    return "cancelled";
+    return "unmeasured";
   }
-  await persist({ ...record, launchedAt: iso(), updatedAt: iso() });
+  let gateOpen = true;
+  const releaseGate = (): Promise<void> => {
+    if (!gateOpen) return Promise.resolve();
+    gateOpen = false;
+    return gate.release().catch(() => undefined);
+  };
+  try {
+    await owned();
+    if ((await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt) {
+      await persist({ ...record, phase: "cancelled", reason: "cancelled", updatedAt: iso() });
+      await releaseGate();
+      await removeWorkspace(record, root);
+      return "cancelled";
+    }
+    await persist({ ...record, launchedAt: iso(), updatedAt: iso() });
+    await deps.crashAt?.("launching", key);
+  } catch (error) {
+    await releaseGate();
+    throw error;
+  }
 
   const desk = new PublicDesk({ workspace: workspace.dir, marker: { examId: deps.examId, item: key, itemToken }, variant, ledgerPath: ledgerPath(deps.stateDir, deps.examId, key, round), tmpRoot: root });
   const abort = new AbortController();
@@ -384,6 +462,8 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
       signal: abort.signal,
       run: deps.run,
       onSpawn: (child) => {
+        // 기동을 확인했으니 취소 경계를 연다
+        void releaseGate();
         if (typeof child.pid === "number") writes.push(persist({ ...record, writerPid: child.pid, updatedAt: iso() }));
       },
       onThread: (id) => {
@@ -394,13 +474,14 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
           abort.abort();
         }, solveMs);
         // 인도를 기록한 뒤에만 공개 창구를 연다(그 전 요청은 요청함에서 기다린다)
-        const delivered = Promise.all([attachThread(deps.stateDir, deps.examId, key, id, round), persist({ ...record, phase: "delivered", threadId: id, deliveredAt: iso(), updatedAt: iso() })]).then(() => {
+        const delivered = Promise.all([owned().then(() => attachThread(deps.stateDir, deps.examId, key, id, round)), persist({ ...record, phase: "delivered", threadId: id, deliveredAt: iso(), updatedAt: iso() })]).then(() => {
           if (!abort.signal.aborted) desk.start(200);
         });
         writes.push(delivered);
       },
     });
   } finally {
+    await releaseGate();
     clearTimeout(prepareTimer);
     if (solveTimer !== null) clearTimeout(solveTimer);
     clearInterval(cancelPoll);
@@ -410,35 +491,38 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
   await Promise.all(writes);
   await deps.crashAt?.("delivered", key);
 
+  await owned();
   const cancelled = (await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt != null && !timedOut;
   const runSummary = { outcome: timedOut ? "timeout" : run.managed.outcome, exitCode: run.managed.exit?.code ?? null, usage: run.usage, brokenLines: run.brokenLines, outputIncomplete: run.managed.outputIncomplete, unreaped: run.managed.unreaped };
   const end = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir))(threadId);
+  await owned();
   await finishOrigin(deps.stateDir, deps.examId, key, iso(), end, round);
-  // 작성자(응시 CLI와 출력을 물려받은 자식)의 종료가 확인돼야 고정한다. 남았을 수 있으면 미측정이고 다음 문항을 멈춘다
+  // 작성자(응시 CLI와 출력을 물려받은 자식)의 종료가 확인돼야 고정한다. 남았을 수 있으면 미측정이고 폴더를 두며 다음 문항을 멈춘다
   const writerExited = run.managed.exit !== null && !run.managed.unreaped && !run.managed.outputIncomplete && run.managed.externalChildren === "none_observed";
   if (!writerExited && run.managed.outcome !== "spawn_failed") {
-    await persist({ ...record, phase: "unmeasured", reason: "writer_running", updatedAt: iso(), run: runSummary });
+    await persist({ ...record, phase: "unmeasured", reason: "writer_running", writerUnverified: true, updatedAt: iso(), run: runSummary });
     return "writer_remains";
   }
   if (cancelled) {
     await persist({ ...record, phase: "cancelled", reason: "user_cancelled", updatedAt: iso(), run: runSummary });
-    await removeWorkspace(record, root, { writerGone: true });
+    await removeWorkspace(record, root);
     return "cancelled";
   }
   if (threadId === null) {
     const reason = run.managed.outcome === "spawn_failed" ? "spawn_failed" : prepareExpired ? "prepare_timeout" : (run.failed ?? "not_delivered");
     await persist({ ...record, phase: "unmeasured", reason, updatedAt: iso(), run: runSummary });
-    await removeWorkspace(record, root, { writerGone: true });
+    await removeWorkspace(record, root);
     return "unmeasured";
   }
-  // 실행 장애(턴 실패·오류 이벤트)와 정상 완료 없는 종료는 제출 실패가 아니라 미측정이다. 마감으로 끝낸 것은 확정된 제출을 채점한다
-  if (!timedOut && (run.failed !== null || !run.completed)) {
-    await persist({ ...record, phase: "unmeasured", reason: run.failed ?? "abnormal_exit", updatedAt: iso(), run: runSummary });
-    await removeWorkspace(record, root, { writerGone: true });
+  // 실행 장애(턴 실패·오류 이벤트)와 정상 완료 없는 종료·0이 아닌 종료 코드는 제출 실패가 아니라 미측정이다. 마감으로 끝낸 것은 확정된 제출을 채점한다
+  if (!timedOut && (run.failed !== null || !run.completed || run.managed.exit?.code !== 0)) {
+    await persist({ ...record, phase: "unmeasured", reason: run.failed ?? (run.completed ? "abnormal_exit_code" : "abnormal_exit"), updatedAt: iso(), run: runSummary });
+    await removeWorkspace(record, root);
     return "unmeasured";
   }
+  await owned();
   await mkdir(join(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });
-  const frozen = await freezeSubmission({ workspace: workspace.dir, allowed: spec.allowedFiles, writerExited, dest: frozenPath(deps.stateDir, deps.examId, key, round) });
+  const frozen = await freezeSubmission({ workspace: workspace.dir, allowed: spec.allowedFiles, writerExited, dest: frozenPath(deps.stateDir, deps.examId, key, round), afterCopy: owned });
   if (frozen.status !== "frozen") {
     await persist({ ...record, phase: "unmeasured", reason: frozen.reason, updatedAt: iso(), run: runSummary });
     return "unmeasured";

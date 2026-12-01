@@ -372,6 +372,103 @@ describe("감독자", () => {
     expect(log.calls.length).toBe(3);
   }, 60_000);
 
+  it("옛 형식(띄운 표시 없이 인도 시각·스레드만 있는) 기록도 띄운 것으로 보고 다시 보내지 않는다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    const counts = { prepare: 0, grade: 0 };
+    const crashAt = (at: CrashPoint, key: PracticeItemKey | null) => {
+      if (at === "delivered" && key === "queue") throw new Error("crash");
+    };
+    await expect(superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), crashAt, grader: fakeGrader(counts) }))).rejects.toThrow("crash");
+    const path = join(examDir(dir, examId), "items", "queue.json");
+    const old = JSON.parse(await readFile(path, "utf8"));
+    delete old.launchedAt;
+    delete old.writerPid;
+    await writeFile(path, JSON.stringify(old));
+    await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), grader: fakeGrader(counts) }));
+    expect(log.calls.map((call) => call.key)).toEqual(["ledger", "queue"]);
+    expect((await loadItems(dir, examId)).map((item) => [item.key, item.phase, item.reason])).toEqual([
+      ["ledger", "graded", null],
+      ["queue", "unknown", "interrupted"],
+      ["settle", "unmeasured", "writer_remains"],
+    ]);
+  }, 30_000);
+
+  it("회차 완료를 적은 뒤 정리 전에 끊겨도 다시 부르면 정리를 잇는다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    const counts = { prepare: 0, grade: 0 };
+    const crashAt = (at: CrashPoint) => {
+      if (at === "before_cleanup") throw new Error("crash");
+    };
+    await expect(superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), crashAt, grader: fakeGrader(counts) }))).rejects.toThrow("crash");
+    expect((await loadExam(dir, examId))?.phase).toBe("done");
+    expect(existsSync(join(examDir(dir, examId), "frozen"))).toBe(true);
+    expect(await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false }), grader: fakeGrader(counts) }))).toEqual({ status: "finished" });
+    expect(existsSync(join(examDir(dir, examId), "frozen"))).toBe(false);
+    for (const call of log.calls) expect(existsSync(call.dir)).toBe(false);
+    expect(log.calls.length).toBe(3);
+  }, 30_000);
+
+  it("실행 중 감독자 잠금을 잃으면 그 뒤로 문항·고정 묶음을 쓰지 않고 lost로 끝낸다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    const inner = fakeCodex(examId, log, { publicRequest: false });
+    const takeover: Runner = async (spec) => {
+      const outcome = await inner(spec);
+      await writeFile(join(examDir(dir, examId), "supervisor.lock"), JSON.stringify({ pid: process.pid, token: "someone-else", at: "2026-12-01T09:00:00.000Z" }));
+      return outcome;
+    };
+    const outcome = await superviseExam(deps(examId, fingerprint, { run: takeover, grader: fakeGrader({ prepare: 0, grade: 0 }) }));
+    expect(outcome).toEqual({ status: "lost" });
+    expect(log.calls.length).toBe(1);
+    expect(existsSync(join(examDir(dir, examId), "frozen", "ledger"))).toBe(false);
+    expect((await loadItems(dir, examId))[0]!.phase).not.toBe("frozen");
+    expect(JSON.parse(await readFile(join(examDir(dir, examId), "supervisor.lock"), "utf8")).token).toBe("someone-else");
+  }, 30_000);
+
+  it("띄우기로 정한 뒤 들어온 취소는 기동 뒤에 적혀, 취소가 적힌 뒤에 기동된 문항은 없다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    const seenAtSpawn: unknown[] = [];
+    const inner = fakeCodex(examId, log, { waitForCancel: true });
+    const watching: Runner = async (spec) => {
+      seenAtSpawn.push((await loadExam(dir, examId))?.cancelRequestedAt ?? null);
+      return inner(spec);
+    };
+    let cancel: Promise<string> | null = null;
+    const crashAt = (at: CrashPoint, key: PracticeItemKey | null) => {
+      if (at === "launching" && key === "ledger") cancel = requestCancel(dir, examId, "2026-12-01T09:01:00.000Z");
+    };
+    const outcome = await superviseExam(deps(examId, fingerprint, { run: watching, crashAt, grader: fakeGrader({ prepare: 0, grade: 0 }) }));
+    expect(await cancel).toBe("requested");
+    expect(seenAtSpawn).toEqual([null]);
+    expect(outcome.status).toBe("cancelled");
+    expect(log.calls.map((call) => call.key)).toEqual(["ledger"]);
+  }, 30_000);
+
+  it("작성자가 남았을 수 있는 문항이 있으면 숨은 난수를 만들지 않고 앞서 고정한 문항도 숨은 채점을 미루며, 그 폴더는 남긴다. 완료 뒤 0이 아닌 종료 코드는 미측정이다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    let seeds = 0;
+    const counts = { prepare: 0, grade: 0 };
+    await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false, result: { queue: { outputIncomplete: true, externalChildren: "unverified" } } }), makeSeed: () => `seed-${++seeds}`, grader: fakeGrader(counts) }));
+    expect(seeds).toBe(0);
+    expect(counts.prepare).toBe(0);
+    expect(existsSync(log.calls[1]!.dir)).toBe(true);
+    const result = JSON.parse(await readFile(join(examDir(dir, examId), "result.json"), "utf8"));
+    expect(result.items.map((item: { key: string; evidence: { reason: string } }) => [item.key, item.evidence.reason])).toEqual([
+      ["ledger", "writer_remains"],
+      ["queue", "writer_running"],
+      ["settle", "writer_remains"],
+    ]);
+
+    const other = await startedExam();
+    const log2: FakeLog = { calls: [] };
+    await superviseExam(deps(other.examId, other.fingerprint, { run: fakeCodex(other.examId, log2, { publicRequest: false, result: { ledger: { exit: { code: 9, signal: null, atMs: 0 } } } }), grader: fakeGrader(counts) }));
+    expect((await loadItems(dir, other.examId))[0]).toMatchObject({ key: "ledger", phase: "unmeasured", reason: "abnormal_exit_code" });
+  }, 60_000);
+
   it("감독자가 이미 돌고 있으면 두 번째는 busy다", async () => {
     const { examId, fingerprint } = await startedExam();
     const log: FakeLog = { calls: [] };

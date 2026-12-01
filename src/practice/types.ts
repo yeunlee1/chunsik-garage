@@ -97,6 +97,8 @@ export interface ItemRecord {
   launchedAt?: string | null;
   /** 띄운 응시 CLI의 프로세스 번호(살아 있는지만 본다, 이 번호로 종료하지 않는다) */
   writerPid?: number | null;
+  /** 직접 자식은 끝났어도 출력을 물려받은 자식 등 작성자가 남았을 수 있다(폴더를 지우지 않고 숨은 채점을 미룬다) */
+  writerUnverified?: boolean;
   phase: ItemPhase;
   updatedAt: string;
   reason: string | null;

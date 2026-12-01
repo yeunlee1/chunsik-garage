@@ -1,4 +1,4 @@
-// 실행 기록의 알림 여덟 종류의 문장. 오류 코드와 정해진 낱말만 넣고 경로는 넣지 않는다(순수 함수, 설계 12.3, 20.2)
+// 실행 기록의 알림 아홉 종류의 문장. 오류 코드와 정해진 낱말만 넣고 경로는 넣지 않는다(순수 함수, 설계 12.3, 20.2)
 import type { Lang, Texts } from "../core/copy/lang.ts";
 import { fill } from "../core/copy/format.ts";
 import type { RunNotice } from "./checkup.ts";
@@ -29,6 +29,7 @@ const LINES: Texts<Record<RunNotice["kind"], string>> = {
     prune_failed: "Could not clean up {what} ({code}). Saving itself finished.",
     prune_skipped: "The {link} folder is a link, so {what} were not cleaned up.",
     not_saved: "This run does not save, so nothing was written to the state folder. It did not use the cache and is not added to the score history.",
+    practice_unknown: "Session 2 exam records may be mixed with your usual use, so this checkup was not saved. Your score history and state are unchanged.",
     result_unwritten: "Could not write the result file to the OS temp folder ({code}), so only the summary is given.",
     report_failed: "Could not write the report page to the state folder ({code}).",
     report_unwritten: "Could not write the report page to the OS temp folder ({code}), so there is no report page this time.",
@@ -39,6 +40,7 @@ const LINES: Texts<Record<RunNotice["kind"], string>> = {
     prune_failed: "{what} 정리하지 못했습니다({code}). 저장은 끝났습니다.",
     prune_skipped: "{link} 폴더가 링크라서 {what} 정리하지 않았습니다.",
     not_saved: "저장하지 않는 실행이라 상태 폴더에 아무것도 쓰지 않았습니다. 이 점검은 캐시를 쓰지 않았고 점수 이력에도 남지 않습니다.",
+    practice_unknown: "2교시 시험 기록이 평소 사용과 섞였을 수 있어 이 점검은 저장하지 않았습니다. 점수 이력과 상태는 그대로입니다.",
     result_unwritten: "평가 결과 파일을 운영체제 임시 폴더에 쓰지 못해({code}) 요약만 냅니다.",
     report_failed: "결과 화면을 상태 폴더에 쓰지 못했습니다({code}).",
     report_unwritten: "결과 화면을 운영체제 임시 폴더에 쓰지 못해({code}) 이번에는 결과 화면이 없습니다.",
@@ -60,6 +62,8 @@ export function runNoticeText(notice: RunNotice, lang: Lang): string {
       return fill(lines.prune_skipped, { link: FOLDER[notice.link][lang], what: PRUNED[notice.what][lang] });
     case "not_saved":
       return lines.not_saved;
+    case "practice_unknown":
+      return lines.practice_unknown;
     case "result_unwritten":
       return fill(lines.result_unwritten, { code: notice.code });
     case "report_failed":

@@ -12,6 +12,7 @@ export const WITHHELD_COPY: Record<Withheld, Texts<string>> = {
   too_few_days: { en: "The tools were used on fewer than 3 days in the scoring window.", ko: "점수 구간에 쓴 날이 3일에 못 미칩니다." },
   no_axes: { en: "None of the four criteria could be measured.", ko: "잴 수 있는 기준이 하나도 없습니다." },
   no_setup_tools: { en: "Only web chats were used in the scoring window. The AQ needs use of Claude Code, Codex, or Gemini CLI, whose setup can be checked.", ko: "점수 구간에 웹 채팅만 썼습니다. AQ는 셋팅을 볼 수 있는 Claude Code, Codex, Gemini CLI를 쓴 기록이 있어야 냅니다." },
+  practice_unknown: { en: "Practical exam records could not be told apart from your usual use, so the AQ is on hold. The other observations below are shown as they are.", ko: "실전 시험 기록과 평소 사용을 가르지 못해 AQ를 보류했습니다. 아래의 다른 관측은 그대로 보입니다." },
 };
 
 const METRIC: Record<"skills" | "mcp", Texts<string>> = {

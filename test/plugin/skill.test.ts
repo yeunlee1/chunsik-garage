@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { checkupArgs, main, tuneRunArgs, type CliContext } from "../../src/cli.ts";
+import { practiceArgs } from "../../src/commands/practice.ts";
 import { RUN_NOTICE_KINDS } from "../../src/commands/run-notices.ts";
 import { SELF_SKILL_NAMES } from "../../src/commands/self.ts";
 import { findingText, type FindingInput } from "../../src/core/copy/findings.ts";
@@ -61,8 +62,26 @@ describe("머리말", () => {
     for (const words of ["session start notices", "deep checkup", "clean up", "AQ 알림 켜 줘", "정밀 점검해 줘", "AQ 점검 파일 어디 있어?", "AQ badge", "AQ 배지 만들어 줘"]) expect(head.description).toContain(words);
   });
 
-  it("허락 규칙은 실행 파일 명령 하나만 묻지 않고 돌게 한다", () => {
-    expect(head["allowed-tools"]).toBe(`Bash(${COMMAND} *)`);
+  it("허락 규칙은 명령별이다. 일반 점검과 로컬 실전 계획은 묻지 않고 돌고, 실전 정책 조회·응시·조회·취소·내부 명령은 규칙에 없다(0.7.0)", () => {
+    const rules = [...head["allowed-tools"]!.matchAll(/Bash\(([^)]*)\)/g)].map((match) => match[1]!);
+    expect(head["allowed-tools"]!.replace(/Bash\([^)]*\)/g, "").replace(/[,\s]/g, "")).toBe("");
+    // 끝의 " *"는 인자가 없는 맨 명령에도 맞는다(공식 와일드카드 규칙)
+    const allowed = (command: string): boolean => rules.some((rule) => (rule.endsWith(" *") ? command === rule.slice(0, -2) || command.startsWith(rule.slice(0, -1)) : command === rule));
+    expect(allowed(`${COMMAND} practice plan`)).toBe(true);
+    expect(allowed(`${COMMAND} practice`)).toBe(false);
+    expect(allowed(`${COMMAND} practice planx`)).toBe(false);
+    expect(allowed(`${COMMAND} practiceplan`)).toBe(false);
+    expect(rules).toContain(`${COMMAND} checkup *`);
+    expect(allowed(`${COMMAND} checkup --lang ko`)).toBe(true);
+    expect(allowed(`${COMMAND} practice plan --lang ko`)).toBe(true);
+    for (const sub of ["policy", "start", "status", "cancel", "result", "public", "supervise"]) expect([sub, allowed(`${COMMAND} practice ${sub} --plan x --confirm`)]).toEqual([sub, false]);
+    expect(allowed(`${COMMAND} --version`)).toBe(false);
+    // 본문의 실전 밖 명령과 실전 계획 명령은 모두 묻지 않고 돈다
+    for (const command of [...body.matchAll(/^\s*(node .*)$/gm)].map((match) => match[1]!.trim())) {
+      const practice = command.startsWith(`${COMMAND} practice `);
+      const planOnly = command.startsWith(`${COMMAND} practice plan `);
+      expect([command, allowed(command)]).toEqual([command, !practice || planOnly]);
+    }
   });
 });
 
@@ -98,6 +117,11 @@ describe("실행 명령", () => {
           expect(action === "add" ? rest[0] === '"<path>"' : ["chatgpt", "claude"].includes(rest[0]!)).toBe(true);
           expect(checkupArgs(rest.slice(1), new Set())).toEqual({ flags: new Set(), lang: "ko" });
         }
+      }
+      else if (sub === "practice") {
+        // 2교시 실전(0.7.0). 자리 표시는 받는 꼴의 번호로 바꾼다
+        const filled = command.slice(`${COMMAND} `.length).replace("<lang>", "ko").replace(/<(?:plan|exam) ID>/, "2026-12-01T09-00-00-000Z-abc123").split(" ").slice(1);
+        expect([filled.join(" "), practiceArgs(filled) !== null]).toEqual([filled.join(" "), true]);
       }
       else if (sub === "ignore") {
         // 그대로 둘 항목(0.3.0). 자리 표시 <rule ID>는 규칙 ID 하나다
@@ -271,6 +295,7 @@ describe("틀 그대로", () => {
     "|---|---|",
     "| `report_failed` | the sentence of `report_failed` |",
     "| `save_failed` | the sentence of `save_failed` |",
+    "| `practice_unknown` | the sentence of `practice_unknown` |",
     "| `result_unwritten` | the sentence of `result_unwritten` |",
     "| `not_saved` | the sentence of `not_saved`, unless the user asked not to save |",
     "| `report_unwritten` | none (the report line already says it) |",
@@ -320,9 +345,12 @@ describe("알림 표", () => {
   const kindsIn = (text: string): string[] => [...new Set([...text.matchAll(/\b([a-z]{2,}(?:_[a-z]{2,})+)\b/g)].map((match) => match[1]!))];
   const notices = section("## 4. The report page and notices");
 
-  it("본문이 말하는 알림 종류는 프로그램이 내는 종류다", () => {
+  it("본문이 말하는 알림 종류는 프로그램이 내는 종류다(실전 절의 상태 이름은 실전 명령이 내는 것이다)", () => {
     const known = new Set<string>([...RUN_NOTICE_KINDS, ...NOTICE_KINDS]);
-    for (const kind of kindsIn(body)) expect([kind, known.has(kind)]).toEqual([kind, true]);
+    const practice = section("## 13. Practical exam (pilot)");
+    for (const kind of kindsIn(body.replace(practice, ""))) expect([kind, known.has(kind)]).toEqual([kind, true]);
+    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "retest_already_used", "consent_required"]);
+    for (const kind of kindsIn(practice)) expect([kind, practiceStatuses.has(kind)]).toEqual([kind, true]);
     expect(kindsIn(section("## 3. What to tell the user"))).toEqual(["score_withheld"]);
   });
 
@@ -337,14 +365,14 @@ describe("알림 표", () => {
     }
   });
 
-  it("알림 줄의 표는 실행 알림 여덟을 한 번씩 우선순위대로 두고, 행마다 그 종류의 문장을 쓰거나 아무것도 쓰지 않는다", () => {
+  it("알림 줄의 표는 실행 알림 아홉을 한 번씩 우선순위대로 두고, 행마다 그 종류의 문장을 쓰거나 아무것도 쓰지 않는다", () => {
     const rows = tableRows(notices, "| Kind | Notice line |");
-    expect(RUN_NOTICE_KINDS).toHaveLength(8);
-    expect(rows.map((row) => row[0])).toEqual(["`report_failed`", "`save_failed`", "`result_unwritten`", "`not_saved`", "`report_unwritten`", "`report_unopened`", "`prune_failed`", "`prune_skipped`"]);
+    expect(RUN_NOTICE_KINDS).toHaveLength(9);
+    expect(rows.map((row) => row[0])).toEqual(["`report_failed`", "`save_failed`", "`practice_unknown`", "`result_unwritten`", "`not_saved`", "`report_unwritten`", "`report_unopened`", "`prune_failed`", "`prune_skipped`"]);
     expect(new Set(rows.map((row) => row[0]!.slice(1, -1)))).toEqual(new Set(RUN_NOTICE_KINDS));
     for (const [kindCell, line] of rows) {
       const kind = kindCell!.slice(1, -1);
-      const writes = ["report_failed", "save_failed", "result_unwritten", "not_saved"].includes(kind);
+      const writes = ["report_failed", "save_failed", "practice_unknown", "result_unwritten", "not_saved"].includes(kind);
       expect([kind, writes ? line!.startsWith(`the sentence of \`${kind}\``) : line!.startsWith("none")]).toEqual([kind, true]);
       expect([kind, kindsIn(line!)]).toEqual([kind, writes ? [kind] : []]);
     }

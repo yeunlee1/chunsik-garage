@@ -1,4 +1,5 @@
 // Codex 기록을 모아 논리 세션마다의 요약과 읽은 양을 낸다. 같은 기록 파일의 사본 가운데 정본 하나를 읽고(읽지 못하면 다음 사본), 압축 기록은 그 Node.js가 풀 수 있을 때만 읽는다. 하위 세션은 부모 기록의 지문으로, 같은 세션의 뒤 기록은 앞 기록의 지문으로 이어받은 앞부분을 빼고, 같은 세션의 기록 파일은 합친다. 바뀐 파일만 다시 읽고, 결과는 세션마다 가장 앞선 정본의 정규화한 경로 차례다(설계 8, 9.1~9.4, 9.8, 20.1, 「5단계 계획 전 결정」 2·3·7번)
+import { createHash } from "node:crypto";
 import { CODEX_USAGE_MARKERS } from "../adapters/codex/observation.ts";
 import { join } from "node:path";
 import { nameRecord, sortedRecord } from "../adapters/common/canonical.ts";
@@ -13,6 +14,87 @@ import { readZstdLines, zstdAvailable } from "../adapters/codex/zstd.ts";
 import type { SessionSummary } from "../adapters/types.ts";
 import { cacheKeyFor, keyStillMatches, loadCached, storeCached, type CacheKey } from "../state/cache.ts";
 import { visibleFrom, type CollectOptions } from "./claude.ts";
+import { workspaceOf, type CodexExclusion } from "../practice/origin.ts";
+import { mkdtemp, open as openFile, readFile as readBytes, rm as removePath, writeFile as writeBytes } from "node:fs/promises";
+import { tmpdir } from "node:os";
+
+/** 시험 스레드가 문항이 끝난 뒤 이만큼 넘어서 바뀌었으면 일반 사용과 섞였을 수 있다(끝난 바이트를 모를 때) */
+const MIXED_MARGIN_MS = 10_000;
+/** 등록 시각보다 이만큼 앞서 만든 기록은 같은 폴더여도 시험이 아니다(시계 오차) */
+const REGISTER_MARGIN_MS = 60_000;
+/** 표식을 찾으려고 통째로 읽는 기록의 크기 한도 */
+const MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
+
+/** 시험 스레드 기록의 앞부분(문항이 끝났을 때까지의 바이트)만 해석해 그 지문을 얻는다. 뒤에 이어 쓴 일반 사용에서 이 앞부분을 뺀다 */
+async function prefixPrints(file: CodexLogFile, endBytes: number, expectedDigest: string | undefined, options: CodexCollectOptions): Promise<CodexFingerprints> {
+  const dir = await mkdtemp(join(tmpdir(), "aq-codex-prefix-"));
+  try {
+    const handle = await openFile(file.path, "r");
+    let bytes: Buffer;
+    try {
+      bytes = Buffer.alloc(endBytes);
+      const { bytesRead } = await handle.read(bytes, 0, endBytes, 0);
+      if (bytesRead !== endBytes) throw new Error("prefix short");
+      // 끝났을 때 앞부분과 같은지 지문으로 확인한다. 다르면(다시 쓴 파일·끼워 넣은 줄) 경계를 믿지 않는다
+      if (expectedDigest === undefined || createHash("sha256").update(bytes).digest("hex") !== expectedDigest) throw new Error("prefix changed");
+    } finally {
+      await handle.close();
+    }
+    const path = join(dir, baseName(file.path));
+    await writeBytes(path, bytes);
+    const parsed = await parseCopy({ ...file, path, size: endBytes }, null, options);
+    return parsed.prints;
+  } finally {
+    await removePath(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * 끝났을 때의 바이트·지문과 지금 사본을 견준다. 커졌으면 grown(앞부분 지문은 읽을 때 확인한다), 작아졌거나 같은 크기인데 지문이 다르거나 읽지 못하면 mixed,
+ * 같은 크기이고 지문이 같거나 확인할 지문이 없으면 same이다. 압축 사본은 크기를 견줄 수 없어 보지 않는다
+ */
+async function boundaryOf(copies: readonly CodexLogFile[], endBytes: number, digest: string | undefined): Promise<{ kind: "grown"; copy: CodexLogFile } | { kind: "mixed" } | { kind: "same" }> {
+  const plain = copies.filter((copy) => !copy.compressed && copy.size !== null);
+  const grown = plain.find((copy) => copy.size! > endBytes);
+  if (grown !== undefined) return { kind: "grown", copy: grown };
+  if (plain.some((copy) => copy.size! < endBytes)) return { kind: "mixed" };
+  if (digest === undefined) return { kind: "same" };
+  for (const copy of plain) {
+    try {
+      if (createHash("sha256").update(await readBytes(copy.path)).digest("hex") !== digest) return { kind: "mixed" };
+    } catch {
+      return { kind: "mixed" };
+    }
+  }
+  return { kind: "same" };
+}
+
+/** 기록의 앞쪽 사용자 입력(세 개까지)에 첫 안내 표식이 있는지(크기 한도 안에서만, 어시스턴트 출력에 인용된 것은 보지 않는다) */
+async function hasMarker(path: string, size: number | null, markers: readonly string[]): Promise<boolean> {
+  if (markers.length === 0 || size === null || size > MARKER_SCAN_LIMIT) return false;
+  let text: string;
+  try {
+    text = (await readBytes(path)).toString("utf8");
+  } catch {
+    return false;
+  }
+  let seen = 0;
+  for (const raw of text.split("\n")) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    const payload = typeof parsed === "object" && parsed !== null ? (parsed as { payload?: { type?: unknown; role?: unknown; content?: unknown; message?: unknown } }).payload : undefined;
+    const isUser = (payload?.type === "message" && payload.role === "user") || payload?.type === "user_message";
+    if (!isUser) continue;
+    const body = JSON.stringify(payload.content ?? payload.message ?? "");
+    if (markers.some((marker) => body.includes(marker))) return true;
+    if (++seen >= 3) return false;
+  }
+  return false;
+}
 
 export const CODEX_PARSER_ID = `codex@${CODEX_PARSER_VERSION}`;
 
@@ -21,6 +103,8 @@ export interface CodexCollectOptions extends CollectOptions {
   zstd?: boolean;
   /** 시험용. 파일의 크기와 시각을 읽는다. 주지 않으면 node:fs의 stat이다 */
   statFile?: StatFile;
+  /** 2교시 시험 기록 가르기(등록된 스레드 ID·문항 폴더). 주지 않으면 가르지 않는다 */
+  exclude?: CodexExclusion;
 }
 
 /** 읽은 양(설계 9.8). 분모는 수집 구간에 걸리는 정본이다. 건너뛴 압축 파일은 읽지 못한 파일과 함께 분자에 넣고, 일부만 읽은 파일이 있으면 비율은 아래 경계다(「5단계 계획 전 결정」 2번) */
@@ -72,6 +156,11 @@ export interface CodexCollectResult {
   unverifiedInheritance: number;
   /** 세션 ID를 기록 파일의 식별자로 대신 쓴 기록의 까닭별 수(「5단계 계획 전 결정」 7번) */
   idFallbacks: Record<string, number>;
+  /**
+   * 2교시 시험 기록으로 가르고 세지 않은 기록 파일 수(이름의 스레드 ID로, 또는 읽은 cwd가 문항 폴더라서)와,
+   * 문항이 끝난 뒤에도 바뀌어 일반 사용과 섞였을 수 있는 시험 스레드 수(귀속 불명)
+   */
+  practice: { excludedRecords: number; mixedSessions: number };
 }
 
 /** 관측(설계 9.8 표의 첫 줄)에 넘기는 읽지 못한 것의 수. 읽지 못한 파일과 폴더, 건너뛴 압축 파일, 일부만 읽은 파일을 더한다 */
@@ -197,14 +286,36 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
   const lowerBound = options.rescan ? null : windows.collectStartLowerBoundMs;
   const cacheDir = options.cacheDir === null ? null : join(options.cacheDir, "codex");
   const zstd = options.zstd ?? zstdAvailable();
-  const groups = groupCopies(list.files)
+  const allGroups = groupCopies(list.files)
     .map((group) => ({ ...group, copies: [...group.copies] }))
     .sort((a, b) => byPath(a.copies[0]!, b.copies[0]!));
+  // 2교시 시험 스레드의 기록은 세기 전에 가른다. 세지 않고, 일반 하위 세션의 부모·같은 세션 기록일 때 지문을 얻는 데만 쓴다
+  const exclude = options.exclude;
+  const examThread = (group: CodexCopyGroup): string | null => (exclude === undefined ? null : (keysOf(group).find((key) => exclude.threadIds.has(key)) ?? null));
+  const examGroups = allGroups.filter((group) => examThread(group) !== null);
+  let mixedSessions = 0;
+  /** 문항이 끝난 뒤 같은 스레드에 이어 쓴 기록. 끝난 바이트까지의 앞부분을 빼고 뒤의 일반 사용만 센다 */
+  const resumed: { group: CodexCopyGroup; copy: CodexLogFile; endBytes: number; thread: string }[] = [];
+  for (const group of examGroups) {
+    const thread = examThread(group)!;
+    // 끝났을 때의 바이트를 알면 압축하지 않은 사본이 그보다 커졌는지로(옮기기·속성 바꾸기·압축 사본은 섞임이 아니다), 모르면 끝난 시각 뒤에 바뀌었는지로 본다
+    const endBytes = exclude!.endBytes?.get(thread);
+    if (endBytes !== undefined) {
+      const verdict = await boundaryOf(group.copies, endBytes, exclude!.endDigest?.get(thread));
+      if (verdict.kind === "grown") resumed.push({ group, copy: verdict.copy, endBytes, thread });
+      else if (verdict.kind === "mixed") mixedSessions++;
+      continue;
+    }
+    const ended = exclude!.endedAtMs.get(thread);
+    const changed = Math.max(...group.copies.map((copy) => copy.changedMs ?? copy.mtimeMs ?? 0));
+    if (ended !== undefined && changed > ended + MIXED_MARGIN_MS) mixedSessions++;
+  }
+  const groups = allGroups.filter((group) => examThread(group) === null);
   const inWindow = groups.filter((group) => lowerBound === null || group.copies[0]!.changedMs === null || group.copies[0]!.changedMs >= lowerBound);
   // 구간 밖의 기록은 하위 세션의 부모이거나 구간 안 기록과 같은 세션일 때만 지문을 얻으려고 읽는다. 기록 파일 식별자와, 대화를 되돌려 생긴 기록이면 이름 앞의 원래 세션 ID로 찾는다
   const inside = new Set(inWindow);
   const outside = new Map<string, CodexCopyGroup[]>();
-  for (const group of groups) {
+  for (const group of [...groups, ...examGroups]) {
     if (inside.has(group)) continue;
     for (const key of keysOf(group)) {
       const found = outside.get(key);
@@ -213,8 +324,47 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
     }
   }
 
+  // 1. 정본마다 캐시에서 꺼내거나 뺄 지문 없이 읽는다. 자기 지문은 뺄 지문과 상관없이 정해진다.
+  //    읽은 cwd가 2교시 문항 폴더면(스레드 ID를 등록하기 전에 끊긴 시험) 시험 기록이라 세지 않는다. 그래서 읽은 양은 가른 뒤에 센다
+  const firstPass: { group: CodexCopyGroup; result: RecordRead | Failure }[] = [];
+  for (const group of inWindow) firstPass.push({ group, result: await readGroup(group, options, zstd, cacheDir) });
+  // 읽어서 가른다: 본문의 세션 ID가 등록된 시험 스레드이거나, cwd가 문항 폴더이고 등록 뒤에 만든 기록이거나, cwd가 없고 첫 안내 표식이 있으면 시험이다
+  const examByContent = new Set<CodexCopyGroup>();
+  if (exclude !== undefined) {
+    for (const { group, result } of firstPass) {
+      if (typeof result === "string") continue;
+      if (exclude.threadIds.has(result.summary.sessionId)) {
+        examByContent.add(group);
+        const thread = result.summary.sessionId;
+        const endBytes = exclude.endBytes?.get(thread);
+        const copy = result.file;
+        if (endBytes !== undefined) {
+          const verdict = await boundaryOf([copy], endBytes, exclude.endDigest?.get(thread));
+          if (verdict.kind === "grown") resumed.push({ group, copy, endBytes, thread });
+          else if (verdict.kind === "mixed") mixedSessions++;
+        } else {
+          // 경계를 모르면 이름으로 찾은 것과 같이 끝난 시각 뒤에 바뀌었는지로 섞임을 본다
+          const ended = exclude.endedAtMs.get(thread);
+          const changed = Math.max(...group.copies.map((entry) => entry.changedMs ?? entry.mtimeMs ?? 0));
+          if (ended !== undefined && changed > ended + MIXED_MARGIN_MS) mixedSessions++;
+        }
+        continue;
+      }
+      const root = workspaceOf(result.summary.cwd, exclude.workspaces);
+      if (root !== null) {
+        const since = exclude.workspaceSince?.get(root);
+        const madeAt = group.copies[0]!.mtimeMs;
+        if (since === undefined || madeAt === null || madeAt >= since - REGISTER_MARGIN_MS) examByContent.add(group);
+        continue;
+      }
+      if (result.summary.cwd === null && (await hasMarker(result.file.path, result.file.size, exclude.markers ?? []))) examByContent.add(group);
+    }
+  }
+  const examReads = firstPass.filter(({ group }) => examByContent.has(group)).map(({ result }) => result as RecordRead);
+  const counted = inWindow.filter((group) => !examByContent.has(group));
+
   const read: CodexReadStats = {
-    files: inWindow.length,
+    files: counted.length,
     listedBytes: 0,
     bytes: 0,
     fromCache: 0,
@@ -227,16 +377,15 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
     skippedFiles: [],
     skippedFileBytes: 0,
     partialFiles: [],
-    skippedCopies: inWindow.reduce((sum, group) => sum + group.copies.length - 1, 0),
+    skippedCopies: counted.reduce((sum, group) => sum + group.copies.length - 1, 0),
     unnamedFiles: list.unnamedFiles,
   };
 
-  // 1. 정본마다 캐시에서 꺼내거나 뺄 지문 없이 읽는다. 자기 지문은 뺄 지문과 상관없이 정해진다
   const reads: RecordRead[] = [];
   const failedGroups: CodexCopyGroup[] = [];
   const readOf = new Map<CodexCopyGroup, RecordRead>();
-  for (const group of inWindow) {
-    const result = await readGroup(group, options, zstd, cacheDir);
+  for (const { group, result } of firstPass) {
+    if (examByContent.has(group)) continue;
     read.unknownSizeFiles += group.copies.filter((copy) => copy.size === null).length;
     if (typeof result !== "string") {
       reads.push(result);
@@ -255,8 +404,30 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
     read.unreadableFiles.push(canonical.path);
     read.unreadableFileBytes += canonical.size ?? 0;
   }
+  // 문항이 끝난 뒤 이어 쓴 시험 스레드: 끝난 바이트까지의 지문을 빼고 다시 읽은 것을 일반 기록으로 센다. 앞부분을 읽지 못하면 귀속 불명이다
+  const prefixOf = new Map<RecordRead, CodexFingerprints>();
+  /** 이어 쓴 기록마다 일반분의 바이트(다시 읽어도 이것만 센다) */
+  const generalBytesOf = new Map<RecordRead, number>();
+  for (const { group, copy, endBytes, thread } of resumed) {
+    try {
+      const prefix = await prefixPrints(copy, endBytes, exclude?.endDigest?.get(thread), options);
+      const parsed = await parseCopy(copy, prefix, options);
+      const record: RecordRead = { canonical: copy, file: copy, key: null, ...parsed, digest: sharedDigest(parsed.prints, prefix), fromCache: false, storable: false, failed: false };
+      // 읽은 양은 끝난 바이트 뒤의 일반분만 센다
+      record.bytesRead = Math.max(0, (copy.size ?? 0) - endBytes);
+      generalBytesOf.set(record, record.bytesRead);
+      prefixOf.set(record, prefix);
+      reads.push(record);
+      readOf.set(group, record);
+      counted.push(group);
+      read.files++;
+      read.listedBytes += Math.max(0, (copy.size ?? 0) - endBytes);
+    } catch {
+      mixedSessions++;
+    }
+  }
   const unknownMtime = new Set<string>();
-  for (const group of inWindow) {
+  for (const group of counted) {
     if (!group.copies.some((copy) => copy.mtimeMs === null)) continue;
     const record = readOf.get(group);
     unknownMtime.add(record === undefined ? `record:${group.recordId}` : `session:${record.summary.sessionId}`);
@@ -273,7 +444,7 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
   const parentOriginal = new Map<string, boolean>();
   const printsOf = async (parentId: string): Promise<CodexFingerprints | null> => {
     if (parentPrints.has(parentId)) return parentPrints.get(parentId)!;
-    const found = reads.filter((record) => record.summary.sessionId === parentId);
+    const found = [...reads, ...examReads].filter((record) => record.summary.sessionId === parentId);
     for (const old of outside.get(parentId) ?? []) {
       if (!extra.has(old)) extra.set(old, await readGroup(old, options, zstd, cacheDir));
       const result = extra.get(old)!;
@@ -318,7 +489,8 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
     const parentId = parentOf(record);
     const parent = parentId === null ? null : await printsOf(parentId);
     const list = siblings.get(record.summary.sessionId)!;
-    const sources = [...(parent === null ? [] : [parent]), ...list.slice(0, list.indexOf(record)).map((sibling) => sibling.prints)];
+    const prefix = prefixOf.get(record);
+    const sources = [...(prefix === undefined ? [] : [prefix]), ...(parent === null ? [] : [parent]), ...list.slice(0, list.indexOf(record)).map((sibling) => sibling.prints)];
     plans.push({ record, inherited: sources.length === 0 ? null : unionOf(sources) });
   }
   for (const { record, inherited } of plans) {
@@ -330,6 +502,9 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
       if (parsed.summary.sessionId !== record.summary.sessionId) throw new Error("다시 읽은 기록의 세션 ID가 처음과 다르다");
       // 캐시에 넣는 겹침 값은 다시 읽은 자기 지문으로 다시 계산한다(첫 읽기가 덜 읽었거나 그새 파일이 바뀌면 두 지문이 달라, 요약과 짝이 맞지 않는다)
       Object.assign(record, parsed, { digest: sharedDigest(parsed.prints, inherited), fromCache: false });
+      // 이어 쓴 기록은 다시 읽어도 시험 앞부분의 바이트를 읽은 양에 넣지 않는다
+      const general = generalBytesOf.get(record);
+      if (general !== undefined) record.bytesRead = general;
     } catch {
       record.failed = true;
     }
@@ -406,7 +581,8 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
   return {
     tool: "codex",
     home,
-    detected: list.sessionsFound,
+    // 시험 기록만 있으면(평소에 쓴 기록이 없으면) 이 도구를 평소 쓴 것으로 보지 않는다
+    detected: list.sessionsFound && !(allGroups.length > 0 && groups.length - examByContent.size === 0 && prefixOf.size === 0),
     summaries,
     read,
     visibleFrom: visibleFrom(summaries, read.olderThanWindow, windows.collectDates[0]!),
@@ -415,5 +591,6 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
     unknownMtimeSessions: unknownMtime.size,
     unverifiedInheritance: unverified.size,
     idFallbacks: sortedRecord(idFallbacks),
+    practice: { excludedRecords: examGroups.length + examByContent.size, mixedSessions },
   };
 }

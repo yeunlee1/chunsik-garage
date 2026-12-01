@@ -1,5 +1,5 @@
 // aq 명령의 입구. Node.js 버전을 확인하고 하위 명령으로 나눠 보낸다. 예상하지 못한 오류는 이유를 담은 JSON과 종료 코드 1로 낸다(설계 20.1)
-import { homedir, tmpdir } from "node:os";
+import { homedir, release, tmpdir } from "node:os";
 import type { EvalClock } from "./collect/claude.ts";
 import { runBadge } from "./commands/badge.ts";
 import { runCheckup } from "./commands/checkup.ts";
@@ -7,6 +7,7 @@ import { runDeepHints } from "./commands/deep-hints.ts";
 import { runNotify } from "./commands/notify.ts";
 import { runIgnore } from "./commands/ignore.ts";
 import { runImportAdd, runImportList, runImportRemove } from "./commands/import.ts";
+import { practiceArgs, runPractice, type PracticeHooks } from "./commands/practice.ts";
 import { runTunePlan } from "./commands/tune-plan.ts";
 import { runTuneApply, runTuneUndo, runTuneVerify, type TuneRunOptions } from "./commands/tune-run.ts";
 import { openInBrowser } from "./commands/open.ts";
@@ -38,6 +39,8 @@ export interface CliContext {
   locale?: string;
   /** 결과 화면을 여는 것. 주지 않으면 기본 브라우저로 연다. 시험이 바꾼다 */
   open?: (path: string) => Promise<boolean>;
+  /** 2교시의 확인창·응시 CLI·감독자 기동·작업 폴더·운영체제 버전. 시험이 바꾼다 */
+  practice?: PracticeHooks & { cwd?: string; osRelease?: string };
 }
 
 /** aq checkup이 받는 옵션. --no-open은 결과 화면을 열지 않는다. --lang은 값을 하나 받는다 */
@@ -115,7 +118,7 @@ async function run(command: string | undefined, rest: string[], context: CliCont
     return 0;
   }
   if (command === "clean" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--all"))) {
-    printJson(await clean(stateDir(context.homedir), rest[0] === "--all" ? "all" : "clean"));
+    printJson(await clean(stateDir(context.homedir), rest[0] === "--all" ? "all" : "clean", context.clock?.nowMs ?? Date.now()));
     return 0;
   }
   if (command === "badge") {
@@ -225,6 +228,30 @@ async function run(command: string | undefined, rest: string[], context: CliCont
     else if (which === "apply") printJson(await runTuneApply({ ...options, planId: args.id, itemIds: args.items }));
     else printJson(await runTuneVerify({ ...options, workId: args.id }));
     return 0;
+  }
+  if (command === "practice") {
+    // 2교시 실전 시험(0.7.0). 동의는 확인창으로만 받고, 오류는 코드만 낸다
+    const args = practiceArgs(rest);
+    if (args === null) {
+      // 인자(번호·표식·경로)를 되풀이하지 않는다
+      process.stderr.write("Unknown or invalid practice command.\n");
+      return 64;
+    }
+    const platform = context.platform ?? process.platform;
+    const lang = "lang" in args ? pickLang(args.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale) : "en";
+    const { cwd, osRelease, ...hooks } = context.practice ?? {};
+    const outcome = await runPractice(args, {
+      environment: { env: context.env, homedir: context.homedir, platform, osRelease: osRelease ?? release() },
+      stateDir: stateDir(context.homedir),
+      tmpdir: context.tmpdir ?? tmpdir(),
+      nowMs: () => context.clock?.nowMs ?? Date.now(),
+      lang,
+      entryFile: context.entryFile ?? process.argv[1] ?? "",
+      cwd: cwd ?? process.cwd(),
+      hooks,
+    });
+    printJson(outcome.body);
+    return outcome.code;
   }
   const args = command === "checkup" ? checkupArgs(rest) : null;
   if (args !== null) {

@@ -28,8 +28,8 @@ export interface VerifyResult {
   id: string;
   /** 그 자리의 지금 값이 이 작업이 쓴 값과 같다 */
   kept: boolean;
-  /** 다시 한 판정에서 그 대상이 아직 켜져 있다. 사용자 층을 바꿔도 다른 층(프로젝트 설정 같은 것)이 다시 켜면 켜진 것이다(16.7) */
-  stillOn: boolean;
+  /** 다시 한 판정에서 그 대상이 아직 켜져 있다. 사용자 층을 바꿔도 다른 층(프로젝트 설정 같은 것)이 다시 켜면 켜진 것이다(16.7). 2교시 귀속 불명으로 판정하지 못했으면 null이다 */
+  stillOn: boolean | null;
 }
 
 export interface TuneVerifyOutcome {
@@ -105,7 +105,7 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
     if (plan === null) throw failure("plan-not-found", `no saved plan: ${options.planId}`);
     const unknown = options.itemIds.filter((id) => !plan.items.some((item) => item.id === id));
     if (unknown.length > 0) throw failure("item-not-in-plan", `not in the plan: ${unknown.join(", ")}`);
-    const { items: fresh } = await judgeTune({ ...options, cache: true });
+    const { items: fresh, attributionUnknown } = await judgeTune({ ...options, cache: true });
     const work = newWork(options, "apply", plan.planId, null);
     for (const id of options.itemIds) {
       const planned = plan.items.find((item) => item.id === id)!;
@@ -114,7 +114,8 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
       const base = now ?? planned;
       let state: WorkItem["state"] = "planned";
       let reason: string | null = null;
-      if (now === undefined) [state, reason] = ["not_applied", "no-longer-candidate"];
+      if (attributionUnknown) [state, reason] = ["rejected", "practice-attribution-unknown"];
+      else if (now === undefined) [state, reason] = ["not_applied", "no-longer-candidate"];
       else if (now.blocked !== null) [state, reason] = ["rejected", now.blocked];
       else if (now.file !== planned.file || !isDeepStrictEqual(now.key, planned.key) || !isDeepStrictEqual(now.next, planned.next)) [state, reason] = ["not_applied", "plan-differs"];
       work.items.push({ id, unit: base.unit, tool: base.tool, target: base.target, file: base.file, key: base.key, before: "current" in base ? { present: true, value: base.current } : { present: false }, after: afterOf(base), state, reason });
@@ -192,12 +193,14 @@ export async function runTuneVerify(options: TuneRunOptions & { workId: string }
     for (const item of target.items) {
       if (!isUndoable(item)) continue;
       const slot = slotOf(await readTarget(item.file), item.key);
-      const result = { id: item.id, kept: slot !== null && sameSlot(slot, item.after), stillOn: stillOn(item, judged) };
-      if (result.kept && !result.stillOn) item.state = "verified";
+      // 2교시 시험 기록의 귀속이 불명이면 동작을 판정하지 않고(null) 확인을 끝내지 않는다
+      const result: VerifyResult = { id: item.id, kept: slot !== null && sameSlot(slot, item.after), stillOn: judged.attributionUnknown ? null : stillOn(item, judged) };
+      if (result.kept && result.stillOn === false) item.state = "verified";
       results.push(result);
     }
     await saveWork(options.stateDir, target);
     const notices: WorkNotice[] = reconciled.length > 0 ? [{ kind: "reconciled", count: reconciled.length }] : [];
+    if (judged.attributionUnknown) notices.push({ kind: "practice-unknown" });
     const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, options.lang)) };
     return { work: target, run: { durationMs: now() - started, results, notices, text } };
   });

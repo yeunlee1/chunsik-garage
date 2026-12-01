@@ -30,6 +30,8 @@ export const STATE_ENTRIES: readonly StateEntrySpec[] = [
   { name: "badge.svg", kind: "file", removedBy: "all" },
   // 가져온 웹 채팅 내보내기 파일의 자리(0.5.0). 내보내기 파일 자체는 복사하지 않는다
   { name: "web-exports.json", kind: "file", removedBy: "all" },
+  // 2교시 실전 시험(0.7.0). 일반 정리는 보관 기한이 지난 것만, 전체 정리는 진행 중 회차가 없을 때 제외 색인까지 지운다
+  { name: "practice", kind: "dir", removedBy: "all" },
 ];
 
 export interface TreeSize {

@@ -51,6 +51,8 @@ export interface Judged {
   reads: Map<string, TargetRead>;
   evaluation: Evaluation;
   input: EvaluationInput;
+  /** 2교시 시험 기록의 귀속이 불명이면 후보를 적용하지 않고 확인도 끝내지 않는다 */
+  attributionUnknown: boolean;
 }
 
 export async function judgeTune(options: JudgeOptions): Promise<Judged> {
@@ -67,6 +69,7 @@ export async function judgeTune(options: JudgeOptions): Promise<Judged> {
     state: opened.state,
     self: await selfIdentity(options.entryFile),
     ...(options.managedDir === undefined ? {} : { managedDir: options.managedDir }),
+    stateDir: options.stateDir,
   });
   const evaluation = evaluate(gathered.input);
 
@@ -83,7 +86,7 @@ export async function judgeTune(options: JudgeOptions): Promise<Judged> {
     const context = { home, bundles: judged.skills, servers: judged.servers, versionOk: versionVerified(candidate.tool, highestMainVersion(input.summaries)) };
     items.push(tuneItem(candidate, context, reads.get(path)!));
   }
-  return { items, reads, evaluation, input: gathered.input };
+  return { items, reads, evaluation, input: gathered.input, attributionUnknown: gathered.practice.attribution === "unknown" };
 }
 
 export async function runTunePlan(options: TunePlanOptions): Promise<TunePlanOutcome> {

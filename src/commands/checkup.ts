@@ -2,8 +2,11 @@
 import { join } from "node:path";
 import type { EvalClock } from "../collect/claude.ts";
 import type { Lang } from "../core/copy/lang.ts";
-import { evaluate } from "../core/evaluate.ts";
+import { evaluate, type Evaluation, type EvaluationInput } from "../core/evaluate.ts";
+import { blank } from "../core/measure.ts";
 import { checkupResult, type CheckupResult } from "../core/result/assemble.ts";
+import { resultUsage } from "../core/result/usage.ts";
+import { AXES } from "../core/scoreboard.ts";
 import { checkupSummary, type CheckupSummary } from "../core/result/summary.ts";
 import { assetsDirOf, loadArt } from "../report/assets.ts";
 import { reportHtml } from "../report/html.ts";
@@ -17,6 +20,7 @@ import { readWebExports } from "../state/web-exports.ts";
 import { nextNames, notifyNames } from "../hook/notify.ts";
 import { PROGRAM_VERSION } from "../version.ts";
 import { gatherCheckupInput } from "./checkup-input.ts";
+import { latestPracticeResult } from "./practice.ts";
 import { runNoticeText } from "./run-notices.ts";
 import { selfIdentity } from "./self.ts";
 
@@ -54,6 +58,8 @@ export type RunNotice =
   | { kind: "prune_skipped"; what: "reports" | "cache"; link: "state" | "reports" | "cache" }
   /** 저장하지 않는 실행이다. 이력 비교와 캐시가 없다 */
   | { kind: "not_saved" }
+  /** 2교시 시험 기록이 일반 사용과 섞였거나 출처를 확인하지 못해 저장하지 않았다 */
+  | { kind: "practice_unknown" }
   /** OS 임시 폴더에도 평가 결과 파일을 쓰지 못했다 */
   | { kind: "result_unwritten"; code: string }
   /** 저장한 점검의 결과 화면을 결과 폴더에 쓰지 못했다. OS 임시 폴더에 쓴다 */
@@ -76,6 +82,8 @@ export interface RunRecord {
   notices: RunNotice[];
   /** 실행 알림의 문장(notices와 같은 차례, 요약의 언어) */
   text: { notices: string[] };
+  /** 보관 기한 안의 가장 최근 2교시 성적(번호·날짜만, 점수는 넣지 않는다). 없으면 칸이 없다 */
+  practice?: { examId: string; finishedAt: string };
 }
 
 export interface CheckupOutcome {
@@ -85,6 +93,38 @@ export interface CheckupOutcome {
 }
 
 const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? "unknown";
+
+/** 2교시 귀속 불명일 때의 평가: AQ·등급과 네 기준 점수를 보류하고, 모든 발견을 「기록이 빠짐」으로 못 잰 것으로 둔다(근거 숫자·정비 후보도 비운다) */
+function holdForPractice(evaluation: Evaluation): Evaluation {
+  return {
+    ...evaluation,
+    score: { ...evaluation.score, aq: null, grade: null, tier: null, mean: null, stage: null, ceiling: null, missingAxes: [...AXES], withheld: [...evaluation.score.withheld, "practice_unknown"] },
+    axes: evaluation.axes.map((axis) => ({ ...axis, score: null, strengths: 0, repairs: 0 })),
+    findings: evaluation.findings.map((finding) => ({
+      ...finding,
+      status: "unmeasured" as const,
+      reason: "incomplete" as const,
+      value: null,
+      score: null,
+      category: "unmeasured" as const,
+      severity: null,
+      gain: null,
+      evidence: blank(finding.evidence),
+      tools: finding.tools.map((tool) => ({ ...tool, status: "unmeasured" as const, reason: "incomplete" as const, value: null, score: null, evidence: blank(tool.evidence), candidates: [] })),
+      candidates: [],
+    })),
+    candidates: [],
+  };
+}
+
+/** 귀속 불명일 때의 사용 기록 요약: Codex의 세션 요약을 뺀 입력으로 다시 평가해 낸다(캐시 적중 같은 잰 값도 비운다) */
+function heldUsage(input: EvaluationInput, tools: Parameters<typeof resultUsage>[2]): CheckupResult["usage"] {
+  const held = withoutCodexUsage(input);
+  return resultUsage(held, holdForPractice(evaluate(held)), tools);
+}
+
+/** Codex의 세션 요약을 뺀 입력(사용 기록 요약만 다시 낼 때 쓴다) */
+const withoutCodexUsage = (input: EvaluationInput): EvaluationInput => ({ ...input, tools: input.tools.map((tool) => (tool.tool === "codex" ? { ...tool, summaries: [] } : tool)) });
 
 export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcome> {
   const now = options.now ?? Date.now;
@@ -105,15 +145,22 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
     self: await selfIdentity(options.entryFile),
     ...(options.managedDir === undefined ? {} : { managedDir: options.managedDir }),
     webExports: webExports.entries,
+    stateDir: options.stateDir,
   });
-  const evaluation = evaluate(gathered.input);
-  const result = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken, webExportsBroken: webExports.status === "broken" }, ignored: opened.broken ? [] : (opened.state.ignoredRules ?? []) });
+  const evaluated = evaluate(gathered.input);
+  // 2교시 귀속 불명: 시험분이 섞였을 수 있는 AQ·기준 점수·발견은 못 잰 것으로 두고(저장하지 않는 점검도), 사용 기록 요약에서 Codex를 뺀다. 셋팅 알림은 그대로 둔다
+  const attributionUnknown = gathered.practice.attribution === "unknown";
+  const evaluation = attributionUnknown ? holdForPractice(evaluated) : evaluated;
+  const assembled = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken, webExportsBroken: webExports.status === "broken" }, ignored: opened.broken ? [] : (opened.state.ignoredRules ?? []) });
+  const result: CheckupResult = attributionUnknown ? { ...assembled, usage: heldUsage(gathered.input, gathered.tools) } : assembled;
   const stamp = resultStamp(options.clock.nowMs);
 
   const notices: RunNotice[] = [];
   let saved = false;
   let resultPath: string | null = null;
-  if (options.save) {
+  // 2교시 시험과 일반 사용이 섞였거나 출처를 확인하지 못하면 결과·상태·이력을 저장하지 않는다(설치 열쇠·마지막 점검 시각·알림·배지 근거를 지킨다)
+  if (options.save && attributionUnknown) notices.push({ kind: "practice_unknown" });
+  else if (options.save) {
     let step: "result" | "state" | "history" = "result";
     try {
       resultPath = await writeResult(options.stateDir, stamp, result);
@@ -139,6 +186,7 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
     }
   } else {
     notices.push({ kind: "not_saved" });
+    if (attributionUnknown) notices.push({ kind: "practice_unknown" });
   }
   if (resultPath === null) {
     try {
@@ -171,7 +219,8 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
   }
   if (reportPath !== null && options.open !== undefined && !(await options.open(reportPath))) notices.push({ kind: "report_unopened" });
 
-  const run: RunRecord = { durationMs: now() - started, cachedFiles: gathered.collected.claude.read.fromCache + gathered.collected.codex.read.fromCache + gathered.collected.gemini.read.fromCache, saved, reportPath, resultPath, notices, text: { notices: notices.map((notice) => runNoticeText(notice, options.lang)) } };
+  const latest = await latestPracticeResult(options.stateDir, options.clock.nowMs).catch(() => null);
+  const run: RunRecord = { durationMs: now() - started, cachedFiles: gathered.collected.claude.read.fromCache + gathered.collected.codex.read.fromCache + gathered.collected.gemini.read.fromCache, saved, reportPath, resultPath, notices, text: { notices: notices.map((notice) => runNoticeText(notice, options.lang)) }, ...(latest === null ? {} : { practice: latest }) };
   return { summary: checkupSummary(result, reportPath), run, result };
 }
 

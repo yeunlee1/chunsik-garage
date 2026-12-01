@@ -128,6 +128,12 @@ describe("1교시 점검과 2교시 시험 기록", () => {
     expect(temp.run.notices).toEqual(expect.arrayContaining([{ kind: "not_saved" }, { kind: "practice_unknown" }]));
     expect(temp.result.notices.find((notice) => notice.kind === "score_withheld")?.text.en).toContain("Practical exam records");
     expect(temp.result.tools.filter((tool) => tool.detected).length).toBeGreaterThan(0);
+    // 시험분이 섞였을 수 있는 기준 점수·발견은 못 잰 것이고, 사용일 요약에는 Codex가 빠진다
+    expect(temp.result.score.missingAxes).toEqual(["setup", "efficiency", "fit", "intensity"]);
+    expect(temp.result.findings.every((finding) => finding.category === "unmeasured")).toBe(true);
+    const clean = await runCheckup(options(await generalHome("clean"), { save: false }));
+    expect(temp.result.usage.byTool.find((tool) => tool.tool === "codex")?.activeDays ?? 0).toBe(0);
+    expect(temp.result.usage.activeDays).toBeLessThanOrEqual(clean.result.usage.activeDays);
     expect(await before(exam)).toEqual(saved);
     // 섞인 시험 스레드를 정리한 뒤(사용자가 일반 대화를 지운 상황) 두 홈의 같은 정상 점검
     const { rm } = await import("node:fs/promises");

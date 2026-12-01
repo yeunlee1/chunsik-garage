@@ -152,11 +152,9 @@ export function codexExclusion(index: OriginIndex): CodexExclusion {
       if (entry.marker !== "") markers.push(entry.marker);
       if (entry.threadId === null) continue;
       threadIds.add(entry.threadId);
-      // 지문 없는 경계는 믿지 않는다(시각으로 섞임만 가른다)
-      if (typeof entry.endBytes === "number" && typeof entry.endDigest === "string") {
-        endBytes.set(entry.threadId, entry.endBytes);
-        endDigest.set(entry.threadId, entry.endDigest);
-      }
+      // 바이트는 늘 넘기고 지문은 있을 때만 넘긴다. 지문이 없으면 커진 기록을 나누지 않고 귀속 불명으로 본다
+      if (typeof entry.endBytes === "number") endBytes.set(entry.threadId, entry.endBytes);
+      if (typeof entry.endBytes === "number" && typeof entry.endDigest === "string") endDigest.set(entry.threadId, entry.endDigest);
       const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
       if (Number.isFinite(ended)) endedAtMs.set(entry.threadId, ended);
     }

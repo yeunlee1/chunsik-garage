@@ -49,6 +49,26 @@ async function prefixPrints(file: CodexLogFile, endBytes: number, expectedDigest
   }
 }
 
+/**
+ * 끝났을 때의 바이트·지문과 지금 사본을 견준다. 커졌으면 grown(앞부분 지문은 읽을 때 확인한다), 작아졌거나 같은 크기인데 지문이 다르거나 읽지 못하면 mixed,
+ * 같은 크기이고 지문이 같거나 확인할 지문이 없으면 same이다. 압축 사본은 크기를 견줄 수 없어 보지 않는다
+ */
+async function boundaryOf(copies: readonly CodexLogFile[], endBytes: number, digest: string | undefined): Promise<{ kind: "grown"; copy: CodexLogFile } | { kind: "mixed" } | { kind: "same" }> {
+  const plain = copies.filter((copy) => !copy.compressed && copy.size !== null);
+  const grown = plain.find((copy) => copy.size! > endBytes);
+  if (grown !== undefined) return { kind: "grown", copy: grown };
+  if (plain.some((copy) => copy.size! < endBytes)) return { kind: "mixed" };
+  if (digest === undefined) return { kind: "same" };
+  for (const copy of plain) {
+    try {
+      if (createHash("sha256").update(await readBytes(copy.path)).digest("hex") !== digest) return { kind: "mixed" };
+    } catch {
+      return { kind: "mixed" };
+    }
+  }
+  return { kind: "same" };
+}
+
 /** 기록의 앞쪽 사용자 입력(세 개까지)에 첫 안내 표식이 있는지(크기 한도 안에서만, 어시스턴트 출력에 인용된 것은 보지 않는다) */
 async function hasMarker(path: string, size: number | null, markers: readonly string[]): Promise<boolean> {
   if (markers.length === 0 || size === null || size > MARKER_SCAN_LIMIT) return false;
@@ -281,10 +301,9 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
     // 끝났을 때의 바이트를 알면 압축하지 않은 사본이 그보다 커졌는지로(옮기기·속성 바꾸기·압축 사본은 섞임이 아니다), 모르면 끝난 시각 뒤에 바뀌었는지로 본다
     const endBytes = exclude!.endBytes?.get(thread);
     if (endBytes !== undefined) {
-      const grown = group.copies.find((copy) => !copy.compressed && copy.size !== null && copy.size > endBytes);
-      if (grown !== undefined) resumed.push({ group, copy: grown, endBytes, thread });
-      // 끝났을 때보다 작아진 사본은 다시 쓴 것이라 경계를 믿지 못한다
-      else if (group.copies.some((copy) => !copy.compressed && copy.size !== null && copy.size < endBytes)) mixedSessions++;
+      const verdict = await boundaryOf(group.copies, endBytes, exclude!.endDigest?.get(thread));
+      if (verdict.kind === "grown") resumed.push({ group, copy: verdict.copy, endBytes, thread });
+      else if (verdict.kind === "mixed") mixedSessions++;
       continue;
     }
     const ended = exclude!.endedAtMs.get(thread);
@@ -320,8 +339,9 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
         const endBytes = exclude.endBytes?.get(thread);
         const copy = result.file;
         if (endBytes !== undefined) {
-          if (!copy.compressed && copy.size !== null && copy.size > endBytes) resumed.push({ group, copy, endBytes, thread });
-          else if (!copy.compressed && copy.size !== null && copy.size < endBytes) mixedSessions++;
+          const verdict = await boundaryOf([copy], endBytes, exclude.endDigest?.get(thread));
+          if (verdict.kind === "grown") resumed.push({ group, copy, endBytes, thread });
+          else if (verdict.kind === "mixed") mixedSessions++;
         } else {
           // 경계를 모르면 이름으로 찾은 것과 같이 끝난 시각 뒤에 바뀌었는지로 섞임을 본다
           const ended = exclude.endedAtMs.get(thread);
@@ -386,6 +406,8 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
   }
   // 문항이 끝난 뒤 이어 쓴 시험 스레드: 끝난 바이트까지의 지문을 빼고 다시 읽은 것을 일반 기록으로 센다. 앞부분을 읽지 못하면 귀속 불명이다
   const prefixOf = new Map<RecordRead, CodexFingerprints>();
+  /** 이어 쓴 기록마다 일반분의 바이트(다시 읽어도 이것만 센다) */
+  const generalBytesOf = new Map<RecordRead, number>();
   for (const { group, copy, endBytes, thread } of resumed) {
     try {
       const prefix = await prefixPrints(copy, endBytes, exclude?.endDigest?.get(thread), options);
@@ -393,6 +415,7 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
       const record: RecordRead = { canonical: copy, file: copy, key: null, ...parsed, digest: sharedDigest(parsed.prints, prefix), fromCache: false, storable: false, failed: false };
       // 읽은 양은 끝난 바이트 뒤의 일반분만 센다
       record.bytesRead = Math.max(0, (copy.size ?? 0) - endBytes);
+      generalBytesOf.set(record, record.bytesRead);
       prefixOf.set(record, prefix);
       reads.push(record);
       readOf.set(group, record);
@@ -479,6 +502,9 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
       if (parsed.summary.sessionId !== record.summary.sessionId) throw new Error("다시 읽은 기록의 세션 ID가 처음과 다르다");
       // 캐시에 넣는 겹침 값은 다시 읽은 자기 지문으로 다시 계산한다(첫 읽기가 덜 읽었거나 그새 파일이 바뀌면 두 지문이 달라, 요약과 짝이 맞지 않는다)
       Object.assign(record, parsed, { digest: sharedDigest(parsed.prints, inherited), fromCache: false });
+      // 이어 쓴 기록은 다시 읽어도 시험 앞부분의 바이트를 읽은 양에 넣지 않는다
+      const general = generalBytesOf.get(record);
+      if (general !== undefined) record.bytesRead = general;
     } catch {
       record.failed = true;
     }

@@ -2,8 +2,11 @@
 import { join } from "node:path";
 import type { EvalClock } from "../collect/claude.ts";
 import type { Lang } from "../core/copy/lang.ts";
-import { evaluate } from "../core/evaluate.ts";
+import { evaluate, type Evaluation, type EvaluationInput } from "../core/evaluate.ts";
+import { blank } from "../core/measure.ts";
 import { checkupResult, type CheckupResult } from "../core/result/assemble.ts";
+import { resultUsage } from "../core/result/usage.ts";
+import { AXES } from "../core/scoreboard.ts";
 import { checkupSummary, type CheckupSummary } from "../core/result/summary.ts";
 import { assetsDirOf, loadArt } from "../report/assets.ts";
 import { reportHtml } from "../report/html.ts";
@@ -88,6 +91,38 @@ export interface CheckupOutcome {
 
 const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? "unknown";
 
+/** 2교시 귀속 불명일 때의 평가: AQ·등급과 네 기준 점수를 보류하고, 모든 발견을 「기록이 빠짐」으로 못 잰 것으로 둔다(근거 숫자·정비 후보도 비운다) */
+function holdForPractice(evaluation: Evaluation): Evaluation {
+  return {
+    ...evaluation,
+    score: { ...evaluation.score, aq: null, grade: null, tier: null, mean: null, stage: null, ceiling: null, missingAxes: [...AXES], withheld: [...evaluation.score.withheld, "practice_unknown"] },
+    axes: evaluation.axes.map((axis) => ({ ...axis, score: null, strengths: 0, repairs: 0 })),
+    findings: evaluation.findings.map((finding) => ({
+      ...finding,
+      status: "unmeasured" as const,
+      reason: "incomplete" as const,
+      value: null,
+      score: null,
+      category: "unmeasured" as const,
+      severity: null,
+      gain: null,
+      evidence: blank(finding.evidence),
+      tools: finding.tools.map((tool) => ({ ...tool, status: "unmeasured" as const, reason: "incomplete" as const, value: null, score: null, evidence: blank(tool.evidence), candidates: [] })),
+      candidates: [],
+    })),
+    candidates: [],
+  };
+}
+
+/** 귀속 불명일 때의 사용 기록 요약: Codex의 세션 요약을 뺀 입력으로 다시 평가해 낸다(캐시 적중 같은 잰 값도 비운다) */
+function heldUsage(input: EvaluationInput, tools: Parameters<typeof resultUsage>[2]): CheckupResult["usage"] {
+  const held = withoutCodexUsage(input);
+  return resultUsage(held, holdForPractice(evaluate(held)), tools);
+}
+
+/** Codex의 세션 요약을 뺀 입력(사용 기록 요약만 다시 낼 때 쓴다) */
+const withoutCodexUsage = (input: EvaluationInput): EvaluationInput => ({ ...input, tools: input.tools.map((tool) => (tool.tool === "codex" ? { ...tool, summaries: [] } : tool)) });
+
 export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcome> {
   const now = options.now ?? Date.now;
   const started = now();
@@ -110,12 +145,11 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
     stateDir: options.stateDir,
   });
   const evaluated = evaluate(gathered.input);
-  // 2교시 귀속 불명: 시험분이 섞였을 수 있는 AQ와 등급은 보류하고(저장하지 않는 점검도), 무관한 관측·근거는 그대로 둔다
+  // 2교시 귀속 불명: 시험분이 섞였을 수 있는 AQ·기준 점수·발견은 못 잰 것으로 두고(저장하지 않는 점검도), 사용 기록 요약에서 Codex를 뺀다. 셋팅 알림은 그대로 둔다
   const attributionUnknown = gathered.practice.attribution === "unknown";
-  const evaluation = attributionUnknown
-    ? { ...evaluated, score: { ...evaluated.score, aq: null, grade: null, tier: null, mean: null, stage: null, ceiling: null, withheld: [...evaluated.score.withheld, "practice_unknown" as const] } }
-    : evaluated;
-  const result = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken, webExportsBroken: webExports.status === "broken" }, ignored: opened.broken ? [] : (opened.state.ignoredRules ?? []) });
+  const evaluation = attributionUnknown ? holdForPractice(evaluated) : evaluated;
+  const assembled = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken, webExportsBroken: webExports.status === "broken" }, ignored: opened.broken ? [] : (opened.state.ignoredRules ?? []) });
+  const result: CheckupResult = attributionUnknown ? { ...assembled, usage: heldUsage(gathered.input, gathered.tools) } : assembled;
   const stamp = resultStamp(options.clock.nowMs);
 
   const notices: RunNotice[] = [];

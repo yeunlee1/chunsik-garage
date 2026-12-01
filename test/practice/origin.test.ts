@@ -179,7 +179,21 @@ describe("수집 전 가르기", () => {
     expect((await collect(exclusion)).practice.mixedSessions).toBe(1);
     // 지문이 없는 경계는 쓰지 않는다(등록부에서 읽을 때도 지문이 있을 때만 경계를 쓴다)
     const noDigest = codexExclusion({ records: [{ examId: "x", tool: "codex", entries: [{ item: "ledger", workspace: "C:/w", marker: "m", registeredAt: "2026-11-11T00:00:00.000Z", threadId: ID(9), endedAt: null, endBytes: 10 }] }], broken: [] });
-    expect(noDigest.endBytes?.size).toBe(0);
+    expect([noDigest.endBytes?.size, noDigest.endDigest?.size]).toEqual([1, 0]);
+    // 지문 없이 바이트만 아는 기록이 커지면 나누지 않고 불명이다
+    const plain = await rollout(9, [meta(ID(9), "C:/exam"), user("exam"), record("r9", 300)], { nameTime: "12-40-00" });
+    const plainSize = (await stat(plain)).size;
+    await write(plain, `${[meta(ID(9), "C:/exam"), user("exam"), record("r9", 300)].join("\n")}\n${user("general")}\n`);
+    expect((await collect({ threadIds: new Set([ID(9)]), workspaces: [], endedAtMs: new Map(), endBytes: new Map([[ID(9), plainSize]]) })).practice.mixedSessions).toBe(1);
+    // 같은 크기로 다시 쓴 기록은 지문으로 가른다
+    await write(path, `${lines.join("\n")}\n`);
+    const original = await readFile(path);
+    const sameSize = Buffer.from(original);
+    sameSize[sameSize.length - 3] = sameSize[sameSize.length - 3] === 0x31 ? 0x32 : 0x31;
+    await write(path, sameSize);
+    expect((await collect(exclusion)).practice.mixedSessions).toBe(1);
+    await write(path, original);
+    expect((await collect(exclusion)).practice.mixedSessions).toBe(0);
   });
 
   it("표식은 앞쪽 사용자 입력에서만 찾고 어시스턴트 출력에 인용된 것은 보지 않는다", async () => {

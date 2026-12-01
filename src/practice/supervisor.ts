@@ -59,6 +59,10 @@ export interface ExamSetting {
   reviewer?: string | null;
   windowsSandbox?: string | null;
   os?: string | null;
+  /** 문항 안내의 언어와, 계획의 설정·정책 지문(비교할 때 같은 조건인지 가른다) */
+  lang?: string | null;
+  configFingerprint?: string | null;
+  policyFingerprint?: string | null;
   approval: "never";
 }
 
@@ -481,8 +485,8 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
           abort.abort();
         }, solveMs);
         // 인도를 기록한 뒤에만 공개 창구를 연다(그 전 요청은 요청함에서 기다린다)
-        const delivered = Promise.all([owned().then(() => attachThread(deps.stateDir, deps.examId, key, id, round)), persist({ ...record, phase: "delivered", threadId: id, deliveredAt: iso(), updatedAt: iso() })]).then(() => {
-          if (!abort.signal.aborted) desk.start(200);
+        const delivered = Promise.all([owned().then(() => attachThread(deps.stateDir, deps.examId, key, id, round)), persist({ ...record, phase: "delivered", threadId: id, deliveredAt: iso(), updatedAt: iso() })]).then(async () => {
+          if (!abort.signal.aborted) await desk.start(200);
         });
         writes.push(delivered);
       },
@@ -573,7 +577,28 @@ function isResultFile(value: ExamResultFile | null, examId: string): boolean {
   if (typeof value.finishedAt !== "string" || !Number.isFinite(Date.parse(value.finishedAt)) || typeof value.examRulesVersion !== "string" || typeof value.suiteVersion !== "string") return false;
   if (!isTool(value.tool) || !Array.isArray(value.rounds) || !value.rounds.every((round) => typeof round?.round === "number" && isTool(round.tool))) return false;
   if (!Array.isArray(value.items)) return false;
-  return value.items.every((item) => typeof item?.key === "string" && typeof item.round === "number" && typeof item.score === "object" && item.score !== null && typeof item.evidence === "object" && item.evidence !== null && Array.isArray(item.evidence.cases) && Array.isArray(item.evidence.regression) && Array.isArray(item.evidence.publicOriginal));
+  return value.items.every((item) => {
+    const evidence = item?.evidence;
+    const report = evidence?.report;
+    return (
+      typeof item?.key === "string" &&
+      typeof item.round === "number" &&
+      typeof item.score === "object" &&
+      item.score !== null &&
+      typeof item.score.state === "string" &&
+      typeof evidence === "object" &&
+      evidence !== null &&
+      Array.isArray(evidence.cases) &&
+      Array.isArray(evidence.regression) &&
+      Array.isArray(evidence.publicOriginal) &&
+      Array.isArray(evidence.requiredReasons) &&
+      typeof evidence.publicEvidence === "string" &&
+      typeof report === "object" &&
+      report !== null &&
+      typeof report.present === "boolean" &&
+      Array.isArray(report.reasons)
+    );
+  });
 }
 
 /** 저장된 성적을 읽는다. 없거나 깨졌거나 조회에 쓰는 칸이 빠졌으면 null이다 */

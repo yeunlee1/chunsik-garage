@@ -1,19 +1,18 @@
 // aq practice: 2교시 실전 시험 명령(plan·policy·start·public·status·cancel·result)과 감독자 내부 모드(supervise). 동의는 확인창으로만 받고 결과는 JSON과 한·영 글로 낸다
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { codexPolicyQuery, type Runner } from "../practice/codex.ts";
 import { defaultDialog, dialogRequest, runPolicyStep, runStartStep, START_CONSENT, POLICY_CONSENT, type Dialog, type PolicyQuery } from "../practice/consent.ts";
 import { conditionsFrom, costCapEnforcement, expectedLoad, makeLocalPlan, parseCostCap, readLocalFacts, unsupportedReason, type LocalFacts, type PlanEnvironment } from "../practice/plan.ts";
-import { findMarker, requestPublic } from "../practice/public.ts";
+import { requestPublic } from "../practice/public.ts";
 import { expiryOf, resultView } from "../practice/result.ts";
 import { loadSummary, prunePractice } from "../practice/retention.ts";
-import { examDir, isPracticeId, loadExam, loadItems, loadPlan, planFingerprint, readPracticeIndex } from "../practice/state.ts";
+import { examDir, isPracticeId, loadExam, loadItems, loadPlan, planFingerprint, readPracticeIndex, takeFileLock } from "../practice/state.ts";
 import { loadResult, requestCancel, superviseExam } from "../practice/supervisor.ts";
 import type { ExamRecord, PlanRecord, PracticeLang } from "../practice/types.ts";
 import { isAlive, writeDurable } from "../tune/work.ts";
-import { normalizePath } from "../adapters/claude/locate.ts";
 
 /** 시험이 바꿔 끼우는 것. 주지 않으면 실제 확인창·실제 Codex·분리한 감독자 프로세스다 */
 export interface PracticeHooks {
@@ -86,7 +85,8 @@ export async function runPracticePlan(ctx: PracticeContext, options: { tools: st
   if (options.retestOf !== null) {
     // 재시험은 끝난 원시험에 한 번(2회)만 만든다
     const original = isPracticeId(options.retestOf) ? await loadExam(ctx.stateDir, options.retestOf) : null;
-    if (original === null || original.phase !== "done" || (await loadResult(ctx.stateDir, original.examId)) === null) return { status: "retest_source_not_done" };
+    if (original === null || original.phase !== "done") return { status: "retest_source_not_done" };
+    if ((await loadResult(ctx.stateDir, original.examId)) === null) return { status: (await loadSummary(ctx.stateDir, original.examId)) === null ? "retest_source_missing_result" : "retest_source_expired" };
     const originalPlan = await loadPlan(ctx.stateDir, original.planId);
     if (originalPlan === null || originalPlan.conditions.retestOf !== null) return { status: "retest_source_is_retest" };
     const index = await readPracticeIndex(ctx.stateDir);
@@ -194,7 +194,10 @@ export async function runPracticeStart(ctx: PracticeContext, options: { planId: 
   // 끝나지 않은 회차면 감독자를 띄운다(처음이거나 끊긴 감독자를 다시 잇는다). 살아 있는 감독자나 아직 쓰지 않은 최근 기동 표식이 있으면 다시 띄우지 않는다
   let supervisor: "launched" | "running" | "pending" | "finished" = "finished";
   if (exam !== null && (exam.phase === "reserved" || exam.phase === "running" || exam.phase === "grading")) {
-    supervisor = await launchState(ctx, outcome.examId);
+    // 기동 결정·표식 쓰기·기동을 회차별 기동 잠금 안에서 한 번에 한다(동시에 불려도 기동은 하나)
+    const gate = await takeFileLock(join(examDir(ctx.stateDir, outcome.examId), "launch.lock"), { waitMs: 0 });
+    supervisor = gate === null ? "pending" : await launchState(ctx, outcome.examId);
+    try {
     if (supervisor === "launched") {
       const token = randomBytes(16).toString("hex");
       await writeDurable(launchPath(ctx.stateDir, outcome.examId), JSON.stringify({ token, at: iso(ctx), used: false }));
@@ -205,6 +208,9 @@ export async function runPracticeStart(ctx: PracticeContext, options: { planId: 
         await writeDurable(launchPath(ctx.stateDir, outcome.examId), JSON.stringify({ token: null, at: iso(ctx), used: true })).catch(() => undefined);
         return { status: "launch_failed", examId: outcome.examId, code: safeCode(error), next: { retry: `practice start --plan ${plan.planId} --confirm` } };
       }
+    }
+    } finally {
+      await gate?.release();
     }
   }
   return { ...outcome, supervisor, sessions: 3 * plan.conditions.runs, next: { status: `practice status ${outcome.examId}`, cancel: `practice cancel ${outcome.examId}` } };
@@ -218,16 +224,28 @@ export async function runPracticeSupervise(ctx: PracticeContext, examId: string,
   } catch {
     stored = null;
   }
-  const issued = typeof stored?.at === "string" ? Date.parse(stored.at) : Number.NaN;
-  if (stored === null || typeof stored.token !== "string" || stored.token !== token || stored.used !== false || !Number.isFinite(issued) || ctx.nowMs() - issued > LAUNCH_TOKEN_MS) return { status: "not_authorized" };
-  // 표식을 썼다고 먼저 적는다(같은 표식으로 두 번 띄우지 못하게)
-  await writeDurable(launchPath(ctx.stateDir, examId), JSON.stringify({ token: null, at: stored.at, used: true }));
+  // 표식 확인과 소비를 기동 잠금 안에서 한 번에 한다
+  const gate = await takeFileLock(join(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 3000 });
+  if (gate === null) return { status: "busy" };
+  try {
+    stored = JSON.parse(await readFile(launchPath(ctx.stateDir, examId), "utf8")) as { token?: unknown; at?: unknown; used?: unknown };
+  } catch {
+    stored = null;
+  }
+  try {
+    const issued = typeof stored?.at === "string" ? Date.parse(stored.at) : Number.NaN;
+    if (stored === null || typeof stored.token !== "string" || stored.token !== token || stored.used !== false || !Number.isFinite(issued) || ctx.nowMs() - issued > LAUNCH_TOKEN_MS) return { status: "not_authorized" };
+    // 표식을 썼다고 먼저 적는다(같은 표식으로 두 번 띄우지 못하게)
+    await writeDurable(launchPath(ctx.stateDir, examId), JSON.stringify({ token: null, at: stored.at, used: true }));
+  } finally {
+    await gate.release();
+  }
   const exam = await loadExam(ctx.stateDir, examId);
   const plan = exam === null ? null : await loadPlan(ctx.stateDir, exam.planId);
   if (exam === null || plan === null) return { status: "missing" };
   const facts = await readLocalFacts(ctx.environment);
   const outcome = await superviseExam({
-    setting: { codexVersion: plan.conditions.executable.version, model: shown(facts.config.model, MODEL_SHAPE), effort: known(facts.config.effort, EFFORTS), sandbox: known(facts.config.sandbox, SANDBOXES), reviewer: known(facts.config.reviewer, REVIEWERS), windowsSandbox: known(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, approval: "never" },
+    setting: { codexVersion: plan.conditions.executable.version, model: shown(facts.config.model, MODEL_SHAPE), effort: known(facts.config.effort, EFFORTS), sandbox: known(facts.config.sandbox, SANDBOXES), reviewer: known(facts.config.reviewer, REVIEWERS), windowsSandbox: known(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, lang: plan.conditions.lang, configFingerprint: plan.conditions.configFingerprint, policyFingerprint: plan.conditions.policy.fingerprint, approval: "never" },
     stateDir: ctx.stateDir,
     examId,
     env: ctx.environment.env as NodeJS.ProcessEnv,
@@ -241,23 +259,7 @@ export async function runPracticeSupervise(ctx: PracticeContext, examId: string,
   return outcome.status === "done" || outcome.status === "cancelled" ? { status: outcome.status, tool: outcome.result.tool } : outcome;
 }
 
-/** 이 작업 폴더가 지금 진행 중인 회차의, 띄운 문항의 폴더인지(표식·문항 표식·실제 경로를 대조한다) */
-async function liveWorkspace(ctx: PracticeContext): Promise<boolean> {
-  const found = await findMarker(ctx.cwd);
-  if (found === null || !isPracticeId(found.marker.examId)) return false;
-  const exam = await loadExam(ctx.stateDir, found.marker.examId);
-  if (exam === null || exam.phase !== "running" || exam.cancelRequestedAt) return false;
-  const item = (await loadItems(ctx.stateDir, exam.examId)).find((record) => record.key === found.marker.item && record.itemToken === found.marker.itemToken);
-  if (item === undefined || !item.workspace || !(item.phase === "delivered" || (item.phase === "registered" && item.launchedAt))) return false;
-  try {
-    return normalizePath(await realpath(item.workspace)) === normalizePath(await realpath(found.root));
-  } catch {
-    return false;
-  }
-}
-
 export async function runPracticePublic(ctx: PracticeContext) {
-  if (!(await liveWorkspace(ctx))) return { code: 2, body: { status: "not_in_exam" } };
   const outcome = await requestPublic({ cwd: ctx.cwd, timeoutMs: ctx.hooks.publicTimeoutMs });
   if (outcome.status !== "answered") return { code: 2, body: { status: outcome.status } };
   const response = outcome.response;
@@ -326,7 +328,11 @@ export async function runPracticeResult(ctx: PracticeContext, examId: string) {
   }
   const original = result.retestOf === null ? null : await loadResult(ctx.stateDir, result.retestOf);
   const originalLive = original !== null && (expiryOf(original.finishedAt)?.detailUntil ?? "") > new Date(now).toISOString() ? original : null;
-  return { status: "ok", view: resultView(result, ctx.lang, originalLive) };
+  try {
+    return { status: "ok", view: resultView(result, ctx.lang, originalLive) };
+  } catch {
+    return { status: "missing_result", phase: exam.phase };
+  }
 }
 
 /** aq practice의 인자 */
@@ -423,6 +429,11 @@ export async function latestPracticeResult(stateDir: string, nowMs: number): Pro
   for (const exam of done) {
     const result = await loadResult(stateDir, exam.examId);
     if (result === null) continue;
+    try {
+      resultView(result, "en");
+    } catch {
+      continue;
+    }
     const expiry = expiryOf(result.finishedAt);
     if (expiry === null || Date.parse(expiry.detailUntil) <= nowMs) continue;
     return { examId: exam.examId, finishedAt: result.finishedAt };

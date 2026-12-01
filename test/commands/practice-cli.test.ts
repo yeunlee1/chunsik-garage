@@ -1,5 +1,5 @@
 // aq practice 명령표(계획·정책·응시·감독·상태·취소·성적)를 main()으로 왕복하며 동의 없는 조회·모델 호출 0건, 상한 집행 불가 차단, 한·영 성적, 재시험 횟수, 코드만 낸 오류를 시험한다
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { ChildProcess } from "node:child_process";
 import { join } from "node:path";
@@ -53,7 +53,11 @@ function fakeCodex(calls: Calls): Runner {
     spec.onStdout?.(`${JSON.stringify({ type: "thread.started", thread_id: `019b0000-0000-7000-8000-0000000000${String(calls.codex.length).padStart(2, "0")}` })}\n`);
     const item = SUITE[marker.item];
     for (const [path, body] of Object.entries(item.referenceFiles())) await writeFile(join(workdir, path), body);
-    const answer = await requestPublic({ cwd: workdir, timeoutMs: 30_000, pollMs: 50 });
+    let answer = await requestPublic({ cwd: workdir, timeoutMs: 30_000, pollMs: 50 });
+    for (let tries = 0; answer.status === "not_in_exam" && tries < 100; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      answer = await requestPublic({ cwd: workdir, timeoutMs: 30_000, pollMs: 50 });
+    }
     const publicTests = answer.status === "answered" && answer.response.status === "done" ? "final_pass" : "not_run";
     await writeFile(join(workdir, REPORT_FILE), JSON.stringify({ status: "complete", publicTests, reasons: item.requiredReasons(variantOf(marker.examId, "ko")) }));
     spec.onStdout?.(`${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 0, output_tokens: 10 } })}\n`);
@@ -137,6 +141,32 @@ describe("aq practice 명령", () => {
     expect(declined.calls).toMatchObject({ dialogs: ["start"], launches: [], codex: [] });
   });
 
+  it("스킬 본문의 정책·응시 명령을 그대로 돌려도(--confirm이 붙어 있어도) 사람이 확인창에서 승인하지 않으면 조회·응시가 0건이고, 조회만 승인하면 조회만 한다", async () => {
+    const skill = readFileSync(join(process.cwd(), "skills", "aq", "SKILL.md"), "utf8");
+    const commandOf = (sub: string): string[] => {
+      const line = skill.split(/\r?\n/).map((text) => text.trim()).find((text) => text.startsWith(`node "${"$"}{CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice ${sub} `));
+      expect(line).toBeDefined();
+      return line!.split(" ").slice(2);
+    };
+    const fill = (argv: string[], planId: string): string[] => argv.map((arg) => (arg === "<lang>" ? "ko" : arg)).join(" ").replace("<plan ID>", planId).split(" ");
+    const nobody = setup("yes", { dialog: async () => "unavailable" });
+    const plan = await run(fill(commandOf("plan"), ""), nobody.context);
+    expect(plan.body.status).toBe("planned");
+    const policy = await run(fill(commandOf("policy"), plan.body.planId), nobody.context);
+    expect(policy.body.status).toBe("pending");
+    expect(nobody.calls).toMatchObject({ queries: 0, launches: [], codex: [] });
+
+    // 양성 대조: 조회만 승인하면 조회에 닿고, 응시는 거절돼 0건이다
+    let answers = ["yes", "no"];
+    const one = setup("yes", { dialog: async () => answers.shift() as "yes" | "no" });
+    const checked = await run(fill(commandOf("policy"), (await run(fill(commandOf("plan"), ""), one.context)).body.planId), one.context);
+    expect(checked.body.status).toBe("checked");
+    expect(one.calls.queries).toBe(1);
+    const start = await run(fill(commandOf("start"), checked.body.planId), one.context);
+    expect(start.body.status).toBe("declined");
+    expect(one.calls).toMatchObject({ launches: [], codex: [] });
+  });
+
   it("상한을 집행할 수 없으면 승인해도 시작하지 않는다(확인창·감독자·모델 호출 0건)", async () => {
     const { calls, context } = setup("yes");
     const checked = await checkedPlan(context, ["--max-cost", "KRW:5000"]);
@@ -215,7 +245,7 @@ describe("aq practice 명령", () => {
     fail = false;
     const again = await run(["practice", "start", "--plan", checked, "--confirm"], flaky);
     expect(again.body).toMatchObject({ status: "started", supervisor: "launched", examId: failed.body.examId });
-    // 아직 쓰지 않은 최근 기동 표식이 있으면 다시 띄우지 않는다
+    // 아직 쓰지 않은 최근 기동 표식이 있으면 다시 띄우지 않는다(표식이 오래돼도 동시에 불린 둘 가운데 하나만 띄운다)
     const third = await run(["practice", "start", "--plan", checked, "--confirm"], flaky);
     expect(third.body).toMatchObject({ status: "started", supervisor: "pending" });
     expect(calls.launches.length).toBe(1);
@@ -225,6 +255,27 @@ describe("aq practice 명령", () => {
     expect((await run(["practice", "supervise", examId, "--token", token], context)).body.status).toBe("cancelled");
     expect((await run(["practice", "supervise", examId, "--token", token], context)).body.status).toBe("not_authorized");
     expect(calls.codex).toEqual([]);
+  }, 60_000);
+
+  it("기동 표식이 오래된 예약을 동시에 다시 시작해도 감독자 기동은 하나다", async () => {
+    const { calls, context } = setup("yes");
+    const checked = await checkedPlan(context);
+    let fail = true;
+    let release: () => void = () => undefined;
+    const slow = { ...context, practice: { ...context.practice!, launchSupervisor: async (examId: string, token: string) => {
+      if (fail) throw Object.assign(new Error("x"), { code: "ENOENT" });
+      await new Promise<void>((resolve) => (release = resolve));
+      calls.launches.push({ examId, token });
+    } } };
+    expect((await run(["practice", "start", "--plan", checked, "--confirm"], slow)).body.status).toBe("launch_failed");
+    fail = false;
+    const first = main(["practice", "start", "--plan", checked, "--confirm"], slow);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const second = await run(["practice", "start", "--plan", checked, "--confirm"], slow);
+    expect(second.body).toMatchObject({ status: "started", supervisor: "pending" });
+    release();
+    await first;
+    expect(calls.launches.length).toBe(1);
   }, 60_000);
 
   it("공개 요청은 지금 띄운 문항의 작업 폴더에서만 받고, 회차가 없거나 끝난 폴더에서는 요청 파일을 쓰지 않는다", async () => {
@@ -253,7 +304,7 @@ describe("aq practice 명령", () => {
     expect((await run(["practice", "result", examId], context)).body.status).toBe("missing_result");
     expect((await run(["checkup", "--no-save", "--no-open"], context)).body.run.practice).toBeUndefined();
     // 성적이 없는 원시험과 재시험의 재시험은 원시험으로 받지 않는다
-    expect((await run(["practice", "plan", "--retest-of", examId], context)).body.status).toBe("retest_source_not_done");
+    expect((await run(["practice", "plan", "--retest-of", examId], context)).body.status).toBe("retest_source_missing_result");
   }, 60_000);
 
   it("같은 원시험에 미리 만든 재시험 계획이 둘이어도 하나만 시작한다", async () => {

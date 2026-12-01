@@ -112,7 +112,12 @@ function fakeCodex(examId: string, log: FakeLog, options: FakeOptions = {}): Run
     for (const [path, body] of Object.entries(item.referenceFiles())) await writeFile(join(workdir, path), body);
     let publicTests = "not_run";
     if (options.publicRequest !== false) {
-      const answer = await requestPublic({ cwd: workdir, timeoutMs: 30_000, pollMs: 50 });
+      // 창구는 인도를 적은 뒤 열린다. 열릴 때까지 다시 묻는다
+      let answer = await requestPublic({ cwd: workdir, timeoutMs: 30_000, pollMs: 50 });
+      for (let tries = 0; answer.status === "not_in_exam" && tries < 100; tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        answer = await requestPublic({ cwd: workdir, timeoutMs: 30_000, pollMs: 50 });
+      }
       if (answer.status === "answered") publicTests = answer.response.status === "done" && answer.response.cases.filter((c) => c.source === "public").every((c) => c.status === "pass") ? "final_pass" : "final_fail";
     }
     const reasons = [...item.requiredReasons(variantOf(examId, "ko")), ...(options.freeText ? ["FREE-TEXT-REASON 제 생각에는"] : [])];
@@ -332,8 +337,8 @@ describe("감독자", () => {
     const log: FakeLog = { calls: [] };
     const counts = { prepare: 0, grade: 0 };
     await superviseExam(deps(examId, fingerprint, { run: fakeCodex(examId, log, { publicRequest: false, noThreadOn: "ledger" }), grader: fakeGrader(counts) }));
-    // 인도 전 요청은 처리되지 않아 기다리다 끝난다
-    expect(log.early).toBe("timeout");
+    // 인도 전에는 창구가 열리지 않아 요청을 쓰지 않는다
+    expect(log.early).toBe("not_in_exam");
     const ledger = await readLedger(join(examDir(dir, examId), "receipts-ledger.jsonl"), { examId, item: "ledger" });
     expect(ledger.receipts).toEqual([]);
     expect((await loadItems(dir, examId)).find((item) => item.key === "ledger")).toMatchObject({ phase: "unmeasured", reason: "not_delivered" });

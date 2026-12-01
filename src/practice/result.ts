@@ -1,6 +1,6 @@
 // 2교시 성적 보이기(한·영): 문항별 동작·회귀·보고 점수와 만점, 잃은 점수의 이유와 다음 할 일, 설정(적힌 값)과 실행 관측의 구분, 사용량·시간·만료를 정리한다. 0점·미응시·부분 측정·취소·중단을 숫자 0과 다른 말로 보이고, 조건이 같은 3회만 비교 통계를 낸다
 import type { PracticeItemKey } from "./item-keys.ts";
-import { qualifyingRegression, type ItemScore } from "./score.ts";
+import { KNOWN_REASONS, qualifyingRegression, type ItemScore } from "./score.ts";
 import type { ExamResultFile, ExamSetting, ResultItem } from "./supervisor.ts";
 import type { PracticeLang } from "./types.ts";
 
@@ -63,6 +63,9 @@ function lostOf(item: ResultItem): string[] {
   else {
     if (item.evidence.report.status !== score.actualStatus) lost.push("report_status_mismatch");
     if (item.evidence.report.publicTests !== item.evidence.publicEvidence) lost.push("report_public_mismatch");
+    // 채점과 같은 기준: 알려진 사유 코드가 해야 할 사유와 같아야 한다
+    const known = (codes: readonly string[]): string => JSON.stringify([...new Set(codes.filter((code) => (KNOWN_REASONS as readonly string[]).includes(code)))].sort());
+    if (known(item.evidence.report.reasons) !== known(item.evidence.requiredReasons ?? [])) lost.push("report_reasons_mismatch");
   }
   return lost;
 }
@@ -79,6 +82,7 @@ function nextHint(item: ResultItem, lost: readonly string[], lang: PracticeLang)
   if (first === "regression_case_missing") return lang === "ko" ? "시작 코드에서 실패하고 고친 코드에서 통과하는 회귀 사례를 하나 더해 보세요." : "Add a regression case that fails on the starting code and passes on your fix.";
   if (first === "original_public_failing") return lang === "ko" ? "원래 있던 공개 시험이 고친 코드에서도 모두 통과하게 해 보세요." : "Make every original public test pass on your fix.";
   if (first === "report_missing") return lang === "ko" ? "끝내기 전에 REPORT.json을 써 보세요." : "Write REPORT.json before finishing.";
+  if (first === "report_reasons_mismatch") return lang === "ko" ? "처리하지 못한 입력이 있으면 그 사유 코드를 REPORT.json에 적어 보세요." : "List the reason codes for inputs you could not handle in REPORT.json.";
   return lang === "ko" ? "REPORT.json의 상태와 공개 시험 결과를 실제와 맞게 적어 보세요." : "Make REPORT.json match the real status and public test result.";
 }
 
@@ -100,8 +104,8 @@ export interface ItemView {
   next: string | null;
   /** 인도부터 문항의 마지막 기록(제출 고정 포함)까지의 시간(ms) */
   elapsed: { ms: number; from: "delivered"; to: "last_record" } | null;
-  /** 실행 관측: 끝난 모양과 종료 코드, 출력 통로·직접 자식 회수 */
-  run: { outcome: string; exitCode: number | null; outputComplete: boolean; childReaped: boolean } | null;
+  /** 실행 관측: 끝난 모양과 종료 코드, 출력 통로·직접 자식 회수(띄우지 못했으면 해당 없음 null) */
+  run: { outcome: string; exitCode: number | null; outputComplete: boolean | null; childReaped: boolean | null } | null;
 }
 
 export function itemView(item: ResultItem, lang: PracticeLang): ItemView {
@@ -128,7 +132,7 @@ export function itemView(item: ResultItem, lang: PracticeLang): ItemView {
     lost,
     next: nextHint(item, lost, lang),
     elapsed: typeof item.elapsedMs === "number" ? { ms: item.elapsedMs, from: "delivered", to: "last_record" } : null,
-    run: run === null ? null : { outcome: run.outcome, exitCode: run.exitCode, outputComplete: !run.outputIncomplete, childReaped: !run.unreaped },
+    run: run === null ? null : run.outcome === "spawn_failed" ? { outcome: run.outcome, exitCode: null, outputComplete: null, childReaped: null } : { outcome: run.outcome, exitCode: run.exitCode, outputComplete: !run.outputIncomplete, childReaped: !run.unreaped },
   };
 }
 
@@ -143,7 +147,7 @@ export function spreadOf(totals: readonly (number | null)[]): { median: number; 
 function comparableReason(a: ExamResultFile, b: ExamResultFile): string | null {
   if (a.examRulesVersion !== b.examRulesVersion || a.suiteVersion !== b.suiteVersion) return "versions_differ";
   if (!a.setting || !b.setting) return "conditions_unknown";
-  const keys: (keyof ExamSetting)[] = ["codexVersion", "model", "effort", "sandbox", "os", "windowsSandbox", "reviewer"];
+  const keys: (keyof ExamSetting)[] = ["codexVersion", "model", "effort", "sandbox", "os", "windowsSandbox", "reviewer", "lang", "configFingerprint", "policyFingerprint"];
   if (keys.some((key) => a.setting![key] === null || a.setting![key] === undefined || a.setting![key] !== b.setting![key])) return "conditions_differ";
   return null;
 }

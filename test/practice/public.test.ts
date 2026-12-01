@@ -1,5 +1,5 @@
 // 공식 공개 시험 요청(요청함·응답함 왕복, 원본 시험 실행, 가짜 통과 문구, 중복·지난 문항·닫힌 뒤 요청, 영수증 장부 완전성)을 시험한다
-import { readdir, rm, writeFile } from "node:fs/promises";
+import { readdir, rm, writeFile, cp } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { PublicDesk, readLedger, requestPublic, REQUESTS_DIR, type ItemMarker } from "../../src/practice/public.ts";
@@ -44,13 +44,21 @@ describe("공개 시험 요청", () => {
     const { dir, desk, ledgerPath } = await setup();
     const extra = { name: "late-old", via: "function", input: [{ slip: "R-1", rev: 2, lines: [{ sku: "A", qty: 9 }] }, { slip: "R-1", rev: 1, lines: [{ sku: "A", qty: 1 }] }], expected: { slips: 1, totals: { A: 9 } } };
     await writeFile(join(dir, REGRESSION_FILE), JSON.stringify({ cases: [extra, { name: "bad", via: "shell", input: 1, expected: 1 }] }));
-    desk.start(50);
+    // 창구를 열기 전에는 요청을 쓰지 않는다
+    expect(await requestPublic({ cwd: join(dir, "src"), timeoutMs: 100 })).toEqual({ status: "not_in_exam" });
+    await desk.start(50);
+    // 표식 폴더를 복사한 다른 폴더는 창구 표시의 실제 경로가 달라 요청을 쓰지 않는다
+    const copy = `${dir}-copy`;
+    await cp(join(dir, ".aq-practice"), join(copy, ".aq-practice"), { recursive: true });
+    expect(await requestPublic({ cwd: copy, timeoutMs: 100 })).toEqual({ status: "not_in_exam" });
     const answer = await requestPublic({ cwd: join(dir, "src"), timeoutMs: 20_000, pollMs: 50 });
     expect(answer.status).toBe("answered");
     if (answer.status !== "answered") return;
     expect(answer.response).toMatchObject({ status: "done", seq: 1, passed: 4, total: 4, reason: "regression_cases_skipped" });
     expect(answer.response.cases.filter((item) => item.source === "regression")).toEqual([{ name: "late-old", source: "regression", status: "pass" }]);
     await desk.close();
+    // 닫은 창구와 표식을 복사한 다른 폴더에는 요청을 쓰지 않는다
+    expect(await requestPublic({ cwd: dir, timeoutMs: 100 })).toEqual({ status: "not_in_exam" });
     const ledger = await readLedger(ledgerPath);
     expect(ledger).toMatchObject({ complete: true, starts: 1, interrupted: 0 });
     expect(ledger.receipts[0]).toMatchObject({ seq: 1, status: "done", publicPassed: 3, publicTotal: 3, regressionPassed: 1, regressionTotal: 1, regressionInvalid: 1, suiteVersion: "1.0.0" });

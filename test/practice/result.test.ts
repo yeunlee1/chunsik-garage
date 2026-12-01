@@ -21,7 +21,7 @@ const score = (over: Partial<ItemScore>): ItemScore => ({ state: "measured", rea
 
 const item = (key: PracticeItemKey, over: Partial<ItemScore> = {}, proof: Partial<ItemEvidence> = {}): ResultItem => ({ key, round: 1, evidence: evidence(proof), score: score(over), run: { outcome: "exited", exitCode: 0, usage: null, brokenLines: 0, outputIncomplete: false, unreaped: false }, elapsedMs: 60_000 });
 
-const SETTING: ExamSetting = { codexVersion: "0.172.0", model: "gpt-test", effort: "high", sandbox: "workspace-write", reviewer: "user", windowsSandbox: "elevated", os: "win32 10.0.26300", approval: "never" };
+const SETTING: ExamSetting = { codexVersion: "0.172.0", model: "gpt-test", effort: "high", sandbox: "workspace-write", reviewer: "user", windowsSandbox: "elevated", os: "win32 10.0.26300", lang: "ko", configFingerprint: "c".repeat(64), policyFingerprint: "e".repeat(64), approval: "never" };
 
 const result = (items: ResultItem[], over: Partial<ExamResultFile> = {}): ExamResultFile => ({
   examSchema: 1,
@@ -71,6 +71,13 @@ describe("문항 보기", () => {
     expect(itemView(item("queue"), "ko").next).toBeNull();
     expect(itemView(item("queue", { state: "unmeasured", reason: "interrupted", total: null }), "ko").next).toBeNull();
     expect(itemView(item("queue"), "ko").run).toEqual({ outcome: "exited", exitCode: 0, outputComplete: true, childReaped: true });
+    // 띄우지 못한 실행은 회수·출력 완료가 해당 없음이다
+    const failed: ResultItem = { ...item("queue", { state: "unmeasured", reason: "spawn_failed", total: null }), run: { outcome: "spawn_failed", exitCode: null, usage: null, brokenLines: 0, outputIncomplete: false, unreaped: false } };
+    expect(itemView(failed, "en").run).toEqual({ outcome: "spawn_failed", exitCode: null, outputComplete: null, childReaped: null });
+    // 보고의 사유 코드만 틀려 5점을 잃었으면 그 이유와 다음 할 일을 보인다
+    const reasons = itemView(item("settle", { report: 5, total: 95 }, { requiredReasons: ["missing_rate"] } as Partial<ItemEvidence>), "ko");
+    expect(reasons.lost).toEqual(["report_reasons_mismatch"]);
+    expect(reasons.next).toContain("사유 코드");
   });
 });
 
@@ -110,7 +117,7 @@ describe("회차 보기", () => {
       [retest.examId, 2, 79],
     ]);
     // 모델·강도·문제 버전이 다르면 통계를 내지 않고 날짜별로만 보인다
-    for (const changed of [{ setting: { ...SETTING, model: "other-model" } }, { setting: { ...SETTING, effort: "low" } }, { suiteVersion: "1.1.0" }, { setting: null }] as Partial<ExamResultFile>[]) {
+    for (const changed of [{ setting: { ...SETTING, model: "other-model" } }, { setting: { ...SETTING, effort: "low" } }, { setting: { ...SETTING, lang: "en" } }, { setting: { ...SETTING, policyFingerprint: "f".repeat(64) } }, { suiteVersion: "1.1.0" }, { setting: null }] as Partial<ExamResultFile>[]) {
       const view = resultView(retest, "ko", { ...original, ...changed }).comparison!;
       expect(view.spread).toBeNull();
       expect(view.reason).not.toBeNull();

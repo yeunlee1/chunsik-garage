@@ -1,6 +1,6 @@
 // 2교시 공식 공개 시험 요청: 응시자 쪽 요청(문항 폴더의 요청함·응답함)과 감독자 쪽 접수·실행·풀이 폴더 밖 영수증 장부와 그 검증
 import { createHash, randomBytes } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, parse } from "node:path";
 import { isItemKey, type PracticeItemKey } from "./item-keys.ts";
 import { implementationFiles, runCases, type CaseStatus, type RunnerCase } from "./runner.ts";
@@ -9,6 +9,43 @@ import { MARKER_DIR, REGRESSION_FILE, SUITE, type ItemSpec, type PublicCase, typ
 import { SUITE_VERSION } from "./types.ts";
 
 export const REQUESTS_DIR = "requests";
+/** 창구가 열려 있는 동안 작업 폴더의 표식 폴더에 두는 표시(문항 표식·실제 경로·창구 프로세스) */
+export const DESK_FILE = "desk.json";
+
+interface DeskMark {
+  open: boolean;
+  itemToken: string;
+  root: string;
+  pid: number;
+}
+
+/** 같은 경로인지(대소문자·구분자를 맞춰 견준다) */
+const samePath = (a: string, b: string): boolean => {
+  const norm = (path: string): string => path.replace(/\\/g, "/").replace(/\/+$/, "");
+  return process.platform === "win32" ? norm(a).toLowerCase() === norm(b).toLowerCase() : norm(a) === norm(b);
+};
+
+/** 프로세스가 있는지(권한이 없어도 있으면 참) */
+const processExists = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+/** 이 작업 폴더의 창구가 지금 열려 있고 이 문항의 것인지. 표식을 복사한 다른 폴더나 닫힌 창구면 거짓이다 */
+async function deskOpen(root: string, marker: ItemMarker): Promise<boolean> {
+  try {
+    const mark = JSON.parse(await readFile(join(root, MARKER_DIR, DESK_FILE), "utf8")) as DeskMark;
+    if (mark?.open !== true || mark.itemToken !== marker.itemToken || typeof mark.pid !== "number" || typeof mark.root !== "string") return false;
+    if (!samePath(await realpath(root), mark.root)) return false;
+    return processExists(mark.pid);
+  } catch {
+    return false;
+  }
+}
 export const RESPONSES_DIR = "responses";
 const REQUEST_ID = /^[0-9a-f]{16}$/;
 /** 공개 시험 한 번의 시간 한도와 사례 하나의 한도 */
@@ -82,7 +119,8 @@ export interface ClientOptions {
  */
 export async function requestPublic(options: ClientOptions): Promise<ClientOutcome> {
   const found = await findMarker(options.cwd);
-  if (found === null) return { status: "not_in_exam" };
+  // 창구가 열린 지금 문항의 폴더에서만 요청을 쓴다(지난 문항·복사한 폴더·인도 전에는 쓰지 않는다)
+  if (found === null || !(await deskOpen(found.root, found.marker))) return { status: "not_in_exam" };
   const requestId = randomBytes(8).toString("hex");
   const requests = join(found.root, MARKER_DIR, REQUESTS_DIR);
   await mkdir(requests, { recursive: true });
@@ -498,12 +536,23 @@ export class PublicDesk {
     });
   }
 
-  /** 요청함을 주기적으로 본다 */
-  start(pollMs = 200): void {
-    if (this.loop !== null) return;
+  /** 창구 열림 표시를 쓰고 요청함을 주기적으로 본다. 닫는 중이면 열지 않는다 */
+  async start(pollMs = 200): Promise<void> {
+    if (this.loop !== null || this.closing !== null) return;
+    await this.writeMark(true);
+    if (this.closing !== null) return;
     this.loop = setInterval(() => {
       void this.processPending();
     }, pollMs);
+  }
+
+  /** 창구 열림 표시를 쓴다(닫으면 open이 거짓이다) */
+  private async writeMark(open: boolean): Promise<void> {
+    const mark: DeskMark = { open, itemToken: this.options.marker.itemToken, root: await realpath(this.options.workspace), pid: process.pid };
+    await mkdir(this.dir(""), { recursive: true });
+    const temp = join(this.dir(""), `${DESK_FILE}.${randomBytes(4).toString("hex")}.tmp`);
+    await writeFile(temp, JSON.stringify(mark));
+    await rename(temp, join(this.dir(""), DESK_FILE));
   }
 
   /**
@@ -518,6 +567,7 @@ export class PublicDesk {
     this.open = false;
     if (this.loop !== null) clearInterval(this.loop);
     this.loop = null;
+    await this.writeMark(false).catch(() => undefined);
     await this.ready;
     if (this.busy !== null) await this.busy;
     await this.processPending();

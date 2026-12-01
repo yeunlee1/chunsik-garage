@@ -88,6 +88,36 @@ export async function findCodexExecutable(environment: PlanEnvironment): Promise
   return null;
 }
 
+/** 네트워크 공유(UNC) 경로인지 */
+const isRemotePath = (path: string): boolean => path.startsWith("\\\\") || path.startsWith("//");
+
+/** 따옴표 밖의 줄바꿈과 세미콜론으로 문을 나눈다 */
+function statements(body: string): string[] {
+  const out: string[] = [];
+  let current = "";
+  let quote: string | null = null;
+  for (const char of body) {
+    if (quote !== null) {
+      if (char === quote) quote = null;
+      current += char;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+      continue;
+    }
+    if (char === "\n" || char === ";") {
+      out.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  out.push(current);
+  return out.map((line) => line.replace(/\r$/, ""));
+}
+
 /** 따옴표를 지키며 낱말로 나눈다 */
 function words(statement: string): string[] {
   return [...statement.matchAll(/"[^"]*"|'[^']*'|\S+/g)].map((match) => match[0]);
@@ -99,7 +129,7 @@ const ARGS_FORWARD = new Set(["@args", "$args", '"$@"', "$@", "${@}", '"${@}"'])
 /** 정의 본문의 문(줄·세미콜론)마다, 주석을 뺀 codex 실행 파일 호출을 찾아 그 뒤의 --인수를 모은다 */
 function invocations(body: string): { flags: string[]; forwards: boolean }[] {
   const found: { flags: string[]; forwards: boolean }[] = [];
-  for (const raw of body.split(/\r?\n|;/)) {
+  for (const raw of statements(body)) {
     const statement = raw.trim();
     if (statement === "" || statement.startsWith("#")) continue;
     const list = words(statement);
@@ -142,7 +172,8 @@ function bodyFrom(text: string, open: number): string | null {
  * 마지막 정의 안에 codex 실행 파일을 부르면서 받은 인수를 그대로 넘기는 호출이 정확히 하나일 때만 그 호출의 --인수를 확인한 것으로 보고, 아니면 모두 미확인이다.
  */
 export function shellDefinition(text: string): { found: boolean; flags: string[]; certain: boolean } {
-  const lines = text.split(/\r?\n/).filter((line) => !line.trim().startsWith("#")).join("\n");
+  // PowerShell 블록 주석(<# ... #>)과 줄 주석은 보지 않는다
+  const lines = text.replace(/<#[\s\S]*?#>/g, "").split(/\r?\n/).filter((line) => !line.trim().startsWith("#")).join("\n");
   const bodies: string[] = [];
   const pattern = /(?:function\s+(?:global:)?codex\s*(?:\(\s*\))?\s*\{|(?:^|\n)\s*codex\s*\(\s*\)\s*\{|alias\s+codex=(['"])(.*?)\1)/gi;
   for (const match of lines.matchAll(pattern)) {
@@ -241,7 +272,9 @@ async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFact
     if (bytes === "missing") continue;
     hooks.sources++;
     if (bytes === "unreadable") {
+      // 읽지 못한 훅은 없는 훅과 다른 지문이 되게 표시를 넣는다
       hooks.unreadable++;
+      parts.push(Buffer.from(`hooks-${index}\0unreadable`));
       continue;
     }
     if (bytes.toString("utf8").includes("SessionStart")) hooks.sessionStart = true;
@@ -270,6 +303,15 @@ async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFact
 
 /** 로컬 파일만 읽는다. 자식 실행·통신·앱 서버·모델·훅·MCP 기동은 하지 않는다 */
 export async function readLocalFacts(environment: PlanEnvironment): Promise<LocalFacts> {
+  // 홈이나 Codex 홈이 네트워크 공유면 읽지 않는다(원격 파일 접근이 된다)
+  if (isRemotePath(environment.homedir) || isRemotePath(codexHome(environment.env, environment.homedir))) {
+    return {
+      os: `${environment.platform} ${environment.osRelease}`,
+      executable: { path: null, fingerprint: null },
+      shell: { source: null, verifiedArgs: [], unverifiedArgs: [] },
+      config: { status: "unreadable", approval: null, sandbox: null, reviewer: null, windowsSandbox: null, mcpServers: 0, rulesFiles: 0, allowRules: 0, personalInstructions: false, hooks: { sources: 0, sessionStart: false, unreadable: 0 }, fingerprint: sha("remote-home") },
+    };
+  }
   const path = await findCodexExecutable(environment);
   return {
     os: `${environment.platform} ${environment.osRelease}`,

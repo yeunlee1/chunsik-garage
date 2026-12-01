@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { costCapEnforcement } from "./plan.ts";
 import { runManaged, type ManagedResult, type ManagedSpec } from "./process.ts";
-import { approvePlan, createPlan, loadExam, loadPlan, startExam, supersedePlan, type PracticeClock } from "./state.ts";
+import { approvePlan, createPlan, discardPlan, loadExam, loadPlan, startExam, supersedePlan, type PracticeClock } from "./state.ts";
 import type { PlanRecord, PracticeLang } from "./types.ts";
 
 export type ConsentStage = "policy" | "start";
@@ -114,6 +114,8 @@ export async function runPolicyStep(options: {
   /** 지금 로컬 조건으로 다시 계산한 이 계획의 지문(창이 열린 동안 바뀌었는지 본다) */
   currentFingerprint: () => Promise<string>;
   notes?: readonly string[];
+  /** 로컬 계획의 미지원 사유(설정을 읽지 못함 등). 있으면 조회하지 않는다 */
+  blocked?: string | null;
 }): Promise<PolicyStepOutcome> {
   const plan = await loadPlan(options.stateDir, options.planId);
   if (plan === null) return { status: "missing" };
@@ -123,6 +125,7 @@ export async function runPolicyStep(options: {
   };
   if (plan.supersededBy !== null) return (await settled()) ?? { status: "superseded" };
   if (plan.conditions.policy.status === "checked") return { status: "already_checked" };
+  if ((options.blocked ?? null) !== null) return { status: "unsupported", reason: options.blocked! };
   if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "stale" };
   const answer = await options.dialog(dialogRequest("policy", plan, options.lang, options.notes));
   if (answer !== "yes") return { status: answer === "no" ? "declined" : "pending" };
@@ -132,8 +135,11 @@ export async function runPolicyStep(options: {
   // 그사이 다른 조회가 이 계획을 확정했으면 그 번호를 쓴다
   if (approved === "superseded") return (await settled()) ?? { status: "superseded" };
   if (approved !== "approved") return { status: approved === "invalid" ? "missing" : approved };
+  if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "stale" };
   const result = await options.query(plan);
   if (result.status !== "ok") return result;
+  // 조회하는 사이 조건이 바뀌었으면 이 조회 결과로 확정하지 않는다
+  if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "stale" };
   const fingerprint = createHash("sha256").update(JSON.stringify(result.summary)).digest("hex");
   const conditions = { ...plan.conditions, executable: { ...plan.conditions.executable, version: result.version }, policy: { status: "checked" as const, fingerprint } };
   const changes: string[] = ["policy"];
@@ -141,20 +147,27 @@ export async function runPolicyStep(options: {
   const next = await createPlan(options.stateDir, conditions, options.clock);
   const replaced = await supersedePlan(options.stateDir, plan.planId, next.planId, options.clock);
   if (replaced === "taken") {
-    // 같은 계획을 다른 조회가 먼저 확정했다. 그 번호가 승자이고 이번에 만든 계획은 쓰지 않는다
-    const winner = (await loadPlan(options.stateDir, plan.planId))?.supersededBy ?? null;
+    // 같은 계획을 다른 조회가 먼저 확정했다. 그 번호가 승자이고 이번에 만든 계획은 지운다. 바뀐 것은 승자 계획 기준이다
+    await discardPlan(options.stateDir, next.planId);
+    const winnerId = (await loadPlan(options.stateDir, plan.planId))?.supersededBy ?? null;
+    const winner = winnerId === null ? null : await loadPlan(options.stateDir, winnerId);
     if (winner === null) return { status: "broken" };
-    await supersedePlan(options.stateDir, next.planId, winner, options.clock);
-    return { status: "checked", planId: winner, previousPlanId: plan.planId, changes, summary: result.summary };
+    const winnerChanges = ["policy", ...(winner.conditions.executable.version !== plan.conditions.executable.version ? ["executable.version"] : [])];
+    return { status: "checked", planId: winner.planId, previousPlanId: plan.planId, changes: winnerChanges, summary: null };
   }
-  if (replaced !== "superseded") return { status: replaced === "busy" ? "locked" : replaced === "invalid" ? "missing" : replaced };
+  if (replaced !== "superseded") {
+    // 대체를 저장하지 못했으면 확정 후보를 남기지 않는다
+    await discardPlan(options.stateDir, next.planId);
+    return { status: replaced === "busy" ? "locked" : replaced === "invalid" ? "missing" : replaced };
+  }
   return { status: "checked", planId: next.planId, previousPlanId: plan.planId, changes, summary: result.summary };
 }
 
 export type StartStepOutcome =
   | { status: "started"; examId: string; created: boolean }
   | { status: "declined" | "pending" | "missing" | "superseded" | "policy_required" | "consent_required" | "cost_cap_unenforceable" | "cost_cap_unknown" | "not_approved" | "locked" | "storage_error" | "invalid" }
-  | { status: "busy" | "broken"; examId: string | null };
+  | { status: "busy" | "broken"; examId: string | null }
+  | { status: "unsupported"; reason: string };
 
 /**
  * 응시 단계: 정책을 확인한 계획만, 요구한 비용 상한을 제공자가 집행할 수 있을 때만, 지금 조건 지문이 계획과 같을 때만 확인창을 띄운다.
@@ -169,11 +182,14 @@ export async function runStartStep(options: {
   clock: PracticeClock;
   lang: PracticeLang;
   notes?: readonly string[];
+  /** 지금 로컬 조건의 미지원 사유. 있으면 응시하지 않는다 */
+  blocked?: string | null;
 }): Promise<StartStepOutcome> {
   const plan = await loadPlan(options.stateDir, options.planId);
   if (plan === null) return { status: "missing" };
   if (plan.supersededBy !== null) return { status: "superseded" };
   if (plan.conditions.policy.status !== "checked") return { status: "policy_required" };
+  if ((options.blocked ?? null) !== null) return { status: "unsupported", reason: options.blocked! };
   const enforcement = costCapEnforcement(plan.conditions.tool, plan.conditions.costCap);
   if (enforcement === "unenforceable") return { status: "cost_cap_unenforceable" };
   if (enforcement === "unknown") return { status: "cost_cap_unknown" };
@@ -187,7 +203,7 @@ export async function runStartStep(options: {
     const approved = await approvePlan(options.stateDir, plan.planId, "start", plan.fingerprint, options.clock);
     if (approved !== "approved") return { status: approved === "broken" || approved === "invalid" ? "missing" : approved === "stale" ? "consent_required" : approved };
   }
-  const started = await startExam(options.stateDir, { planId: plan.planId, fingerprint: await options.currentFingerprint() }, options.clock);
+  const started = await startExam(options.stateDir, { planId: plan.planId, fingerprint: await options.currentFingerprint(), verify: options.currentFingerprint }, options.clock);
   if (started.status === "started" && !started.created && (await loadExam(options.stateDir, started.examId)) === null) return { status: "broken", examId: started.examId };
   return started;
 }

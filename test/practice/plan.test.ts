@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stateDir } from "../../src/state/folder.ts";
 import { dialogRequest, runPolicyStep, runStartStep, START_CONSENT, windowsDialog, windowsDialogSpec, type Dialog, type PolicyQuery } from "../../src/practice/consent.ts";
 import { costCapEnforcement, makeLocalPlan, parseCostCap, shellArgsFrom, shellDefinition, type PlanEnvironment } from "../../src/practice/plan.ts";
-import { loadPlan, readPracticeIndex } from "../../src/practice/state.ts";
+import { loadPlan, readPracticeIndex, takePracticeLock } from "../../src/practice/state.ts";
 import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
 
 const require = createRequire(import.meta.url);
@@ -345,5 +345,71 @@ describe("짝 검토 6단계 반례", () => {
     const request = dialogRequest("start", local.plan, "ko", ["훅 1개: 동작 확인 못 함"]);
     expect(request.body).toContain("사용량: 토큰·금액 미측정");
     expect(request.body).toContain("훅 1개: 동작 확인 못 함");
+  });
+});
+
+describe("짝 검토 6단계 재확인 반례(주 세션 확인)", () => {
+  it("대체를 저장하지 못하면 확정 후보 계획을 남기지 않는다", async () => {
+    const local = await makeLocalPlan(dir, environment, options, clock());
+    let held: Awaited<ReturnType<typeof takePracticeLock>> = null;
+    const query: PolicyQuery = async () => {
+      held = await takePracticeLock(dir, { waitMs: 0 });
+      return { status: "ok", version: "0.172.0", summary: { a: 1 } };
+    };
+    const outcome = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, dialog: dialogOf("yes").dialog, query, clock: clock(), lang: "ko", currentFingerprint: async () => local.plan.fingerprint });
+    await held!.release();
+    expect(outcome).toEqual({ status: "locked" });
+    const checked = (await readPracticeIndex(dir)).plans.filter((plan) => plan.conditions.policy.status === "checked");
+    expect(checked).toEqual([]);
+    expect((await loadPlan(dir, local.plan.planId))?.supersededBy).toBeNull();
+  }, 15_000);
+
+  it("조회하는 사이·예약 잠금을 기다리는 사이 조건이 바뀌면 확정·예약하지 않는다", async () => {
+    const local = await makeLocalPlan(dir, environment, options, clock());
+    let current = local.plan.fingerprint;
+    const changingQuery: PolicyQuery = async () => {
+      current = "d".repeat(64);
+      return { status: "ok", version: "0.172.0", summary: { a: 1 } };
+    };
+    expect(await runPolicyStep({ stateDir: dir, planId: local.plan.planId, dialog: dialogOf("yes").dialog, query: changingQuery, clock: clock(), lang: "ko", currentFingerprint: async () => current })).toEqual({ status: "stale" });
+    current = local.plan.fingerprint;
+    const checked = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, dialog: dialogOf("yes").dialog, query: queryOf().query, clock: clock(), lang: "ko", currentFingerprint: async () => current });
+    if (checked.status !== "checked") throw new Error("확인 실패");
+    const plan = (await loadPlan(dir, checked.planId))!;
+    let now = plan.fingerprint;
+    const held = await takePracticeLock(dir, { waitMs: 0 });
+    const pending = runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: async () => now, dialog: dialogOf("yes").dialog, clock: clock(), lang: "ko" });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    now = "c".repeat(64);
+    await held!.release();
+    expect(await pending).toEqual({ status: "consent_required" });
+    expect((await readPracticeIndex(dir)).exams).toEqual([]);
+  });
+
+  it("읽지 못한 훅은 없는 훅과 지문이 다르고, 미지원 사유가 있으면 조회·응시 창을 띄우지 않는다", async () => {
+    const none = await makeLocalPlan(dir, environment, options, clock());
+    const { mkdir: makeDir } = await import("node:fs/promises");
+    await makeDir(join(home, ".codex", "hooks.json"));
+    const unreadable = await makeLocalPlan(dir, environment, options, clock());
+    expect(unreadable.facts.config.hooks.unreadable).toBe(1);
+    expect(unreadable.plan.fingerprint).not.toBe(none.plan.fingerprint);
+    const { dialog, shown } = dialogOf("yes");
+    const { query, calls } = queryOf();
+    expect(await runPolicyStep({ stateDir: dir, planId: none.plan.planId, dialog, query, clock: clock(), lang: "ko", currentFingerprint: async () => none.plan.fingerprint, blocked: "config_unreadable" })).toEqual({ status: "unsupported", reason: "config_unreadable" });
+    expect(shown).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it("셸 정의: 블록 주석과 따옴표 안의 세미콜론은 호출로 보지 않는다", () => {
+    expect(shellDefinition("<#\nfunction codex { codex.exe --no-daemon @args }\n#>\n").found).toBe(false);
+    expect(shellDefinition('function codex { Write-Host "x; codex.exe --fake"; & codex.exe --no-daemon @args }')).toEqual({ found: true, flags: ["--no-daemon"], certain: true });
+  });
+
+  it("홈이나 Codex 홈이 네트워크 공유면 읽지 않고 미지원이다", async () => {
+    const remote = await makeLocalPlan(dir, { ...environment, homedir: "\\\\server\\share\\user" }, options, clock());
+    expect(remote.facts.config.status).toBe("unreadable");
+    expect(remote.unsupported).not.toBeNull();
+    const remoteCodex = await makeLocalPlan(dir, { ...environment, env: { ...environment.env, CODEX_HOME: "//server/share/codex" } }, options, clock());
+    expect(remoteCodex.facts.config.status).toBe("unreadable");
   });
 });

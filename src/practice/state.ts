@@ -410,6 +410,13 @@ export type SupersedeOutcome = "superseded" | "taken" | "invalid" | "missing" | 
  * 그 계획의 회차가 이미 진행 중이면 대체하지 않는다(busy). 연결만 남고 시험 기록이 없는 예약(시작 직후 끊김)은
  * 취소한 회차로 닫아, 새 계획이 그 예약에 막히지 않게 한다.
  */
+/** 시작하지 않은(연결이 없는) 계획 파일을 지운다. 대체를 저장하지 못한 확정 후보를 남기지 않을 때 쓴다 */
+export async function discardPlan(stateDir: string, planId: string): Promise<void> {
+  if (!isPracticeId(planId)) return;
+  if ((await readLink(stateDir, planId)).status !== "missing") return;
+  await rm(planPath(stateDir, planId), { force: true });
+}
+
 export async function supersedePlan(stateDir: string, planId: string, by: string, clock: PracticeClock, options: LockOptions = {}): Promise<SupersedeOutcome> {
   if (!isPracticeId(planId) || !isPracticeId(by) || planId === by) return "invalid";
   return withLock(stateDir, options, async (guard): Promise<SupersedeOutcome> => {
@@ -591,6 +598,8 @@ export interface StartRequest {
   planId: string;
   /** 지금 다시 계산한 계획 지문 */
   fingerprint: string;
+  /** 주면 잠금을 잡은 뒤 예약 직전에 지문을 한 번 더 계산해 본다(기다리는 사이 조건이 바뀌었는지) */
+  verify?: () => Promise<string>;
 }
 
 /**
@@ -611,6 +620,7 @@ export async function startExam(stateDir: string, request: StartRequest, clock: 
       if (plan.supersededBy !== null) return { status: "superseded" };
       if (plan.approvals.start === null || plan.approvals.start.fingerprint !== plan.fingerprint) return { status: "not_approved" };
       if (request.fingerprint !== plan.fingerprint) return { status: "consent_required" };
+      if (request.verify !== undefined && (await request.verify()) !== plan.fingerprint) return { status: "consent_required" };
 
       const linked = await readLink(stateDir, plan.planId);
       if (linked.status === "broken") return { status: "broken", examId: null };

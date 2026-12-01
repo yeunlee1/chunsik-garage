@@ -232,7 +232,11 @@ async function run(command: string | undefined, rest: string[], context: CliCont
   if (command === "practice") {
     // 2교시 실전 시험(0.7.0). 동의는 확인창으로만 받고, 오류는 코드만 낸다
     const args = practiceArgs(rest);
-    if (args === null) return null;
+    if (args === null) {
+      // 인자(번호·표식·경로)를 되풀이하지 않는다
+      process.stderr.write("Unknown or invalid practice command.\n");
+      return 64;
+    }
     const platform = context.platform ?? process.platform;
     const lang = "lang" in args ? pickLang(args.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale) : "en";
     const { cwd, osRelease, ...hooks } = context.practice ?? {};

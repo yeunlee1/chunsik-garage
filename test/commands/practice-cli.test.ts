@@ -1,4 +1,5 @@
 // aq practice 명령표(계획·정책·응시·감독·상태·취소·성적)를 main()으로 왕복하며 동의 없는 조회·모델 호출 0건, 상한 집행 불가 차단, 한·영 성적, 재시험 횟수, 코드만 낸 오류를 시험한다
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { ChildProcess } from "node:child_process";
 import { join } from "node:path";
@@ -200,6 +201,55 @@ describe("aq practice 명령", () => {
     expect(retest.body).toMatchObject({ status: "planned", runs: 2, load: { sessions: 6 } });
   }, 120_000);
 
+  it("감독자 기동이 실패하면 시작 성공이 아니라 launch_failed이고 회차는 예약된 채 남아 같은 명령으로 다시 띄운다. 다시 불러도 기동은 하나이고 기동 표식은 한 번만 쓴다", async () => {
+    const { calls, context } = setup("yes");
+    const checked = await checkedPlan(context);
+    let fail = true;
+    const flaky = { ...context, practice: { ...context.practice!, launchSupervisor: async (examId: string, token: string) => {
+      if (fail) throw Object.assign(new Error("spawn failed at C:/secret/path"), { code: "ENOENT" });
+      calls.launches.push({ examId, token });
+    } } };
+    const failed = await run(["practice", "start", "--plan", checked, "--confirm"], flaky);
+    expect(failed.body).toMatchObject({ status: "launch_failed", code: "ENOENT" });
+    expect(failed.text).not.toContain("secret");
+    fail = false;
+    const again = await run(["practice", "start", "--plan", checked, "--confirm"], flaky);
+    expect(again.body).toMatchObject({ status: "started", supervisor: "launched", examId: failed.body.examId });
+    // 아직 쓰지 않은 최근 기동 표식이 있으면 다시 띄우지 않는다
+    const third = await run(["practice", "start", "--plan", checked, "--confirm"], flaky);
+    expect(third.body).toMatchObject({ status: "started", supervisor: "pending" });
+    expect(calls.launches.length).toBe(1);
+    const { examId, token } = calls.launches[0]!;
+    // 기동 표식은 한 번만: 한 번 쓰면 같은 표식으로 다시 띄우지 못한다
+    await run(["practice", "cancel", examId], context);
+    expect((await run(["practice", "supervise", examId, "--token", token], context)).body.status).toBe("cancelled");
+    expect((await run(["practice", "supervise", examId, "--token", token], context)).body.status).toBe("not_authorized");
+    expect(calls.codex).toEqual([]);
+  }, 60_000);
+
+  it("공개 요청은 지금 띄운 문항의 작업 폴더에서만 받고, 회차가 없거나 끝난 폴더에서는 요청 파일을 쓰지 않는다", async () => {
+    const { context } = setup("yes");
+    const stale = join(home, "aq-practice-ledger-old");
+    await mkdir(join(stale, ".aq-practice"), { recursive: true });
+    await writeFile(join(stale, ".aq-practice", "item.json"), JSON.stringify({ examId: "2026-12-01T09-00-00-000Z-0a0a0a", item: "ledger", itemToken: "0".repeat(24) }));
+    const answer = await run(["practice", "public"], { ...context, practice: { ...context.practice!, cwd: join(stale) } });
+    expect(answer).toMatchObject({ code: 2, body: { status: "not_in_exam" } });
+    expect(existsSync(join(stale, ".aq-practice", "requests"))).toBe(false);
+  });
+
+  it("같은 원시험에 미리 만든 재시험 계획이 둘이어도 하나만 시작한다", async () => {
+    const { context, calls } = setup("yes");
+    const checked = await checkedPlan(context);
+    await run(["practice", "start", "--plan", checked, "--confirm"], context);
+    const { examId, token } = calls.launches[0]!;
+    await run(["practice", "supervise", examId, "--token", token], context);
+    const first = await checkedPlan(context, ["--retest-of", examId]);
+    const second = await checkedPlan(context, ["--retest-of", examId]);
+    expect((await run(["practice", "start", "--plan", first, "--confirm"], context)).body.status).toBe("started");
+    expect((await run(["practice", "start", "--plan", second, "--confirm"], context)).body.status).toBe("retest_already_used");
+    expect(calls.launches.length).toBe(2);
+  }, 120_000);
+
   it("모르는 하위 명령·빠진 값·남는 인자는 64로 끝나고, 잘못된 번호는 missing이며, 오류에는 코드만 낸다", async () => {
     const { context } = setup("yes");
     for (const argv of [["practice"], ["practice", "nope"], ["practice", "policy"], ["practice", "start", "--plan"], ["practice", "result"], ["practice", "result", "a", "b"], ["practice", "public", "x"], ["practice", "plan", "--mystery"]]) {
@@ -220,5 +270,25 @@ describe("aq practice 명령", () => {
     expect(broken.code).toBe(1);
     expect(broken.body).toEqual({ error: { code: "EACCES" } });
     expect(broken.text).not.toContain(secret);
+    const odd = setup("yes", {
+      policyQuery: async () => {
+        throw Object.assign(new Error("x"), { code: "SECRET_TOKEN_ABC" });
+      },
+    });
+    const oddPlan = await run(["practice", "plan"], odd.context);
+    expect((await run(["practice", "policy", "--plan", oddPlan.body.planId, "--confirm"], odd.context)).body).toEqual({ error: { code: "unexpected" } });
+    let stderr = "";
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+      stderr += String(chunk);
+      return true;
+    });
+    try {
+      expect(await main(["practice", "supervise", "2026-12-01T09-00-00-000Z-0a0a0a", "--token", "TOKEN-SHOULD-NOT-ECHO", "extra"], context)).toBe(64);
+      expect(await main(["practice", "plan", "--plan", "x", "--plan", "y"], context)).toBe(64);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(stderr).not.toContain("TOKEN-SHOULD-NOT-ECHO");
+    expect((await run(["practice", "plan", "--tools", "C:/secret/tool"], context)).text).not.toContain("secret");
   });
 });

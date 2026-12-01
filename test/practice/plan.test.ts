@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stateDir } from "../../src/state/folder.ts";
 import { dialogRequest, runPolicyStep, runStartStep, START_CONSENT, windowsDialog, windowsDialogSpec, type Dialog, type PolicyQuery } from "../../src/practice/consent.ts";
-import { costCapEnforcement, makeLocalPlan, parseCostCap, shellArgsFrom, type PlanEnvironment } from "../../src/practice/plan.ts";
+import { costCapEnforcement, makeLocalPlan, parseCostCap, shellArgsFrom, shellDefinition, type PlanEnvironment } from "../../src/practice/plan.ts";
 import { loadPlan, readPracticeIndex } from "../../src/practice/state.ts";
 import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
 
@@ -138,7 +138,7 @@ describe("정책 조회 동의", () => {
     for (const answer of ["no", "unavailable"] as const) {
       const { dialog, shown } = dialogOf(answer);
       const { query, calls } = queryOf();
-      const outcome = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, dialog, query, clock: clock(), lang: "ko" });
+      const outcome = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: async () => local.plan.fingerprint, dialog, query, clock: clock(), lang: "ko" });
       expect(outcome.status).toBe(answer === "no" ? "declined" : "pending");
       expect(shown.length).toBe(1);
       expect(calls).toEqual([]);
@@ -151,7 +151,7 @@ describe("정책 조회 동의", () => {
     const local = await makeLocalPlan(dir, environment, options, clock());
     const { dialog, shown } = dialogOf("yes");
     const { query, calls } = queryOf();
-    const outcome = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, dialog, query, clock: clock(), lang: "ko" });
+    const outcome = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: async () => local.plan.fingerprint, dialog, query, clock: clock(), lang: "ko" });
     expect(outcome.status).toBe("checked");
     if (outcome.status !== "checked") return;
     expect(calls).toEqual([local.plan.planId]);
@@ -169,7 +169,7 @@ describe("정책 조회 동의", () => {
 describe("응시 동의", () => {
   async function checkedPlan(costCap: { currency: string; amount: number } | null = null) {
     const local = await makeLocalPlan(dir, environment, { ...options, costCap }, clock());
-    const outcome = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, dialog: dialogOf("yes").dialog, query: queryOf().query, clock: clock(), lang: "ko" });
+    const outcome = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: async () => local.plan.fingerprint, dialog: dialogOf("yes").dialog, query: queryOf().query, clock: clock(), lang: "ko" });
     if (outcome.status !== "checked") throw new Error("정책 확인 실패");
     return (await loadPlan(dir, outcome.planId))!;
   }
@@ -177,14 +177,14 @@ describe("응시 동의", () => {
   it("정책을 확인하지 않은 계획은 응시 창을 띄우지 않는다", async () => {
     const local = await makeLocalPlan(dir, environment, options, clock());
     const { dialog, shown } = dialogOf("yes");
-    expect(await runStartStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: local.plan.fingerprint, dialog, clock: clock(), lang: "ko" })).toEqual({ status: "policy_required" });
+    expect(await runStartStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: async () => local.plan.fingerprint, dialog, clock: clock(), lang: "ko" })).toEqual({ status: "policy_required" });
     expect(shown).toEqual([]);
   });
 
   it("비용 상한을 제공자가 집행할 수 없으면 응시를 승인해도 시작하지 않고 창도 띄우지 않는다", async () => {
     const plan = await checkedPlan({ currency: "USD", amount: 5 });
     const { dialog, shown } = dialogOf("yes");
-    expect(await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: plan.fingerprint, dialog, clock: clock(), lang: "ko" })).toEqual({ status: "cost_cap_unenforceable" });
+    expect(await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: async () => plan.fingerprint, dialog, clock: clock(), lang: "ko" })).toEqual({ status: "cost_cap_unenforceable" });
     expect(shown).toEqual([]);
     expect((await readPracticeIndex(dir)).exams).toEqual([]);
   });
@@ -192,11 +192,11 @@ describe("응시 동의", () => {
   it("상한이 없는 정상 계획은 응시 창에서 승인하면 시험 번호를 받고, 다시 불러도 창 없이 같은 번호다", async () => {
     const plan = await checkedPlan();
     const first = dialogOf("yes");
-    const started = await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: plan.fingerprint, dialog: first.dialog, clock: clock(), lang: "ko" });
+    const started = await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: async () => plan.fingerprint, dialog: first.dialog, clock: clock(), lang: "ko" });
     expect(started).toMatchObject({ status: "started", created: true });
     expect(first.shown[0]).toContain(START_CONSENT.ko);
     const again = dialogOf("no");
-    const second = await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: plan.fingerprint, dialog: again.dialog, clock: clock(), lang: "ko" });
+    const second = await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: async () => plan.fingerprint, dialog: again.dialog, clock: clock(), lang: "ko" });
     expect(second).toMatchObject({ status: "started", created: false });
     if (started.status === "started" && second.status === "started") expect(second.examId).toBe(started.examId);
     expect(again.shown).toEqual([]);
@@ -205,8 +205,8 @@ describe("응시 동의", () => {
 
   it("응시를 거절하면 시작하지 않고, 조건 지문이 바뀌면 새 동의가 필요하다", async () => {
     const plan = await checkedPlan();
-    expect(await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: plan.fingerprint, dialog: dialogOf("no").dialog, clock: clock(), lang: "ko" })).toEqual({ status: "declined" });
-    expect(await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: "0".repeat(64), dialog: dialogOf("yes").dialog, clock: clock(), lang: "ko" })).toEqual({ status: "consent_required" });
+    expect(await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: async () => plan.fingerprint, dialog: dialogOf("no").dialog, clock: clock(), lang: "ko" })).toEqual({ status: "declined" });
+    expect(await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: async () => "0".repeat(64), dialog: dialogOf("yes").dialog, clock: clock(), lang: "ko" })).toEqual({ status: "consent_required" });
     expect((await readPracticeIndex(dir)).exams).toEqual([]);
   });
 
@@ -215,14 +215,14 @@ describe("응시 동의", () => {
     const withdrawn = await checkedPlan(null);
     expect(withdrawn.fingerprint).not.toBe(capped.fingerprint);
     const { dialog, shown } = dialogOf("yes");
-    expect(await runStartStep({ stateDir: dir, planId: withdrawn.planId, currentFingerprint: withdrawn.fingerprint, dialog, clock: clock(), lang: "ko" })).toMatchObject({ status: "started" });
+    expect(await runStartStep({ stateDir: dir, planId: withdrawn.planId, currentFingerprint: async () => withdrawn.fingerprint, dialog, clock: clock(), lang: "ko" })).toMatchObject({ status: "started" });
     expect(shown.length).toBe(1);
   });
 
   it("대체된 이전 계획으로는 시작하지 않는다", async () => {
     const local = await makeLocalPlan(dir, environment, options, clock());
-    await runPolicyStep({ stateDir: dir, planId: local.plan.planId, dialog: dialogOf("yes").dialog, query: queryOf().query, clock: clock(), lang: "ko" });
-    expect(await runStartStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: local.plan.fingerprint, dialog: dialogOf("yes").dialog, clock: clock(), lang: "ko" })).toEqual({ status: "superseded" });
+    await runPolicyStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: async () => local.plan.fingerprint, dialog: dialogOf("yes").dialog, query: queryOf().query, clock: clock(), lang: "ko" });
+    expect(await runStartStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: async () => local.plan.fingerprint, dialog: dialogOf("yes").dialog, clock: clock(), lang: "ko" })).toEqual({ status: "superseded" });
   });
 });
 
@@ -230,11 +230,13 @@ describe("Windows 확인창", () => {
   it("셸 함수를 거치지 않는 PowerShell을 쓰고 글은 base64로 넘기며 기본 단추는 「아니요」다", async () => {
     const local = await makeLocalPlan(dir, environment, options, clock());
     const request = dialogRequest("start", local.plan, "ko");
-    const spec = windowsDialogSpec(request, { SystemRoot: "C:\\Windows" });
+    const spec = windowsDialogSpec(request);
     expect(spec.command).toBe(join("C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"));
     expect(spec.args.slice(0, 4)).toEqual(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]);
     const script = spec.args[5]!;
     expect(script).toContain("[System.Windows.MessageBoxResult]::No");
+    expect(script).toContain("[System.Windows.MessageBoxButton]::YesNoCancel");
+    expect(windowsDialogSpec(request).command).toBe(windowsDialogSpec(request, "C:\\Windows").command);
     expect(script).not.toContain(local.plan.planId);
     const encoded = [...script.matchAll(/FromBase64String\('([^']+)'\)/g)].map((match) => Buffer.from(match[1]!, "base64").toString("utf8"));
     expect(encoded[1]).toContain(local.plan.planId);
@@ -247,5 +249,97 @@ describe("Windows 확인창", () => {
     expect(await answer("No")(request)).toBe("no");
     expect(await answer("None")(request)).toBe("unavailable");
     expect(await answer("Yes", 1)(request)).toBe("unavailable");
+  });
+});
+
+describe("짝 검토 6단계 반례", () => {
+  it("같은 계획의 정책 조회 둘이 겹쳐도 확정 계획은 하나이고 둘 다 그 번호를 받는다", async () => {
+    const local = await makeLocalPlan(dir, environment, options, clock());
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const slow: PolicyQuery = async () => {
+      await gate;
+      return { status: "ok", version: "0.172.0", summary: { a: 1 } };
+    };
+    const fast: PolicyQuery = async () => ({ status: "ok", version: "0.172.0", summary: { a: 1 } });
+    const base = { stateDir: dir, planId: local.plan.planId, dialog: dialogOf("yes").dialog, clock: clock(), lang: "ko" as const, currentFingerprint: async () => local.plan.fingerprint };
+    const first = runPolicyStep({ ...base, query: slow });
+    const second = await runPolicyStep({ ...base, query: fast });
+    release();
+    const one = await first;
+    expect(second.status).toBe("checked");
+    expect(one.status).toBe("checked");
+    if (one.status !== "checked" || second.status !== "checked") return;
+    expect(one.planId).toBe(second.planId);
+    expect((await loadPlan(dir, local.plan.planId))?.supersededBy).toBe(second.planId);
+    const plans = (await readPracticeIndex(dir)).plans.filter((plan) => plan.conditions.policy.status === "checked" && plan.supersededBy === null);
+    expect(plans.map((plan) => plan.planId)).toEqual([second.planId]);
+  });
+
+  it("확인창이 열린 동안 조건이 바뀌면 조회·예약하지 않는다", async () => {
+    const local = await makeLocalPlan(dir, environment, options, clock());
+    let current = local.plan.fingerprint;
+    const changing: Dialog = async () => {
+      current = "f".repeat(64);
+      return "yes";
+    };
+    const { query, calls } = queryOf();
+    expect(await runPolicyStep({ stateDir: dir, planId: local.plan.planId, dialog: changing, query, clock: clock(), lang: "ko", currentFingerprint: async () => current })).toEqual({ status: "stale" });
+    expect(calls).toEqual([]);
+    const checked = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, dialog: dialogOf("yes").dialog, query, clock: clock(), lang: "ko", currentFingerprint: async () => local.plan.fingerprint });
+    if (checked.status !== "checked") throw new Error("확인 실패");
+    const plan = (await loadPlan(dir, checked.planId))!;
+    let now = plan.fingerprint;
+    const startChanging: Dialog = async () => {
+      now = "e".repeat(64);
+      return "yes";
+    };
+    expect(await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: async () => now, dialog: startChanging, clock: clock(), lang: "ko" })).toEqual({ status: "consent_required" });
+    expect((await readPracticeIndex(dir)).exams).toEqual([]);
+    expect((await loadPlan(dir, plan.planId))?.approvals.start).toBeNull();
+  });
+
+  it("훅·덮어쓰기 지침도 지문에 들고, 설정을 읽지 못하면 없음이 아니라 읽지 못함·미지원이다", async () => {
+    const before = await makeLocalPlan(dir, environment, options, clock());
+    await writeFile(join(home, ".codex", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ command: "notify" }] } }));
+    await writeFile(join(home, ".codex", "AGENTS.override.md"), "# override\n");
+    const after = await makeLocalPlan(dir, environment, options, clock());
+    expect(after.plan.fingerprint).not.toBe(before.plan.fingerprint);
+    expect(after.facts.config.hooks).toEqual({ sources: 1, sessionStart: true, unreadable: 0 });
+    const { rm, mkdir: makeDir } = await import("node:fs/promises");
+    await rm(join(home, ".codex", "config.toml"));
+    await makeDir(join(home, ".codex", "config.toml"));
+    const unreadable = await makeLocalPlan(dir, environment, options, clock());
+    expect(unreadable.facts.config.status).toBe("unreadable");
+    expect(unreadable.unsupported).toBe("config_unreadable");
+  });
+
+  it("셸 정의: 실제 codex 호출 줄의 인수만, 마지막 정의만, 주석·문자열은 보지 않는다", () => {
+    expect(shellDefinition("function codex { & codex.exe --no-daemon @args }")).toEqual({ found: true, flags: ["--no-daemon"], certain: true });
+    expect(shellDefinition('codex() {\n  command codex --no-daemon "$@"\n}\n')).toEqual({ found: true, flags: ["--no-daemon"], certain: true });
+    expect(shellDefinition('function codex {\n  Write-Host "--no-daemon"\n  & codex.exe @args\n}\n')).toEqual({ found: true, flags: [], certain: true });
+    expect(shellDefinition("# function codex { codex.exe --no-daemon @args }\n").found).toBe(false);
+    expect(shellDefinition("function codex { codex.exe --no-daemon @args }\nfunction codex { codex.exe @args }\n")).toEqual({ found: true, flags: [], certain: true });
+    expect(shellDefinition("function codex { codex.exe --no-daemon @args; codex.exe --other @args }").certain).toBe(false);
+  });
+
+  it("PATH의 상대 경로와 네트워크 공유는 보지 않고 실행 파일은 절대 경로다", async () => {
+    const local = await makeLocalPlan(dir, { ...environment, env: { PATH: ["\\\\server\\share", "bin", bin].join(";") } }, options, clock());
+    expect(local.plan.conditions.executable.path).toBe(join(bin, "codex.exe"));
+    const none = await makeLocalPlan(dir, { ...environment, env: { PATH: "\\\\server\\share;relative" } }, options, clock());
+    expect(none.unsupported).toBe("codex_not_found");
+  });
+
+  it("비용 상한은 유한하고 범위 안의 값만 받는다", () => {
+    expect(parseCostCap(`USD:${"9".repeat(320)}`)).toBe("invalid");
+    expect(parseCostCap("USD:1000000001")).toBe("invalid");
+    expect(parseCostCap("usd:12.5")).toEqual({ currency: "USD", amount: 12.5 });
+  });
+
+  it("확인창 글에 사용량 미측정과 확인하지 못한 구성 요소 안내가 들어간다", async () => {
+    const local = await makeLocalPlan(dir, environment, options, clock());
+    const request = dialogRequest("start", local.plan, "ko", ["훅 1개: 동작 확인 못 함"]);
+    expect(request.body).toContain("사용량: 토큰·금액 미측정");
+    expect(request.body).toContain("훅 1개: 동작 확인 못 함");
   });
 });

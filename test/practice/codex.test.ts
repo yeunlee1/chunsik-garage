@@ -107,7 +107,7 @@ describe("동의와 연결", () => {
     const dir = stateDir(home);
     const local = await makeLocalPlan(dir, environment, { lang: "ko", runs: 1, costCap: null, retestOf: null }, { nowMs: Date.now() });
     const query = codexPolicyQuery({ env: envOf({ config: { sandbox_mode: "workspace-write", approvals_reviewer: "user" } }), cwd: home, allowRules: 0, run: fakeRunner() });
-    const checked = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, dialog: yes, query, clock: { nowMs: Date.now() }, lang: "ko" });
+    const checked = await runPolicyStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: async () => local.plan.fingerprint, dialog: yes, query, clock: { nowMs: Date.now() }, lang: "ko" });
     expect(checked.status).toBe("checked");
     if (checked.status !== "checked") return;
     const plan = (await loadPlan(dir, checked.planId))!;
@@ -117,7 +117,7 @@ describe("동의와 연결", () => {
     const now = planFingerprint({ ...conditionsFrom(facts, { lang: "ko", runs: 1, costCap: null, retestOf: null }), executable: { ...conditionsFrom(facts, { lang: "ko", runs: 1, costCap: null, retestOf: null }).executable, version: plan.conditions.executable.version }, policy: plan.conditions.policy });
     expect(now).not.toBe(plan.fingerprint);
     const before = (await calls()).filter((args) => args.includes("exec")).length;
-    expect(await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: now, dialog: yes, clock: { nowMs: Date.now() }, lang: "ko" })).toEqual({ status: "consent_required" });
+    expect(await runStartStep({ stateDir: dir, planId: plan.planId, currentFingerprint: async () => now, dialog: yes, clock: { nowMs: Date.now() }, lang: "ko" })).toEqual({ status: "consent_required" });
     expect((await calls()).filter((args) => args.includes("exec")).length).toBe(before);
     expect(before).toBe(0);
   });
@@ -127,7 +127,7 @@ describe("동의와 연결", () => {
     const dir = stateDir(home);
     const local = await makeLocalPlan(dir, environment, { lang: "ko", runs: 1, costCap: null, retestOf: null }, { nowMs: Date.now() });
     const query = codexPolicyQuery({ env: envOf({ config: { sandbox_mode: "workspace-write", approvals_reviewer: "auto_review" } }), cwd: home, allowRules: 0, run: fakeRunner() });
-    expect(await runPolicyStep({ stateDir: dir, planId: local.plan.planId, dialog: yes, query, clock: { nowMs: Date.now() }, lang: "ko" })).toEqual({ status: "unsupported", reason: "auto_review_recomputes" });
+    expect(await runPolicyStep({ stateDir: dir, planId: local.plan.planId, currentFingerprint: async () => local.plan.fingerprint, dialog: yes, query, clock: { nowMs: Date.now() }, lang: "ko" })).toEqual({ status: "unsupported", reason: "auto_review_recomputes" });
     expect((await loadPlan(dir, local.plan.planId))?.supersededBy).toBeNull();
   });
 });

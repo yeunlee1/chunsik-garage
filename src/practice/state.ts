@@ -403,7 +403,7 @@ export async function approvePlan(stateDir: string, planId: string, stage: "poli
   });
 }
 
-export type SupersedeOutcome = "superseded" | "invalid" | "missing" | "broken" | "busy" | "locked";
+export type SupersedeOutcome = "superseded" | "taken" | "invalid" | "missing" | "broken" | "busy" | "locked";
 
 /**
  * 조건이 바뀐 계획을 새 계획 번호로 대체한다. 대체된 계획은 승인·시작에 쓰이지 않는다.
@@ -415,6 +415,8 @@ export async function supersedePlan(stateDir: string, planId: string, by: string
   return withLock(stateDir, options, async (guard): Promise<SupersedeOutcome> => {
     const read = await readPlan(stateDir, planId);
     if (read.status !== "ok") return read.status;
+    // 다른 번호로 이미 대체된 계획이면 그 번호가 승자다
+    if (read.value.supersededBy !== null && read.value.supersededBy !== by) return "taken";
     const linked = await readLink(stateDir, planId);
     if (linked.status === "broken") return "broken";
     if (linked.status === "ok") {

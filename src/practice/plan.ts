@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { codexHome } from "../adapters/codex/locate.ts";
 import { isTable, parseCodexConfig, type TomlTable } from "../scan/codex-config.ts";
 import { safetyOf } from "../scan/codex-settings.ts";
@@ -30,7 +30,8 @@ export interface ShellFacts {
 }
 
 export interface ConfigFacts {
-  status: "ok" | "missing" | "unparsable";
+  /** unreadable: 파일은 있는데 읽지 못했다(구성이 없다는 뜻이 아니다) */
+  status: "ok" | "missing" | "unparsable" | "unreadable";
   approval: string | null;
   sandbox: string | null;
   reviewer: string | null;
@@ -40,7 +41,9 @@ export interface ConfigFacts {
   rulesFiles: number;
   allowRules: number;
   personalInstructions: boolean;
-  /** 설정·규칙·지침 파일 바이트의 지문. 원문은 두지 않는다 */
+  /** 훅: 사용자·시스템 hooks.json과 config.toml의 [hooks]. 동작은 확인하지 못한다(이름·내용 원문은 두지 않는다) */
+  hooks: { sources: number; sessionStart: boolean; unreadable: number };
+  /** 설정·규칙·지침·훅 파일 바이트의 지문. 원문은 두지 않는다 */
   fingerprint: string | null;
 }
 
@@ -75,24 +78,91 @@ async function isFile(path: string): Promise<boolean> {
 export async function findCodexExecutable(environment: PlanEnvironment): Promise<string | null> {
   const name = environment.platform === "win32" ? "codex.exe" : "codex";
   const path = environment.env.PATH ?? environment.env.Path ?? "";
-  for (const dir of path.split(environment.platform === "win32" ? ";" : delimiter)) {
-    if (dir.trim() === "") continue;
-    const candidate = join(dir.trim(), name);
+  for (const raw of path.split(environment.platform === "win32" ? ";" : delimiter)) {
+    const dir = raw.trim().replace(/^"(.*)"$/, "$1");
+    // 상대 경로와 네트워크 공유(UNC)는 보지 않는다(작업 폴더가 바뀌면 다른 파일을 가리키고, 원격 파일 접근이 될 수 있다)
+    if (dir === "" || !isAbsolute(dir) || dir.startsWith("\\\\") || dir.startsWith("//")) continue;
+    const candidate = resolve(dir, name);
     if (await isFile(candidate)) return candidate;
   }
   return null;
 }
 
-/** 셸 정의(PowerShell 프로필의 function codex, POSIX rc의 alias/function codex)에서 codex에 보태는 --인수를 찾는다 */
+/** 따옴표를 지키며 낱말로 나눈다 */
+function words(statement: string): string[] {
+  return [...statement.matchAll(/"[^"]*"|'[^']*'|\S+/g)].map((match) => match[0]);
+}
+
+const unquote = (word: string): string => word.replace(/^["'](.*)["']$/, "$1");
+const ARGS_FORWARD = new Set(["@args", "$args", '"$@"', "$@", "${@}", '"${@}"']);
+
+/** 정의 본문의 문(줄·세미콜론)마다, 주석을 뺀 codex 실행 파일 호출을 찾아 그 뒤의 --인수를 모은다 */
+function invocations(body: string): { flags: string[]; forwards: boolean }[] {
+  const found: { flags: string[]; forwards: boolean }[] = [];
+  for (const raw of body.split(/\r?\n|;/)) {
+    const statement = raw.trim();
+    if (statement === "" || statement.startsWith("#")) continue;
+    const list = words(statement);
+    let index = 0;
+    while (index < list.length && (list[index] === "&" || list[index] === "command" || list[index] === "exec")) index++;
+    const program = list[index];
+    if (program === undefined) continue;
+    const base = unquote(program).replace(/\\/g, "/").split("/").pop() ?? "";
+    if (!/^codex(\.exe)?$/i.test(base)) continue;
+    const flags: string[] = [];
+    let forwards = false;
+    for (const word of list.slice(index + 1)) {
+      if (ARGS_FORWARD.has(word)) {
+        forwards = true;
+        break;
+      }
+      if (/^--[a-z][a-z0-9-]*$/.test(word)) flags.push(word);
+      else break;
+    }
+    found.push({ flags, forwards });
+  }
+  return found;
+}
+
+/** 중괄호 짝을 맞춰 정의 본문을 꺼낸다 */
+function bodyFrom(text: string, open: number): string | null {
+  let depth = 0;
+  for (let index = open; index < text.length; index++) {
+    if (text[index] === "{") depth++;
+    else if (text[index] === "}") {
+      depth--;
+      if (depth === 0) return text.slice(open + 1, index);
+    }
+  }
+  return null;
+}
+
+/**
+ * 셸 정의(PowerShell의 function codex, POSIX의 codex() 함수·alias)에서 codex에 보태는 인수를 찾는다. 주석 줄은 보지 않고, 같은 이름의 정의가 여럿이면 마지막 것을 쓴다.
+ * 마지막 정의 안에 codex 실행 파일을 부르면서 받은 인수를 그대로 넘기는 호출이 정확히 하나일 때만 그 호출의 --인수를 확인한 것으로 보고, 아니면 모두 미확인이다.
+ */
+export function shellDefinition(text: string): { found: boolean; flags: string[]; certain: boolean } {
+  const lines = text.split(/\r?\n/).filter((line) => !line.trim().startsWith("#")).join("\n");
+  const bodies: string[] = [];
+  const pattern = /(?:function\s+(?:global:)?codex\s*(?:\(\s*\))?\s*\{|(?:^|\n)\s*codex\s*\(\s*\)\s*\{|alias\s+codex=(['"])(.*?)\1)/gi;
+  for (const match of lines.matchAll(pattern)) {
+    if (match[2] !== undefined) {
+      bodies.push(`${match[2]} "$@"`);
+      continue;
+    }
+    const body = bodyFrom(lines, match.index! + match[0].length - 1);
+    if (body !== null) bodies.push(body);
+  }
+  const last = bodies.at(-1);
+  if (last === undefined) return { found: false, flags: [], certain: false };
+  const calls = invocations(last);
+  if (calls.length !== 1 || !calls[0]!.forwards) return { found: true, flags: calls.flatMap((call) => call.flags), certain: false };
+  return { found: true, flags: calls[0]!.flags, certain: true };
+}
+
+/** 셸 정의에서 codex에 보태는 --인수(확인 여부와 상관없이 모두) */
 export function shellArgsFrom(text: string): string[] {
-  const out: string[] = [];
-  const blocks: string[] = [];
-  const fn = /function\s+(?:global:)?codex\b[^{]*\{([\s\S]*?)\n\}/gi;
-  for (const match of text.matchAll(fn)) blocks.push(match[1]!);
-  const alias = /alias\s+codex=(['"])(.*?)\1/g;
-  for (const match of text.matchAll(alias)) blocks.push(match[2]!);
-  for (const block of blocks) for (const flag of block.matchAll(/(?<![\w-])--[a-z][a-z0-9-]*/g)) if (!out.includes(flag[0])) out.push(flag[0]);
-  return out;
+  return shellDefinition(text).flags;
 }
 
 async function readShellFacts(environment: PlanEnvironment): Promise<ShellFacts> {
@@ -111,15 +181,25 @@ async function readShellFacts(environment: PlanEnvironment): Promise<ShellFacts>
     } catch {
       continue;
     }
-    const args = shellArgsFrom(text);
-    if (args.length === 0) continue;
+    const definition = shellDefinition(text);
+    if (!definition.found) continue;
+    const verified = definition.certain ? definition.flags.filter((arg) => VERIFIED_SHELL_ARGS.includes(arg)) : [];
     return {
       source: environment.platform === "win32" ? "powershell-profile" : "posix-rc",
-      verifiedArgs: args.filter((arg) => VERIFIED_SHELL_ARGS.includes(arg)),
-      unverifiedArgs: args.filter((arg) => !VERIFIED_SHELL_ARGS.includes(arg)),
+      verifiedArgs: verified,
+      unverifiedArgs: definition.flags.filter((arg) => !verified.includes(arg)),
     };
   }
   return { source: null, verifiedArgs: [], unverifiedArgs: [] };
+}
+
+/** 파일을 읽는다. 없으면 missing, 있는데 못 읽으면 unreadable이다 */
+async function readOptional(path: string): Promise<Buffer | "missing" | "unreadable"> {
+  try {
+    return await readFile(path);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreadable";
+  }
 }
 
 async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFacts> {
@@ -127,13 +207,12 @@ async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFact
   const parts: Buffer[] = [];
   let doc: TomlTable | null = null;
   let status: ConfigFacts["status"] = "missing";
-  try {
-    const bytes = await readFile(join(home, "config.toml"));
-    parts.push(Buffer.from("config.toml\0"), bytes);
-    doc = parseCodexConfig(bytes.toString("utf8").replace(/^﻿/, ""));
+  const configBytes = await readOptional(join(home, "config.toml"));
+  if (configBytes === "unreadable") status = "unreadable";
+  else if (configBytes !== "missing") {
+    parts.push(Buffer.from("config.toml\0"), configBytes);
+    doc = parseCodexConfig(configBytes.toString("utf8").replace(/^\uFEFF/, ""));
     status = doc === null ? "unparsable" : "ok";
-  } catch {
-    status = "missing";
   }
   let rulesFiles = 0;
   let allowRules = 0;
@@ -149,12 +228,28 @@ async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFact
     // 규칙 폴더가 없다
   }
   let personalInstructions = false;
-  try {
-    const bytes = await readFile(join(home, "AGENTS.md"));
+  for (const name of ["AGENTS.md", "AGENTS.override.md"]) {
+    const bytes = await readOptional(join(home, name));
+    if (bytes === "missing") continue;
     personalInstructions = true;
-    parts.push(Buffer.from("AGENTS.md\0"), bytes);
-  } catch {
-    // 개인 지침이 없다
+    parts.push(Buffer.from(`${name}\0`), bytes === "unreadable" ? Buffer.from("unreadable") : bytes);
+  }
+  const hooks = { sources: 0, sessionStart: false, unreadable: 0 };
+  const hookFiles = [join(home, "hooks.json"), ...(environment.platform === "win32" && environment.env.ProgramData ? [join(environment.env.ProgramData, "OpenAI", "Codex", "hooks.json")] : environment.platform !== "win32" ? ["/etc/codex/hooks.json"] : [])];
+  for (const [index, file] of hookFiles.entries()) {
+    const bytes = await readOptional(file);
+    if (bytes === "missing") continue;
+    hooks.sources++;
+    if (bytes === "unreadable") {
+      hooks.unreadable++;
+      continue;
+    }
+    if (bytes.toString("utf8").includes("SessionStart")) hooks.sessionStart = true;
+    parts.push(Buffer.from(`hooks-${index}\0`), bytes);
+  }
+  if (doc !== null && isTable(doc.hooks)) {
+    hooks.sources++;
+    if (Object.keys(doc.hooks).some((key) => /sessionstart/i.test(key)) || JSON.stringify(Object.keys(doc.hooks)).includes("SessionStart")) hooks.sessionStart = true;
   }
   const safety = doc === null ? null : safetyOf([doc]);
   const windows = doc !== null && isTable(doc.windows) ? doc.windows : null;
@@ -168,7 +263,8 @@ async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFact
     rulesFiles,
     allowRules,
     personalInstructions,
-    fingerprint: parts.length === 0 ? null : sha(Buffer.concat(parts)),
+    hooks,
+    fingerprint: parts.length === 0 ? (status === "unreadable" ? sha("unreadable") : null) : sha(Buffer.concat(parts)),
   };
 }
 
@@ -186,9 +282,10 @@ export async function readLocalFacts(environment: PlanEnvironment): Promise<Loca
 /** --max-cost <통화:금액>. 없으면 null, 꼴이 틀리면 invalid다 */
 export function parseCostCap(value: string | null): CostCap | null | "invalid" {
   if (value === null) return null;
-  const match = /^([A-Za-z]{3}):(\d+(?:\.\d{1,2})?)$/.exec(value.trim());
+  const match = /^([A-Za-z]{3}):(\d{1,9}(?:\.\d{1,2})?)$/.exec(value.trim());
   if (match === null) return "invalid";
-  return { currency: match[1]!.toUpperCase(), amount: Number(match[2]) };
+  const amount = Number(match[2]);
+  return Number.isFinite(amount) && amount <= 1_000_000_000 ? { currency: match[1]!.toUpperCase(), amount } : "invalid";
 }
 
 /**
@@ -236,6 +333,7 @@ export function unsupportedReason(facts: LocalFacts, platform: NodeJS.Platform):
   if (platform !== "win32") return "os_not_supported_yet";
   if (facts.executable.path === null) return "codex_not_found";
   if (facts.config.status === "unparsable") return "config_unparsable";
+  if (facts.config.status === "unreadable") return "config_unreadable";
   return null;
 }
 

@@ -41,34 +41,39 @@ function planLines(plan: PlanRecord, lang: PracticeLang): string {
     : `Plan ${plan.planId}\nTool Codex · ${c.os}\n${sessions} sessions (${c.runs} run) · cost cap ${cap}\nSuite ${c.suiteVersion} · rules ${c.examRulesVersion}`;
 }
 
-export function dialogRequest(stage: ConsentStage, plan: PlanRecord, lang: PracticeLang): DialogRequest {
+const USAGE_LINE: Record<PracticeLang, string> = { ko: "사용량: 토큰·금액 미측정", en: "Usage: tokens and cost not measured" };
+
+/** notes는 계획을 만들 때 확인하지 못한 구성 요소(훅·MCP·명령 허용 규칙·미확인 셸 인수 등)의 안내 줄이다 */
+export function dialogRequest(stage: ConsentStage, plan: PlanRecord, lang: PracticeLang, notes: readonly string[] = []): DialogRequest {
   const text = stage === "policy" ? POLICY_CONSENT[lang] : START_CONSENT[lang];
-  return { stage, title: TITLES[stage][lang], body: `${planLines(plan, lang)}\n\n${text}` };
+  const extra = [USAGE_LINE[lang], ...notes].join("\n");
+  return { stage, title: TITLES[stage][lang], body: `${planLines(plan, lang)}\n${extra}\n\n${text}` };
 }
 
 const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
 
-/** Windows PowerShell 경로(셸 함수·별칭을 거치지 않는다) */
-export const windowsPowerShell = (env: Record<string, string | undefined>): string => join(env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+/** Windows PowerShell 경로. 셸 함수·별칭과 호출 환경의 경로 값을 거치지 않는 고정 위치다 */
+export const WINDOWS_DIR = "C:\\Windows";
+export const windowsPowerShell = (windowsDir: string = WINDOWS_DIR): string => join(windowsDir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
-/** 확인창 명령. 글은 base64로 넘겨 따옴표로 명령이 바뀌지 않게 하고, 기본 단추는 「아니요」다 */
-export function windowsDialogSpec(request: DialogRequest, env: Record<string, string | undefined>): Pick<ManagedSpec, "command" | "args"> {
+/** 확인창 명령. 글은 base64로 넘겨 따옴표로 명령이 바뀌지 않게 하고, 「예·아니요·취소」에 기본 단추는 「아니요」다(닫기·Esc는 취소로 대기) */
+export function windowsDialogSpec(request: DialogRequest, windowsDir: string = WINDOWS_DIR): Pick<ManagedSpec, "command" | "args"> {
   const script = [
     "Add-Type -AssemblyName PresentationFramework",
     `$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(request.title)}'))`,
     `$b=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(request.body)}'))`,
-    "$r=[System.Windows.MessageBox]::Show($b,$t,[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::No)",
+    "$r=[System.Windows.MessageBox]::Show($b,$t,[System.Windows.MessageBoxButton]::YesNoCancel,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::No)",
     "[Console]::Out.Write([string]$r)",
   ].join("; ");
-  return { command: windowsPowerShell(env), args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script] };
+  return { command: windowsPowerShell(windowsDir), args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script] };
 }
 
-/** Windows 기본 확인창. 창을 열 수 없거나 닫거나 시간이 지나면 unavailable(대기)이고, 「예」만 yes다 */
-export function windowsDialog(run: (spec: ManagedSpec) => Promise<ManagedResult> = runManaged, env: Record<string, string | undefined> = process.env): Dialog {
+/** Windows 기본 확인창. 창을 열 수 없거나 닫거나(취소) 시간이 지나면 unavailable(대기)이고, 「예」만 yes다 */
+export function windowsDialog(run: (spec: ManagedSpec) => Promise<ManagedResult> = runManaged, env: Record<string, string | undefined> = process.env, windowsDir: string = WINDOWS_DIR): Dialog {
   return async (request) => {
     const passEnv: Record<string, string> = {};
     for (const [key, value] of Object.entries(env)) if (typeof value === "string") passEnv[key] = value;
-    const result = await run({ ...windowsDialogSpec(request, env), env: passEnv, timeoutMs: 10 * 60_000, closeGraceMs: 5000 });
+    const result = await run({ ...windowsDialogSpec(request, windowsDir), env: passEnv, timeoutMs: 10 * 60_000, closeGraceMs: 5000 });
     if (result.outcome !== "exited" || result.exit?.code !== 0) return "unavailable";
     const answer = result.stdout.trim();
     return answer === "Yes" ? "yes" : answer === "No" ? "no" : "unavailable";
@@ -91,13 +96,26 @@ export type PolicyStepOutcome =
  * 원격 정책 조회 단계: 확인창으로 조회를 승인받은 뒤에만 조회한다(모델 호출 0건). 조회 결과의 지문과 확인한 버전을 담은 새 계획을 만들고
  * 이전 계획을 그 번호로 대체한다. 바뀐 조건을 돌려주며, 응시 승인은 새 계획에 따로 받는다.
  */
-export async function runPolicyStep(options: { stateDir: string; planId: string; dialog: Dialog; query: PolicyQuery; clock: PracticeClock; lang: PracticeLang }): Promise<PolicyStepOutcome> {
+export async function runPolicyStep(options: {
+  stateDir: string;
+  planId: string;
+  dialog: Dialog;
+  query: PolicyQuery;
+  clock: PracticeClock;
+  lang: PracticeLang;
+  /** 지금 로컬 조건으로 다시 계산한 이 계획의 지문(창이 열린 동안 바뀌었는지 본다) */
+  currentFingerprint: () => Promise<string>;
+  notes?: readonly string[];
+}): Promise<PolicyStepOutcome> {
   const plan = await loadPlan(options.stateDir, options.planId);
   if (plan === null) return { status: "missing" };
   if (plan.supersededBy !== null) return { status: "superseded" };
   if (plan.conditions.policy.status === "checked") return { status: "already_checked" };
-  const answer = await options.dialog(dialogRequest("policy", plan, options.lang));
+  if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "stale" };
+  const answer = await options.dialog(dialogRequest("policy", plan, options.lang, options.notes));
   if (answer !== "yes") return { status: answer === "no" ? "declined" : "pending" };
+  // 창이 열린 동안 조건이 바뀌었으면 이 계획으로 조회하지 않는다(새 계획에 다시 동의)
+  if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "stale" };
   const approved = await approvePlan(options.stateDir, plan.planId, "policy", plan.fingerprint, options.clock);
   if (approved !== "approved") return { status: approved === "invalid" ? "missing" : approved };
   const result = await options.query(plan);
@@ -108,6 +126,13 @@ export async function runPolicyStep(options: { stateDir: string; planId: string;
   if (result.version !== plan.conditions.executable.version) changes.push("executable.version");
   const next = await createPlan(options.stateDir, conditions, options.clock);
   const replaced = await supersedePlan(options.stateDir, plan.planId, next.planId, options.clock);
+  if (replaced === "taken") {
+    // 같은 계획을 다른 조회가 먼저 확정했다. 그 번호가 승자이고 이번에 만든 계획은 쓰지 않는다
+    const winner = (await loadPlan(options.stateDir, plan.planId))?.supersededBy ?? null;
+    if (winner === null) return { status: "broken" };
+    await supersedePlan(options.stateDir, next.planId, winner, options.clock);
+    return { status: "checked", planId: winner, previousPlanId: plan.planId, changes };
+  }
   if (replaced !== "superseded") return { status: replaced === "busy" ? "locked" : replaced === "invalid" ? "missing" : replaced };
   return { status: "checked", planId: next.planId, previousPlanId: plan.planId, changes };
 }
@@ -121,7 +146,16 @@ export type StartStepOutcome =
  * 응시 단계: 정책을 확인한 계획만, 요구한 비용 상한을 제공자가 집행할 수 있을 때만, 지금 조건 지문이 계획과 같을 때만 확인창을 띄운다.
  * 같은 계획을 이미 승인·시작했으면 창 없이 기존 시험 번호를 돌려준다. 이 단계는 모델을 부르지 않는다(감독자 기동은 시작한 뒤의 일이다).
  */
-export async function runStartStep(options: { stateDir: string; planId: string; currentFingerprint: string; dialog: Dialog; clock: PracticeClock; lang: PracticeLang }): Promise<StartStepOutcome> {
+export async function runStartStep(options: {
+  stateDir: string;
+  planId: string;
+  /** 지금 조건으로 다시 계산한 지문. 창을 띄우기 전과 승인 뒤에 각각 다시 본다 */
+  currentFingerprint: () => Promise<string>;
+  dialog: Dialog;
+  clock: PracticeClock;
+  lang: PracticeLang;
+  notes?: readonly string[];
+}): Promise<StartStepOutcome> {
   const plan = await loadPlan(options.stateDir, options.planId);
   if (plan === null) return { status: "missing" };
   if (plan.supersededBy !== null) return { status: "superseded" };
@@ -129,15 +163,17 @@ export async function runStartStep(options: { stateDir: string; planId: string; 
   const enforcement = costCapEnforcement(plan.conditions.tool, plan.conditions.costCap);
   if (enforcement === "unenforceable") return { status: "cost_cap_unenforceable" };
   if (enforcement === "unknown") return { status: "cost_cap_unknown" };
-  if (options.currentFingerprint !== plan.fingerprint) return { status: "consent_required" };
+  if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "consent_required" };
   const alreadyApproved = plan.approvals.start !== null && plan.approvals.start.fingerprint === plan.fingerprint;
   if (!alreadyApproved) {
-    const answer = await options.dialog(dialogRequest("start", plan, options.lang));
+    const answer = await options.dialog(dialogRequest("start", plan, options.lang, options.notes));
     if (answer !== "yes") return { status: answer === "no" ? "declined" : "pending" };
+    // 창이 열린 동안 조건이 바뀌었으면 승인하지 않는다
+    if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "consent_required" };
     const approved = await approvePlan(options.stateDir, plan.planId, "start", plan.fingerprint, options.clock);
     if (approved !== "approved") return { status: approved === "broken" || approved === "invalid" ? "missing" : approved === "stale" ? "consent_required" : approved };
   }
-  const started = await startExam(options.stateDir, { planId: plan.planId, fingerprint: options.currentFingerprint }, options.clock);
+  const started = await startExam(options.stateDir, { planId: plan.planId, fingerprint: await options.currentFingerprint() }, options.clock);
   if (started.status === "started" && !started.created && (await loadExam(options.stateDir, started.examId)) === null) return { status: "broken", examId: started.examId };
   return started;
 }

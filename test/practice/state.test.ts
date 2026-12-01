@@ -49,6 +49,7 @@ const conditions = (over: Partial<PlanConditions> = {}): PlanConditions => ({
   runs: 1,
   lang: "ko",
   retestOf: null,
+  policy: { status: "checked", fingerprint: "e".repeat(64) },
   ...over,
 });
 
@@ -88,6 +89,7 @@ describe("계획 지문", () => {
       { examRulesVersion: "1.1.0" },
       { runs: 2 },
       { lang: "en" },
+      { policy: { status: "pending", fingerprint: null } },
     ];
     for (const over of changed) expect(planFingerprint(conditions(over))).not.toBe(base);
   });
@@ -270,16 +272,17 @@ describe("짝 검토 1차 반례", () => {
     expect(JSON.parse(await readFile(lockPath(), "utf8")).token).toBe("reused");
   });
 
-  it("잠금 자리에 이상한 것(폴더)이 있어도 기한 안에 돌아온다", async () => {
+  it("잠금 자리에 이상한 것(폴더)이 있어도 기한 안에 돌아오고, 읽지 못하는 잠금은 치우지 않는다", async () => {
     await mkdir(join(lockPath(), "inner"), { recursive: true });
     const begun = Date.now();
     expect(await takePracticeLock(dir, { waitMs: 50 })).toBeNull();
     expect(Date.now() - begun).toBeLessThan(1500);
+    // 읽기 자체가 실패하는 잠금(여기서는 폴더)은 주인이 끝났다는 근거가 없어 오래돼도 치우지 않는다
     const when = new Date(Date.now() - 20 * 60_000);
     await utimes(lockPath(), when, when);
-    const lock = await takePracticeLock(dir, { waitMs: 50 });
+    expect(await takePracticeLock(dir, { waitMs: 50 })).toBeNull();
     expect(Date.now() - begun).toBeLessThan(3000);
-    await lock?.release();
+    expect(existsSync(join(lockPath(), "inner"))).toBe(true);
   });
 
   it("연결만 남은 예약도 진행 중으로 보아 다른 계획을 시작하지 않고, 되살린 뒤에도 활성 회차는 하나다", async () => {

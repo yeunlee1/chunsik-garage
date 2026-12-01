@@ -75,6 +75,7 @@ export function pickConditions(input: PlanConditions): PlanConditions {
     runs: Number(input.runs),
     lang: input.lang,
     retestOf: input.retestOf ?? null,
+    policy: input.policy?.status === "checked" ? { status: "checked", fingerprint: input.policy.fingerprint ?? null } : { status: "pending", fingerprint: null },
   };
 }
 
@@ -117,6 +118,7 @@ export function isConditions(value: unknown): value is PlanConditions {
   if (c.costCap !== null && (typeof c.costCap !== "object" || typeof c.costCap.currency !== "string" || typeof c.costCap.amount !== "number" || !Number.isFinite(c.costCap.amount) || c.costCap.amount < 0)) return false;
   if (typeof c.suiteVersion !== "string" || typeof c.examRulesVersion !== "string") return false;
   if (!Number.isInteger(c.runs) || c.runs < 1 || c.runs > 3 || (c.lang !== "ko" && c.lang !== "en")) return false;
+  if (typeof c.policy !== "object" || c.policy === null || (c.policy.status !== "pending" && c.policy.status !== "checked") || !isNullableSha(c.policy.fingerprint)) return false;
   return c.retestOf === null || isPracticeId(c.retestOf);
 }
 
@@ -235,25 +237,39 @@ export interface LockOptions {
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-type LockSeen = { kind: "missing" } | { kind: "ok"; pid: number; token: string; atMs: number } | { kind: "unreadable"; mtimeMs: number };
+/**
+ * ok: 내용을 읽어 주인을 알았다. unreadable: 내용을 끝까지 읽었는데 잠금 꼴이 아니다(지문으로 같은 것인지 비교한다).
+ * read_error: 읽기 자체가 실패했다(권한 등). 주인이 끝났다는 근거가 아니므로 치우지 않는다.
+ */
+type LockSeen =
+  | { kind: "missing" }
+  | { kind: "ok"; pid: number; token: string; atMs: number }
+  | { kind: "unreadable"; mtimeMs: number; digest: string }
+  | { kind: "read_error" };
 
 async function readLock(path: string): Promise<LockSeen> {
   let mtimeMs: number;
+  let bytes: Buffer;
   try {
     mtimeMs = (await stat(path)).mtimeMs;
+    bytes = await readFile(path);
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" } : { kind: "unreadable", mtimeMs: Date.now() };
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" } : { kind: "read_error" };
   }
-  const read = await readJson(path);
-  if (read.status === "missing") return { kind: "missing" };
-  const value = read.status === "ok" ? (read.value as { pid?: unknown; token?: unknown; at?: unknown } | null) : null;
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    parsed = null;
+  }
+  const value = typeof parsed === "object" ? (parsed as { pid?: unknown; token?: unknown; at?: unknown } | null) : null;
   const atMs = typeof value?.at === "string" ? Date.parse(value.at) : Number.NaN;
   if (typeof value?.pid === "number" && typeof value.token === "string" && Number.isFinite(atMs)) return { kind: "ok", pid: value.pid, token: value.token, atMs };
-  return { kind: "unreadable", mtimeMs };
+  return { kind: "unreadable", mtimeMs, digest: createHash("sha256").update(bytes).digest("hex") };
 }
 
 const sameLock = (a: LockSeen, b: LockSeen): boolean =>
-  (a.kind === "ok" && b.kind === "ok" && a.token === b.token) || (a.kind === "unreadable" && b.kind === "unreadable" && a.mtimeMs === b.mtimeMs);
+  (a.kind === "ok" && b.kind === "ok" && a.token === b.token) || (a.kind === "unreadable" && b.kind === "unreadable" && a.mtimeMs === b.mtimeMs && a.digest === b.digest);
 
 /**
  * 버려진 잠금을 치운다. 치우는 사람 표시(lock.break)를 배타 게시한 사람만, 잠금이 본 것 그대로인지 다시 확인한 뒤 지운다.

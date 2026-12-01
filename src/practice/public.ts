@@ -180,6 +180,11 @@ const fingerprintOf = (files: Record<string, Buffer | null>): string => {
   return hash.digest("hex");
 };
 
+/** 구현 파일(없으면 없음)의 지문. 공개 시험 영수증과 제출 고정본을 이것으로 맞댄다 */
+export function sourceFingerprint(spec: ItemSpec, files: Record<string, Buffer | null | undefined>): string {
+  return fingerprintOf(Object.fromEntries(implementationFiles(spec).map((path) => [path, files[path] ?? null])));
+}
+
 /** 응시자가 더한 회귀 사례를 공개 형식으로 거른다. 계약 밖 입력·모양이 다른 것은 실행하지 않고 센다 */
 export function parseRegression(spec: ItemSpec, body: Buffer | null): { cases: PublicCase[]; invalid: number } {
   if (body === null) return { cases: [], invalid: 0 };
@@ -343,7 +348,7 @@ export class PublicDesk {
     const regressionPassed = results.filter((result) => result.source === "regression" && result.status === "pass").length;
     const end: LedgerLine = {
       ...base,
-      sourceFingerprint: fingerprintOf(Object.fromEntries(implementationFiles(this.spec).map((path) => [path, bodies[path] ?? null]))),
+      sourceFingerprint: sourceFingerprint(this.spec, bodies),
       inputFingerprint: fingerprintOf({ [REGRESSION_FILE]: bodies[REGRESSION_FILE] ?? null }),
       endedAt: new Date().toISOString(),
       status: "done",

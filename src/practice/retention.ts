@@ -4,16 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectedRealDir, removeTree } from "../state/folder.ts";
 import { writeDurable } from "../tune/work.ts";
+import { groupDir, groupReportPath, listGroups } from "./group.ts";
 import { DETAIL_KEEP_MS, SUMMARY_KEEP_MS } from "./result.ts";
-import { examDir, isPracticeId, loadExam, planPath, practiceDir, readPracticeIndex, saveExam, startLinkPath, takePracticeLock } from "./state.ts";
+import { examDir, isPracticeId, loadExam, loadPlan, planPath, practiceDir, readPracticeIndex, saveExam, startLinkPath, takePracticeLock } from "./state.ts";
 import { loadResult, sweepExpiredWorkspaces } from "./supervisor.ts";
-import { ACTIVE_EXAM_PHASES, type ExamRecord } from "./types.ts";
+import { ACTIVE_EXAM_PHASES, isPracticeTool, type ExamRecord, type PracticeTool } from "./types.ts";
 
 /** 만료 뒤 남기는 요약(exams/<번호>/summary.json). 숫자 성적·근거는 없다 */
 export interface ExamSummary {
   examId: string;
   finishedAt: string;
-  tool: "codex";
+  tool: PracticeTool;
   outcome: string;
   examRulesVersion: string | null;
   suiteVersion: string | null;
@@ -37,7 +38,7 @@ export async function loadSummary(stateDir: string, examId: string): Promise<Exa
   if (!isPracticeId(examId)) return null;
   try {
     const value = JSON.parse(await readFile(summaryPath(stateDir, examId), "utf8")) as ExamSummary;
-    return value?.examId === examId && typeof value.finishedAt === "string" ? value : null;
+    return value?.examId === examId && typeof value.finishedAt === "string" && isPracticeTool(value.tool) ? value : null;
   } catch {
     return null;
   }
@@ -93,7 +94,7 @@ export async function prunePractice(stateDir: string, nowMs: number, options: { 
           // 문항 기록을 지우기 전에, 남은 임시 문항 폴더를 실제 경로·표식을 다시 확인해 지운다
           await sweepExpiredWorkspaces(stateDir, exam.examId, options.tmpRoot ?? tmpdir());
           const result = await loadResult(stateDir, exam.examId);
-          const summary: ExamSummary = { examId: exam.examId, finishedAt: exam.finishedAt ?? exam.createdAt, tool: "codex", outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null };
+          const summary: ExamSummary = { examId: exam.examId, finishedAt: exam.finishedAt ?? exam.createdAt, tool: result?.examinee ?? (await loadPlan(stateDir, exam.planId))?.conditions.tool ?? "codex", outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null };
           if (!(await lock.held())) break;
           // 요약을 먼저 쓰고 자세한 것을 지운다(중간에 끊겨도 요약은 남는다)
           await writeDurable(summaryPath(stateDir, exam.examId), `${JSON.stringify(summary, null, 2)}\n`);
@@ -107,6 +108,30 @@ export async function prunePractice(stateDir: string, nowMs: number, options: { 
         }
       } catch (error) {
         report.failed.push({ name: exam.examId, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
+      }
+    }
+    // 파생 성적표에도 상세 점수가 들어 있으므로 해당 회차와 같은 기한을 적용한다
+    for (const exam of index.exams) {
+      const ended = endedAt(exam);
+      if (ended === null || nowMs < ended + DETAIL_KEEP_MS) continue;
+      if (!(await lock.held())) break;
+      await removeTree(join(practiceDir(stateDir), "views", exam.examId + ".html"), boundary).catch(error => {
+        report.failed.push({ name: exam.examId, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
+      });
+    }
+    for (const group of await listGroups(stateDir)) {
+      const exams = index.exams.filter(exam => group.rows.some(row => row.planId === exam.planId));
+      const expired = exams.some(exam => {
+        const ended = endedAt(exam);
+        return ended !== null && nowMs >= ended + DETAIL_KEEP_MS;
+      });
+      const stale = nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS && exams.every(exam => report.examsRemoved.includes(exam.examId));
+      if (!(await lock.held())) break;
+      try {
+        if (stale) await removeTree(groupDir(stateDir, group.groupId), boundary);
+        else if (expired) await removeTree(groupReportPath(stateDir, group.groupId), boundary);
+      } catch (error) {
+        report.failed.push({ name: group.groupId, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
       }
     }
     // 진행 중이거나 보관 중인 회차가 쓰지 않는 계획은 만든 지 90일이 지나면 지운다

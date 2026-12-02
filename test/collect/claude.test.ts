@@ -1,4 +1,5 @@
 // Claude Code 기록 모으기(캐시를 켜고 끈 결과의 같음, 날짜가 바뀐 경우, 진행 중인 파일, 볼 수 있는 날짜 범위, 겹친 응답)를 시험한다(설계 9.4, 9.8, 21.1 반례)
+import { createHash } from "node:crypto";
 import { appendFile, mkdir, mkdtemp, open, readdir, readFile, rm, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,8 @@ import { ClaudeSessionParser } from "../../src/adapters/claude/parser.ts";
 import { claudeObservation } from "../../src/adapters/claude/observation.ts";
 import { claudeHome, listClaudeFiles } from "../../src/adapters/claude/locate.ts";
 import { CLAUDE_PARSER_ID, collectClaude, collectFromList, overlappingSessions, unreadableCount, visibleFrom, type CollectOptions } from "../../src/collect/claude.ts";
+import { beginClaudeAttribution, finishClaudeAttribution, inspectClaudeAttribution } from "../../src/practice/claude-attribution.ts";
+import { finishOrigin, readOrigins, registerOrigin } from "../../src/practice/origin.ts";
 import { cacheKeyFor, storeCached } from "../../src/state/cache.ts";
 import * as linesModule from "../../src/adapters/common/lines.ts";
 import { assistant, attachment, user } from "../helpers/claude-lines.ts";
@@ -42,6 +45,37 @@ const sampleLines = (prefix: string): string[] => [
 ];
 
 describe("collectClaude", () => {
+  it("등록된 실전 세션을 빼고 이어 쓴 기록은 귀속 불명으로 남긴다", async () => {
+    const stateDir = join(root, "state");
+    const examId = "2026-11-11T00-00-00-000Z-abcdef";
+    const path = await session("practice", "practiced", sampleLines("trial"));
+    await session("ordinary", "ordinary", sampleLines("ordinary"));
+    const bytes = await readFile(path);
+    await registerOrigin(stateDir, examId, { item: "ledger", workspace: join(root, "fixture"), marker: "fixture", registeredAt: new Date(FILE_TIME).toISOString() }, "claude-code", "practiced");
+    await finishOrigin(stateDir, examId, "ledger", new Date(FILE_TIME).toISOString(), { bytes: bytes.length, digest: createHash("sha256").update(bytes).digest("hex") });
+    const practice = await readOrigins(stateDir);
+    const clean = await collectClaude({ ...options(), practice });
+    expect(clean.summaries.map(value => value.sessionId)).toEqual(["ordinary"]);
+    expect(clean.practice).toEqual({ excluded: 1, uncertain: false });
+
+    await appendFile(path, sampleLines("continued").join("\n") + "\n");
+    const continued = await collectClaude({ ...options(), practice });
+    expect(continued.summaries.map(value => value.sessionId)).toEqual(["ordinary"]);
+    expect(continued.practice).toEqual({ excluded: 1, uncertain: true });
+  });
+
+  it("전역 스킬 사용 변화를 평소 사용량으로 돌리지 않는다", async () => {
+    const stateDir = join(root, "state");
+    const examId = "2026-11-11T00-00-00-000Z-abcdef";
+    const usage = (lastUsedAt: number) => JSON.stringify({ skillUsage: { fixture: { lastUsedAt } } });
+    await writeFile(join(root, ".claude.json"), usage(1));
+    expect((await inspectClaudeAttribution(stateDir)).uncertain).toBe(false);
+    await beginClaudeAttribution(stateDir, examId, {}, root);
+    expect((await inspectClaudeAttribution(stateDir)).uncertain).toBe(true);
+    await writeFile(join(root, ".claude.json"), usage(2));
+    await finishClaudeAttribution(stateDir, examId, {}, root);
+    expect((await inspectClaudeAttribution(stateDir)).uncertain).toBe(true);
+  });
   it("캐시를 켜고 끈 결과가 글자 하나 다르지 않다", async () => {
     await session("p-b", "s2", sampleLines("b"));
     await session("p-a", "s1", sampleLines("a"));

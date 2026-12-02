@@ -12,6 +12,7 @@ import { requestPublic } from "../../src/practice/public.ts";
 import { MARKER_DIR, REPORT_FILE, SUITE } from "../../src/practice/suite.ts";
 import { variantOf } from "../../src/practice/supervisor.ts";
 import type { PracticeItemKey } from "../../src/practice/types.ts";
+import { assistant, user } from "../helpers/claude-lines.ts";
 import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
 
 let home: string;
@@ -360,5 +361,118 @@ describe("aq practice 명령", () => {
     }
     expect(stderr).not.toContain("TOKEN-SHOULD-NOT-ECHO");
     expect((await run(["practice", "plan", "--tools", "C:/secret/tool"], context)).text).not.toContain("secret");
+  });
+});
+
+describe("두 도구 접수", () => {
+  it("자동 추천은 설치만으로 선택하지 않고 실제 일반 세션이 있는 도구를 고른다", async () => {
+    await writeFile(join(bin, "claude.exe"), "fake Claude binary");
+    const { context, calls } = setup();
+    const empty = await run(["practice", "plan", "--tools", "auto"], context);
+    expect(empty.body.status).toBe("choose_tools");
+    const dir = join(home, ".claude", "projects", "ordinary-fixture");
+    await mkdir(dir, { recursive: true });
+    const at = new Date(NOW - 60000).toISOString();
+    const ordinary = [user({ at, content: "fixture", origin: "human" }), assistant({ at, id: "reply", usage: { input: 1, output: 1 } })];
+    await writeFile(join(dir, "ordinary.jsonl"), ordinary.join("\n") + "\n");
+    const plan = await run(["practice", "plan", "--tools", "auto"], context);
+    expect(plan.body.tools.map((row: { tool: string }) => row.tool)).toEqual(["claude-code"]);
+    expect(calls).toMatchObject({ dialogs: [], queries: 0, launches: [], codex: [] });
+    const checkup = await run(["checkup", "--no-open", "--lang", "ko"], context);
+    const html = await readFile(checkup.body.run.reportPath, "utf8");
+    expect(html).toContain("../practice/groups/" + plan.body.groupId + "/report.html");
+    expect(html).not.toContain(plan.body.reportPath);
+  });
+  async function twoTools() {
+    await writeFile(join(bin, "claude.exe"), "fake Claude binary");
+    const launched: { examId: string; token: string }[] = [];
+    const claudeCalls: Calls = { dialogs: [], queries: 0, launches: [], codex: [] };
+    const openReport = vi.fn(async () => true);
+    const { context, calls } = setup("yes", {
+      claudePolicyQuery: async () => ({ status: "ok", version: "2.1.334", summary: { approval: "acceptEdits" } }),
+      claudeRun: async (spec) => {
+        const ownSession = spec.args[spec.args.indexOf("--session-id") + 1];
+        expect(ownSession).toMatch(/^[0-9a-f-]{36}$/);
+        return fakeCodex(claudeCalls)({
+          ...spec, args: ["--cd", spec.cwd!],
+          onStdout: (line) => {
+            const event = JSON.parse(line);
+            const mapped = event.type === "thread.started"
+              ? { type: "system", subtype: "init", session_id: ownSession }
+              : { type: "result", subtype: "success", is_error: false, session_id: ownSession, usage: { input_tokens: 110, cache_read_input_tokens: 1, output_tokens: 12 } };
+            spec.onStdout?.(JSON.stringify(mapped) + "\n");
+          },
+        });
+      },
+      launchSupervisor: async (examId, token) => { launched.push({ examId, token }); },
+      openReport,
+    });
+    const command = (args: string[]) => run(["practice", ...args], context);
+    const planned = await command(["plan", "--tools", "claude-code,codex", "--lang", "ko"]);
+    expect(planned.body.status).toBe("planned");
+    expect(planned.body.tools.map((row: { tool: string }) => row.tool)).toEqual(["claude-code", "codex"]);
+    const group = planned.body.groupId as string;
+    const supervise = (position: number) => {
+      const next = launched[position]!;
+      return command(["supervise", next.examId, "--token", next.token]);
+    };
+    return { group, command, launched, calls, claudeCalls, openReport, supervise, planned };
+  }
+
+  it("각 도구 동의를 받아 순차로 실행하고 접수 번호 하나로 두 성적표를 연다", async () => {
+    const { group, command, launched, calls, claudeCalls, openReport, supervise, planned } = await twoTools();
+    expect((await command(["start", "--group", group])).body.status).toBe("confirm_required");
+    expect((await command(["policy", "--plan", planned.body.tools[0].planId, "--confirm"])).body.status).toBe("group_required");
+    await command(["policy", "--group", group, "--confirm"]);
+    await command(["start", "--group", group, "--confirm"]);
+    expect(launched).toHaveLength(1);
+    expect((await supervise(0)).body.status).toBe("done");
+    expect(claudeCalls.codex).toEqual(["ledger", "queue", "settle"]);
+    expect(calls.codex).toEqual([]);
+    expect(launched).toHaveLength(2);
+    expect((await supervise(1)).body.status).toBe("done");
+    expect(calls.codex).toEqual(["ledger", "queue", "settle"]);
+    const report = await command(["result", group, "--open"]);
+    expect(report.body.rows).toEqual([
+      expect.objectContaining({ tool: "claude-code", total: expect.any(Number), measured: 3, phase: "done" }),
+      expect.objectContaining({ tool: "codex", total: expect.any(Number), measured: 3, phase: "done" }),
+    ]);
+    expect(openReport).toHaveBeenCalledOnce();
+    expect(await readFile(report.body.reportPath, "utf8")).toContain("<h2>Claude Code</h2>");
+    expect(await readFile(report.body.reportPath, "utf8")).toContain("<h2>Codex</h2>");
+    expect((await command(["result", launched[0]!.examId, "--open"])).body.groupId).toBe(group);
+    const cancelled = await command(["cancel", group, "--all"]);
+    expect(cancelled.body.rows.every((row: { phase: string; reason: string | null }) => row.phase === "done" && row.reason === null)).toBe(true);
+    await command(["start", "--group", group, "--confirm"]);
+    expect(launched).toHaveLength(2);
+  }, 30_000);
+
+  it("대기 중인 둘째 도구만 취소하면 첫 도구의 점수는 남고 둘째 기동은 없다", async () => {
+    const { group, command, launched, calls, supervise } = await twoTools();
+    await command(["policy", "--group", group, "--confirm"]);
+    await command(["start", "--group", group, "--confirm"]);
+    expect((await command(["cancel", group])).body.status).toBe("cancel_target_required");
+    await command(["cancel", group, "--tool", "codex"]);
+    expect((await supervise(0)).body.status).toBe("done");
+    const report = await command(["result", group]);
+    expect(report.body.rows).toEqual([
+      expect.objectContaining({ tool: "claude-code", total: expect.any(Number), phase: "done" }),
+      expect.objectContaining({ tool: "codex", total: null, phase: "cancelled" }),
+    ]);
+    expect(calls.codex).toEqual([]);
+    expect(launched).toHaveLength(1);
+  }, 30_000);
+
+  it("실기기 확인 전 Claude Code는 미지원으로 표시되고 Codex 정책은 별도로 계속할 수 있다", async () => {
+    await writeFile(join(bin, "claude.exe"), "fake Claude binary");
+    const { context, calls } = setup();
+    const plan = await run(["practice", "plan", "--tools", "claude-code,codex"], context);
+    expect(plan.body.tools[0]).toMatchObject({ status: "unsupported", unsupported: "policy_unverified", tool: "claude-code" });
+    const policy = await run(["practice", "policy", "--group", plan.body.groupId, "--confirm"], context);
+    expect(policy.body.rows).toEqual([
+      expect.objectContaining({ tool: "claude-code", phase: "unsupported" }),
+      expect.objectContaining({ tool: "codex", phase: "checked" }),
+    ]);
+    expect(calls.dialogs).toEqual(["policy"]);
   });
 });

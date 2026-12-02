@@ -1,5 +1,8 @@
 // Claude Code 기록을 모아 세션 요약 목록과 읽은 양을 낸다. 바뀐 파일만 다시 읽고, 결과는 정규화한 경로 차례다(설계 8, 9.2~9.4, 9.8, 20.1)
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import type { OriginIndex } from "../practice/origin.ts";
 import { makeWindows, type LocalDate } from "../adapters/common/dates.ts";
 import { readLines } from "../adapters/common/lines.ts";
 import { claudeHome, listClaudeFiles, type FileList } from "../adapters/claude/locate.ts";
@@ -51,6 +54,7 @@ export interface ClaudeCollectResult {
   read: ClaudeReadStats;
   visibleFrom: LocalDate | null;
   overlappingSessions: number;
+  practice?: { excluded: number; uncertain: boolean };
 }
 
 export const CLAUDE_PARSER_ID = `claude-code@${CLAUDE_PARSER_VERSION}`;
@@ -60,11 +64,32 @@ export function unreadableCount(read: ClaudeReadStats): number {
   return read.unreadableFiles.length + read.unreadableDirs.length;
 }
 
-export async function collectClaude(options: CollectOptions): Promise<ClaudeCollectResult> {
+export async function collectClaude(options: CollectOptions & { practice?: OriginIndex }): Promise<ClaudeCollectResult> {
   const home = claudeHome(options.env, options.homedir);
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
   const list = await listClaudeFiles(home, options.rescan ? null : windows.collectStartLowerBoundMs);
-  return collectFromList(home, list, options);
+  const entries = (options.practice?.records ?? []).filter(record => record.tool === "claude-code").flatMap(record => record.entries);
+  if (entries.length === 0) return collectFromList(home, list, options);
+  const byId = new Map(entries.filter(entry => entry.threadId !== null).map(entry => [entry.threadId!, entry]));
+  let uncertain = entries.some(entry => entry.endedAt === null);
+  const ordinary: FileList["files"] = [];
+  for (const file of list.files) {
+    const entry = byId.get(file.parentSessionId ?? file.sessionId);
+    if (entry === undefined) {
+      ordinary.push(file);
+      continue;
+    }
+    if (file.kind !== "main" || entry.endedAt === null) continue;
+    if (typeof entry.endBytes !== "number" || file.size !== entry.endBytes || !entry.endDigest) {
+      uncertain = true;
+      continue;
+    }
+    const bytes = await readFile(file.path).catch(() => null);
+    if (bytes === null || createHash("sha256").update(bytes).digest("hex") !== entry.endDigest) uncertain = true;
+  }
+  const unreadableFiles = list.unreadableFiles.filter(path => !byId.has(basename(path, ".jsonl")));
+  const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options);
+  return { ...result, practice: { excluded: list.files.length - ordinary.length, uncertain } };
 }
 
 /** 파일 목록을 받아 모은다. 목록의 차례와 상관없이 정규화한 경로 차례로 읽고 낸다. */

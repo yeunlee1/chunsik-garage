@@ -1,17 +1,24 @@
 // aq practice: 2교시 실전 시험 명령(plan·policy·start·public·status·cancel·result)과 감독자 내부 모드(supervise). 동의는 확인창으로만 받고 결과는 JSON과 한·영 글로 낸다
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { collectClaude } from "../collect/claude.ts";
+import { collectCodex } from "../collect/codex.ts";
+import { makeWindows } from "../adapters/common/dates.ts";
+import { codexExclusion, readOrigins } from "../practice/origin.ts";
+import { createGroup, groupDir, groupReportPath, isGroupId, loadGroup, newGroupId, updateGroupRows, type GroupRow } from "../practice/group.ts";
+import { openInBrowser } from "./open.ts";
+import { practiceReportHtml } from "../report/practice.ts";
 import { codexPolicyQuery, type Runner } from "../practice/codex.ts";
-import { defaultDialog, dialogRequest, runPolicyStep, runStartStep, START_CONSENT, POLICY_CONSENT, type Dialog, type PolicyQuery } from "../practice/consent.ts";
+import { defaultDialog, dialogRequest, runPolicyStep, runStartStep, START_CONSENT, policyConsent, type Dialog, type PolicyQuery } from "../practice/consent.ts";
 import { conditionsFrom, costCapEnforcement, expectedLoad, makeLocalPlan, parseCostCap, readLocalFacts, unsupportedReason, type LocalFacts, type PlanEnvironment } from "../practice/plan.ts";
 import { requestPublic } from "../practice/public.ts";
 import { expiryOf, resultView } from "../practice/result.ts";
 import { loadSummary, prunePractice } from "../practice/retention.ts";
-import { examDir, isPracticeId, loadExam, loadItems, loadPlan, planFingerprint, readPracticeIndex, takeFileLock } from "../practice/state.ts";
+import { examDir, isPracticeId, loadExam, loadItems, loadPlan, planFingerprint, readPracticeIndex, takeFileLock, takePracticeLock, practiceDir } from "../practice/state.ts";
 import { loadResult, requestCancel, superviseExam } from "../practice/supervisor.ts";
-import type { ExamRecord, PlanRecord, PracticeLang } from "../practice/types.ts";
+import { ACTIVE_EXAM_PHASES, isPracticeTool, practiceToolName, type ExamRecord, type PlanRecord, type PracticeLang, type PracticeTool } from "../practice/types.ts";
 import { isAlive, writeDurable } from "../tune/work.ts";
 
 /** 시험이 바꿔 끼우는 것. 주지 않으면 실제 확인창·실제 Codex·분리한 감독자 프로세스다 */
@@ -19,6 +26,9 @@ export interface PracticeHooks {
   dialog?: Dialog;
   /** 응시 CLI 실행 경계(감독자의 Codex exec) */
   codexRun?: Runner;
+  claudeRun?: Runner;
+  claudePolicyQuery?: PolicyQuery;
+  openReport?: typeof openInBrowser;
   /** 정책 조회(주지 않으면 실제 Codex 앱 서버) */
   policyQuery?: PolicyQuery;
   /** 감독자를 띄운다(주지 않으면 분리한 Node 프로세스) */
@@ -31,6 +41,7 @@ export interface PracticeContext {
   stateDir: string;
   tmpdir: string;
   nowMs: () => number;
+  timeZone?: string;
   lang: PracticeLang;
   entryFile: string;
   cwd: string;
@@ -53,10 +64,11 @@ export function notesFrom(facts: LocalFacts, lang: PracticeLang): string[] {
 
 /** 지금 로컬 조건으로 이 계획의 지문을 다시 계산한다(정책을 확인한 계획은 확인한 버전·정책을 그대로 얹는다) */
 async function currentFor(ctx: PracticeContext, plan: PlanRecord): Promise<{ fingerprint: string; blocked: string | null; notes: string[] }> {
-  const facts = await readLocalFacts(ctx.environment);
-  const base = conditionsFrom(facts, { lang: plan.conditions.lang, runs: plan.conditions.runs, costCap: plan.conditions.costCap, retestOf: plan.conditions.retestOf });
+  const { tool, groupId } = plan.conditions;
+  const facts = await readLocalFacts(ctx.environment, tool);
+  const base = conditionsFrom(facts, { tool, groupId, lang: plan.conditions.lang, runs: plan.conditions.runs, costCap: plan.conditions.costCap, retestOf: plan.conditions.retestOf });
   const conditions = plan.conditions.policy.status === "checked" ? { ...base, executable: { ...base.executable, version: plan.conditions.executable.version }, policy: plan.conditions.policy } : base;
-  return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform), notes: notesFrom(facts, ctx.lang) };
+  return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform, tool), notes: notesFrom(facts, ctx.lang) };
 }
 
 /** 계획에 보이는 설정 값: 알려진 값이면 그대로, 아니면 other로 바꿔 원문(경로 같은 것)이 섞이지 않게 한다 */
@@ -77,8 +89,7 @@ async function retestTaken(ctx: PracticeContext, plan: PlanRecord): Promise<bool
   return index.exams.some((exam) => siblings.has(exam.planId));
 }
 
-export async function runPracticePlan(ctx: PracticeContext, options: { tools: string; maxCost: string | null; retestOf: string | null }) {
-  if (options.tools !== "codex") return { status: "unsupported_tool" };
+async function planOne(ctx: PracticeContext, options: { tool: PracticeTool; maxCost: string | null; retestOf: string | null; groupId?: string }) {
   const cap = parseCostCap(options.maxCost);
   if (cap === "invalid") return { status: "invalid_cost_cap" };
   let runs = 1;
@@ -89,17 +100,18 @@ export async function runPracticePlan(ctx: PracticeContext, options: { tools: st
     if ((await loadResult(ctx.stateDir, original.examId)) === null) return { status: (await loadSummary(ctx.stateDir, original.examId)) === null ? "retest_source_missing_result" : "retest_source_expired" };
     const originalPlan = await loadPlan(ctx.stateDir, original.planId);
     if (originalPlan === null || originalPlan.conditions.retestOf !== null) return { status: "retest_source_is_retest" };
+    if (originalPlan.conditions.tool !== options.tool) return { status: "retest_tool_mismatch" };
     const index = await readPracticeIndex(ctx.stateDir);
     if (index.plans.some((plan) => plan.conditions.retestOf === options.retestOf && plan.supersededBy === null && index.exams.some((exam) => exam.planId === plan.planId))) return { status: "retest_already_used" };
     runs = 2;
   }
-  const local = await makeLocalPlan(ctx.stateDir, ctx.environment, { lang: ctx.lang, runs, costCap: cap, retestOf: options.retestOf }, { nowMs: ctx.nowMs() });
+  const local = await makeLocalPlan(ctx.stateDir, ctx.environment, { lang: ctx.lang, runs, costCap: cap, retestOf: options.retestOf, tool: options.tool, groupId: options.groupId }, { nowMs: ctx.nowMs() });
   const facts = local.facts;
   return {
     status: local.unsupported === null ? "planned" : "unsupported",
     unsupported: local.unsupported,
     planId: local.plan.planId,
-    tool: "codex",
+    tool: options.tool,
     os: facts.os,
     executable: facts.executable.path === null ? null : facts.executable.path.replace(/^.*[\\/]/, ""),
     shell: { verifiedArgs: facts.shell.verifiedArgs, unverifiedArgs: facts.shell.unverifiedArgs },
@@ -107,22 +119,30 @@ export async function runPracticePlan(ctx: PracticeContext, options: { tools: st
     policy: "pending",
     runs,
     load: { sessions: local.load.sessions, solveMinutes: local.load.solveMs / 60_000, totalMinutes: local.load.totalMs / 60_000, usage: local.load.usage },
-    costCap: { requested: cap, enforcement: costCapEnforcement("codex", cap) },
-    text: { consent: POLICY_CONSENT[ctx.lang], notes: notesFrom(facts, ctx.lang) },
+    costCap: { requested: cap, enforcement: costCapEnforcement(options.tool, cap) },
+    text: { consent: policyConsent(options.tool, ctx.lang), notes: notesFrom(facts, ctx.lang) },
     next: local.unsupported === null ? `practice policy --plan ${local.plan.planId} --confirm` : null,
   };
 }
 
-export async function runPracticePolicy(ctx: PracticeContext, options: { planId: string; confirm: boolean }) {
+export async function runPracticePolicy(ctx: PracticeContext, options: { planId: string; confirm: boolean; groupId?: string }) {
   if (!options.confirm) return { status: "confirm_required" };
   const plan = isPracticeId(options.planId) ? await loadPlan(ctx.stateDir, options.planId) : null;
   if (plan === null) return { status: "missing" };
+  if (plan.conditions.groupId !== options.groupId) return { status: "group_required" };
+  if (options.groupId !== undefined && !(await loadGroup(ctx.stateDir, options.groupId))?.rows.some(row => row.initialPlanId === plan.planId && row.status !== "cancelled")) return { status: "group_cancelled" };
+  const verify = async () => {
+    if (options.groupId !== undefined && !(await loadGroup(ctx.stateDir, options.groupId))?.rows.some(row => row.initialPlanId === plan.planId && row.status !== "cancelled")) return "group-not-startable";
+    return (await currentFor(ctx, plan)).fingerprint;
+  };
   const current = await currentFor(ctx, plan);
-  const facts = await readLocalFacts(ctx.environment);
+  const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
   const policyCwd = await mkdtemp(join(ctx.tmpdir, "aq-practice-policy-"));
   try {
-    const query = ctx.hooks.policyQuery ?? codexPolicyQuery({ env: ctx.environment.env as NodeJS.ProcessEnv, cwd: policyCwd, allowRules: facts.config.allowRules, platform: ctx.environment.platform, run: ctx.hooks.codexRun });
-    const outcome = await runPolicyStep({ stateDir: ctx.stateDir, planId: plan.planId, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), query, clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, currentFingerprint: async () => (await currentFor(ctx, plan)).fingerprint, notes: current.notes, blocked: current.blocked });
+    const query = plan.conditions.tool === "claude-code"
+      ? (ctx.hooks.claudePolicyQuery ?? (async () => ({ status: "unsupported" as const, reason: "policy_unverified" })))
+      : ctx.hooks.policyQuery ?? codexPolicyQuery({ env: ctx.environment.env as NodeJS.ProcessEnv, cwd: policyCwd, allowRules: facts.config.allowRules, platform: ctx.environment.platform, run: ctx.hooks.codexRun });
+    const outcome = await runPolicyStep({ stateDir: ctx.stateDir, planId: plan.planId, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), query, clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, currentFingerprint: verify, notes: current.notes, blocked: plan.conditions.tool === "claude-code" && !ctx.hooks.claudePolicyQuery ? current.blocked ?? "policy_unverified" : current.blocked });
     if (outcome.status !== "checked") return outcome;
     const next = await loadPlan(ctx.stateDir, outcome.planId);
     return { ...outcome, text: { consent: START_CONSENT[ctx.lang], notes: current.notes, dialog: next === null ? null : dialogRequest("start", next, ctx.lang, current.notes).body }, next: `practice start --plan ${outcome.planId} --confirm` };
@@ -179,15 +199,22 @@ const safeCode = (error: unknown): string => {
   return typeof code === "string" && SAFE_CODES.has(code) ? code : "unexpected";
 };
 
-export async function runPracticeStart(ctx: PracticeContext, options: { planId: string; confirm: boolean }) {
+export async function runPracticeStart(ctx: PracticeContext, options: { planId: string; confirm: boolean; groupId?: string; approveOnly?: boolean }) {
   if (!options.confirm) return { status: "confirm_required" };
   const plan = isPracticeId(options.planId) ? await loadPlan(ctx.stateDir, options.planId) : null;
   if (plan === null) return { status: "missing" };
+  if (plan.conditions.groupId !== options.groupId) return { status: "group_required" };
   const current = await currentFor(ctx, plan);
   if (await retestTaken(ctx, plan)) return { status: "retest_already_used" };
   // 지문 재확인은 시작 예약을 저장하는 잠금 안에서도 불린다. 같은 원시험의 재시험이 그새 예약됐으면 지문이 맞지 않아 예약하지 않는다
-  const fingerprint = async (): Promise<string> => ((await retestTaken(ctx, plan)) ? "retest-already-used" : (await currentFor(ctx, plan)).fingerprint);
-  const outcome = await runStartStep({ stateDir: ctx.stateDir, planId: plan.planId, currentFingerprint: fingerprint, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, notes: current.notes, blocked: current.blocked });
+  const fingerprint = async (): Promise<string> => {
+    if (options.groupId !== undefined) {
+      const row = (await loadGroup(ctx.stateDir, options.groupId))?.rows.find(entry => entry.planId === plan.planId);
+      if (row === undefined || row.status === "cancelled") return "group-not-startable";
+    }
+    return (await retestTaken(ctx, plan)) ? "retest-already-used" : (await currentFor(ctx, plan)).fingerprint;
+  };
+  const outcome = await runStartStep({ stateDir: ctx.stateDir, planId: plan.planId, currentFingerprint: fingerprint, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, notes: current.notes, blocked: plan.conditions.tool === "claude-code" && (!ctx.hooks.claudePolicyQuery || !ctx.hooks.claudeRun) ? "policy_unverified" : current.blocked, approveOnly: options.approveOnly });
   if (outcome.status === "consent_required" && (await retestTaken(ctx, plan))) return { status: "retest_already_used" };
   if (outcome.status !== "started") return outcome;
   const exam = await loadExam(ctx.stateDir, outcome.examId);
@@ -243,9 +270,10 @@ export async function runPracticeSupervise(ctx: PracticeContext, examId: string,
   const exam = await loadExam(ctx.stateDir, examId);
   const plan = exam === null ? null : await loadPlan(ctx.stateDir, exam.planId);
   if (exam === null || plan === null) return { status: "missing" };
-  const facts = await readLocalFacts(ctx.environment);
+  if (plan.conditions.tool === "claude-code" && (!ctx.hooks.claudePolicyQuery || !ctx.hooks.claudeRun)) return { status: "unsupported", reason: "policy_unverified" };
+  const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
   const outcome = await superviseExam({
-    setting: { codexVersion: plan.conditions.executable.version, model: shown(facts.config.model, MODEL_SHAPE), effort: known(facts.config.effort, EFFORTS), sandbox: known(facts.config.sandbox, SANDBOXES), reviewer: known(facts.config.reviewer, REVIEWERS), windowsSandbox: known(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, lang: plan.conditions.lang, configFingerprint: plan.conditions.configFingerprint, policyFingerprint: plan.conditions.policy.fingerprint, approval: "never" },
+    setting: { codexVersion: plan.conditions.tool === "codex" ? plan.conditions.executable.version : null, ...(plan.conditions.tool === "claude-code" ? { claudeVersion: plan.conditions.executable.version } : {}), model: shown(facts.config.model, MODEL_SHAPE), effort: known(facts.config.effort, EFFORTS), sandbox: known(facts.config.sandbox, SANDBOXES), reviewer: known(facts.config.reviewer, REVIEWERS), windowsSandbox: known(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, lang: plan.conditions.lang, configFingerprint: plan.conditions.configFingerprint, policyFingerprint: plan.conditions.policy.fingerprint, approval: plan.conditions.tool === "claude-code" ? "acceptEdits" : "never" },
     stateDir: ctx.stateDir,
     examId,
     env: ctx.environment.env as NodeJS.ProcessEnv,
@@ -253,10 +281,22 @@ export async function runPracticeSupervise(ctx: PracticeContext, examId: string,
     currentFingerprint: async () => (await currentFor(ctx, plan)).fingerprint,
     publicCommand: `node "${ctx.entryFile}" practice public`,
     tmpRoot: ctx.tmpdir,
-    run: ctx.hooks.codexRun,
+    run: plan.conditions.tool === "claude-code" ? ctx.hooks.claudeRun : ctx.hooks.codexRun,
     now: ctx.nowMs,
   });
-  return outcome.status === "done" || outcome.status === "cancelled" ? { status: outcome.status, tool: outcome.result.tool } : outcome;
+  if (outcome.status === "done" || outcome.status === "cancelled") {
+    const group = plan.conditions.groupId;
+    if (group !== undefined) {
+      if (outcome.result.items.some(item => item.score.reason === "writer_running" || item.score.reason === "writer_remains")) {
+        await updateGroupRows(ctx.stateDir, group, rows => rows.map(row => row.status === "queued" && row.planId !== plan.planId ? { ...row, status: "waiting_for_cleanup" } : row));
+      } else {
+        await continueGroup(ctx, group);
+      }
+      await writeGroupReport(ctx, group, false);
+    }
+    return { status: outcome.status, tool: outcome.result.tool };
+  }
+  return outcome;
 }
 
 export async function runPracticePublic(ctx: PracticeContext) {
@@ -288,6 +328,8 @@ export async function runPracticeStatus(ctx: PracticeContext, examId: string) {
   const items = await loadItems(ctx.stateDir, examId);
   const plan = await loadPlan(ctx.stateDir, exam.planId);
   const total = 3 * (plan?.conditions.runs ?? 1);
+  const examinee = plan?.conditions.tool ?? "codex";
+  const label = practiceToolName(examinee);
   const active = items.find((item) => item.phase === "registered" || item.phase === "delivered") ?? null;
   const doneCount = items.filter((item) => item.phase !== "registered" && item.phase !== "delivered" && item.phase !== "pending").length;
   const position = Math.min(total, doneCount + (active === null ? 0 : 1));
@@ -295,11 +337,11 @@ export async function runPracticeStatus(ctx: PracticeContext, examId: string) {
   const working = active !== null && (active.phase === "delivered" || Boolean(active.deliveredAt));
   const text =
     active === null
-      ? `Codex · ${position}/${total} · ${PHASE_TEXT[exam.phase][ctx.lang]}`
+      ? `${label} · ${position}/${total} · ${PHASE_TEXT[exam.phase][ctx.lang]}`
       : ctx.lang === "ko"
-        ? `Codex · ${position}/${total} · ${ITEM_TEXT[active.key]!.ko} ${working ? "수정 중" : "준비 중"}`
-        : `Codex · ${position}/${total} · ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key]!.en}`;
-  return { status: "ok", examId, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item) => ({ key: item.key, round: item.round ?? 1, phase: item.phase, reason: item.reason })), text };
+        ? `${label} · ${position}/${total} · ${ITEM_TEXT[active.key]!.ko} ${working ? "수정 중" : "준비 중"}`
+        : `${label} · ${position}/${total} · ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key]!.en}`;
+  return { status: "ok", examId, examinee, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item) => ({ key: item.key, round: item.round ?? 1, phase: item.phase, reason: item.reason })), text };
 }
 
 export async function runPracticeCancel(ctx: PracticeContext, examId: string) {
@@ -324,7 +366,7 @@ export async function runPracticeResult(ctx: PracticeContext, examId: string) {
   // 30일이 지나면 숫자 성적과 근거를 보이지 않고 날짜·도구·버전·완주 여부만, 90일이 지나면 아무것도 보이지 않는다
   if (expiry === null || Date.parse(expiry.summaryUntil) <= now) return { status: "missing" };
   if (Date.parse(expiry.detailUntil) <= now) {
-    return { status: "expired", summary: { examId, finishedAt: result.finishedAt, tool: "codex", outcome: result.outcome, examRulesVersion: result.examRulesVersion, suiteVersion: result.suiteVersion, summaryUntil: expiry.summaryUntil } };
+    return { status: "expired", summary: { examId, finishedAt: result.finishedAt, tool: result.examinee ?? "codex", outcome: result.outcome, examRulesVersion: result.examRulesVersion, suiteVersion: result.suiteVersion, summaryUntil: expiry.summaryUntil } };
   }
   const original = result.retestOf === null ? null : await loadResult(ctx.stateDir, result.retestOf);
   const originalLive = original !== null && (expiryOf(original.finishedAt)?.detailUntil ?? "") > new Date(now).toISOString() ? original : null;
@@ -335,12 +377,183 @@ export async function runPracticeResult(ctx: PracticeContext, examId: string) {
   }
 }
 
+async function usedTools(ctx: PracticeContext): Promise<PracticeTool[]> {
+  const origins = await readOrigins(ctx.stateDir);
+  if (origins.broken.length > 0) return [];
+  const clock = { nowMs: ctx.nowMs(), timeZone: ctx.timeZone ?? "UTC" };
+  const options = { ...ctx.environment, clock, cacheDir: null, rescan: false };
+  const days = new Set(makeWindows(clock.nowMs, clock.timeZone).scoreDates);
+  const [claude, codex] = await Promise.all([
+    collectClaude({ ...options, practice: origins }),
+    collectCodex({ ...options, exclude: codexExclusion(origins) }),
+  ]);
+  const reliable = [...(claude.practice?.uncertain ? [] : [claude]), ...(codex.practice.mixedSessions > 0 ? [] : [codex])];
+  return reliable.filter(records => records.summaries.some(session => {
+    if (session.kind !== "main") return false;
+    const activity = Object.entries(session.days).filter(([day]) => days.has(day));
+    return activity.some(([, day]) => day.humanRequests > 0) && activity.some(([, day]) => day.responses > 0);
+  })).map(records => records.tool);
+}
+
+export async function runPracticePlan(ctx: PracticeContext, options: { tools: string; maxCost: string | null; retestOf: string | null }) {
+  if (options.tools === "codex") return planOne(ctx, { ...options, tool: "codex" });
+  const tools = options.tools === "auto" ? await usedTools(ctx) : options.tools.split(",");
+  if (tools.length === 0) return { status: "choose_tools", available: ["claude-code", "codex"] };
+  if (tools.length > 2 || !tools.every(isPracticeTool) || new Set(tools).size !== tools.length) return { status: "unsupported_tool" };
+  if (options.retestOf !== null && tools.length !== 1) return { status: "retest_requires_one_tool" };
+  if (options.maxCost !== null && tools.length !== 1) return { status: "group_cost_cap_unenforceable" };
+  const groupId = newGroupId(ctx.nowMs());
+  const rows: GroupRow[] = [];
+  const plans = [];
+  for (const tool of tools) {
+    const plan = await planOne(ctx, { ...options, tool, groupId });
+    if (!("planId" in plan) || typeof plan.planId !== "string") return plan;
+    const unverified = tool === "claude-code" && !ctx.hooks.claudePolicyQuery;
+    const reason = plan.unsupported ?? (unverified ? "policy_unverified" : null);
+    rows.push({ tool, initialPlanId: plan.planId, planId: plan.planId, examId: null, status: reason === null ? "planned" : "unsupported", reason });
+    plans.push({ ...plan, status: reason === null ? "planned" : "unsupported", unsupported: reason, next: null });
+  }
+  await createGroup(ctx.stateDir, { groupSchema: 1, groupId, lang: ctx.lang, createdAt: iso(ctx), rows });
+  const view = await writeGroupReport(ctx, groupId, false);
+  return { status: "planned", groupId, tools: plans, reportPath: view.reportPath, next: "practice policy --group " + groupId + " --confirm" };
+}
+
+async function changeGroupRow(ctx: PracticeContext, groupId: string, row: GroupRow, change: Partial<GroupRow>): Promise<void> {
+  await updateGroupRows(ctx.stateDir, groupId, rows => rows.map(current =>
+    current.tool === row.tool && current.planId === row.planId && current.status === row.status && current.status !== "cancelled" ? { ...current, ...change } : current,
+  ));
+}
+
+async function consentGroup(ctx: PracticeContext, groupId: string, stage: "policy" | "start", confirm: boolean, filter: PracticeTool | null) {
+  if (!confirm) return { status: "confirm_required" };
+  const group = await loadGroup(ctx.stateDir, groupId);
+  if (group === null) return { status: "missing" };
+  for (const row of group.rows) {
+    if ((filter !== null && row.tool !== filter) || row.examId !== null || ["cancelled", "unsupported", "queued", "waiting_for_cleanup"].includes(row.status)) continue;
+    if (stage === "policy" && row.status !== "checked") {
+      const result = await runPracticePolicy(ctx, { planId: row.initialPlanId, groupId, confirm });
+      if (result.status === "checked" && "planId" in result && typeof result.planId === "string") {
+        await changeGroupRow(ctx, groupId, row, { status: "checked", reason: null, planId: result.planId });
+      } else {
+        await changeGroupRow(ctx, groupId, row, { status: result.status, reason: "reason" in result ? result.reason ?? null : null });
+      }
+    }
+    if (stage === "start" && ["checked", "pending", "declined", "consent_required"].includes(row.status)) {
+      const plan = await loadPlan(ctx.stateDir, row.planId);
+      if (plan?.conditions.policy.status !== "checked") continue;
+      const result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm, approveOnly: true });
+      await changeGroupRow(ctx, groupId, row, { status: result.status === "approved" ? "queued" : result.status, reason: "reason" in result ? result.reason ?? null : null });
+    }
+  }
+  if (stage === "start") await continueGroup(ctx, groupId);
+  return writeGroupReport(ctx, groupId, false);
+}
+
+async function continueGroup(ctx: PracticeContext, groupId: string): Promise<void> {
+  const current = await loadGroup(ctx.stateDir, groupId);
+  if (current === null) return;
+  const index = await readPracticeIndex(ctx.stateDir);
+  for (const row of current.rows) {
+    if (row.status !== "queued" && row.status !== "started" && row.status !== "launch_failed") continue;
+    const exam = index.exams.find(entry => entry.planId === row.planId);
+    if (exam && !ACTIVE_EXAM_PHASES.includes(exam.phase)) {
+      await changeGroupRow(ctx, groupId, row, { status: exam.phase, examId: exam.examId });
+      continue;
+    }
+    const result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm: true });
+    if (result.status === "busy" || result.status === "locked") return;
+    if ("examId" in result && typeof result.examId === "string") {
+      await changeGroupRow(ctx, groupId, row, { status: result.status, examId: result.examId });
+      return;
+    }
+    await changeGroupRow(ctx, groupId, row, { status: result.status, reason: "reason" in result ? result.reason ?? null : null });
+  }
+}
+
+async function cancelGroup(ctx: PracticeContext, groupId: string, tool: PracticeTool | null, all: boolean) {
+  const group = await loadGroup(ctx.stateDir, groupId);
+  if (group === null) return { status: "missing" };
+  if (!all && tool === null && group.rows.length > 1) return { status: "cancel_target_required" };
+  if (tool !== null && !group.rows.some(row => row.tool === tool)) return { status: "missing_tool" };
+  const matches = (row: GroupRow): boolean => (all || tool === null || row.tool === tool) && row.status !== "unsupported";
+  const lock = await takePracticeLock(ctx.stateDir);
+  if (lock === null) return { status: "locked" };
+  const ids: string[] = [];
+  try {
+    const index = await readPracticeIndex(ctx.stateDir);
+    if (!(await lock.held())) return { status: "locked" };
+    const updated = await updateGroupRows(ctx.stateDir, groupId, rows => rows.map(row => {
+      if (!matches(row)) return row;
+      const exam = index.exams.find(entry => entry.planId === row.planId);
+      if (exam !== undefined && !ACTIVE_EXAM_PHASES.includes(exam.phase)) return row;
+      if (exam !== undefined) ids.push(exam.examId);
+      return { ...row, status: "cancelled", reason: "user_cancelled", examId: exam?.examId ?? null };
+    }));
+    if (updated === null) return { status: "locked" };
+  } finally {
+    await lock.release();
+  }
+  const cancellations = await Promise.all(ids.map(examId => runPracticeCancel(ctx, examId)));
+  return { ...await writeGroupReport(ctx, groupId, false), cancellations };
+}
+
+export async function writeGroupReport(ctx: PracticeContext, groupId: string, open: boolean) {
+  const lock = await takePracticeLock(ctx.stateDir);
+  if (lock === null) return { status: "locked", reportPath: null };
+  let result;
+  try {
+    result = await renderPracticeReport(ctx, groupId);
+  } finally {
+    await lock.release();
+  }
+  if (result.reportPath === null) return result;
+  const opened = open ? await (ctx.hooks.openReport ?? openInBrowser)(result.reportPath, ctx.environment.platform) : false;
+  return { ...result, opened, ...(open && !opened ? { notice: "report_unopened" } : {}) };
+}
+
+async function renderPracticeReport(ctx: PracticeContext, id: string) {
+  const legacy = isPracticeId(id) ? await loadExam(ctx.stateDir, id) : null;
+  const legacyPlan = legacy === null ? null : await loadPlan(ctx.stateDir, legacy.planId);
+  const candidate = legacyPlan?.conditions.groupId ?? id;
+  const group = isGroupId(candidate) ? await loadGroup(ctx.stateDir, candidate) : null;
+  if (group === null && legacy === null) return { status: "missing", reportPath: null };
+  const groupId = group?.groupId ?? id;
+  const legacyTool = legacyPlan?.conditions.tool ?? "codex";
+  const index = await readPracticeIndex(ctx.stateDir);
+  const rows: GroupRow[] = group?.rows ?? [{ tool: legacyTool!, initialPlanId: legacy!.planId, planId: legacy!.planId, examId: legacy!.examId, status: legacy!.phase, reason: legacy!.reason }];
+  const summaries = await Promise.all(rows.map(async row => {
+    const missing = { tool: row.tool, examId: row.examId, items: [], total: null, measured: null, of: null, expiry: null, usage: null, progress: [] };
+    try {
+      const examId = row.examId ?? index.exams.find(exam => exam.planId === row.planId)?.examId ?? null;
+      const status = examId === null ? null : await runPracticeStatus(ctx, examId);
+      const result = examId === null ? null : await runPracticeResult(ctx, examId);
+      const view = result !== null && "view" in result ? result.view ?? null : null;
+      const phase = result?.status === "expired" ? "expired" : result?.status === "missing" ? "missing" : status?.cancelRequestedAt && status.phase && ACTIVE_EXAM_PHASES.includes(status.phase) ? "cancelling" : status?.phase ?? row.status;
+      const reason = result?.status === "missing_result" || result?.status === "missing" ? "missing_result" : result?.status === "unmeasured" ? result.reason ?? null : row.reason;
+      return { tool: row.tool, examId, phase, reason, items: view?.items ?? [], total: view?.tool.total ?? null, measured: view?.tool.measured ?? null, of: view?.tool.of ?? null, expiry: view?.expiry ?? null, usage: view?.usage ?? null, progress: status?.items ?? [] };
+    } catch {
+      return { ...missing, phase: "unmeasured", reason: "record_unreadable" };
+    }
+  }));
+  const asOf = iso(ctx);
+  if (summaries.every(row => row.phase === "missing")) return { status: "missing", reportPath: null };
+  const reportPath = group === null ? join(practiceDir(ctx.stateDir), "views", groupId + ".html") : groupReportPath(ctx.stateDir, groupId);
+  try {
+    const folder = group === null ? join(practiceDir(ctx.stateDir), "views") : groupDir(ctx.stateDir, groupId);
+    await mkdir(folder, { recursive: true });
+    await writeDurable(reportPath, practiceReportHtml({ id: groupId, lang: ctx.lang, asOf, rows: summaries }));
+  } catch {
+    return { status: "ok", groupId, rows: summaries, reportPath: null, notice: "report_unwritten" };
+  }
+  return { status: "ok", groupId, rows: summaries, reportPath };
+}
+
 /** aq practice의 인자 */
 export type PracticeArgs =
   | { sub: "plan"; lang: string | null; tools: string; maxCost: string | null; retestOf: string | null }
-  | { sub: "policy" | "start"; lang: string | null; planId: string; confirm: boolean }
+  | { sub: "policy" | "start"; lang: string | null; planId: string; confirm: boolean; group?: boolean; tool?: PracticeTool | null }
   | { sub: "public" }
-  | { sub: "status" | "cancel" | "result"; lang: string | null; examId: string }
+  | { sub: "status" | "cancel" | "result"; lang: string | null; examId: string; open?: boolean; all?: boolean; tool?: PracticeTool | null }
   | { sub: "supervise"; examId: string; token: string };
 
 /** 값을 받는 옵션과 켜기만 하는 옵션을 읽는다. 모르는 옵션·값 없는 옵션·남는 위치 인자가 있으면 null이다 */
@@ -374,16 +587,23 @@ export function practiceArgs(rest: readonly string[]): PracticeArgs | null {
     return { sub, lang: flags.values.get("--lang") ?? null, tools: flags.values.get("--tools") ?? "codex", maxCost: flags.values.get("--max-cost") ?? null, retestOf: flags.values.get("--retest-of") ?? null };
   }
   if (sub === "policy" || sub === "start") {
-    const flags = readFlags(tail, ["--lang", "--plan"], ["--confirm"], 0);
-    const planId = flags?.values.get("--plan");
-    if (flags === null || planId === undefined) return null;
-    return { sub, lang: flags.values.get("--lang") ?? null, planId, confirm: flags.switches.has("--confirm") };
+    const flags = readFlags(tail, ["--lang", "--plan", "--group", "--tool"], ["--confirm"], 0);
+    if (flags === null) return null;
+    const plan = flags.values.get("--plan");
+    const group = flags.values.get("--group");
+    const tool = flags.values.get("--tool") ?? null;
+    if ((plan === undefined) === (group === undefined) || (tool !== null && (!isPracticeTool(tool) || group === undefined))) return null;
+    return { sub, lang: flags.values.get("--lang") ?? null, planId: plan ?? group!, confirm: flags.switches.has("--confirm"), group: group !== undefined, tool };
   }
   if (sub === "public") return tail.length === 0 ? { sub } : null;
   if (sub === "status" || sub === "cancel" || sub === "result") {
-    const flags = readFlags(tail, ["--lang"], [], 1);
+    const flags = readFlags(tail, sub === "cancel" ? ["--lang", "--tool"] : ["--lang"], sub === "result" ? ["--open"] : sub === "cancel" ? ["--all"] : [], 1);
     if (flags === null) return null;
-    return { sub, lang: flags.values.get("--lang") ?? null, examId: flags.positional[0]! };
+    const examId = flags.positional[0]!;
+    const tool = flags.values.get("--tool") ?? null;
+    const all = flags.switches.has("--all");
+    if ((tool !== null && !isPracticeTool(tool)) || (all && tool !== null) || ((all || tool !== null) && !isGroupId(examId))) return null;
+    return { sub, lang: flags.values.get("--lang") ?? null, examId, open: flags.switches.has("--open"), all, tool };
   }
   if (sub === "supervise") {
     const flags = readFlags(tail, ["--token"], [], 1);
@@ -403,17 +623,17 @@ export async function runPractice(args: PracticeArgs, ctx: PracticeContext): Pro
       case "plan":
         return { code: 0, body: await runPracticePlan(ctx, { tools: args.tools, maxCost: args.maxCost, retestOf: args.retestOf }) };
       case "policy":
-        return { code: 0, body: await runPracticePolicy(ctx, { planId: args.planId, confirm: args.confirm }) };
+        return { code: 0, body: args.group ? await consentGroup(ctx, args.planId, "policy", args.confirm, args.tool ?? null) : await runPracticePolicy(ctx, { planId: args.planId, confirm: args.confirm }) };
       case "start":
-        return { code: 0, body: await runPracticeStart(ctx, { planId: args.planId, confirm: args.confirm }) };
+        return { code: 0, body: args.group ? await consentGroup(ctx, args.planId, "start", args.confirm, args.tool ?? null) : await runPracticeStart(ctx, { planId: args.planId, confirm: args.confirm }) };
       case "public":
         return await runPracticePublic(ctx);
       case "status":
-        return { code: 0, body: await runPracticeStatus(ctx, args.examId) };
+        return { code: 0, body: isGroupId(args.examId) ? await writeGroupReport(ctx, args.examId, false) : await runPracticeStatus(ctx, args.examId) };
       case "cancel":
-        return { code: 0, body: await runPracticeCancel(ctx, args.examId) };
+        return { code: 0, body: isGroupId(args.examId) ? await cancelGroup(ctx, args.examId, args.tool ?? null, args.all ?? false) : await runPracticeCancel(ctx, args.examId) };
       case "result":
-        return { code: 0, body: await runPracticeResult(ctx, args.examId) };
+        return { code: 0, body: isGroupId(args.examId) || args.open ? await writeGroupReport(ctx, args.examId, args.open ?? false) : await runPracticeResult(ctx, args.examId) };
       case "supervise":
         return { code: 0, body: await runPracticeSupervise(ctx, args.examId, args.token) };
     }

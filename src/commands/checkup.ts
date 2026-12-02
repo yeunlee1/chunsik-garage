@@ -8,6 +8,7 @@ import { checkupResult, type CheckupResult } from "../core/result/assemble.ts";
 import { resultUsage } from "../core/result/usage.ts";
 import { AXES } from "../core/scoreboard.ts";
 import { checkupSummary, type CheckupSummary } from "../core/result/summary.ts";
+import { latestGroupWithReport } from "../practice/group.ts";
 import { assetsDirOf, loadArt } from "../report/assets.ts";
 import { reportHtml } from "../report/html.ts";
 import { reportView } from "../report/view.ts";
@@ -19,7 +20,7 @@ import { loadState, saveState, type StateFile } from "../state/state.ts";
 import { readWebExports } from "../state/web-exports.ts";
 import { nextNames, notifyNames } from "../hook/notify.ts";
 import { PROGRAM_VERSION } from "../version.ts";
-import { gatherCheckupInput } from "./checkup-input.ts";
+import { gatherCheckupInput, type CheckupInput } from "./checkup-input.ts";
 import { latestPracticeResult } from "./practice.ts";
 import { runNoticeText } from "./run-notices.ts";
 import { selfIdentity } from "./self.ts";
@@ -118,13 +119,14 @@ function holdForPractice(evaluation: Evaluation): Evaluation {
 }
 
 /** 귀속 불명일 때의 사용 기록 요약: Codex의 세션 요약을 뺀 입력으로 다시 평가해 낸다(캐시 적중 같은 잰 값도 비운다) */
-function heldUsage(input: EvaluationInput, tools: Parameters<typeof resultUsage>[2]): CheckupResult["usage"] {
-  const held = withoutCodexUsage(input);
+function heldUsage(input: EvaluationInput, tools: Parameters<typeof resultUsage>[2], practice: CheckupInput["practice"]): CheckupResult["usage"] {
+  const held = { ...input, tools: input.tools.map(tool => {
+    const unknown = practice.brokenOrigins > 0 && (tool.tool === "codex" || tool.tool === "claude-code") ||
+      tool.tool === "codex" && practice.mixedSessions > 0 || tool.tool === "claude-code" && practice.claudeUncertain === true;
+    return unknown ? { ...tool, summaries: [] } : tool;
+  }) };
   return resultUsage(held, holdForPractice(evaluate(held)), tools);
 }
-
-/** Codex의 세션 요약을 뺀 입력(사용 기록 요약만 다시 낼 때 쓴다) */
-const withoutCodexUsage = (input: EvaluationInput): EvaluationInput => ({ ...input, tools: input.tools.map((tool) => (tool.tool === "codex" ? { ...tool, summaries: [] } : tool)) });
 
 export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcome> {
   const now = options.now ?? Date.now;
@@ -152,7 +154,7 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
   const attributionUnknown = gathered.practice.attribution === "unknown";
   const evaluation = attributionUnknown ? holdForPractice(evaluated) : evaluated;
   const assembled = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken, webExportsBroken: webExports.status === "broken" }, ignored: opened.broken ? [] : (opened.state.ignoredRules ?? []) });
-  const result: CheckupResult = attributionUnknown ? { ...assembled, usage: heldUsage(gathered.input, gathered.tools) } : assembled;
+  const result: CheckupResult = attributionUnknown ? { ...assembled, usage: heldUsage(gathered.input, gathered.tools, gathered.practice) } : assembled;
   const stamp = resultStamp(options.clock.nowMs);
 
   const notices: RunNotice[] = [];
@@ -201,18 +203,19 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
   const history = saved ? await recentAq(options.stateDir) : [];
   const view = reportView(result, { saved, round, history });
   const repairs = view.findings.filter((finding) => finding.category === "repair").length;
-  const html = reportHtml(view, await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs }));
+  const practical = saved ? await latestGroupWithReport(options.stateDir, options.clock.nowMs).catch(() => null) : null;
+  const art = await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs });
   let reportPath: string | null = null;
   if (saved) {
     try {
-      reportPath = await writeReport(options.stateDir, stamp, html);
+      reportPath = await writeReport(options.stateDir, stamp, reportHtml(view, art, practical));
     } catch (error) {
       notices.push({ kind: "report_failed", code: codeOf(error) });
     }
   }
   if (reportPath === null) {
     try {
-      reportPath = await writeTempReport(options.tmpdir, stamp, html);
+      reportPath = await writeTempReport(options.tmpdir, stamp, reportHtml(view, art));
     } catch (error) {
       notices.push({ kind: "report_unwritten", code: codeOf(error) });
     }

@@ -1,9 +1,11 @@
 // 2교시 감독자: 한 회차의 세 문항을 차례로 새 Codex 세션에 맡기고 공개 시험 창구·제출 고정·출처 등록을 한 뒤, 회차가 끝나면 공통 숨은 난수를 한 번 만들어 채점한다. 끊긴 뒤 다시 불러도 인도한 문항은 다시 보내지 않는다
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { normalizePath } from "../adapters/claude/locate.ts";
+import { claudeHome, listClaudeFiles, normalizePath } from "../adapters/claude/locate.ts";
+import { runClaudeItem } from "./claude.ts";
+import { beginClaudeAttribution, finishClaudeAttribution } from "./claude-attribution.ts";
 import { listCodexFiles, codexHome } from "../adapters/codex/locate.ts";
 import { isAlive, writeDurable } from "../tune/work.ts";
 import { launchOf, runCodexItem, type CodexUsage, type Runner } from "./codex.ts";
@@ -16,7 +18,7 @@ import { scoreItem, scoreTool, type ItemEvidence, type ItemScore } from "./score
 import { freezeSubmission, readFrozen } from "./submission.ts";
 import { examDir, loadExam, loadItems, loadPlan, readItemSlot, saveItem, takeFileLock, takePracticeLock, updateExam } from "./state.ts";
 import { MARKER_DIR, SUITE, type Variant } from "./suite.ts";
-import { EXAM_RULES_VERSION, EXAM_SCHEMA, SUITE_VERSION, type ItemRecord, type PlanRecord, type PracticeLang } from "./types.ts";
+import { EXAM_RULES_VERSION, EXAM_SCHEMA, SUITE_VERSION, isPracticeTool, type ItemRecord, type PlanRecord, type PracticeLang, type PracticeTool } from "./types.ts";
 import { createWorkspace } from "./workspace.ts";
 
 /** 끊긴 상황을 시험에서 만들 때 쓰는 경계 */
@@ -53,6 +55,7 @@ export interface SupervisorDeps {
 /** 설정 파일과 실행 인수에 적힌 응시 조건(실제 실행에서 관측한 값이 아니다) */
 export interface ExamSetting {
   codexVersion: string | null;
+  claudeVersion?: string | null;
   model: string | null;
   effort: string | null;
   sandbox: string | null;
@@ -63,7 +66,7 @@ export interface ExamSetting {
   lang?: string | null;
   configFingerprint?: string | null;
   policyFingerprint?: string | null;
-  approval: "never";
+  approval: "never" | "acceptEdits";
 }
 
 export interface ResultItem {
@@ -82,6 +85,8 @@ export interface ExamResultFile {
   examSchema: number;
   examId: string;
   planId: string;
+  /** 예전 성적 파일에서 생략된 값은 Codex다 */
+  examinee?: PracticeTool;
   examRulesVersion: string;
   suiteVersion: string;
   finishedAt: string;
@@ -127,11 +132,12 @@ export const variantOf = (examId: string, lang: PracticeLang, round = 1): Varian
 class SupervisorLost extends Error {}
 
 /** 기본 종료 지문: 평소 Codex 홈에서 그 스레드의 기록 파일을 찾아 바이트와 그 SHA-256을 잰다(압축하지 않은 것) */
-function defaultRolloutBytes(env: NodeJS.ProcessEnv, homedir: string): (threadId: string) => Promise<{ bytes: number; digest: string } | null> {
+function defaultRolloutBytes(env: NodeJS.ProcessEnv, homedir: string, tool: PracticeTool): (threadId: string) => Promise<{ bytes: number; digest: string } | null> {
   return async (threadId) => {
     try {
-      const list = await listCodexFiles(codexHome(env, homedir), null);
-      const file = list.files.find((entry) => entry.recordId === threadId && !entry.compressed);
+      const file = tool === "claude-code"
+        ? (await listClaudeFiles(claudeHome(env, homedir), null)).files.find(entry => entry.kind === "main" && entry.sessionId === threadId)
+        : (await listCodexFiles(codexHome(env, homedir), null)).files.find(entry => entry.recordId === threadId && !entry.compressed);
       if (file === undefined) return null;
       const body = await readFile(file.path);
       return { bytes: body.length, digest: createHash("sha256").update(body).digest("hex") };
@@ -250,6 +256,16 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
     let result = await loadResult(deps.stateDir, deps.examId);
 
     if (result === null) {
+      if (plan.conditions.tool === "claude-code") {
+        const boundary = await takePracticeLock(deps.stateDir);
+        if (boundary === null) return { status: "storage_error" };
+        try {
+          await owned();
+          await beginClaudeAttribution(deps.stateDir, deps.examId, deps.env, deps.homedir);
+        } finally {
+          await boundary.release();
+        }
+      }
       await owned();
       if ((await updateExam(deps.stateDir, deps.examId, (current) => ({ ...current, phase: current.phase === "reserved" ? "running" : current.phase }))) === null) return { status: "storage_error" };
       let stop: StopReason | null = null;
@@ -293,6 +309,10 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
           if (outcome === "cancelled") stop ??= "cancelled";
           if (outcome === "writer_remains") stop ??= "writer_remains";
         }
+      }
+      if (plan.conditions.tool === "claude-code" && stop !== "writer_remains") {
+        await owned();
+        await finishClaudeAttribution(deps.stateDir, deps.examId, deps.env, deps.homedir);
       }
       result = await gradeRound(deps, plan, rounds, root, iso, owned);
       if (result === null) return { status: "storage_error" };
@@ -368,6 +388,7 @@ async function gradeRound(deps: SupervisorDeps, plan: PlanRecord, rounds: number
     examSchema: EXAM_SCHEMA,
     examId: deps.examId,
     planId: plan.planId,
+    examinee: plan.conditions.tool,
     examRulesVersion: EXAM_RULES_VERSION,
     suiteVersion: SUITE_VERSION,
     finishedAt: iso(),
@@ -394,7 +415,9 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
   const workspace = await createWorkspace({ key, variant, publicCommand: deps.publicCommand, marker: { examId: deps.examId, item: key, itemToken }, tmpRoot: root });
   // 응시 CLI를 띄우기 전에 출처를 먼저 등록한다. 문항 기록은 한 줄로 차례대로 쓰고, 쓸 때마다 감독자 잠금을 확인한다
   await owned();
-  await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker, registeredAt: iso() });
+  const tool = plan.conditions.tool;
+  const sessionId = tool === "claude-code" ? randomUUID() : null;
+  await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker, registeredAt: iso() }, tool, sessionId);
   let record: ItemRecord = { examId: deps.examId, key, round, phase: "registered", updatedAt: iso(), reason: null, workspace: workspace.dir, itemToken, threadId: null, deliveredAt: null, frozen: null, run: null, launchedAt: null, writerPid: null };
   let chain: Promise<void> = Promise.resolve();
   const persist = (next: ItemRecord): Promise<void> => {
@@ -463,7 +486,8 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
   const writes: Promise<unknown>[] = [];
   let run: Awaited<ReturnType<typeof runCodexItem>>;
   try {
-    run = await runCodexItem({
+    const runItem: typeof runCodexItem = sessionId === null ? runCodexItem : (options) => runClaudeItem(options, sessionId, deps.publicCommand);
+    run = await runItem({
       launch: launchOf(plan),
       dir: workspace.dir,
       prompt: itemPrompt(plan.conditions.lang, deps.publicCommand, marker),
@@ -505,7 +529,7 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, key: PracticeItem
   await owned();
   const cancelled = (await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt != null && !timedOut;
   const runSummary = { outcome: timedOut ? "timeout" : run.managed.outcome, exitCode: run.managed.exit?.code ?? null, usage: run.usage, brokenLines: run.brokenLines, outputIncomplete: run.managed.outputIncomplete, unreaped: run.managed.unreaped };
-  const end = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir))(threadId);
+  const end = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir, tool))(threadId);
   await owned();
   await finishOrigin(deps.stateDir, deps.examId, key, iso(), end, round);
   // 작성자(응시 CLI와 출력을 물려받은 자식)의 종료가 확인돼야 고정한다. 남았을 수 있으면 미측정이고 폴더를 두며 다음 문항을 멈춘다
@@ -573,6 +597,7 @@ const isTool = (value: unknown): boolean => {
 /** 성적 파일의 모양(조회에 쓰는 칸이 모두 있는지) */
 function isResultFile(value: ExamResultFile | null, examId: string): boolean {
   if (typeof value !== "object" || value === null || value.examId !== examId || value.examSchema !== EXAM_SCHEMA) return false;
+  if (value.examinee !== undefined && !isPracticeTool(value.examinee)) return false;
   if (value.outcome !== "done" && value.outcome !== "cancelled") return false;
   if (typeof value.finishedAt !== "string" || !Number.isFinite(Date.parse(value.finishedAt)) || typeof value.examRulesVersion !== "string" || typeof value.suiteVersion !== "string") return false;
   if (!isTool(value.tool) || !Array.isArray(value.rounds) || !value.rounds.every((round) => typeof round?.round === "number" && isTool(round.tool))) return false;

@@ -138,7 +138,8 @@ describe("실행 명령", () => {
   });
 
   it("본문이 붙이라고 하는 옵션은 checkup이 받는 셋이다", () => {
-    const options = [...new Set([...body.matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!))].sort();
+    const general = body.replace(section("## 13. Practical exam (pilot)"), "");
+    const options = [...new Set([...general.matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!))].sort();
     expect(options).toEqual(["--no-open", "--no-save", "--rescan"]);
     for (const option of options) expect(checkupArgs(["--lang", "ko", option])).not.toBeNull();
   });
@@ -349,7 +350,7 @@ describe("알림 표", () => {
     const known = new Set<string>([...RUN_NOTICE_KINDS, ...NOTICE_KINDS]);
     const practice = section("## 13. Practical exam (pilot)");
     for (const kind of kindsIn(body.replace(practice, ""))) expect([kind, known.has(kind)]).toEqual([kind, true]);
-    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "retest_already_used", "consent_required"]);
+    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "retest_already_used", "consent_required", "choose_tools"]);
     for (const kind of kindsIn(practice)) expect([kind, practiceStatuses.has(kind)]).toEqual([kind, true]);
     expect(kindsIn(section("## 3. What to tell the user"))).toEqual(["score_withheld"]);
   });

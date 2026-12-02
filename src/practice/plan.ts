@@ -5,12 +5,13 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
+import { claudeHome } from "../adapters/claude/locate.ts";
 import { codexHome } from "../adapters/codex/locate.ts";
 import { isTable, parseCodexConfig, type TomlTable } from "../scan/codex-config.ts";
 import { safetyOf } from "../scan/codex-settings.ts";
 import { BUDGETS } from "./process.ts";
 import { createPlan, type PracticeClock } from "./state.ts";
-import { EXAM_RULES_VERSION, SUITE_VERSION, type CostCap, type PlanConditions, type PlanRecord, type PracticeLang } from "./types.ts";
+import { EXAM_RULES_VERSION, SUITE_VERSION, type CostCap, type PlanConditions, type PlanRecord, type PracticeLang, type PracticeTool } from "./types.ts";
 
 /** 이 버전에서 확인한, 셸이 보태도 그대로 넘겨도 되는 인수 */
 export const VERIFIED_SHELL_ARGS: readonly string[] = ["--no-daemon"];
@@ -83,7 +84,12 @@ async function isFile(path: string): Promise<boolean> {
 
 /** PATH에서 실제 codex 실행 파일을 찾는다(Windows는 codex.exe). 셸 함수·별칭은 따로 본다 */
 export async function findCodexExecutable(environment: PlanEnvironment): Promise<string | null> {
-  const name = environment.platform === "win32" ? "codex.exe" : "codex";
+  return findPracticeExecutable(environment, "codex");
+}
+
+export async function findPracticeExecutable(environment: PlanEnvironment, tool: PracticeTool): Promise<string | null> {
+  const base = tool === "claude-code" ? "claude" : "codex";
+  const name = environment.platform === "win32" ? base + ".exe" : base;
   const path = environment.env.PATH ?? environment.env.Path ?? "";
   for (const raw of path.split(environment.platform === "win32" ? ";" : delimiter)) {
     const dir = raw.trim().replace(/^"(.*)"$/, "$1");
@@ -426,8 +432,47 @@ async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFact
   };
 }
 
+/** Claude의 기록 집계와 인증 원문을 제외하고 배치 응시에 필요한 로컬 설정만 지문화한다 */
+async function readClaudeFacts(environment: PlanEnvironment): Promise<LocalFacts> {
+  const configDir = claudeHome(environment.env, environment.homedir);
+  const os = environment.platform + " " + environment.osRelease;
+  const safe = !isRemotePath(environment.homedir) && !isRemotePath(configDir);
+  const path = safe ? await findPracticeExecutable(environment, "claude-code") : null;
+  const bytes = safe ? await readOptional(join(configDir, "settings.json")) : "unreadable";
+  const hashParts = [];
+  const doc = (() => {
+    if (typeof bytes === "string") return null;
+    try { return JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, "")) as unknown; }
+    catch { return null; }
+  })();
+  const status = typeof bytes === "string" ? bytes : isPlainTable(doc) ? "ok" : "unparsable";
+  if (typeof bytes !== "string") hashParts.push(bytes);
+  const notes = await Promise.all(["CLAUDE.md", join("rules", "CLAUDE.md")].map(name => safe ? readOptional(join(configDir, name)) : "unreadable"));
+  for (const [index, note] of notes.entries()) {
+    if (typeof note !== "string") hashParts.push(Buffer.from(String(index)), note);
+  }
+  const settings = isPlainTable(doc) ? doc : {};
+  const fingerprint = hashParts.length === 0 ? null : sha(Buffer.concat(hashParts));
+  return {
+    os,
+    executable: { path, fingerprint: path === null ? null : await hashFile(path) },
+    shell: { source: null, verifiedArgs: [], unverifiedArgs: [] },
+    config: {
+      status: status === "missing" ? "missing" : status === "unreadable" || notes.includes("unreadable") ? "unreadable" : status,
+      approval: "acceptEdits", sandbox: null, reviewer: null, windowsSandbox: null,
+      model: typeof settings.model === "string" ? settings.model : null,
+      effort: typeof settings.effortLevel === "string" ? settings.effortLevel : null,
+      mcpServers: 0, rulesFiles: 0, allowRules: 0,
+      personalInstructions: notes.some(note => typeof note !== "string"),
+      hooks: { sources: isPlainTable(settings.hooks) ? 1 : 0, sessionStart: isPlainTable(settings.hooks) && "SessionStart" in settings.hooks, unreadable: 0 },
+      fingerprint,
+    },
+  };
+}
+
 /** 로컬 파일만 읽는다. 자식 실행·통신·앱 서버·모델·훅·MCP 기동은 하지 않는다 */
-export async function readLocalFacts(environment: PlanEnvironment): Promise<LocalFacts> {
+export async function readLocalFacts(environment: PlanEnvironment, tool: PracticeTool = "codex"): Promise<LocalFacts> {
+  if (tool === "claude-code") return readClaudeFacts(environment);
   // 홈이나 Codex 홈이 네트워크 공유면 읽지 않는다(원격 파일 접근이 된다)
   if (isRemotePath(environment.homedir) || isRemotePath(codexHome(environment.env, environment.homedir))) {
     return {
@@ -461,10 +506,12 @@ export function parseCostCap(value: string | null): CostCap | null | "invalid" {
  */
 export function costCapEnforcement(tool: string, cap: CostCap | null): "not_requested" | "enforced" | "unenforceable" | "unknown" {
   if (cap === null) return "not_requested";
-  return tool === "codex" ? "unenforceable" : "unknown";
+  return tool === "codex" || tool === "claude-code" ? "unenforceable" : "unknown";
 }
 
 export interface PlanOptions {
+  tool?: PracticeTool;
+  groupId?: string;
   lang: PracticeLang;
   runs: number;
   costCap: CostCap | null;
@@ -476,7 +523,8 @@ export function conditionsFrom(facts: LocalFacts, options: PlanOptions): PlanCon
   const permissions = sha(JSON.stringify([facts.config.approval, facts.config.sandbox, facts.config.reviewer, facts.config.windowsSandbox, facts.config.allowRules]));
   return {
     os: facts.os,
-    tool: "codex",
+    tool: options.tool ?? "codex",
+    ...(options.groupId === undefined ? {} : { groupId: options.groupId }),
     executable: { path: facts.executable.path ?? "", version: null, fingerprint: facts.executable.fingerprint, shellArgs: facts.shell.verifiedArgs },
     configFingerprint: facts.config.fingerprint,
     permissions,
@@ -499,11 +547,11 @@ export function expectedLoad(runs: number): { sessions: number; solveMs: number;
 /** Windows 11의 첫 빌드. 그보다 낮거나 알 수 없으면 시범 범위(Windows 11) 밖이다 */
 const WINDOWS_11_BUILD = 22000;
 
-export function unsupportedReason(facts: LocalFacts, platform: NodeJS.Platform): string | null {
+export function unsupportedReason(facts: LocalFacts, platform: NodeJS.Platform, tool: PracticeTool = "codex"): string | null {
   if (platform !== "win32") return "os_not_supported_yet";
   const build = /\b10\.0\.(\d+)\b/.exec(facts.os);
   if (build === null || Number(build[1]) < WINDOWS_11_BUILD) return "windows_version_not_supported";
-  if (facts.executable.path === null) return "codex_not_found";
+  if (facts.executable.path === null) return tool === "codex" ? "codex_not_found" : "claude_not_found";
   if (facts.config.status === "unparsable") return "config_unparsable";
   if (facts.config.status === "unreadable") return "config_unreadable";
   return null;
@@ -519,7 +567,7 @@ export interface LocalPlan {
 
 /** 로컬 계획을 만들어 저장하고 번호를 준다 */
 export async function makeLocalPlan(stateDir: string, environment: PlanEnvironment, options: PlanOptions, clock: PracticeClock): Promise<LocalPlan> {
-  const facts = await readLocalFacts(environment);
+  const facts = await readLocalFacts(environment, options.tool);
   const plan = await createPlan(stateDir, conditionsFrom(facts, options), clock);
-  return { plan, facts, load: expectedLoad(options.runs), costCap: costCapEnforcement("codex", options.costCap), unsupported: unsupportedReason(facts, environment.platform) };
+  return { plan, facts, load: expectedLoad(options.runs), costCap: costCapEnforcement(options.tool ?? "codex", options.costCap), unsupported: unsupportedReason(facts, environment.platform, options.tool) };
 }

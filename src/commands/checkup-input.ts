@@ -10,6 +10,7 @@ import { makeWindows } from "../adapters/common/dates.ts";
 import type { ToolCoverage } from "../adapters/types.ts";
 import { collectClaude, unreadableCount, type ClaudeCollectResult, type ClaudeReadStats, type EvalClock } from "../collect/claude.ts";
 import { codexUnreadableCount, collectCodex, type CodexCollectResult, type CodexReadStats } from "../collect/codex.ts";
+import { inspectClaudeAttribution } from "../practice/claude-attribution.ts";
 import { codexExclusion, readOrigins } from "../practice/origin.ts";
 import { collectGemini, type GeminiCollectResult } from "../collect/gemini.ts";
 import { collectWeb, type WebCollectResult } from "../collect/web.ts";
@@ -59,7 +60,7 @@ export interface CheckupInput {
    * 2교시 시험 기록 가르기. unknown이면 시험과 일반 사용이 섞였거나(문항이 끝난 뒤 바뀐 시험 스레드) 출처 등록부를 읽지 못해
    * 관측·AQ에 시험이 섞였을 수 있으므로 저장하지 않는다
    */
-  practice: { attribution: "clean" | "unknown"; excludedRecords: number; mixedSessions: number; brokenOrigins: number };
+  practice: { attribution: "clean" | "unknown"; excludedRecords: number; mixedSessions: number; brokenOrigins: number; claudeUncertain?: boolean };
 }
 
 const CLAUDE_AI_PREFIX = "claude.ai ";
@@ -98,8 +99,9 @@ function codexSharedRead(read: CodexReadStats): Omit<ClaudeReadStats, "fromCache
 
 export async function gatherCheckupInput(options: CheckupInputOptions): Promise<CheckupInput> {
   const collectOptions = { env: options.env, homedir: options.homedir, clock: options.clock, cacheDir: options.cacheDir, rescan: options.rescan };
-  const claude = await collectClaude(collectOptions);
+  const claudeBefore = options.stateDir === undefined ? null : await inspectClaudeAttribution(options.stateDir);
   const origins = options.stateDir === undefined ? null : await readOrigins(options.stateDir);
+  const claude = await collectClaude(origins === null ? collectOptions : { ...collectOptions, practice: origins });
   const exclude = origins === null || origins.records.length === 0 ? undefined : codexExclusion(origins);
   const codex = await collectCodex(exclude === undefined ? collectOptions : { ...collectOptions, exclude });
   const gemini = await collectGemini(collectOptions);
@@ -206,12 +208,16 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
       return { tool: item.tool, detected: item.detected, visibleFrom: item.visibleFrom, overlappingSessions: 0, read, observation: { skills: WEB_OBSERVATION, mcp: WEB_OBSERVATION }, web: item.state };
     }),
   ];
+  const claudeAfter = options.stateDir === undefined ? null : await inspectClaudeAttribution(options.stateDir);
+  const claudeUncertain = claude.practice?.uncertain === true || claudeBefore?.uncertain === true ||
+    claudeAfter?.uncertain === true || claudeBefore?.generation !== claudeAfter?.generation;
   const brokenOrigins = origins?.broken.length ?? 0;
   const practice = {
-    attribution: brokenOrigins > 0 || codex.practice.mixedSessions > 0 ? ("unknown" as const) : ("clean" as const),
-    excludedRecords: codex.practice.excludedRecords,
+    attribution: brokenOrigins > 0 || codex.practice.mixedSessions > 0 || claudeUncertain ? ("unknown" as const) : ("clean" as const),
+    excludedRecords: codex.practice.excludedRecords + (claude.practice?.excluded ?? 0),
     mixedSessions: codex.practice.mixedSessions,
     brokenOrigins,
+    ...(claudeUncertain ? { claudeUncertain: true } : {}),
   };
   return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools, practice };
 }

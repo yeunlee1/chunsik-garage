@@ -61,6 +61,7 @@ export function pickConditions(input: PlanConditions): PlanConditions {
   return {
     os: String(input.os),
     tool: input.tool,
+    ...(input.groupId === undefined ? {} : { groupId: input.groupId }),
     executable: {
       path: String(executable.path),
       version: executable.version ?? null,
@@ -110,7 +111,8 @@ const isNullableSha = (value: unknown): boolean => value === null || (typeof val
 /** 저장된 조건의 자료형을 칸마다 본다 */
 export function isConditions(value: unknown): value is PlanConditions {
   const c = value as PlanConditions | null;
-  if (typeof c !== "object" || c === null || typeof c.os !== "string" || c.tool !== "codex") return false;
+  if (typeof c !== "object" || c === null || typeof c.os !== "string" || (c.tool !== "codex" && c.tool !== "claude-code")) return false;
+  if (c.groupId !== undefined && (typeof c.groupId !== "string" || !c.groupId.startsWith("g-") || !isPracticeId(c.groupId.slice(2)))) return false;
   const e = c.executable as PlanConditions["executable"] | null;
   if (typeof e !== "object" || e === null || typeof e.path !== "string" || !isNullableString(e.version) || !isNullableSha(e.fingerprint)) return false;
   if (!Array.isArray(e.shellArgs) || !e.shellArgs.every((arg) => typeof arg === "string")) return false;

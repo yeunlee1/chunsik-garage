@@ -2,7 +2,7 @@
 import type { PracticeItemKey } from "./item-keys.ts";
 import { KNOWN_REASONS, qualifyingRegression, type ItemScore } from "./score.ts";
 import type { ExamResultFile, ExamSetting, ResultItem } from "./supervisor.ts";
-import type { PracticeLang } from "./types.ts";
+import { practiceToolName, type PracticeLang, type PracticeTool } from "./types.ts";
 
 /** 문항별 만점(설계 7절) */
 export const ITEM_MAX = { behavior: 70, regression: 20, report: 10, total: 100 } as const;
@@ -40,8 +40,8 @@ const STATE_TEXT: Record<string, Record<PracticeLang, string>> = {
   writer_remains: { ko: "미측정(앞 문항의 작성 프로그램 종료 미확인)", en: "Not measured (an earlier writer's exit not confirmed)" },
   changed_during_freeze: { ko: "미측정(제출이 고정 중에 바뀜)", en: "Not measured (submission changed while freezing)" },
   frozen_mismatch: { ko: "미측정(고정한 제출이 맞지 않음)", en: "Not measured (frozen submission mismatch)" },
-  turn_failed: { ko: "미측정(Codex 실행 실패)", en: "Not measured (Codex run failed)" },
-  error_event: { ko: "미측정(Codex 오류)", en: "Not measured (Codex error)" },
+  turn_failed: { ko: "미측정(응시 도구 실행 실패)", en: "Not measured (exam runner failed)" },
+  error_event: { ko: "미측정(응시 도구 오류)", en: "Not measured (exam runner error)" },
   abnormal_exit: { ko: "미측정(정상 완료 없이 끝남)", en: "Not measured (ended without completing)" },
   abnormal_exit_code: { ko: "미측정(완료 뒤 오류 코드로 끝남)", en: "Not measured (non-zero exit after completing)" },
   storage_busy: { ko: "미측정(상태 저장소가 잠겨 있음)", en: "Not measured (state store busy)" },
@@ -145,9 +145,10 @@ export function spreadOf(totals: readonly (number | null)[]): { median: number; 
 
 /** 두 성적의 조건이 같은지(규칙·문제 버전과 적힌 설정). 어느 쪽이든 설정을 모르면 같지 않다 */
 function comparableReason(a: ExamResultFile, b: ExamResultFile): string | null {
+  if ((a.examinee ?? "codex") !== (b.examinee ?? "codex")) return "tools_differ";
   if (a.examRulesVersion !== b.examRulesVersion || a.suiteVersion !== b.suiteVersion) return "versions_differ";
   if (!a.setting || !b.setting) return "conditions_unknown";
-  const keys: (keyof ExamSetting)[] = ["codexVersion", "model", "effort", "sandbox", "os", "windowsSandbox", "reviewer", "lang", "configFingerprint", "policyFingerprint"];
+  const keys: (keyof ExamSetting)[] = [a.examinee === "claude-code" ? "claudeVersion" : "codexVersion", "model", "effort", "sandbox", "os", "windowsSandbox", "reviewer", "lang", "configFingerprint", "policyFingerprint"];
   if (keys.some((key) => a.setting![key] === null || a.setting![key] === undefined || a.setting![key] !== b.setting![key])) return "conditions_differ";
   return null;
 }
@@ -156,6 +157,7 @@ export interface ResultView {
   examId: string;
   outcome: ExamResultFile["outcome"];
   headline: string;
+  examinee: PracticeTool;
   tool: ExamResultFile["tool"];
   rounds: ExamResultFile["rounds"];
   /** 측정된 문항이 하나라도 있는 회차의 수 */
@@ -177,21 +179,23 @@ export interface ResultView {
 
 /** 성적 한 회차를 보인다. original은 비교에 쓸 원시험 성적(재시험이면)이다. 새 모델 세션을 만들지 않는다 */
 export function resultView(result: ExamResultFile, lang: PracticeLang, original: ExamResultFile | null = null): ResultView {
+  const examinee = result.examinee ?? "codex";
+  const label = practiceToolName(examinee);
   const total = result.tool.total;
   const measured = `${result.tool.measured}/${result.tool.of}`;
   const observedRuns = result.rounds.filter((round) => round.tool.measured > 0).length;
   const headline =
     result.outcome === "cancelled"
       ? lang === "ko"
-        ? `Codex 실전 · 취소됨 · ${measured}문항 측정`
-        : `Codex practical · Cancelled · ${measured} items measured`
+        ? `${label} 실전 · 취소됨 · ${measured}문항 측정`
+        : `${label} practical · Cancelled · ${measured} items measured`
       : total === null
         ? lang === "ko"
-          ? `Codex 실전 · 총점 없음(${measured}문항 측정)`
-          : `Codex practical · No total (${measured} items measured)`
+          ? `${label} 실전 · 총점 없음(${measured}문항 측정)`
+          : `${label} practical · No total (${measured} items measured)`
         : lang === "ko"
-          ? `Codex ${total}/100 · ${measured}문항 · ${observedRuns}회 관측`
-          : `Codex ${total}/100 · ${measured} items · ${observedRuns} observed run${observedRuns === 1 ? "" : "s"}`;
+          ? `${label} ${total}/100 · ${measured}문항 · ${observedRuns}회 관측`
+          : `${label} ${total}/100 · ${measured} items · ${observedRuns} observed run${observedRuns === 1 ? "" : "s"}`;
   let comparison: ResultView["comparison"] = null;
   if (result.retestOf !== null) {
     const runs = [
@@ -205,6 +209,7 @@ export function resultView(result: ExamResultFile, lang: PracticeLang, original:
     examId: result.examId,
     outcome: result.outcome,
     headline,
+    examinee,
     tool: result.tool,
     rounds: result.rounds,
     observedRuns,

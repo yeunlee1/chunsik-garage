@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { costCapEnforcement } from "./plan.ts";
 import { runManaged, type ManagedResult, type ManagedSpec } from "./process.ts";
 import { approvePlan, createPlan, discardPlan, loadExam, loadPlan, startExam, supersedePlan, type PracticeClock } from "./state.ts";
-import type { PlanRecord, PracticeLang } from "./types.ts";
+import { practiceToolName, type PlanRecord, type PracticeLang, type PracticeTool } from "./types.ts";
 
 export type ConsentStage = "policy" | "start";
 export type DialogAnswer = "yes" | "no" | "unavailable";
@@ -27,6 +27,13 @@ export const POLICY_CONSENT: Record<PracticeLang, string> = {
   en: "To check whether the exam can run unattended, we ask your usual Codex app server once for its settings and managed policy. Codex may contact OpenAI (or a policy server your organization set) with your usual sign-in, using the account and authentication data Codex normally sends. No model is called and no quota is used. The garage keeps only a summary of approval, sandbox and permission values from the answer. Run the check?",
 };
 
+export function policyConsent(tool: PracticeTool, lang: PracticeLang): string {
+  if (tool === "codex") return POLICY_CONSENT[lang];
+  return lang === "ko"
+    ? "Claude Code의 버전과 응시 조건을 확인합니다. 평소 로그인과 관리 정책 확인에 계정 정보가 쓰일 수 있습니다. 이 단계에서는 모델을 호출하지 않습니다. 확인할까요?"
+    : "Check the Claude Code version and exam conditions? Checking the current sign-in and managed policy may use account data. This step does not call the model.";
+}
+
 const TITLES: Record<ConsentStage, Record<PracticeLang, string>> = {
   policy: { ko: "춘식이 정비소 · 2교시 정책 조회", en: "Chunsik's Garage · Session 2 policy check" },
   start: { ko: "춘식이 정비소 · 2교시 응시", en: "Chunsik's Garage · Session 2 exam" },
@@ -34,18 +41,19 @@ const TITLES: Record<ConsentStage, Record<PracticeLang, string>> = {
 
 function planLines(plan: PlanRecord, lang: PracticeLang): string {
   const c = plan.conditions;
+  const tool = practiceToolName(c.tool);
   const sessions = 3 * c.runs;
   const cap = c.costCap === null ? (lang === "ko" ? "없음" : "none") : `${c.costCap.currency} ${c.costCap.amount}`;
   return lang === "ko"
-    ? `계획 ${plan.planId}\n도구 Codex · ${c.os}\n세션 ${sessions}개(회차 ${c.runs}) · 비용 상한 ${cap}\n문항 ${c.suiteVersion} · 채점 ${c.examRulesVersion}`
-    : `Plan ${plan.planId}\nTool Codex · ${c.os}\n${sessions} sessions (${c.runs} run) · cost cap ${cap}\nSuite ${c.suiteVersion} · rules ${c.examRulesVersion}`;
+    ? `계획 ${plan.planId}\n도구 ${tool} · ${c.os}\n세션 ${sessions}개(회차 ${c.runs}) · 비용 상한 ${cap}\n문항 ${c.suiteVersion} · 채점 ${c.examRulesVersion}`
+    : `Plan ${plan.planId}\nTool ${tool} · ${c.os}\n${sessions} sessions (${c.runs} run) · cost cap ${cap}\nSuite ${c.suiteVersion} · rules ${c.examRulesVersion}`;
 }
 
 const USAGE_LINE: Record<PracticeLang, string> = { ko: "사용량: 토큰·금액 미측정", en: "Usage: tokens and cost not measured" };
 
 /** notes는 계획을 만들 때 확인하지 못한 구성 요소(훅·MCP·명령 허용 규칙·미확인 셸 인수 등)의 안내 줄이다 */
 export function dialogRequest(stage: ConsentStage, plan: PlanRecord, lang: PracticeLang, notes: readonly string[] = []): DialogRequest {
-  const text = stage === "policy" ? POLICY_CONSENT[lang] : START_CONSENT[lang];
+  const text = stage === "policy" ? policyConsent(plan.conditions.tool, lang) : START_CONSENT[lang];
   const extra = [USAGE_LINE[lang], ...notes].join("\n");
   return { stage, title: TITLES[stage][lang], body: `${planLines(plan, lang)}\n${extra}\n\n${text}` };
 }
@@ -164,6 +172,7 @@ export async function runPolicyStep(options: {
 }
 
 export type StartStepOutcome =
+  | { status: "approved" }
   | { status: "started"; examId: string; created: boolean }
   | { status: "declined" | "pending" | "missing" | "superseded" | "policy_required" | "consent_required" | "cost_cap_unenforceable" | "cost_cap_unknown" | "not_approved" | "locked" | "storage_error" | "invalid" }
   | { status: "busy" | "broken"; examId: string | null }
@@ -176,6 +185,8 @@ export type StartStepOutcome =
 export async function runStartStep(options: {
   stateDir: string;
   planId: string;
+  /** 다른 도구보다 먼저 동의만 받아 대기열에 둔다 */
+  approveOnly?: boolean;
   /** 지금 조건으로 다시 계산한 지문. 창을 띄우기 전과 승인 뒤에 각각 다시 본다 */
   currentFingerprint: () => Promise<string>;
   dialog: Dialog;
@@ -203,6 +214,7 @@ export async function runStartStep(options: {
     const approved = await approvePlan(options.stateDir, plan.planId, "start", plan.fingerprint, options.clock);
     if (approved !== "approved") return { status: approved === "broken" || approved === "invalid" ? "missing" : approved === "stale" ? "consent_required" : approved };
   }
+  if (options.approveOnly) return { status: "approved" };
   const started = await startExam(options.stateDir, { planId: plan.planId, fingerprint: await options.currentFingerprint(), verify: options.currentFingerprint }, options.clock);
   if (started.status === "started" && !started.created && (await loadExam(options.stateDir, started.examId)) === null) return { status: "broken", examId: started.examId };
   return started;

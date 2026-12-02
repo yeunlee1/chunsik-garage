@@ -76,7 +76,7 @@ export async function judgeTune(options: JudgeOptions): Promise<Judged> {
   // 파일마다 한 번만 읽는다. 같은 파일의 항목은 같은 바이트로 짓는다
   const reads = new Map<string, TargetRead>();
   const items: TuneItem[] = [];
-  for (const candidate of evaluation.candidates) {
+  for (const candidate of gathered.practice.attribution === "clean" ? evaluation.candidates : []) {
     // 정비 후보는 셋팅 사실이 있는 도구에서만 나온다
     const input = setupTools(gathered.input.tools).find((tool) => tool.tool === candidate.tool)!;
     const judged = evaluation.tools.find((tool) => tool.tool === candidate.tool)!;

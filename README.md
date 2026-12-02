@@ -43,7 +43,7 @@ What runs on your PC: the skill runs `skills/aq/scripts/aq.mjs` with Node.js, an
 ## Supported
 
 - Node.js 22 or later. Tested on 22 and 24.
-- The practical exam (pilot) runs only with Codex 0.172.0 on Windows 11. The plan stops on other systems; another Codex version stops at the settings check, before any exam.
+- The practical exam pilot has verified support for Codex 0.172.0 on Windows 11. Claude Code exams stay unavailable pending real-device policy and usage-attribution checks. The plan stops on other systems; another Codex version stops at the settings check, before any exam.
 - The practical exam was checked on one Windows 11 PC with Codex 0.172.0: the plan, the settings check, one full exam with the public test round trip and hidden grading, and leaving the exam sessions out of the AQ. A separate exam was cancelled after the first task started. The running Codex process exited, and the remaining two tasks did not start.
 - Built and tested on Windows 11. macOS and Linux are covered only by tests with temporary home folders.
 - Made for Claude Code and Codex on your own PC. The checkup reads the records these tools keep on your PC. ChatGPT and Claude.ai chats count only through the export file you add, and it is not made for Cowork.

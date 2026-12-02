@@ -11078,7 +11078,7 @@ async function parseCopy(file, inherited, options) {
   return { summary, prints: parser.fingerprints(), bytesRead: outcome.bytesRead, inProgress, partial: incomplete, storable: !inProgress && !incomplete };
 }
 async function readGroup(group, options, zstd, cacheDir) {
-  const canonical = group.copies[0];
+  const canonical2 = group.copies[0];
   let failure6 = null;
   for (const file of group.copies) {
     if (file.size === null || file.mtimeMs === null) {
@@ -11097,12 +11097,12 @@ async function readGroup(group, options, zstd, cacheDir) {
           const hit = await loadCached(cacheDir, key);
           const prints = hit?.codex === void 0 ? null : fromLists(hit.codex.fingerprints);
           if (hit !== null && hit.codex !== void 0 && prints !== null) {
-            return { canonical, file, key, summary: hit.summary, prints, digest: hit.codex.sharedDigest, bytesRead: hit.bytesRead, fromCache: true, storable: false, inProgress: false, partial: false, failed: false };
+            return { canonical: canonical2, file, key, summary: hit.summary, prints, digest: hit.codex.sharedDigest, bytesRead: hit.bytesRead, fromCache: true, storable: false, inProgress: false, partial: false, failed: false };
           }
         }
       }
       const parsed = await parseCopy(file, null, options);
-      return { canonical, file, key, ...parsed, digest: sharedDigest(parsed.prints, null), fromCache: false, failed: false };
+      return { canonical: canonical2, file, key, ...parsed, digest: sharedDigest(parsed.prints, null), fromCache: false, failed: false };
     } catch {
       failure6 ??= "failed";
     }
@@ -11213,15 +11213,15 @@ async function collectCodexFromList(home, list, options) {
       continue;
     }
     failedGroups.push(group);
-    const canonical = group.copies[0];
-    read.listedBytes += canonical.size ?? 0;
+    const canonical2 = group.copies[0];
+    read.listedBytes += canonical2.size ?? 0;
     if (result === "skipped") {
-      read.skippedFiles.push(canonical.path);
-      read.skippedFileBytes += canonical.size ?? 0;
+      read.skippedFiles.push(canonical2.path);
+      read.skippedFileBytes += canonical2.size ?? 0;
       continue;
     }
-    read.unreadableFiles.push(canonical.path);
-    read.unreadableFileBytes += canonical.size ?? 0;
+    read.unreadableFiles.push(canonical2.path);
+    read.unreadableFileBytes += canonical2.size ?? 0;
   }
   const prefixOf = /* @__PURE__ */ new Map();
   const generalBytesOf = /* @__PURE__ */ new Map();
@@ -15656,6 +15656,16 @@ async function readOptional(path) {
     return error.code === "ENOENT" ? "missing" : "unreadable";
   }
 }
+var VOLATILE_CONFIG_KEYS = /* @__PURE__ */ new Set(["projects", "desktop", "tui", "notice"]);
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object" && typeof value.toJSON !== "function") {
+    const table = value;
+    return `{${Object.keys(table).sort().map((key) => `${JSON.stringify(key)}:${canonical(table[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+var configPart = (bytes, doc) => doc === null ? bytes : Buffer.from(canonical(Object.fromEntries(Object.entries(doc).filter(([key]) => !VOLATILE_CONFIG_KEYS.has(key)))));
 async function readConfigFacts(environment) {
   const home = codexHome(environment.env, environment.homedir);
   const parts = [];
@@ -15664,9 +15674,9 @@ async function readConfigFacts(environment) {
   const configBytes = await readOptional(join36(home, "config.toml"));
   if (configBytes === "unreadable") status = "unreadable";
   else if (configBytes !== "missing") {
-    parts.push(Buffer.from("config.toml\0"), configBytes);
     doc = parseCodexConfig(configBytes.toString("utf8").replace(/^\uFEFF/, ""));
     status = doc === null ? "unparsable" : "ok";
+    parts.push(Buffer.from("config.toml\0"), configPart(configBytes, doc));
   }
   let rulesFiles = 0;
   let allowRules = 0;

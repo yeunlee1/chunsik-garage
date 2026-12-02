@@ -236,6 +236,29 @@ async function readOptional(path: string): Promise<Buffer | "missing" | "unreada
   }
 }
 
+/**
+ * 설정 지문에서 빼는 칸: Codex·데스크톱 앱·작업자 도구가 평소에 스스로 다시 쓰는 칸이고 시험 조건과 상관없다.
+ * 다른 폴더의 신뢰 목록(projects), 데스크톱 앱 화면 설정(desktop), TUI 안내(tui), 안내 숨김(notice)이다(14단계 실기기에서 확인)
+ */
+const VOLATILE_CONFIG_KEYS: ReadonlySet<string> = new Set(["projects", "desktop", "tui", "notice"]);
+
+/** 키를 정렬한 JSON(같은 설정이면 칸 차례와 서식이 달라도 같다) */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object" && typeof (value as { toJSON?: unknown }).toJSON !== "function") {
+    const table = value as Record<string, unknown>;
+    return `{${Object.keys(table)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(table[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/** 설정 파일의 지문 재료: 풀리면 자주 바뀌는 칸을 뺀 해석 결과, 풀리지 않으면 바이트 그대로 */
+const configPart = (bytes: Buffer, doc: TomlTable | null): Buffer =>
+  doc === null ? bytes : Buffer.from(canonical(Object.fromEntries(Object.entries(doc).filter(([key]) => !VOLATILE_CONFIG_KEYS.has(key)))));
+
 async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFacts> {
   const home = codexHome(environment.env, environment.homedir);
   const parts: Buffer[] = [];
@@ -244,9 +267,9 @@ async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFact
   const configBytes = await readOptional(join(home, "config.toml"));
   if (configBytes === "unreadable") status = "unreadable";
   else if (configBytes !== "missing") {
-    parts.push(Buffer.from("config.toml\0"), configBytes);
     doc = parseCodexConfig(configBytes.toString("utf8").replace(/^\uFEFF/, ""));
     status = doc === null ? "unparsable" : "ok";
+    parts.push(Buffer.from("config.toml\0"), configPart(configBytes, doc));
   }
   let rulesFiles = 0;
   let allowRules = 0;

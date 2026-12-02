@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stateDir } from "../../src/state/folder.ts";
 import { dialogRequest, runPolicyStep, runStartStep, START_CONSENT, windowsDialog, windowsDialogSpec, type Dialog, type PolicyQuery } from "../../src/practice/consent.ts";
-import { costCapEnforcement, makeLocalPlan, parseCostCap, shellArgsFrom, shellDefinition, type PlanEnvironment } from "../../src/practice/plan.ts";
+import { costCapEnforcement, makeLocalPlan, parseCostCap, readLocalFacts, shellArgsFrom, shellDefinition, type PlanEnvironment } from "../../src/practice/plan.ts";
 import { loadPlan, readPracticeIndex, takePracticeLock } from "../../src/practice/state.ts";
 import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
 
@@ -87,6 +87,26 @@ function queryOf() {
   };
   return { query, calls };
 }
+
+describe("설정 지문", () => {
+  const base = 'model = "gpt-test"\napproval_policy = "on-request"\nsandbox_mode = "workspace-write"\napprovals_reviewer = "auto_review"\n[mcp_servers.docs]\ncommand = "docs-mcp"\n';
+  const printOf = async (text: string): Promise<string | null> => {
+    await writeFile(join(home, ".codex", "config.toml"), text);
+    return (await readLocalFacts(environment)).config.fingerprint;
+  };
+
+  it("Codex·데스크톱 앱이 스스로 다시 쓰는 칸(다른 폴더 신뢰·화면 설정·TUI 안내·안내 숨김)과 칸 차례는 지문을 바꾸지 않고, 시험 조건 칸은 바꾼다(14단계 실기기)", async () => {
+    const before = await printOf(base);
+    const volatile = base + '[projects."C:/work/other"]\ntrust_level = "trusted"\n[desktop]\nappearanceTheme = "dark"\n[tui]\nmodel_availability_nux = true\n[notice]\nhide_full_access_warning = true\n';
+    expect(await printOf(volatile)).toBe(before);
+    expect(await printOf('approval_policy = "on-request"\nmodel = "gpt-test"\napprovals_reviewer = "auto_review"\nsandbox_mode = "workspace-write"\n\n[mcp_servers.docs]\ncommand = "docs-mcp"\n')).toBe(before);
+    for (const changed of [base.replace("on-request", "never"), base.replace("gpt-test", "gpt-other"), base.replace("docs-mcp", "docs-mcp-2"), base + '[hooks]\nstate = "x"\n', base + "[features]\nhooks = true\n"]) {
+      expect([changed, await printOf(changed)]).not.toEqual([changed, before]);
+    }
+    // 풀리지 않는 설정은 바이트 그대로 지문을 낸다
+    expect(await printOf("model = [")).not.toBe(before);
+  });
+});
 
 describe("로컬 계획", () => {
   it("첫 실행도 로컬 파일만 읽고 자식 실행·네트워크 연결은 0건이며 원격 정책은 확인 대기다", async () => {

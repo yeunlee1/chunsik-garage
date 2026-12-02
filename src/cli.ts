@@ -241,7 +241,8 @@ async function run(command: string | undefined, rest: string[], context: CliCont
     const lang = "lang" in args ? pickLang(args.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale) : "en";
     const { cwd, osRelease, ...hooks } = context.practice ?? {};
     const outcome = await runPractice(args, {
-      environment: { env: context.env, homedir: context.homedir, platform, osRelease: osRelease ?? release() },
+      // 설정 지문이 응시·정책 조회 폴더와 같은 임시 폴더를 보게 한다
+      environment: { env: context.env, homedir: context.homedir, platform, osRelease: osRelease ?? release(), tmpRoot: context.tmpdir ?? tmpdir() },
       stateDir: stateDir(context.homedir),
       tmpdir: context.tmpdir ?? tmpdir(),
       nowMs: () => context.clock?.nowMs ?? Date.now(),

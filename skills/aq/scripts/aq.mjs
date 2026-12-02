@@ -15508,7 +15508,7 @@ import { join as join37 } from "node:path";
 // src/practice/plan.ts
 import { createHash as createHash12 } from "node:crypto";
 import { createReadStream as createReadStream4 } from "node:fs";
-import { readdir as readdir13, readFile as readFile16, stat as stat10 } from "node:fs/promises";
+import { readdir as readdir13, readFile as readFile16, realpath as realpath6, stat as stat10 } from "node:fs/promises";
 import { tmpdir as tmpdir3 } from "node:os";
 import { delimiter, isAbsolute as isAbsolute5, join as join36, resolve as resolve12 } from "node:path";
 var VERIFIED_SHELL_ARGS = ["--no-daemon"];
@@ -15657,41 +15657,51 @@ async function readOptional(path) {
     return error.code === "ENOENT" ? "missing" : "unreadable";
   }
 }
-var VOLATILE_CONFIG_KEYS = /* @__PURE__ */ new Set(["projects", "desktop", "tui", "notice"]);
 var isPlainTable = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof Date);
-var isTomlInteger = (value) => typeof value === "bigint" || typeof value === "number" && Number.isInteger(value);
-function volatileShapeOk(doc) {
-  const projects = doc.projects;
-  if (projects !== void 0) {
-    if (!isPlainTable(projects)) return false;
-    for (const entry of Object.values(projects)) {
-      if (!isPlainTable(entry)) return false;
-      if (entry.trust_level !== void 0 && entry.trust_level !== "trusted" && entry.trust_level !== "untrusted") return false;
+var U32_MAX = 4294967295n;
+var isU32 = (value) => typeof value === "bigint" && value >= 0n && value <= U32_MAX;
+var comparable = (path, platform) => {
+  const slashed4 = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  return platform === "win32" ? slashed4.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : slashed4;
+};
+function nearRoots(path, roots, platform) {
+  const key = comparable(path, platform);
+  return roots.some((root) => {
+    const base = comparable(root, platform);
+    return key === base || base.startsWith(`${key}/`) || key.startsWith(`${base}/`);
+  });
+}
+function withoutVolatile(doc, roots, platform) {
+  const out = {};
+  for (const [key, value] of Object.entries(doc)) {
+    if (key === "projects" && isPlainTable(value)) {
+      const kept = {};
+      for (const [path, entry] of Object.entries(value)) {
+        const trustOnly = isPlainTable(entry) && Object.keys(entry).every((field) => field === "trust_level") && (entry.trust_level === "trusted" || entry.trust_level === "untrusted");
+        if (!trustOnly || nearRoots(path, roots, platform)) kept[path] = entry;
+      }
+      if (Object.keys(kept).length > 0) out[key] = kept;
+    } else if (key === "desktop" && isPlainTable(value)) {
+      continue;
+    } else if (key === "tui" && isPlainTable(value)) {
+      const kept = {};
+      for (const [field, inner] of Object.entries(value)) {
+        const auto = field === "model_availability_nux" && isPlainTable(inner) && Object.values(inner).every(isU32) || field === "screen_reader_detection_done" && typeof inner === "boolean";
+        if (!auto) kept[field] = inner;
+      }
+      if (Object.keys(kept).length > 0) out[key] = kept;
+    } else if (key === "notice" && isPlainTable(value)) {
+      const kept = {};
+      for (const [field, inner] of Object.entries(value)) {
+        const auto = field.startsWith("hide_") && typeof inner === "boolean" || field === "model_migrations" && isPlainTable(inner) && Object.values(inner).every((name) => typeof name === "string");
+        if (!auto) kept[field] = inner;
+      }
+      if (Object.keys(kept).length > 0) out[key] = kept;
+    } else {
+      out[key] = value;
     }
   }
-  if (doc.desktop !== void 0 && !isPlainTable(doc.desktop)) return false;
-  const tui = doc.tui;
-  if (tui !== void 0) {
-    if (!isPlainTable(tui)) return false;
-    const nux = tui.model_availability_nux;
-    if (nux !== void 0 && (!isPlainTable(nux) || !Object.values(nux).every(isTomlInteger))) return false;
-  }
-  const notice = doc.notice;
-  if (notice !== void 0) {
-    if (!isPlainTable(notice)) return false;
-    if (!Object.values(notice).every((value) => typeof value === "boolean" || isPlainTable(value))) return false;
-  }
-  return true;
-}
-var pathKey = (path, platform) => {
-  const slashed4 = path.replace(/\\/g, "/").replace(/\/+$/, "");
-  return platform === "win32" ? slashed4.toLowerCase() : slashed4;
-};
-function relevantProjects(projects, tmpRoot, platform) {
-  const tmp = pathKey(tmpRoot, platform);
-  return Object.fromEntries(
-    Object.entries(projects).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, value]) => [pathKey(path, platform), value]).filter(([key]) => key === tmp || tmp.startsWith(`${key}/`) || key.startsWith(`${tmp}/`))
-  );
+  return out;
 }
 function typed(value) {
   if (typeof value === "bigint") return `i:${value}`;
@@ -15713,23 +15723,27 @@ function typed(value) {
   }
   return null;
 }
-function configPart(bytes, text, tmpRoot, platform) {
+function configPart(bytes, roots, platform) {
+  const raw = Buffer.concat([Buffer.from("raw\0"), bytes]);
+  const text = bytes.toString("utf8");
+  if (!Buffer.from(text, "utf8").equals(bytes)) return raw;
   let doc;
   try {
-    doc = parse(text, { integersAsBigInt: true });
+    doc = parse(text.replace(/^﻿/, ""), { integersAsBigInt: true });
   } catch {
-    return bytes;
+    return raw;
   }
-  if (!volatileShapeOk(doc)) return bytes;
-  const kept = {};
-  for (const [key, value] of Object.entries(doc)) {
-    if (key === "projects") {
-      const relevant = relevantProjects(value, tmpRoot, platform);
-      if (Object.keys(relevant).length > 0) kept[key] = relevant;
-    } else if (!VOLATILE_CONFIG_KEYS.has(key)) kept[key] = value;
+  const encoded = typed(withoutVolatile(doc, roots, platform));
+  return encoded === null ? raw : Buffer.from(`parsed\0${encoded}`);
+}
+async function tempRoots(environment) {
+  const root = environment.tmpRoot ?? tmpdir3();
+  try {
+    const real = await realpath6(root);
+    return real === root ? [root] : [root, real];
+  } catch {
+    return [root];
   }
-  const encoded = typed(kept);
-  return encoded === null ? bytes : Buffer.from(encoded);
 }
 async function readConfigFacts(environment) {
   const home = codexHome(environment.env, environment.homedir);
@@ -15741,8 +15755,7 @@ async function readConfigFacts(environment) {
   else if (configBytes !== "missing") {
     doc = parseCodexConfig(configBytes.toString("utf8").replace(/^\uFEFF/, ""));
     status = doc === null ? "unparsable" : "ok";
-    const tmpRoot = environment.env.TEMP ?? environment.env.TMP ?? tmpdir3();
-    parts.push(Buffer.from("config.toml\0"), doc === null ? configBytes : configPart(configBytes, configBytes.toString("utf8").replace(/^﻿/, ""), tmpRoot, environment.platform));
+    parts.push(Buffer.from("config.toml\0"), configPart(configBytes, await tempRoots(environment), environment.platform));
   }
   let rulesFiles = 0;
   let allowRules = 0;
@@ -15995,7 +16008,7 @@ async function runStartStep(options) {
 
 // src/practice/public.ts
 import { createHash as createHash16, randomBytes as randomBytes5 } from "node:crypto";
-import { appendFile as appendFile2, mkdir as mkdir14, readdir as readdir15, readFile as readFile18, realpath as realpath7, rename as rename10, rm as rm10, writeFile as writeFile9 } from "node:fs/promises";
+import { appendFile as appendFile2, mkdir as mkdir14, readdir as readdir15, readFile as readFile18, realpath as realpath8, rename as rename10, rm as rm10, writeFile as writeFile9 } from "node:fs/promises";
 import { dirname as dirname12, join as join40, parse as parse4 } from "node:path";
 
 // src/practice/runner.ts
@@ -16930,7 +16943,7 @@ async function runOne(options, files, env, item2, timeoutMs) {
 
 // src/practice/submission.ts
 import { createHash as createHash15, randomBytes as randomBytes4 } from "node:crypto";
-import { lstat as lstat10, mkdir as mkdir13, readdir as readdir14, readFile as readFile17, realpath as realpath6, rename as rename9, rm as rm9, writeFile as writeFile8 } from "node:fs/promises";
+import { lstat as lstat10, mkdir as mkdir13, readdir as readdir14, readFile as readFile17, realpath as realpath7, rename as rename9, rm as rm9, writeFile as writeFile8 } from "node:fs/promises";
 import { dirname as dirname11, isAbsolute as isAbsolute6, join as join39, relative as relative7, sep as sep2 } from "node:path";
 var hashOf2 = (body) => createHash15("sha256").update(body).digest("hex");
 function manifestFingerprint(files) {
@@ -16944,7 +16957,7 @@ async function snapshotAllowed(workspace, allowed) {
   try {
     const top = await lstat10(workspace);
     if (top.isSymbolicLink() || !top.isDirectory()) return { status: "special_file" };
-    root = await realpath6(workspace);
+    root = await realpath7(workspace);
   } catch {
     return { status: "io_error" };
   }
@@ -16974,7 +16987,7 @@ async function snapshotAllowed(workspace, allowed) {
     }
     const full = join39(workspace, ...parts);
     try {
-      const real = await realpath6(full);
+      const real = await realpath7(full);
       const inside2 = relative7(root, real);
       if (inside2 === "" || inside2 === ".." || inside2.startsWith(`..${sep2}`) || isAbsolute6(inside2)) return { status: "outside_workspace" };
       const body = await readFile17(full);
@@ -17096,7 +17109,7 @@ async function deskOpen(root, marker2) {
   try {
     const mark = JSON.parse(await readFile18(join40(root, MARKER_DIR, DESK_FILE), "utf8"));
     if (mark?.open !== true || mark.itemToken !== marker2.itemToken || typeof mark.pid !== "number" || typeof mark.root !== "string") return false;
-    if (!samePath(await realpath7(root), mark.root)) return false;
+    if (!samePath(await realpath8(root), mark.root)) return false;
     return processExists(mark.pid);
   } catch {
     return false;
@@ -17457,7 +17470,7 @@ var PublicDesk = class {
   }
   /** 창구 열림 표시를 쓴다(닫으면 open이 거짓이다) */
   async writeMark(open9) {
-    const mark = { open: open9, itemToken: this.options.marker.itemToken, root: await realpath7(this.options.workspace), pid: process.pid };
+    const mark = { open: open9, itemToken: this.options.marker.itemToken, root: await realpath8(this.options.workspace), pid: process.pid };
     await mkdir14(this.dir(""), { recursive: true });
     const temp = join40(this.dir(""), `${DESK_FILE}.${randomBytes5(4).toString("hex")}.tmp`);
     await writeFile9(temp, JSON.stringify(mark));
@@ -17695,7 +17708,7 @@ import { join as join43 } from "node:path";
 
 // src/practice/supervisor.ts
 import { createHash as createHash19, randomBytes as randomBytes6 } from "node:crypto";
-import { lstat as lstat12, mkdir as mkdir16, readFile as readFile20, realpath as realpath9, rm as rm11 } from "node:fs/promises";
+import { lstat as lstat12, mkdir as mkdir16, readFile as readFile20, realpath as realpath10, rm as rm11 } from "node:fs/promises";
 import { tmpdir as tmpdir6 } from "node:os";
 import { basename as basename9, dirname as dirname14, join as join42 } from "node:path";
 
@@ -17813,7 +17826,7 @@ async function gradeItem(options) {
 
 // src/practice/workspace.ts
 import { createHash as createHash18 } from "node:crypto";
-import { lstat as lstat11, mkdir as mkdir15, mkdtemp as mkdtemp4, readdir as readdir16, readFile as readFile19, realpath as realpath8, writeFile as writeFile10 } from "node:fs/promises";
+import { lstat as lstat11, mkdir as mkdir15, mkdtemp as mkdtemp4, readdir as readdir16, readFile as readFile19, realpath as realpath9, writeFile as writeFile10 } from "node:fs/promises";
 import { tmpdir as tmpdir5 } from "node:os";
 import { dirname as dirname13, join as join41 } from "node:path";
 function gitSkeleton(platform = process.platform) {
@@ -17872,7 +17885,7 @@ async function createWorkspace(options) {
   const expected = treeFingerprint(files);
   const read = await readTree2(dir, (path) => path === MARKER_DIR);
   if (read === null || treeFingerprint(read) !== expected) throw new Error("workspace content mismatch");
-  const realDir = normalizePath(await realpath8(dir));
+  const realDir = normalizePath(await realpath9(dir));
   return { dir, realDir, fingerprint: expected };
 }
 
@@ -17933,8 +17946,8 @@ async function removeWorkspace(record, root, options = {}) {
   try {
     const info = await lstat12(path);
     if (info.isSymbolicLink() || !info.isDirectory()) return false;
-    real = await realpath9(path);
-    realRoot = await realpath9(root);
+    real = await realpath10(path);
+    realRoot = await realpath10(root);
   } catch {
     return false;
   }
@@ -18821,7 +18834,7 @@ function runNoticeText(notice, lang) {
 }
 
 // src/commands/self.ts
-import { realpath as realpath10 } from "node:fs/promises";
+import { realpath as realpath11 } from "node:fs/promises";
 import { basename as basename10, dirname as dirname15 } from "node:path";
 var SELF_SKILL_NAMES = ["aq"];
 var SELF_PLUGIN_NAMES = ["chunsik-garage"];
@@ -18830,7 +18843,7 @@ async function selfIdentity(entryFile) {
   const skillRealPaths = [];
   if (basename10(entryFile) === BUNDLE_FILE && basename10(dirname15(entryFile)) === "scripts") {
     try {
-      skillRealPaths.push(normalizePath(await realpath10(dirname15(dirname15(entryFile)))));
+      skillRealPaths.push(normalizePath(await realpath11(dirname15(dirname15(entryFile)))));
     } catch {
     }
   }
@@ -20051,7 +20064,7 @@ function openInBrowser(path, platform = process.platform, start = spawn3) {
 }
 
 // src/commands/clean.ts
-import { lstat as lstat14, readdir as readdir18, realpath as realpath11 } from "node:fs/promises";
+import { lstat as lstat14, readdir as readdir18, realpath as realpath12 } from "node:fs/promises";
 import { join as join50 } from "node:path";
 var isMissing7 = (error) => error?.code === "ENOENT";
 async function lstatOrNull(path) {
@@ -20128,7 +20141,7 @@ async function clean(dir, level, nowMs = Date.now()) {
   const dirInfo = await lstatOrNull(dir);
   if (dirInfo === null) return report;
   const boundary = await expectedRealDir(dir);
-  if (dirInfo.isSymbolicLink() || normalizePath(await realpath11(dir)) !== boundary) {
+  if (dirInfo.isSymbolicLink() || normalizePath(await realpath12(dir)) !== boundary) {
     report.link = true;
     return report;
   }
@@ -20422,7 +20435,8 @@ async function run(command, rest, context) {
     const lang = "lang" in args2 ? pickLang(args2.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale) : "en";
     const { cwd, osRelease, ...hooks } = context.practice ?? {};
     const outcome = await runPractice(args2, {
-      environment: { env: context.env, homedir: context.homedir, platform, osRelease: osRelease ?? release() },
+      // 설정 지문이 응시·정책 조회 폴더와 같은 임시 폴더를 보게 한다
+      environment: { env: context.env, homedir: context.homedir, platform, osRelease: osRelease ?? release(), tmpRoot: context.tmpdir ?? tmpdir8() },
       stateDir: stateDir(context.homedir),
       tmpdir: context.tmpdir ?? tmpdir8(),
       nowMs: () => context.clock?.nowMs ?? Date.now(),

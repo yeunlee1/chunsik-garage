@@ -1,6 +1,6 @@
 // 2교시 로컬 계획과 두 번의 동의(첫 실행·캐시·조회 거절·조회만 승인·낡은 승인·비용 상한 집행 불가·상한 변경, 확인창 명령)를 시험한다. 자식 실행과 네트워크 연결 시도를 센다
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stateDir } from "../../src/state/folder.ts";
@@ -92,16 +92,17 @@ describe("설정 지문", () => {
   const nl = String.fromCharCode(10);
   const lines = (...rows: string[]): string => rows.join(nl) + nl;
   const base = lines('model = "gpt-test"', 'approval_policy = "on-request"', 'sandbox_mode = "workspace-write"', 'approvals_reviewer = "auto_review"', "[mcp_servers.docs]", 'command = "docs-mcp"');
-  /** 응시·정책 조회 폴더가 생기는 임시 폴더 */
+  /** 응시·정책 조회 폴더가 생기는 임시 폴더(계획 환경으로 넘긴다) */
   const tmpRoot = (): string => join(home, "tmp");
-  const printOf = async (text: string): Promise<string | null> => {
+  const printOf = async (text: string, root: string = tmpRoot()): Promise<string | null> => {
     await writeFile(join(home, ".codex", "config.toml"), text);
-    return (await readLocalFacts({ ...environment, env: { ...environment.env, TEMP: tmpRoot() } })).config.fingerprint;
+    return (await readLocalFacts({ ...environment, env: { ...environment.env, TEMP: join(home, "elsewhere-temp") }, tmpRoot: root })).config.fingerprint;
   };
+  const trust = (path: string, level = "trusted"): string => lines("[projects.'" + path + "']", 'trust_level = "' + level + '"');
 
-  it("Codex·데스크톱 앱이 스스로 다시 쓰는 칸(다른 폴더 신뢰·화면 설정·TUI 안내·안내 숨김)과 칸 차례는 지문을 바꾸지 않고, 시험 조건 칸은 바꾼다(14단계 실기기)", async () => {
+  it("Codex·데스크톱 앱이 스스로 다시 쓰는 칸(꼴이 맞는 다른 폴더 신뢰·화면 설정·TUI 안내·안내 숨김)과 칸 차례는 지문을 바꾸지 않고, 시험 조건 칸은 바꾼다(14단계 실기기)", async () => {
     const before = await printOf(base);
-    const volatile = base + lines('[projects."C:/work/other"]', 'trust_level = "trusted"', "[desktop]", 'appearanceTheme = "dark"', "[tui.model_availability_nux]", '"model-example" = 1', "[notice]", "hide_full_access_warning = true");
+    const volatile = base + trust("C:/work/other") + lines("[desktop]", 'appearanceTheme = "dark"', "[tui]", "screen_reader_detection_done = true", "[tui.model_availability_nux]", '"model-example" = 1', "[notice]", "hide_full_access_warning = true", "[notice.model_migrations]", 'old = "new"');
     expect(await printOf(volatile)).toBe(before);
     expect(await printOf(lines('approval_policy = "on-request"', 'model = "gpt-test"', 'approvals_reviewer = "auto_review"', 'sandbox_mode = "workspace-write"', "", "[mcp_servers.docs]", 'command = "docs-mcp"'))).toBe(before);
     for (const changed of [base.replace("on-request", "never"), base.replace("gpt-test", "gpt-other"), base.replace("docs-mcp", "docs-mcp-2"), base + lines("[hooks]", 'state = "x"'), base + lines("[features]", "hooks = true")]) {
@@ -115,17 +116,38 @@ describe("설정 지문", () => {
     expect(await printOf("model = [")).not.toBe(before);
   });
 
-  it("응시·정책 조회 폴더가 생기는 임시 폴더와 같거나 그 위·아래 경로의 신뢰 변경은 지문을 바꾼다", async () => {
+  it("응시·정책 조회에 쓰는 임시 폴더(계획 환경으로 넘긴 것)와 같거나 그 위·아래 경로의 신뢰 변경은 지문을 바꾸고, 키는 원본 그대로 견준다", async () => {
     const before = await printOf(base);
-    const parent = join(home);
-    for (const path of [tmpRoot(), parent, join(tmpRoot(), "aq-practice-ledger-x")]) {
-      const trusted = await printOf(base + lines("[projects.'" + path + "']", 'trust_level = "trusted"'));
+    for (const path of [tmpRoot(), home, join(tmpRoot(), "aq-practice-ledger-x")]) {
+      const trusted = await printOf(base + trust(path));
       expect([path, trusted]).not.toEqual([path, before]);
-      // 대소문자·구분자만 다른 경로도 같은 경로로 본다(Windows)
-      expect(await printOf(base + lines("[projects.'" + path.toUpperCase().split(String.fromCharCode(92)).join("/") + "']", 'trust_level = "trusted"'))).toBe(trusted);
-      expect(await printOf(base + lines("[projects.'" + path + "']", 'trust_level = "untrusted"'))).not.toBe(trusted);
+      expect(await printOf(base + trust(path, "untrusted"))).not.toBe(trusted);
+      // 대소문자·구분자만 다른 키도 이 폴더의 항목으로 보아 남기고, 원본 키를 그대로 적는다
+      const variant = path.toUpperCase().split(String.fromCharCode(92)).join("/");
+      const other = await printOf(base + trust(variant));
+      expect([variant, other]).not.toEqual([variant, before]);
+      expect(other).not.toBe(trusted);
     }
-    expect(await printOf(base + lines("[projects.'" + join(home, "elsewhere") + "']", 'trust_level = "trusted"'))).toBe(before);
+    expect(await printOf(base + trust(join(home, "elsewhere")))).toBe(before);
+    // 환경 변수 TEMP가 다른 곳을 가리켜도 계획 환경의 임시 폴더를 본다
+    expect(await printOf(base + trust(join(home, "elsewhere-temp")))).toBe(before);
+    // 같은 폴더를 가리키는 두 키가 있으면 앞 키의 신뢰를 바꿔도 지문이 바뀐다
+    const pair = (first: string): string => base + trust(tmpRoot(), first) + trust(tmpRoot().toUpperCase(), "trusted");
+    expect(await printOf(pair("untrusted"))).not.toBe(await printOf(pair("trusted")));
+    // 유니코드 대소문자는 합치지 않는다(서로 다른 폴더)
+    const dotted = join(tmpRoot(), String.fromCharCode(0x130));
+    const combining = join(tmpRoot(), "i" + String.fromCharCode(0x307));
+    expect(await printOf(base + trust(dotted))).not.toBe(await printOf(base + trust(combining)));
+  });
+
+  it("임시 폴더가 정션이면 그 실제 경로에 걸린 신뢰 변경도 지문을 바꾼다", async () => {
+    const real = join(home, "real-temp");
+    const link = join(home, "linked-temp");
+    await mkdir(real, { recursive: true });
+    await symlink(real, link, "junction");
+    const before = await printOf(base, link);
+    expect(await printOf(base + trust(real), link)).not.toBe(before);
+    expect(await printOf(base + trust(join(home, "unrelated")), link)).toBe(before);
   });
 
   it("TOML 값의 종류를 지킨다: 날짜와 같은 글자의 문자열, 서로 다른 비유한 수, 정수와 소수점 실수는 지문이 다르다", async () => {
@@ -142,12 +164,18 @@ describe("설정 지문", () => {
     expect(new Set(prints).size).toBe(prints.length);
   });
 
-  it("빼는 칸이 Codex가 읽지 못하는 모양으로 바뀌면 그 변화도 지문을 바꾼다", async () => {
+  it("자동으로 다시 쓰는 칸이라도 Codex가 받아들이는 종류·범위가 아니면 지문에 남는다", async () => {
     const valid = await printOf(base + lines("[tui.model_availability_nux]", '"model-example" = 1'));
+    expect(valid).toBe(await printOf(base));
+    for (const bad of ["1.0", "-1", "4294967296"]) expect([bad, await printOf(base + lines("[tui.model_availability_nux]", '"model-example" = ' + bad))]).not.toEqual([bad, valid]);
     expect(await printOf(base + lines("[tui]", "model_availability_nux = true"))).not.toBe(valid);
-    expect(await printOf(base + lines("[projects.'C:/work/other']", 'trust_level = "maybe"'))).not.toBe(valid);
-    expect(await printOf(base + lines("desktop = 3"))).not.toBe(valid);
+    expect(await printOf(base + lines("[tui]", 'animations = "yes"'))).not.toBe(valid);
+    expect(await printOf(base + lines("[notice.hide_full_access_warning]", "x = true"))).not.toBe(valid);
+    expect(await printOf(base + lines("[notice.model_migrations]", "old = 1"))).not.toBe(valid);
     expect(await printOf(base + lines("[notice]", 'hide_full_access_warning = "yes"'))).not.toBe(valid);
+    expect(await printOf(base + trust("C:/work/other", "maybe"))).not.toBe(valid);
+    expect(await printOf(base + lines("[projects.'C:/work/other']", 'trust_level = "trusted"', 'note = "x"'))).not.toBe(valid);
+    expect(await printOf(base + lines("desktop = 3"))).not.toBe(valid);
   });
 });
 

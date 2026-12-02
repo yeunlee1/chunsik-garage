@@ -2,7 +2,9 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { parse as parseToml } from "smol-toml";
 import { codexHome } from "../adapters/codex/locate.ts";
 import { isTable, parseCodexConfig, type TomlTable } from "../scan/codex-config.ts";
 import { safetyOf } from "../scan/codex-settings.ts";
@@ -237,29 +239,106 @@ async function readOptional(path: string): Promise<Buffer | "missing" | "unreada
 }
 
 /**
- * 설정 지문에서 빼는 칸: Codex·데스크톱 앱·작업자 도구가 평소에 스스로 다시 쓰는 칸이고 시험 조건과 상관없다.
- * 다른 폴더의 신뢰 목록(projects), 데스크톱 앱 화면 설정(desktop), TUI 안내(tui), 안내 숨김(notice)이다(14단계 실기기에서 확인)
+ * 설정 지문에서 빼는 칸: Codex·데스크톱 앱·작업자 도구가 평소에 스스로 다시 쓰는 칸이다(14단계 실기기에서 계획 뒤 설정 파일이 사람 손 없이 다시 쓰여 확인 단계가 멈췄다).
+ * 다른 폴더의 신뢰 목록(projects, 단 응시·정책 조회가 쓰는 임시 폴더 경로에 걸린 항목은 남긴다), 데스크톱 앱 화면 설정(desktop), 대화형 TUI 안내(tui), 대화형 안내 숨김(notice)이다.
+ * 비대화형 응시(codex exec --json)의 승인·도구·권한에 쓰이지 않는 것을 Codex 0.172.0 공개 소스로 확인했다. 모양이 Codex가 읽지 못하는 꼴이면 빼지 않는다
  */
 const VOLATILE_CONFIG_KEYS: ReadonlySet<string> = new Set(["projects", "desktop", "tui", "notice"]);
 
-/** 키를 정렬한 JSON(같은 설정이면 칸 차례와 서식이 달라도 같다) */
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value !== null && typeof value === "object" && typeof (value as { toJSON?: unknown }).toJSON !== "function") {
-    const table = value as Record<string, unknown>;
-    return `{${Object.keys(table)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical(table[key])}`)
-      .join(",")}}`;
+type Toml = Record<string, unknown>;
+const isPlainTable = (value: unknown): value is Toml => value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof Date);
+const isTomlInteger = (value: unknown): boolean => typeof value === "bigint" || (typeof value === "number" && Number.isInteger(value));
+
+/** 빼는 칸이 Codex가 읽는 모양인지. 아니면 그 변화도 알아야 하므로 이 칸들을 빼지 않는다 */
+function volatileShapeOk(doc: Toml): boolean {
+  const projects = doc.projects;
+  if (projects !== undefined) {
+    if (!isPlainTable(projects)) return false;
+    for (const entry of Object.values(projects)) {
+      if (!isPlainTable(entry)) return false;
+      if (entry.trust_level !== undefined && entry.trust_level !== "trusted" && entry.trust_level !== "untrusted") return false;
+    }
   }
-  // 아주 큰 정수는 BigInt로 풀린다(JSON으로 못 바꾼다)
-  if (typeof value === "bigint") return `${value}n`;
-  return JSON.stringify(value) ?? "null";
+  if (doc.desktop !== undefined && !isPlainTable(doc.desktop)) return false;
+  const tui = doc.tui;
+  if (tui !== undefined) {
+    if (!isPlainTable(tui)) return false;
+    const nux = tui.model_availability_nux;
+    if (nux !== undefined && (!isPlainTable(nux) || !Object.values(nux).every(isTomlInteger))) return false;
+  }
+  const notice = doc.notice;
+  if (notice !== undefined) {
+    if (!isPlainTable(notice)) return false;
+    if (!Object.values(notice).every((value) => typeof value === "boolean" || isPlainTable(value))) return false;
+  }
+  return true;
 }
 
-/** 설정 파일의 지문 재료: 풀리면 자주 바뀌는 칸을 뺀 해석 결과, 풀리지 않으면 바이트 그대로 */
-const configPart = (bytes: Buffer, doc: TomlTable | null): Buffer =>
-  doc === null ? bytes : Buffer.from(canonical(Object.fromEntries(Object.entries(doc).filter(([key]) => !VOLATILE_CONFIG_KEYS.has(key)))));
+/** 경로를 견줄 꼴(구분자를 /로, 끝의 /를 빼고, Windows는 대소문자를 무시) */
+const pathKey = (path: string, platform: NodeJS.Platform): string => {
+  const slashed = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  return platform === "win32" ? slashed.toLowerCase() : slashed;
+};
+
+/** 신뢰 목록 가운데 임시 폴더(응시·정책 조회 폴더가 생기는 곳)와 같거나 그 위·아래 경로의 항목만 남긴다 */
+function relevantProjects(projects: Toml, tmpRoot: string, platform: NodeJS.Platform): Toml {
+  const tmp = pathKey(tmpRoot, platform);
+  // 경로는 견주는 꼴로 바꿔 적는다(같은 폴더를 대소문자·구분자만 달리 적어도 같은 지문)
+  return Object.fromEntries(
+    Object.entries(projects)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([path, value]) => [pathKey(path, platform), value] as const)
+      .filter(([key]) => key === tmp || tmp.startsWith(`${key}/`) || key.startsWith(`${tmp}/`)),
+  );
+}
+
+/**
+ * 값의 TOML 종류를 지키는 정규화(키는 정렬). 정수(BigInt)·실수·문자열·참거짓·배열·표를 서로 다르게 적는다.
+ * 날짜·시각은 해석하며 정밀도가 줄 수 있어 null을 돌려준다(부른 쪽이 원문 바이트로 대신 센다)
+ */
+function typed(value: unknown): string | null {
+  if (typeof value === "bigint") return `i:${value}`;
+  if (typeof value === "number") return `f:${Object.is(value, -0) ? "-0" : String(value)}`;
+  if (typeof value === "string") return `s:${JSON.stringify(value)}`;
+  if (typeof value === "boolean") return `b:${value}`;
+  if (Array.isArray(value)) {
+    const items = value.map(typed);
+    return items.includes(null) ? null : `[${items.join(",")}]`;
+  }
+  if (isPlainTable(value)) {
+    const fields: string[] = [];
+    for (const key of Object.keys(value).sort()) {
+      const inner = typed(value[key]);
+      if (inner === null) return null;
+      fields.push(`${JSON.stringify(key)}:${inner}`);
+    }
+    return `{${fields.join(",")}}`;
+  }
+  return null;
+}
+
+/**
+ * 설정 파일의 지문 재료. 정수를 모두 BigInt로 다시 풀어 종류를 지키고, 자주 바뀌는 칸을 뺀(신뢰 목록은 임시 폴더 경로에 걸린 것만 남긴) 정규화 결과를 쓴다.
+ * 풀리지 않거나, 빼는 칸의 모양이 맞지 않거나, 날짜처럼 종류를 다 지키지 못하는 값이 있으면 바이트 그대로 쓴다
+ */
+function configPart(bytes: Buffer, text: string, tmpRoot: string, platform: NodeJS.Platform): Buffer {
+  let doc: Toml;
+  try {
+    doc = parseToml(text, { integersAsBigInt: true }) as Toml;
+  } catch {
+    return bytes;
+  }
+  if (!volatileShapeOk(doc)) return bytes;
+  const kept: Toml = {};
+  for (const [key, value] of Object.entries(doc)) {
+    if (key === "projects") {
+      const relevant = relevantProjects(value as Toml, tmpRoot, platform);
+      if (Object.keys(relevant).length > 0) kept[key] = relevant;
+    } else if (!VOLATILE_CONFIG_KEYS.has(key)) kept[key] = value;
+  }
+  const encoded = typed(kept);
+  return encoded === null ? bytes : Buffer.from(encoded);
+}
 
 async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFacts> {
   const home = codexHome(environment.env, environment.homedir);
@@ -271,7 +350,8 @@ async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFact
   else if (configBytes !== "missing") {
     doc = parseCodexConfig(configBytes.toString("utf8").replace(/^\uFEFF/, ""));
     status = doc === null ? "unparsable" : "ok";
-    parts.push(Buffer.from("config.toml\0"), configPart(configBytes, doc));
+    const tmpRoot = environment.env.TEMP ?? environment.env.TMP ?? tmpdir();
+    parts.push(Buffer.from("config.toml\0"), doc === null ? configBytes : configPart(configBytes, configBytes.toString("utf8").replace(/^﻿/, ""), tmpRoot, environment.platform));
   }
   let rulesFiles = 0;
   let allowRules = 0;

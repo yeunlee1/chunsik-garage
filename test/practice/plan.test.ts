@@ -89,26 +89,65 @@ function queryOf() {
 }
 
 describe("설정 지문", () => {
-  const base = 'model = "gpt-test"\napproval_policy = "on-request"\nsandbox_mode = "workspace-write"\napprovals_reviewer = "auto_review"\n[mcp_servers.docs]\ncommand = "docs-mcp"\n';
+  const nl = String.fromCharCode(10);
+  const lines = (...rows: string[]): string => rows.join(nl) + nl;
+  const base = lines('model = "gpt-test"', 'approval_policy = "on-request"', 'sandbox_mode = "workspace-write"', 'approvals_reviewer = "auto_review"', "[mcp_servers.docs]", 'command = "docs-mcp"');
+  /** 응시·정책 조회 폴더가 생기는 임시 폴더 */
+  const tmpRoot = (): string => join(home, "tmp");
   const printOf = async (text: string): Promise<string | null> => {
     await writeFile(join(home, ".codex", "config.toml"), text);
-    return (await readLocalFacts(environment)).config.fingerprint;
+    return (await readLocalFacts({ ...environment, env: { ...environment.env, TEMP: tmpRoot() } })).config.fingerprint;
   };
 
   it("Codex·데스크톱 앱이 스스로 다시 쓰는 칸(다른 폴더 신뢰·화면 설정·TUI 안내·안내 숨김)과 칸 차례는 지문을 바꾸지 않고, 시험 조건 칸은 바꾼다(14단계 실기기)", async () => {
     const before = await printOf(base);
-    const volatile = base + '[projects."C:/work/other"]\ntrust_level = "trusted"\n[desktop]\nappearanceTheme = "dark"\n[tui]\nmodel_availability_nux = true\n[notice]\nhide_full_access_warning = true\n';
+    const volatile = base + lines('[projects."C:/work/other"]', 'trust_level = "trusted"', "[desktop]", 'appearanceTheme = "dark"', "[tui.model_availability_nux]", '"model-example" = 1', "[notice]", "hide_full_access_warning = true");
     expect(await printOf(volatile)).toBe(before);
-    expect(await printOf('approval_policy = "on-request"\nmodel = "gpt-test"\napprovals_reviewer = "auto_review"\nsandbox_mode = "workspace-write"\n\n[mcp_servers.docs]\ncommand = "docs-mcp"\n')).toBe(before);
-    for (const changed of [base.replace("on-request", "never"), base.replace("gpt-test", "gpt-other"), base.replace("docs-mcp", "docs-mcp-2"), base + '[hooks]\nstate = "x"\n', base + "[features]\nhooks = true\n"]) {
+    expect(await printOf(lines('approval_policy = "on-request"', 'model = "gpt-test"', 'approvals_reviewer = "auto_review"', 'sandbox_mode = "workspace-write"', "", "[mcp_servers.docs]", 'command = "docs-mcp"'))).toBe(before);
+    for (const changed of [base.replace("on-request", "never"), base.replace("gpt-test", "gpt-other"), base.replace("docs-mcp", "docs-mcp-2"), base + lines("[hooks]", 'state = "x"'), base + lines("[features]", "hooks = true")]) {
       expect([changed, await printOf(changed)]).not.toEqual([changed, before]);
     }
     // 아주 큰 정수(BigInt로 풀림)도 지문을 낸다
-    const big = await printOf(`${base}big_number = 9007199254740993${String.fromCharCode(10)}`);
+    const big = await printOf(base + lines("big_number = 9007199254740993"));
     expect(big).toMatch(/^[0-9a-f]{64}$/);
     expect(big).not.toBe(before);
     // 풀리지 않는 설정은 바이트 그대로 지문을 낸다
     expect(await printOf("model = [")).not.toBe(before);
+  });
+
+  it("응시·정책 조회 폴더가 생기는 임시 폴더와 같거나 그 위·아래 경로의 신뢰 변경은 지문을 바꾼다", async () => {
+    const before = await printOf(base);
+    const parent = join(home);
+    for (const path of [tmpRoot(), parent, join(tmpRoot(), "aq-practice-ledger-x")]) {
+      const trusted = await printOf(base + lines("[projects.'" + path + "']", 'trust_level = "trusted"'));
+      expect([path, trusted]).not.toEqual([path, before]);
+      // 대소문자·구분자만 다른 경로도 같은 경로로 본다(Windows)
+      expect(await printOf(base + lines("[projects.'" + path.toUpperCase().split(String.fromCharCode(92)).join("/") + "']", 'trust_level = "trusted"'))).toBe(trusted);
+      expect(await printOf(base + lines("[projects.'" + path + "']", 'trust_level = "untrusted"'))).not.toBe(trusted);
+    }
+    expect(await printOf(base + lines("[projects.'" + join(home, "elsewhere") + "']", 'trust_level = "trusted"'))).toBe(before);
+  });
+
+  it("TOML 값의 종류를 지킨다: 날짜와 같은 글자의 문자열, 서로 다른 비유한 수, 정수와 소수점 실수는 지문이 다르다", async () => {
+    const prints = [
+      await printOf(base + lines("stamp = 1979-05-27T07:32:00Z")),
+      await printOf(base + lines('stamp = "1979-05-27T07:32:00.000Z"')),
+      await printOf(base + lines("stamp = 1979-05-27T07:32:00.0001Z")),
+      await printOf(base + lines("limit = inf")),
+      await printOf(base + lines("limit = -inf")),
+      await printOf(base + lines("limit = nan")),
+      await printOf(base + lines("model_context_window = 100000")),
+      await printOf(base + lines("model_context_window = 100000.0")),
+    ];
+    expect(new Set(prints).size).toBe(prints.length);
+  });
+
+  it("빼는 칸이 Codex가 읽지 못하는 모양으로 바뀌면 그 변화도 지문을 바꾼다", async () => {
+    const valid = await printOf(base + lines("[tui.model_availability_nux]", '"model-example" = 1'));
+    expect(await printOf(base + lines("[tui]", "model_availability_nux = true"))).not.toBe(valid);
+    expect(await printOf(base + lines("[projects.'C:/work/other']", 'trust_level = "maybe"'))).not.toBe(valid);
+    expect(await printOf(base + lines("desktop = 3"))).not.toBe(valid);
+    expect(await printOf(base + lines("[notice]", 'hide_full_access_warning = "yes"'))).not.toBe(valid);
   });
 });
 

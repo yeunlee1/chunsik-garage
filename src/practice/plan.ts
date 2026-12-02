@@ -252,6 +252,8 @@ function canonical(value: unknown): string {
       .map((key) => `${JSON.stringify(key)}:${canonical(table[key])}`)
       .join(",")}}`;
   }
+  // 아주 큰 정수는 BigInt로 풀린다(JSON으로 못 바꾼다)
+  if (typeof value === "bigint") return `${value}n`;
   return JSON.stringify(value) ?? "null";
 }
 

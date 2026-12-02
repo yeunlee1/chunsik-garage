@@ -15663,6 +15663,7 @@ function canonical(value) {
     const table = value;
     return `{${Object.keys(table).sort().map((key) => `${JSON.stringify(key)}:${canonical(table[key])}`).join(",")}}`;
   }
+  if (typeof value === "bigint") return `${value}n`;
   return JSON.stringify(value) ?? "null";
 }
 var configPart = (bytes, doc) => doc === null ? bytes : Buffer.from(canonical(Object.fromEntries(Object.entries(doc).filter(([key]) => !VOLATILE_CONFIG_KEYS.has(key)))));

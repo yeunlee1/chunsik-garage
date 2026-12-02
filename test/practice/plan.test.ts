@@ -103,6 +103,10 @@ describe("설정 지문", () => {
     for (const changed of [base.replace("on-request", "never"), base.replace("gpt-test", "gpt-other"), base.replace("docs-mcp", "docs-mcp-2"), base + '[hooks]\nstate = "x"\n', base + "[features]\nhooks = true\n"]) {
       expect([changed, await printOf(changed)]).not.toEqual([changed, before]);
     }
+    // 아주 큰 정수(BigInt로 풀림)도 지문을 낸다
+    const big = await printOf(`${base}big_number = 9007199254740993${String.fromCharCode(10)}`);
+    expect(big).toMatch(/^[0-9a-f]{64}$/);
+    expect(big).not.toBe(before);
     // 풀리지 않는 설정은 바이트 그대로 지문을 낸다
     expect(await printOf("model = [")).not.toBe(before);
   });

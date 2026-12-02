@@ -1,7 +1,7 @@
 // 춘식이 정비소 AQ 점검 실행 파일. src/를 묶은 빌드 결과라 직접 고치지 않는다.
 
 // src/cli.ts
-import { homedir, release, tmpdir as tmpdir7 } from "node:os";
+import { homedir, release, tmpdir as tmpdir8 } from "node:os";
 
 // src/commands/badge.ts
 import { mkdir as mkdir2, rename, rm, writeFile } from "node:fs/promises";
@@ -5837,8 +5837,8 @@ async function writeResult(stateDir2, stamp, result) {
   await writeJson(path, result);
   return path;
 }
-async function writeTempResult(tmpdir8, stamp, result) {
-  const path = join9(tmpdir8, `${TEMP_PREFIX}${stamp}.json`);
+async function writeTempResult(tmpdir9, stamp, result) {
+  const path = join9(tmpdir9, `${TEMP_PREFIX}${stamp}.json`);
   await writeJson(path, result);
   return path;
 }
@@ -5849,8 +5849,8 @@ async function writeReport(stateDir2, stamp, html) {
   await writeText(path, html);
   return path;
 }
-async function writeTempReport(tmpdir8, stamp, html) {
-  const path = join9(tmpdir8, `${TEMP_REPORT_PREFIX}${stamp}.html`);
+async function writeTempReport(tmpdir9, stamp, html) {
+  const path = join9(tmpdir9, `${TEMP_REPORT_PREFIX}${stamp}.html`);
   await writeText(path, html);
   return path;
 }
@@ -15508,7 +15508,8 @@ import { join as join37 } from "node:path";
 // src/practice/plan.ts
 import { createHash as createHash12 } from "node:crypto";
 import { createReadStream as createReadStream4 } from "node:fs";
-import { readdir as readdir13, readFile as readFile16, stat as stat10 } from "node:fs/promises";
+import { readdir as readdir13, readFile as readFile16, realpath as realpath6, stat as stat10 } from "node:fs/promises";
+import { tmpdir as tmpdir3 } from "node:os";
 import { delimiter, isAbsolute as isAbsolute5, join as join36, resolve as resolve12 } from "node:path";
 var VERIFIED_SHELL_ARGS = ["--no-daemon"];
 var sha = (data) => createHash12("sha256").update(data).digest("hex");
@@ -15656,6 +15657,94 @@ async function readOptional(path) {
     return error.code === "ENOENT" ? "missing" : "unreadable";
   }
 }
+var isPlainTable = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof Date);
+var U32_MAX = 4294967295n;
+var isU32 = (value) => typeof value === "bigint" && value >= 0n && value <= U32_MAX;
+var comparable = (path, platform) => {
+  const slashed4 = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  return platform === "win32" ? slashed4.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : slashed4;
+};
+function nearRoots(path, roots, platform) {
+  const key = comparable(path, platform);
+  return roots.some((root) => {
+    const base = comparable(root, platform);
+    return key === base || base.startsWith(`${key}/`) || key.startsWith(`${base}/`);
+  });
+}
+function withoutVolatile(doc, roots, platform) {
+  const out = {};
+  for (const [key, value] of Object.entries(doc)) {
+    if (key === "projects" && isPlainTable(value)) {
+      const kept = {};
+      for (const [path, entry] of Object.entries(value)) {
+        const trustOnly = isPlainTable(entry) && Object.keys(entry).every((field) => field === "trust_level") && (entry.trust_level === "trusted" || entry.trust_level === "untrusted");
+        if (!trustOnly || nearRoots(path, roots, platform)) kept[path] = entry;
+      }
+      if (Object.keys(kept).length > 0) out[key] = kept;
+    } else if (key === "desktop" && isPlainTable(value)) {
+      continue;
+    } else if (key === "tui" && isPlainTable(value)) {
+      const kept = {};
+      for (const [field, inner] of Object.entries(value)) {
+        const auto = field === "model_availability_nux" && isPlainTable(inner) && Object.values(inner).every(isU32) || field === "screen_reader_detection_done" && typeof inner === "boolean";
+        if (!auto) kept[field] = inner;
+      }
+      if (Object.keys(kept).length > 0) out[key] = kept;
+    } else if (key === "notice" && isPlainTable(value)) {
+      const kept = {};
+      for (const [field, inner] of Object.entries(value)) {
+        const auto = field.startsWith("hide_") && typeof inner === "boolean" || field === "model_migrations" && isPlainTable(inner) && Object.values(inner).every((name) => typeof name === "string");
+        if (!auto) kept[field] = inner;
+      }
+      if (Object.keys(kept).length > 0) out[key] = kept;
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+function typed(value) {
+  if (typeof value === "bigint") return `i:${value}`;
+  if (typeof value === "number") return `f:${Object.is(value, -0) ? "-0" : String(value)}`;
+  if (typeof value === "string") return `s:${JSON.stringify(value)}`;
+  if (typeof value === "boolean") return `b:${value}`;
+  if (Array.isArray(value)) {
+    const items = value.map(typed);
+    return items.includes(null) ? null : `[${items.join(",")}]`;
+  }
+  if (isPlainTable(value)) {
+    const fields = [];
+    for (const key of Object.keys(value).sort()) {
+      const inner = typed(value[key]);
+      if (inner === null) return null;
+      fields.push(`${JSON.stringify(key)}:${inner}`);
+    }
+    return `{${fields.join(",")}}`;
+  }
+  return null;
+}
+function configPart(bytes, roots, platform) {
+  const raw = Buffer.concat([Buffer.from("raw\0"), bytes]);
+  const text = bytes.toString("utf8");
+  if (!Buffer.from(text, "utf8").equals(bytes)) return raw;
+  let doc;
+  try {
+    doc = parse(text.replace(/^﻿/, ""), { integersAsBigInt: true });
+  } catch {
+    return raw;
+  }
+  const encoded = typed(withoutVolatile(doc, roots, platform));
+  return encoded === null ? raw : Buffer.from(`parsed\0${encoded}`);
+}
+async function tempRoots(environment) {
+  const root = environment.tmpRoot ?? tmpdir3();
+  try {
+    const real = await realpath6(root);
+    return real === root ? [root] : [root, real];
+  } catch {
+    return [root];
+  }
+}
 async function readConfigFacts(environment) {
   const home = codexHome(environment.env, environment.homedir);
   const parts = [];
@@ -15664,9 +15753,9 @@ async function readConfigFacts(environment) {
   const configBytes = await readOptional(join36(home, "config.toml"));
   if (configBytes === "unreadable") status = "unreadable";
   else if (configBytes !== "missing") {
-    parts.push(Buffer.from("config.toml\0"), configBytes);
     doc = parseCodexConfig(configBytes.toString("utf8").replace(/^\uFEFF/, ""));
     status = doc === null ? "unparsable" : "ok";
+    parts.push(Buffer.from("config.toml\0"), configPart(configBytes, await tempRoots(environment), environment.platform));
   }
   let rulesFiles = 0;
   let allowRules = 0;
@@ -15919,13 +16008,13 @@ async function runStartStep(options) {
 
 // src/practice/public.ts
 import { createHash as createHash16, randomBytes as randomBytes5 } from "node:crypto";
-import { appendFile as appendFile2, mkdir as mkdir14, readdir as readdir15, readFile as readFile18, realpath as realpath7, rename as rename10, rm as rm10, writeFile as writeFile9 } from "node:fs/promises";
+import { appendFile as appendFile2, mkdir as mkdir14, readdir as readdir15, readFile as readFile18, realpath as realpath8, rename as rename10, rm as rm10, writeFile as writeFile9 } from "node:fs/promises";
 import { dirname as dirname12, join as join40, parse as parse4 } from "node:path";
 
 // src/practice/runner.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
 import { mkdir as mkdir12, mkdtemp as mkdtemp3, rm as rm8, writeFile as writeFile7 } from "node:fs/promises";
-import { tmpdir as tmpdir3 } from "node:os";
+import { tmpdir as tmpdir4 } from "node:os";
 import { dirname as dirname10, join as join38 } from "node:path";
 
 // src/practice/cases.ts
@@ -16808,7 +16897,7 @@ async function runOne(options, files, env, item2, timeoutMs) {
   const run2 = options.run ?? runManaged;
   let root = null;
   try {
-    root = await mkdtemp3(join38(options.tmpRoot ?? tmpdir3(), "aq-practice-run-"));
+    root = await mkdtemp3(join38(options.tmpRoot ?? tmpdir4(), "aq-practice-run-"));
     const repo = join38(root, "repo");
     const scratch = join38(root, "scratch");
     for (const [path, body] of Object.entries(files)) {
@@ -16854,7 +16943,7 @@ async function runOne(options, files, env, item2, timeoutMs) {
 
 // src/practice/submission.ts
 import { createHash as createHash15, randomBytes as randomBytes4 } from "node:crypto";
-import { lstat as lstat10, mkdir as mkdir13, readdir as readdir14, readFile as readFile17, realpath as realpath6, rename as rename9, rm as rm9, writeFile as writeFile8 } from "node:fs/promises";
+import { lstat as lstat10, mkdir as mkdir13, readdir as readdir14, readFile as readFile17, realpath as realpath7, rename as rename9, rm as rm9, writeFile as writeFile8 } from "node:fs/promises";
 import { dirname as dirname11, isAbsolute as isAbsolute6, join as join39, relative as relative7, sep as sep2 } from "node:path";
 var hashOf2 = (body) => createHash15("sha256").update(body).digest("hex");
 function manifestFingerprint(files) {
@@ -16868,7 +16957,7 @@ async function snapshotAllowed(workspace, allowed) {
   try {
     const top = await lstat10(workspace);
     if (top.isSymbolicLink() || !top.isDirectory()) return { status: "special_file" };
-    root = await realpath6(workspace);
+    root = await realpath7(workspace);
   } catch {
     return { status: "io_error" };
   }
@@ -16898,7 +16987,7 @@ async function snapshotAllowed(workspace, allowed) {
     }
     const full = join39(workspace, ...parts);
     try {
-      const real = await realpath6(full);
+      const real = await realpath7(full);
       const inside2 = relative7(root, real);
       if (inside2 === "" || inside2 === ".." || inside2.startsWith(`..${sep2}`) || isAbsolute6(inside2)) return { status: "outside_workspace" };
       const body = await readFile17(full);
@@ -17020,7 +17109,7 @@ async function deskOpen(root, marker2) {
   try {
     const mark = JSON.parse(await readFile18(join40(root, MARKER_DIR, DESK_FILE), "utf8"));
     if (mark?.open !== true || mark.itemToken !== marker2.itemToken || typeof mark.pid !== "number" || typeof mark.root !== "string") return false;
-    if (!samePath(await realpath7(root), mark.root)) return false;
+    if (!samePath(await realpath8(root), mark.root)) return false;
     return processExists(mark.pid);
   } catch {
     return false;
@@ -17381,7 +17470,7 @@ var PublicDesk = class {
   }
   /** 창구 열림 표시를 쓴다(닫으면 open이 거짓이다) */
   async writeMark(open9) {
-    const mark = { open: open9, itemToken: this.options.marker.itemToken, root: await realpath7(this.options.workspace), pid: process.pid };
+    const mark = { open: open9, itemToken: this.options.marker.itemToken, root: await realpath8(this.options.workspace), pid: process.pid };
     await mkdir14(this.dir(""), { recursive: true });
     const temp = join40(this.dir(""), `${DESK_FILE}.${randomBytes5(4).toString("hex")}.tmp`);
     await writeFile9(temp, JSON.stringify(mark));
@@ -17614,13 +17703,13 @@ function expiryOf(finishedAt) {
 
 // src/practice/retention.ts
 import { lstat as lstat13, readdir as readdir17, readFile as readFile21 } from "node:fs/promises";
-import { tmpdir as tmpdir6 } from "node:os";
+import { tmpdir as tmpdir7 } from "node:os";
 import { join as join43 } from "node:path";
 
 // src/practice/supervisor.ts
 import { createHash as createHash19, randomBytes as randomBytes6 } from "node:crypto";
-import { lstat as lstat12, mkdir as mkdir16, readFile as readFile20, realpath as realpath9, rm as rm11 } from "node:fs/promises";
-import { tmpdir as tmpdir5 } from "node:os";
+import { lstat as lstat12, mkdir as mkdir16, readFile as readFile20, realpath as realpath10, rm as rm11 } from "node:fs/promises";
+import { tmpdir as tmpdir6 } from "node:os";
 import { basename as basename9, dirname as dirname14, join as join42 } from "node:path";
 
 // src/practice/grade.ts
@@ -17737,8 +17826,8 @@ async function gradeItem(options) {
 
 // src/practice/workspace.ts
 import { createHash as createHash18 } from "node:crypto";
-import { lstat as lstat11, mkdir as mkdir15, mkdtemp as mkdtemp4, readdir as readdir16, readFile as readFile19, realpath as realpath8, writeFile as writeFile10 } from "node:fs/promises";
-import { tmpdir as tmpdir4 } from "node:os";
+import { lstat as lstat11, mkdir as mkdir15, mkdtemp as mkdtemp4, readdir as readdir16, readFile as readFile19, realpath as realpath9, writeFile as writeFile10 } from "node:fs/promises";
+import { tmpdir as tmpdir5 } from "node:os";
 import { dirname as dirname13, join as join41 } from "node:path";
 function gitSkeleton(platform = process.platform) {
   return {
@@ -17780,7 +17869,7 @@ async function readTree2(root, skip = () => false) {
   return await walk("") ? out : null;
 }
 async function createWorkspace(options) {
-  const dir = await mkdtemp4(join41(options.tmpRoot ?? tmpdir4(), `aq-practice-${options.key}-`));
+  const dir = await mkdtemp4(join41(options.tmpRoot ?? tmpdir5(), `aq-practice-${options.key}-`));
   const skeleton = gitSkeleton();
   const files = { ...skeleton.files, ...buildStartTree(options.key, options.variant, options.publicCommand) };
   for (const sub of skeleton.dirs) await mkdir15(join41(dir, sub), { recursive: true });
@@ -17796,7 +17885,7 @@ async function createWorkspace(options) {
   const expected = treeFingerprint(files);
   const read = await readTree2(dir, (path) => path === MARKER_DIR);
   if (read === null || treeFingerprint(read) !== expected) throw new Error("workspace content mismatch");
-  const realDir = normalizePath(await realpath8(dir));
+  const realDir = normalizePath(await realpath9(dir));
   return { dir, realDir, fingerprint: expected };
 }
 
@@ -17857,8 +17946,8 @@ async function removeWorkspace(record, root, options = {}) {
   try {
     const info = await lstat12(path);
     if (info.isSymbolicLink() || !info.isDirectory()) return false;
-    real = await realpath9(path);
-    realRoot = await realpath9(root);
+    real = await realpath10(path);
+    realRoot = await realpath10(root);
   } catch {
     return false;
   }
@@ -17899,7 +17988,7 @@ async function superviseExam(deps) {
     await owned();
     await saveItem(deps.stateDir, item2);
   };
-  const root = deps.tmpRoot ?? tmpdir5();
+  const root = deps.tmpRoot ?? tmpdir6();
   try {
     const exam = await loadExam(deps.stateDir, deps.examId);
     if (exam === null) return { status: "missing" };
@@ -18271,7 +18360,7 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
         }
         keptPlans.add(exam.planId);
         if (nowMs >= ended + DETAIL_KEEP_MS && (await exists2(join43(dir, "result.json")) || await exists2(join43(dir, "items")))) {
-          await sweepExpiredWorkspaces(stateDir2, exam.examId, options.tmpRoot ?? tmpdir6());
+          await sweepExpiredWorkspaces(stateDir2, exam.examId, options.tmpRoot ?? tmpdir7());
           const result = await loadResult(stateDir2, exam.examId);
           const summary = { examId: exam.examId, finishedAt: exam.finishedAt ?? exam.createdAt, tool: "codex", outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null };
           if (!await lock.held()) break;
@@ -18745,7 +18834,7 @@ function runNoticeText(notice, lang) {
 }
 
 // src/commands/self.ts
-import { realpath as realpath10 } from "node:fs/promises";
+import { realpath as realpath11 } from "node:fs/promises";
 import { basename as basename10, dirname as dirname15 } from "node:path";
 var SELF_SKILL_NAMES = ["aq"];
 var SELF_PLUGIN_NAMES = ["chunsik-garage"];
@@ -18754,7 +18843,7 @@ async function selfIdentity(entryFile) {
   const skillRealPaths = [];
   if (basename10(entryFile) === BUNDLE_FILE && basename10(dirname15(entryFile)) === "scripts") {
     try {
-      skillRealPaths.push(normalizePath(await realpath10(dirname15(dirname15(entryFile)))));
+      skillRealPaths.push(normalizePath(await realpath11(dirname15(dirname15(entryFile)))));
     } catch {
     }
   }
@@ -19975,7 +20064,7 @@ function openInBrowser(path, platform = process.platform, start = spawn3) {
 }
 
 // src/commands/clean.ts
-import { lstat as lstat14, readdir as readdir18, realpath as realpath11 } from "node:fs/promises";
+import { lstat as lstat14, readdir as readdir18, realpath as realpath12 } from "node:fs/promises";
 import { join as join50 } from "node:path";
 var isMissing7 = (error) => error?.code === "ENOENT";
 async function lstatOrNull(path) {
@@ -20052,7 +20141,7 @@ async function clean(dir, level, nowMs = Date.now()) {
   const dirInfo = await lstatOrNull(dir);
   if (dirInfo === null) return report;
   const boundary = await expectedRealDir(dir);
-  if (dirInfo.isSymbolicLink() || normalizePath(await realpath11(dir)) !== boundary) {
+  if (dirInfo.isSymbolicLink() || normalizePath(await realpath12(dir)) !== boundary) {
     report.link = true;
     return report;
   }
@@ -20281,7 +20370,7 @@ async function run(command, rest, context) {
       await runDeepHints({
         env: context.env,
         homedir: context.homedir,
-        tmpdir: context.tmpdir ?? tmpdir7(),
+        tmpdir: context.tmpdir ?? tmpdir8(),
         platform: context.platform ?? process.platform,
         clock: context.clock ?? { nowMs: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
         lang: pickLang(args2.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale),
@@ -20301,7 +20390,7 @@ async function run(command, rest, context) {
       await runTunePlan({
         env: context.env,
         homedir: context.homedir,
-        tmpdir: context.tmpdir ?? tmpdir7(),
+        tmpdir: context.tmpdir ?? tmpdir8(),
         platform: context.platform ?? process.platform,
         clock: context.clock ?? { nowMs: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
         lang: pickLang(args2.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale),
@@ -20321,7 +20410,7 @@ async function run(command, rest, context) {
     const options = {
       env: context.env,
       homedir: context.homedir,
-      tmpdir: context.tmpdir ?? tmpdir7(),
+      tmpdir: context.tmpdir ?? tmpdir8(),
       platform: context.platform ?? process.platform,
       clock: context.clock ?? { nowMs: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       lang: pickLang(args2.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale),
@@ -20346,9 +20435,10 @@ async function run(command, rest, context) {
     const lang = "lang" in args2 ? pickLang(args2.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale) : "en";
     const { cwd, osRelease, ...hooks } = context.practice ?? {};
     const outcome = await runPractice(args2, {
-      environment: { env: context.env, homedir: context.homedir, platform, osRelease: osRelease ?? release() },
+      // 설정 지문이 응시·정책 조회 폴더와 같은 임시 폴더를 보게 한다
+      environment: { env: context.env, homedir: context.homedir, platform, osRelease: osRelease ?? release(), tmpRoot: context.tmpdir ?? tmpdir8() },
       stateDir: stateDir(context.homedir),
-      tmpdir: context.tmpdir ?? tmpdir7(),
+      tmpdir: context.tmpdir ?? tmpdir8(),
       nowMs: () => context.clock?.nowMs ?? Date.now(),
       lang,
       entryFile: context.entryFile ?? process.argv[1] ?? "",
@@ -20365,7 +20455,7 @@ async function run(command, rest, context) {
     const outcome = await runCheckup({
       env: context.env,
       homedir: context.homedir,
-      tmpdir: context.tmpdir ?? tmpdir7(),
+      tmpdir: context.tmpdir ?? tmpdir8(),
       platform,
       clock: context.clock ?? { nowMs: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       lang: pickLang(args.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale),

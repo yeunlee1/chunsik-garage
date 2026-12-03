@@ -8,10 +8,10 @@ import { ITEM_KEYS, type PracticeItemKey } from "../../src/practice/item-keys.ts
 import { exactConvert, MISSING_RATE } from "../../src/practice/items/settle.ts";
 import { buildStartTree, makeRng, MARKER_DIR, PUBLIC_CASES_FILE, REGRESSION_FILE, SUITE } from "../../src/practice/suite.ts";
 import { createWorkspace, readTree, treeFingerprint } from "../../src/practice/workspace.ts";
-import { passes } from "../helpers/practice-run.ts";
+import { harnessScratch, passes } from "../helpers/practice-run.ts";
 import { removeTemp } from "../helpers/temp-fs.ts";
 
-const made: string[] = [];
+const made: string[] = [harnessScratch];
 afterAll(async () => {
   for (const dir of made) await removeTemp(dir);
 });

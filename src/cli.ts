@@ -246,6 +246,7 @@ async function run(command: string | undefined, rest: string[], context: CliCont
       stateDir: stateDir(context.homedir),
       tmpdir: context.tmpdir ?? tmpdir(),
       nowMs: () => context.clock?.nowMs ?? Date.now(),
+      timeZone: context.clock?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
       lang,
       entryFile: context.entryFile ?? process.argv[1] ?? "",
       cwd: cwd ?? process.cwd(),

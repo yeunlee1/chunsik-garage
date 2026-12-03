@@ -12,6 +12,9 @@ const scratch = mkdtempSync(join(tmpdir(), "aq-practice-run-"));
 const harnessPath = join(scratch, HARNESS_FILE);
 writeFileSync(harnessPath, HARNESS_SOURCE);
 
+/** 고정 진입점을 둔 임시 폴더. 이 도우미를 쓰는 시험 파일이 끝날 때 지운다 */
+export const harnessScratch = scratch;
+
 export interface CaseLike {
   via: "function" | "cli";
   input: unknown;

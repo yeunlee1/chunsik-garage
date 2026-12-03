@@ -477,13 +477,15 @@ function clientData(view: ReportView): ClientData {
 }
 
 /** 결과 화면 HTML 한 파일 */
-export function reportHtml(view: ReportView, art: ReportArt): string {
+/** practiceHref: 2교시 성적표로 가는 인코딩된 상대 주소(없으면 링크를 두지 않는다) */
+export function reportHtml(view: ReportView, art: ReportArt, practiceHref: string | null = null): string {
   const lang = view.lang;
   const hash = createHash("sha256").update(REPORT_SCRIPT, "utf8").digest("base64");
   const csp = `default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'`;
   const title = copy("pageTitle", { date: view.today });
   const client = clientData(view);
   const data = JSON.stringify(client).replace(/</g, "\\u003c");
+  const practicalLink = practiceHref !== null ? `<p><a href="${esc(practiceHref)}" data-tr data-en-text="Practical exam results" data-ko-text="2교시 실전 성적표">${lang === "ko" ? "2교시 실전 성적표" : "Practical exam results"}</a></p>` : "";
   return `<!doctype html>
 <html lang="${lang}" data-ui="${lang}">
 <head>
@@ -496,7 +498,7 @@ export function reportHtml(view: ReportView, art: ReportArt): string {
 </head>
 <body>
 <div class="sr" id="${SCRIPT_IDS.live}" role="status" aria-live="polite"></div>
-<main><article class="sheet" aria-labelledby="h-title">${header(view, art, lang)}${partialBand(view)}${hero(view, art, lang)}${nextPath(view, lang)}${columns(view, art, lang)}${lists(view, lang)}${usage(view, lang)}${howScore()}${notices(view)}${footer(client.card !== null)}</article></main>
+<main><article class="sheet" aria-labelledby="h-title">${header(view, art, lang)}${partialBand(view)}${hero(view, art, lang)}${practicalLink}${nextPath(view, lang)}${columns(view, art, lang)}${lists(view, lang)}${usage(view, lang)}${howScore()}${notices(view)}${footer(client.card !== null)}</article></main>
 ${cardDialog(client.card !== null)}
 <div class="toast" id="${SCRIPT_IDS.toast}" aria-hidden="true"></div>
 <script type="application/json" id="${SCRIPT_IDS.data}">${data}</script>

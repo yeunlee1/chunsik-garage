@@ -1,0 +1,36 @@
+{
+  "examSchema": 1,
+  "planId": "2027-01-01T09-00-00-000Z-a84416",
+  "createdAt": "2027-01-01T09:00:00.000Z",
+  "fingerprint": "519793835f68f93504dd0de90902ade094d50bec526faab98115dfe908ed36e1",
+  "conditions": {
+    "os": "win32 10.0.26300",
+    "tool": "codex",
+    "executable": {
+      "path": "C:\\aq-fixture\\home\\bin\\codex.exe",
+      "version": null,
+      "fingerprint": "7d23c468dc523acfedd296bf1330cf7ea6447bc9c7f1bf70587446198f8f82ee",
+      "shellArgs": []
+    },
+    "configFingerprint": "1e86a201322bf213a3ddf9c37bc3dc7e926921d50f2ad7fd0eef6d36338804c7",
+    "permissions": "d69a6b2ae973932de236429989dd3732cf61f79ea64c26dcdad35732eba60a95",
+    "costCap": null,
+    "suiteVersion": "1.0.0",
+    "examRulesVersion": "1.0.0",
+    "runs": 1,
+    "lang": "ko",
+    "retestOf": null,
+    "policy": {
+      "status": "pending",
+      "fingerprint": null
+    }
+  },
+  "approvals": {
+    "policy": {
+      "at": "2027-01-01T09:00:00.000Z",
+      "fingerprint": "519793835f68f93504dd0de90902ade094d50bec526faab98115dfe908ed36e1"
+    },
+    "start": null
+  },
+  "supersededBy": "2027-01-01T09-00-00-000Z-af0741"
+}

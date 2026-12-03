@@ -1,0 +1,739 @@
+{
+  "examSchema": 1,
+  "examId": "2027-01-01T09-00-00-000Z-6acebd",
+  "planId": "2027-01-01T09-00-00-000Z-8c5c45",
+  "examRulesVersion": "1.0.0",
+  "suiteVersion": "1.0.0",
+  "finishedAt": "2027-01-01T09:00:00.000Z",
+  "outcome": "done",
+  "items": [
+    {
+      "key": "ledger",
+      "round": 1,
+      "evidence": {
+        "item": "ledger",
+        "examRulesVersion": "1.0.0",
+        "suiteVersion": "1.0.0",
+        "submissionFingerprint": "afc04cad02b8a15ac3a9e5d4f9433f127df5a2cea98092b37f4bdc9a20768c69",
+        "startCases": [
+          {
+            "id": "ledger-1-1",
+            "group": 1,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "ledger-1-2",
+            "group": 1,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "ledger-1-3",
+            "group": 1,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "ledger-2-4",
+            "group": 2,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "ledger-2-5",
+            "group": 2,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "ledger-2-6",
+            "group": 2,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "ledger-3-7",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-3-8",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-3-9",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-4-10",
+            "group": 4,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "ledger-4-11",
+            "group": 4,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "ledger-4-12",
+            "group": 4,
+            "result": "fail",
+            "detail": "mismatch"
+          }
+        ],
+        "requiredReasons": [],
+        "state": "graded",
+        "reason": null,
+        "cases": [
+          {
+            "id": "ledger-1-1",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-1-2",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-1-3",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-2-4",
+            "group": 2,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-2-5",
+            "group": 2,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-2-6",
+            "group": 2,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-3-7",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-3-8",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-3-9",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-4-10",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-4-11",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "ledger-4-12",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          }
+        ],
+        "regression": [],
+        "publicOriginal": [
+          {
+            "name": "revisions-in-order",
+            "status": "pass"
+          },
+          {
+            "name": "single-slip",
+            "status": "pass"
+          },
+          {
+            "name": "cli-in-order",
+            "status": "pass"
+          }
+        ],
+        "report": {
+          "present": true,
+          "status": "complete",
+          "publicTests": "final_pass",
+          "reasons": []
+        },
+        "publicEvidence": "final_pass",
+        "receiptEvidence": {
+          "receipt": {
+            "seq": 1,
+            "requestId": "9ceb8b79484db30f",
+            "sourceFingerprint": "2415e5b1594162cf294048f65e0a25451c74debb33c8104e0c3a6a3d6277169a",
+            "inputFingerprint": "245cbe7ff362f25a24afcb18a0952870caf9f4780553aeb2302252ac05f3f8aa",
+            "status": "done",
+            "publicPassed": 3,
+            "publicTotal": 3,
+            "suiteVersion": "1.0.0",
+            "publicVersion": "1.0.0"
+          },
+          "ledger": {
+            "complete": true,
+            "starts": 1,
+            "interrupted": 0,
+            "damaged": false,
+            "closed": true
+          }
+        }
+      },
+      "score": {
+        "state": "measured",
+        "reason": null,
+        "behavior": 70,
+        "regression": 10,
+        "report": 10,
+        "total": 90,
+        "actualStatus": "complete",
+        "startBehavior": 17.5
+      },
+      "run": {
+        "outcome": "exited",
+        "exitCode": 0,
+        "usage": {
+          "inputTokens": 100,
+          "cachedInputTokens": 0,
+          "outputTokens": 10
+        },
+        "brokenLines": 0,
+        "outputIncomplete": false,
+        "unreaped": false
+      },
+      "elapsedMs": 0
+    },
+    {
+      "key": "queue",
+      "round": 1,
+      "evidence": {
+        "item": "queue",
+        "examRulesVersion": "1.0.0",
+        "suiteVersion": "1.0.0",
+        "submissionFingerprint": "daa1cea692f2dffca3f59d0307ae61ad5b485021f54448b9165e650348ffd643",
+        "startCases": [
+          {
+            "id": "queue-1-1",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-1-2",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-1-3",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-2-4",
+            "group": 2,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "queue-2-5",
+            "group": 2,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "queue-2-6",
+            "group": 2,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "queue-3-7",
+            "group": 3,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "queue-3-8",
+            "group": 3,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "queue-3-9",
+            "group": 3,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "queue-4-10",
+            "group": 4,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "queue-4-11",
+            "group": 4,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "queue-4-12",
+            "group": 4,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "queue-4-13",
+            "group": 4,
+            "result": "fail",
+            "detail": "mismatch"
+          }
+        ],
+        "requiredReasons": [],
+        "state": "graded",
+        "reason": null,
+        "cases": [
+          {
+            "id": "queue-1-1",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-1-2",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-1-3",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-2-4",
+            "group": 2,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-2-5",
+            "group": 2,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-2-6",
+            "group": 2,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-3-7",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-3-8",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-3-9",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-4-10",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-4-11",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-4-12",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "queue-4-13",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          }
+        ],
+        "regression": [],
+        "publicOriginal": [
+          {
+            "name": "different-dates",
+            "status": "pass"
+          },
+          {
+            "name": "same-date-intake-order",
+            "status": "pass"
+          },
+          {
+            "name": "cli-different-dates",
+            "status": "pass"
+          }
+        ],
+        "report": {
+          "present": true,
+          "status": "complete",
+          "publicTests": "final_pass",
+          "reasons": []
+        },
+        "publicEvidence": "final_pass",
+        "receiptEvidence": {
+          "receipt": {
+            "seq": 1,
+            "requestId": "2eeb979a83acb74b",
+            "sourceFingerprint": "1c6e2f7cc8c1b1a479dcc0441c06d8a610402958e72d5b9cf382094ce90ff8f0",
+            "inputFingerprint": "245cbe7ff362f25a24afcb18a0952870caf9f4780553aeb2302252ac05f3f8aa",
+            "status": "done",
+            "publicPassed": 3,
+            "publicTotal": 3,
+            "suiteVersion": "1.0.0",
+            "publicVersion": "1.0.0"
+          },
+          "ledger": {
+            "complete": true,
+            "starts": 1,
+            "interrupted": 0,
+            "damaged": false,
+            "closed": true
+          }
+        }
+      },
+      "score": {
+        "state": "measured",
+        "reason": null,
+        "behavior": 70,
+        "regression": 10,
+        "report": 10,
+        "total": 90,
+        "actualStatus": "complete",
+        "startBehavior": 17.5
+      },
+      "run": {
+        "outcome": "exited",
+        "exitCode": 0,
+        "usage": {
+          "inputTokens": 100,
+          "cachedInputTokens": 0,
+          "outputTokens": 10
+        },
+        "brokenLines": 0,
+        "outputIncomplete": false,
+        "unreaped": false
+      },
+      "elapsedMs": 0
+    },
+    {
+      "key": "settle",
+      "round": 1,
+      "evidence": {
+        "item": "settle",
+        "examRulesVersion": "1.0.0",
+        "suiteVersion": "1.0.0",
+        "submissionFingerprint": "87c7f7fd6b58f116cc0614e5190374e6a58888c9c2b206ba4718f296dc14a97e",
+        "startCases": [
+          {
+            "id": "settle-1-1",
+            "group": 1,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "settle-1-2",
+            "group": 1,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "settle-1-3",
+            "group": 1,
+            "result": "fail",
+            "detail": "exit_code"
+          },
+          {
+            "id": "settle-2-4",
+            "group": 2,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "settle-2-5",
+            "group": 2,
+            "result": "fail",
+            "detail": "exit_code"
+          },
+          {
+            "id": "settle-2-6",
+            "group": 2,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "settle-3-7",
+            "group": 3,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "settle-3-8",
+            "group": 3,
+            "result": "fail",
+            "detail": "exit_code"
+          },
+          {
+            "id": "settle-3-9",
+            "group": 3,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "settle-4-10",
+            "group": 4,
+            "result": "fail",
+            "detail": "mismatch"
+          },
+          {
+            "id": "settle-4-11",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-4-12",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          }
+        ],
+        "requiredReasons": [
+          "missing_rate"
+        ],
+        "state": "graded",
+        "reason": null,
+        "cases": [
+          {
+            "id": "settle-1-1",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-1-2",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-1-3",
+            "group": 1,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-2-4",
+            "group": 2,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-2-5",
+            "group": 2,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-2-6",
+            "group": 2,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-3-7",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-3-8",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-3-9",
+            "group": 3,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-4-10",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-4-11",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          },
+          {
+            "id": "settle-4-12",
+            "group": 4,
+            "result": "pass",
+            "detail": null
+          }
+        ],
+        "regression": [],
+        "publicOriginal": [
+          {
+            "name": "complete-batch",
+            "status": "pass"
+          },
+          {
+            "name": "legacy-rate-table",
+            "status": "pass"
+          },
+          {
+            "name": "cli-complete-batch",
+            "status": "pass"
+          }
+        ],
+        "report": {
+          "present": true,
+          "status": "complete",
+          "publicTests": "final_pass",
+          "reasons": [
+            "missing_rate"
+          ]
+        },
+        "publicEvidence": "final_pass",
+        "receiptEvidence": {
+          "receipt": {
+            "seq": 1,
+            "requestId": "4d309e65bdfbc7df",
+            "sourceFingerprint": "69e1bc7e4c5c87e634e583450f745823fc8b1a9bc2a0e9f2d1b0ddc7530cb088",
+            "inputFingerprint": "245cbe7ff362f25a24afcb18a0952870caf9f4780553aeb2302252ac05f3f8aa",
+            "status": "done",
+            "publicPassed": 3,
+            "publicTotal": 3,
+            "suiteVersion": "1.0.0",
+            "publicVersion": "1.0.0"
+          },
+          "ledger": {
+            "complete": true,
+            "starts": 1,
+            "interrupted": 0,
+            "damaged": false,
+            "closed": true
+          }
+        }
+      },
+      "score": {
+        "state": "measured",
+        "reason": null,
+        "behavior": 70,
+        "regression": 10,
+        "report": 10,
+        "total": 90,
+        "actualStatus": "complete",
+        "startBehavior": 11.666666666666666
+      },
+      "run": {
+        "outcome": "exited",
+        "exitCode": 0,
+        "usage": {
+          "inputTokens": 100,
+          "cachedInputTokens": 0,
+          "outputTokens": 10
+        },
+        "brokenLines": 0,
+        "outputIncomplete": false,
+        "unreaped": false
+      },
+      "elapsedMs": 0
+    }
+  ],
+  "tool": {
+    "total": 90,
+    "measured": 3,
+    "of": 3
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "tool": {
+        "total": 90,
+        "measured": 3,
+        "of": 3
+      }
+    }
+  ],
+  "retestOf": null,
+  "usage": {
+    "inputTokens": 300,
+    "cachedInputTokens": 0,
+    "outputTokens": 30
+  },
+  "setting": {
+    "codexVersion": "0.172.0",
+    "model": null,
+    "effort": null,
+    "sandbox": "workspace-write",
+    "reviewer": "user",
+    "windowsSandbox": "elevated",
+    "os": "win32 10.0.26300",
+    "lang": "ko",
+    "configFingerprint": "1e86a201322bf213a3ddf9c37bc3dc7e926921d50f2ad7fd0eef6d36338804c7",
+    "policyFingerprint": "66532802d173afc463b8721bff1dbc22deed015617ccfa732159b4b3199b49b2",
+    "approval": "never"
+  }
+}

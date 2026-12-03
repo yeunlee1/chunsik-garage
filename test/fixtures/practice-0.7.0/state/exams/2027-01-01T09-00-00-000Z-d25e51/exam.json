@@ -1,0 +1,12 @@
+{
+  "examSchema": 1,
+  "examId": "2027-01-01T09-00-00-000Z-d25e51",
+  "planId": "2027-01-01T09-00-00-000Z-af0741",
+  "planFingerprint": "497542de0d214176715c956555bb939817ff92d6979a57487e5684d7d561f591",
+  "createdAt": "2027-01-01T09:00:00.000Z",
+  "phase": "cancelled",
+  "cancelRequestedAt": "2027-01-01T09:00:00.000Z",
+  "finishedAt": "2027-01-01T09:00:00.000Z",
+  "reason": "user_cancelled",
+  "hiddenSeed": null
+}

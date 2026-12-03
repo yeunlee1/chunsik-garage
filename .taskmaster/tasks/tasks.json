@@ -991,6 +991,20 @@
         "priority": "high",
         "subtasks": [],
         "updatedAt": "2026-12-02T01:32:39.653Z"
+      },
+      {
+        "id": 75,
+        "title": "AQ 2교시 Claude Code 응시와 도구별 결과 조회",
+        "description": "평소 도구가 하나면 해당 도구로, Claude Code와 Codex를 둘 다 쓰면 두 도구로 2교시를 응시하고 결과를 한 번에 확인한다.",
+        "details": "Astra 설계를 받아 Sol이 구현했다. 가짜 두 도구의 응시와 합산하지 않은 성적표를 구현했다. Claude Code 실기기 정책 확인과 1교시 집계 분리 검증이 남아 일반 응시를 열지 않는다. 2026-12-03 마무리: Claude 기록을 1교시 점검에서 빼고, 짝 검토가 찾은 잠금·정리·기동 관문 결함을 고치고, 0.7.0 기록 호환 시험을 더했다. 짝 재검토 6까지 반영했다. 로컬 npm run check 통과(2543 통과·1 건너뜀). 남은 일: Claude 실제 응시(사용자 결정으로 보류, 12-02, 동의 대기).",
+        "testStrategy": "단일 도구와 두 도구 계획, 도구별 동의, 취소·실패·성공 혼합 결과, 기존 Codex 성적 읽기, 1교시 시험 기록 제외 및 묶음 검사를 확인한다.",
+        "status": "in-progress",
+        "dependencies": [
+          74
+        ],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-03T14:31:58.045Z"
       }
     ],
     "metadata": {

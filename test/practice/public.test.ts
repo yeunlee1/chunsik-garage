@@ -49,6 +49,7 @@ describe("공개 시험 요청", () => {
     await desk.start(50);
     // 표식 폴더를 복사한 다른 폴더는 창구 표시의 실제 경로가 달라 요청을 쓰지 않는다
     const copy = `${dir}-copy`;
+    made.push(copy);
     await cp(join(dir, ".aq-practice"), join(copy, ".aq-practice"), { recursive: true });
     expect(await requestPublic({ cwd: copy, timeoutMs: 100 })).toEqual({ status: "not_in_exam" });
     const answer = await requestPublic({ cwd: join(dir, "src"), timeoutMs: 20_000, pollMs: 50 });

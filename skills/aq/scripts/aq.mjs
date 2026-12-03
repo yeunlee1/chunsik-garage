@@ -352,7 +352,7 @@ async function runBadge(options) {
 }
 
 // src/commands/checkup.ts
-import { join as join45 } from "node:path";
+import { basename as basename12, join as join46 } from "node:path";
 
 // src/adapters/common/dates.ts
 var SCORE_WINDOW_DAYS = 30;
@@ -391,7 +391,7 @@ function shiftDate(date, days) {
 }
 function makeWindows(nowMs, timeZone) {
   const today = localDateOf(nowMs, timeZone);
-  const span2 = (count2) => Array.from({ length: count2 }, (_, i) => shiftDate(today, i - (count2 - 1)));
+  const span2 = (count3) => Array.from({ length: count3 }, (_, i) => shiftDate(today, i - (count3 - 1)));
   const collectDates = span2(COLLECT_WINDOW_DAYS);
   const [y, m, d] = collectDates[0].split("-").map(Number);
   return {
@@ -958,11 +958,11 @@ function f1(totals2, coverage) {
   let highEffort = 0;
   let unknownLevel = 0;
   const levels = new Set(EFFORT_LEVELS);
-  for (const [level, count2] of Object.entries(totals2.efforts)) {
-    if (!levels.has(level)) unknownLevel += count2;
+  for (const [level, count3] of Object.entries(totals2.efforts)) {
+    if (!levels.has(level)) unknownLevel += count3;
     else {
-      knownEffort += count2;
-      if (HIGH_EFFORT.has(level)) highEffort += count2;
+      knownEffort += count3;
+      if (HIGH_EFFORT.has(level)) highEffort += count3;
     }
   }
   const evidence = { highEffort, knownEffort, unknownEffort: totals2.unknownEffort, unknownLevel };
@@ -1086,9 +1086,9 @@ function codexSafeguard(setup) {
 function geminiSafeguard(setup) {
   if (geminiSettingsUnread(setup) || setup.safety.shellAutoApproved === null) return { tool: "gemini", guardHook: null, permissionChecks: null };
   const contexts = [setup.safety, ...setup.projects.flatMap((project) => project.scanned && project.trusted && project.safety !== null ? [project.safety] : [])];
-  const open9 = contexts.filter((context) => context.shellAutoApproved === true);
-  if (open9.some((context) => context.sandbox === false)) return { tool: "gemini", guardHook: false, permissionChecks: false };
-  if (open9.some((context) => context.sandbox === null)) return { tool: "gemini", guardHook: null, permissionChecks: null };
+  const open10 = contexts.filter((context) => context.shellAutoApproved === true);
+  if (open10.some((context) => context.sandbox === false)) return { tool: "gemini", guardHook: false, permissionChecks: false };
+  if (open10.some((context) => context.sandbox === null)) return { tool: "gemini", guardHook: null, permissionChecks: null };
   return { tool: "gemini", guardHook: false, permissionChecks: true };
 }
 function safeguardOf(tool) {
@@ -1387,7 +1387,7 @@ function s6(tools2, use, complete = true) {
   if (!complete && value < 2) return unmeasured("incomplete", evidence);
   return scored(value, evidence);
 }
-var mergePresence = (states) => states.includes("present") ? "present" : states.includes("unknown") ? "unknown" : "absent";
+var mergePresence = (states2) => states2.includes("present") ? "present" : states2.includes("unknown") ? "unknown" : "absent";
 function projectPresence(set, global) {
   const own = set.files.filter((file) => !file.sameAsGlobal && !(file.realPath !== null && global.realPaths.has(file.realPath)) && !global.keys.has(instructionKey(file)));
   if (uniqueContentBytes(own) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
@@ -1395,7 +1395,7 @@ function projectPresence(set, global) {
 }
 function instructionFacts(tools2, usage2) {
   const global = mergePresence(tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions)));
-  const states = [];
+  const states2 = [];
   const globalFiles = tools2.flatMap((tool) => tool.setup.globalInstructions.files);
   const globals = { realPaths: new Set(globalFiles.flatMap((file) => file.realPath === null ? [] : [file.realPath])), keys: new Set(globalFiles.map(instructionKey)) };
   for (const tool of tools2) {
@@ -1403,10 +1403,10 @@ function instructionFacts(tools2, usage2) {
     for (const use of usage2.projects) {
       if (!(tool.tool in use.sessions)) continue;
       const project = projects.get(use.project.normRoot);
-      if (project !== void 0) states.push(projectPresence(project.instructions, globals));
+      if (project !== void 0) states2.push(projectPresence(project.instructions, globals));
     }
   }
-  return { global, project: mergePresence(states) };
+  return { global, project: mergePresence(states2) };
 }
 var atLeast = (id, current, need) => ({ id, met: current !== null && current >= need, unknown: current === null, current, need });
 var flag = (id, met, unknown = false) => ({ id, met, unknown: !met && unknown, current: null, need: null });
@@ -1547,7 +1547,7 @@ function toolTotals(summaries, windows, shellTools) {
       }
       totals2.interruptedTurns += cell.interruptedTurns;
       totals2.lengthStops += cell.lengthStops;
-      for (const [name, count2] of Object.entries(cell.efforts)) efforts.set(name, (efforts.get(name) ?? 0) + count2);
+      for (const [name, count3] of Object.entries(cell.efforts)) efforts.set(name, (efforts.get(name) ?? 0) + count3);
       totals2.unknownEffort += cell.unknownEffort;
       for (const counts of Object.values(cell.hooks)) {
         totals2.hookRuns += counts.runs;
@@ -2623,9 +2623,9 @@ function measurementNotes(finding, details, lang) {
   if (finding.status !== "scored") return [];
   const used = ruleSpec(finding.ruleId).unit === "merged" ? details.mergedTools?.[finding.ruleId] ?? [] : finding.tools.filter((value) => value.status === "scored").map((value) => ({ tool: value.tool, observed: value.observed }));
   const lines2 = used.filter((item2) => item2.observed === "proxy").map((item2) => fill(PROXY_LINE[lang], { tool: TOOL_NAMES[item2.tool][lang] }));
-  const usedTools = new Set(used.map((item2) => item2.tool));
-  const modelGrain = ["claude-code", "gemini"].filter((tool) => usedTools.has(tool));
-  if (finding.ruleId === "I3" && usedTools.has("codex") && modelGrain.length > 0) {
+  const usedTools2 = new Set(used.map((item2) => item2.tool));
+  const modelGrain = ["claude-code", "gemini"].filter((tool) => usedTools2.has(tool));
+  if (finding.ruleId === "I3" && usedTools2.has("codex") && modelGrain.length > 0) {
     lines2.push(fill(TOOL_CALL_GRAIN[lang], { models: modelGrain.map((tool) => TOOL_NAMES[tool][lang]).join(TOOL_CALL_GRAIN_JOIN[lang]) }));
   }
   return lines2;
@@ -2637,8 +2637,8 @@ function unjudgedNotes(servers, lang) {
   const lines2 = [copy2.intro];
   for (const tool of [...new Set(servers.map((server) => server.tool))].sort()) {
     for (const why of WHY_ORDER) {
-      const count2 = servers.filter((server) => server.tool === tool && server.why === why).length;
-      if (count2 > 0) lines2.push(fill(copy2.line, { tool: TOOL_NAMES[tool][lang], why: copy2.why[why], count: count2 }));
+      const count3 = servers.filter((server) => server.tool === tool && server.why === why).length;
+      if (count3 > 0) lines2.push(fill(copy2.line, { tool: TOOL_NAMES[tool][lang], why: copy2.why[why], count: count3 }));
     }
   }
   if (servers.some((server) => server.scope === "claude-ai")) lines2.push(copy2.deny);
@@ -3114,7 +3114,7 @@ function hintSetup(tool, input) {
 }
 function toolHints(tool, setup) {
   const hints = [];
-  const mentioned = Object.entries(setup.globalMentions).filter(([, count2]) => count2 >= MENTION_HINT_MIN).map(([normRoot, count2]) => ({ root: setup.rootOf.get(normRoot) ?? normRoot, mentions: count2 })).sort((a, b) => byText9(a.root, b.root));
+  const mentioned = Object.entries(setup.globalMentions).filter(([, count3]) => count3 >= MENTION_HINT_MIN).map(([normRoot, count3]) => ({ root: setup.rootOf.get(normRoot) ?? normRoot, mentions: count3 })).sort((a, b) => byText9(a.root, b.root));
   if (mentioned.length > 0) hints.push({ kind: "global_mentions_project", tool, projects: mentioned });
   const global = new Set(setup.globalInstructions.lineHashes);
   const seen = /* @__PURE__ */ new Map();
@@ -3127,8 +3127,8 @@ function toolHints(tool, setup) {
   const repeated = [...seen.values()].filter((roots) => roots.length >= 2);
   if (repeated.length >= REPEATED_LINES_HINT_MIN) hints.push({ kind: "repeated_project_lines", tool, lines: repeated.length, projects: [...new Set(repeated.flat())].sort(byText9) });
   const { ascii, other } = setup.globalInstructions.chars;
-  const tokens = ascii / 4 + other;
-  if (tokens > LARGE_GLOBAL_TOKENS) hints.push({ kind: "large_global_instructions", tool, tokens });
+  const tokens2 = ascii / 4 + other;
+  if (tokens2 > LARGE_GLOBAL_TOKENS) hints.push({ kind: "large_global_instructions", tool, tokens: tokens2 });
   return hints;
 }
 function toolsDiffer(claude, codex) {
@@ -3326,7 +3326,7 @@ function codexRecordNotices(tool, codex) {
   if (codex.skippedFiles.length > 0) notices2.push({ kind: "record_skipped", tool, files: [...codex.skippedFiles].sort(byText10) });
   if (codex.partialFiles.length > 0) notices2.push({ kind: "record_partial", tool, files: [...codex.partialFiles].sort(byText10) });
   if (codex.unverifiedInheritance > 0) notices2.push({ kind: "unverified_inheritance", tool, sessions: codex.unverifiedInheritance });
-  const fallbacks = Object.entries(codex.idFallbacks).filter(([, count2]) => count2 > 0).sort((a, b) => byText10(a[0], b[0])).map(([why, count2]) => ({ why, count: count2 }));
+  const fallbacks = Object.entries(codex.idFallbacks).filter(([, count3]) => count3 > 0).sort((a, b) => byText10(a[0], b[0])).map(([why, count3]) => ({ why, count: count3 }));
   if (fallbacks.length > 0) notices2.push({ kind: "id_fallbacks", tool, counts: fallbacks });
   if (codex.parentRecordMissing > 0) notices2.push({ kind: "parent_record_missing", tool, sessions: codex.parentRecordMissing });
   if (codex.mergedSessions > 0) notices2.push({ kind: "merged_sessions", tool, sessions: codex.mergedSessions });
@@ -3373,20 +3373,20 @@ function recordNotices(input, evaluation, collected) {
     }
     if (total > 0 && weak / total > WEAK_REQUEST_SHARE) notices2.push({ kind: "weak_human_requests", tool: id, weak, total });
     const counts = /* @__PURE__ */ new Map();
-    const add = (what, count2) => {
-      if (count2 > 0) counts.set(what, (counts.get(what) ?? 0) + count2);
+    const add = (what, count3) => {
+      if (count3 > 0) counts.set(what, (counts.get(what) ?? 0) + count3);
     };
     for (const summary of tool.summaries) {
       if (summary.codex?.unknownThreadSource != null) add(`thread_source:${summary.codex.unknownThreadSource}`, 1);
-      for (const [kind, count2] of Object.entries(summary.codex?.unknownItemTypes ?? {})) add(`item:${kind}`, count2);
-      for (const [kind, count2] of Object.entries(summary.notes.unknownHookKinds)) add(`hook:${kind}`, count2);
-      if (tool.setup === null) for (const [kind, count2] of Object.entries(summary.missing.unconfirmedTypes)) add(`content:${kind}`, count2);
+      for (const [kind, count3] of Object.entries(summary.codex?.unknownItemTypes ?? {})) add(`item:${kind}`, count3);
+      for (const [kind, count3] of Object.entries(summary.notes.unknownHookKinds)) add(`hook:${kind}`, count3);
+      if (tool.setup === null) for (const [kind, count3] of Object.entries(summary.missing.unconfirmedTypes)) add(`content:${kind}`, count3);
       for (const day3 of Object.values(summary.days)) {
-        for (const [kind, count2] of Object.entries(day3.unknownDenialKinds)) add(`denial:${kind}`, count2);
+        for (const [kind, count3] of Object.entries(day3.unknownDenialKinds)) add(`denial:${kind}`, count3);
         add("compaction", day3.unknownCompactions);
       }
     }
-    if (counts.size > 0) notices2.push({ kind: "unclassified", tool: id, counts: [...counts].sort((a, b) => byText10(a[0], b[0])).map(([what, count2]) => ({ what, count: count2 })) });
+    if (counts.size > 0) notices2.push({ kind: "unclassified", tool: id, counts: [...counts].sort((a, b) => byText10(a[0], b[0])).map(([what, count3]) => ({ what, count: count3 })) });
     const orphans = tool.summaries.filter((summary) => summary.kind === "sub" && summary.parentSessionId === null).length;
     if (orphans > 0) notices2.push({ kind: "orphan_subsessions", tool: id, sessions: orphans });
   }
@@ -3535,7 +3535,7 @@ function failedMcpServers(evaluation) {
   return evaluation.tools.filter((tool) => tool.scored).flatMap((tool) => {
     const sessions = /* @__PURE__ */ new Map();
     for (const session of tool.totals.mainSessions) for (const name of session.mcpFailedServers) sessions.set(name, (sessions.get(name) ?? 0) + 1);
-    return [...sessions].map(([name, count2]) => ({ tool: tool.tool, name, sessions: count2 }));
+    return [...sessions].map(([name, count3]) => ({ tool: tool.tool, name, sessions: count3 }));
   }).sort((a, b) => b.sessions - a.sessions || byText11(a.tool, b.tool) || byText11(a.name, b.name));
 }
 function credentialPlaces(input) {
@@ -4737,8 +4737,8 @@ function calendar(view, lang) {
     if (cell.state === "unseen") return `<span class="unseen"${tip(cell.date, REPORT_COPY.lgUnseen)}></span>`;
     if (cell.state === "unused" || cell.responses === 0) return `<span class="unused"${tip(cell.date, REPORT_COPY.lgUnused)}></span>`;
     const level = Math.max(0, Math.min(3, Math.floor(cell.responses / scale * 4 - 1e-9)));
-    const count2 = groupDigits(cell.responses);
-    return `<span style="background:${RAMP[level]}"${tip(cell.date, { en: count2, ko: count2 })}></span>`;
+    const count3 = groupDigits(cell.responses);
+    return `<span style="background:${RAMP[level]}"${tip(cell.date, { en: count3, ko: count3 })}></span>`;
   }).join("");
   const legend = `<div class="legend"><span class="k">${both(REPORT_COPY.less)}<span class="ramp">${RAMP.map((color) => `<i style="background:${color}"></i>`).join("")}</span>${both(REPORT_COPY.more)}</span><span class="k"><i class="unused"></i>${both(REPORT_COPY.lgUnused)}</span><span class="k"><i class="unseen"></i>${both(REPORT_COPY.lgUnseen)}</span></div>`;
   const chart = `<div class="heatwrap"><div class="heat" role="img"${swap(lang, { "aria-label": aria })}>${heads}${'<span class="pad" aria-hidden="true"></span>'.repeat(pad)}${days}</div><div class="tip" aria-hidden="true"></div></div>${legend}`;
@@ -4759,7 +4759,7 @@ function tools(view) {
       (lang) => `<div class="t"><span>${esc(label[lang])}</span><b>${esc(format(total, lang))}</b><div class="splitbar" role="img" aria-label="${esc(shown2.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${format(value(tool), lang)}`).join(", "))}">${shown2.map((tool) => `<i style="width:${width(value(tool), total)}%;background:${TOOL_COLORS[tool.tool]}"></i>`).join("")}</div><div class="lg">${shown2.map((tool) => `<small><i class="sw" style="background:${TOOL_COLORS[tool.tool]}"></i>${esc(TOOL_NAMES[tool.tool][lang])} ${esc(format(value(tool), lang))}</small>`).join("")}</div></div>`
     );
   };
-  const chart = `<div class="tools">${row(REPORT_COPY.kMain, (tool) => tool.mainSessions, (count2) => groupDigits(count2))}${row(REPORT_COPY.kOut, (tool) => tool.outputTokens, shortTokens)}</div>`;
+  const chart = `<div class="tools">${row(REPORT_COPY.kMain, (tool) => tool.mainSessions, (count3) => groupDigits(count3))}${row(REPORT_COPY.kOut, (tool) => tool.outputTokens, shortTokens)}</div>`;
   const rows = list.map((tool) => `<tr><th scope="row">${both(TOOL_NAMES[tool.tool])}</th><td class="n">${groupDigits(tool.mainSessions)}</td><td class="n">${tool.outputTokens === null ? "\u2014" : groupDigits(tool.outputTokens)}</td></tr>`).join("");
   const table = `<table class="tv"><caption class="sr">${both(REPORT_COPY.toolsTable)}</caption><thead><tr><th scope="col">${both(REPORT_COPY.thTool)}</th><th scope="col">${both(REPORT_COPY.kMain)}</th><th scope="col">${both(REPORT_COPY.kOut)}</th></tr></thead><tbody>${rows}</tbody></table>`;
   return { chart, table };
@@ -4851,13 +4851,14 @@ function clientData(view) {
     }
   };
 }
-function reportHtml(view, art) {
+function reportHtml(view, art, practiceHref = null) {
   const lang = view.lang;
   const hash = createHash("sha256").update(REPORT_SCRIPT, "utf8").digest("base64");
   const csp = `default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'`;
   const title = copy("pageTitle", { date: view.today });
   const client = clientData(view);
   const data = JSON.stringify(client).replace(/</g, "\\u003c");
+  const practicalLink = practiceHref !== null ? `<p><a href="${esc(practiceHref)}" data-tr data-en-text="Practical exam results" data-ko-text="2\uAD50\uC2DC \uC2E4\uC804 \uC131\uC801\uD45C">${lang === "ko" ? "2\uAD50\uC2DC \uC2E4\uC804 \uC131\uC801\uD45C" : "Practical exam results"}</a></p>` : "";
   return `<!doctype html>
 <html lang="${lang}" data-ui="${lang}">
 <head>
@@ -4870,7 +4871,7 @@ function reportHtml(view, art) {
 </head>
 <body>
 <div class="sr" id="${SCRIPT_IDS.live}" role="status" aria-live="polite"></div>
-<main><article class="sheet" aria-labelledby="h-title">${header(view, art, lang)}${partialBand(view)}${hero(view, art, lang)}${nextPath(view, lang)}${columns(view, art, lang)}${lists(view, lang)}${usage(view, lang)}${howScore()}${notices(view)}${footer(client.card !== null)}</article></main>
+<main><article class="sheet" aria-labelledby="h-title">${header(view, art, lang)}${partialBand(view)}${hero(view, art, lang)}${practicalLink}${nextPath(view, lang)}${columns(view, art, lang)}${lists(view, lang)}${usage(view, lang)}${howScore()}${notices(view)}${footer(client.card !== null)}</article></main>
 ${cardDialog(client.card !== null)}
 <div class="toast" id="${SCRIPT_IDS.toast}" aria-hidden="true"></div>
 <script type="application/json" id="${SCRIPT_IDS.data}">${data}</script>
@@ -4958,7 +4959,7 @@ function normalizePath(path, platform = process.platform) {
   return platform === "win32" ? absolute.toLowerCase() : absolute;
 }
 var isMissing = (error) => error?.code === "ENOENT";
-async function listClaudeFiles(home, minMtimeMs) {
+async function listClaudeFiles(home, minMtimeMs, isExam2) {
   const projects = join4(home, "projects");
   const files = [];
   const unreadableDirs = [];
@@ -4975,7 +4976,7 @@ async function listClaudeFiles(home, minMtimeMs) {
     try {
       const info = await stat(path);
       if (minMtimeMs !== null && info.mtimeMs < minMtimeMs) {
-        olderThanWindow++;
+        if (isExam2?.(parentSessionId ?? sessionId) !== true) olderThanWindow++;
         return;
       }
       files.push({ path, normPath: normalizePath(path), size: info.size, mtimeMs: info.mtimeMs, sessionId, kind, parentSessionId });
@@ -6043,8 +6044,8 @@ function observeRecords(summaries, unreadableCount2, harmless, longLines = (summ
   if (unreadableCount2 > 0) found.add("unreadable-files");
   for (const summary of summaries) {
     if (longLines(summary) > 0) found.add("too-long-lines");
-    for (const [type, count2] of Object.entries(summary.missing.unconfirmedTypes)) {
-      if (count2 > 0 && !harmless.has(type)) found.add("unconfirmed-pieces");
+    for (const [type, count3] of Object.entries(summary.missing.unconfirmedTypes)) {
+      if (count3 > 0 && !harmless.has(type)) found.add("unconfirmed-pieces");
     }
   }
   const reasons = REASON_ORDER.filter((reason) => found.has(reason));
@@ -6069,9 +6070,9 @@ var CLAUDE_USAGE_MARKERS = [
 // src/adapters/common/hook-fingerprint.ts
 import { createHash as createHash4 } from "node:crypto";
 var NO_HOOK_COMMAND = "-";
-function hookFingerprint(command) {
-  if (typeof command !== "string") return null;
-  const text = command.trim();
+function hookFingerprint(command2) {
+  if (typeof command2 !== "string") return null;
+  const text = command2.trim();
   if (text === "") return null;
   return createHash4("sha256").update(text).digest("hex").slice(0, 16);
 }
@@ -6206,8 +6207,8 @@ function hasToolResult(content) {
 }
 var toolInserted = (line) => line.isMeta === true || line.isCompactSummary === true || line.isVisibleInTranscriptOnly === true;
 function commandNameOf(text) {
-  const command = COMMAND.exec(text.trimStart());
-  return command === null ? null : command[1].trim();
+  const command2 = COMMAND.exec(text.trimStart());
+  return command2 === null ? null : command2[1].trim();
 }
 function classifyOwnUser(line) {
   const message = isObject3(line.message) ? line.message : {};
@@ -6220,8 +6221,8 @@ function classifyOwnUser(line) {
   }
   if (line.turnOrigin === "sdk" || line.turnOrigin === "scheduled") return { kind: "skip", reason: `turn:${line.turnOrigin}` };
   const text = userText(message.content).trimStart();
-  const command = commandNameOf(text);
-  if (command !== null) return { kind: "command", name: command };
+  const command2 = commandNameOf(text);
+  if (command2 !== null) return { kind: "command", name: command2 };
   const tag = TAG.exec(text);
   if (tag !== null) return { kind: "skip", reason: `tag:${tag[1]}` };
   if (text.startsWith(INTERRUPT_PREFIX)) return { kind: "skip", reason: "interrupt" };
@@ -6469,8 +6470,8 @@ var ClaudeSessionParser = class {
     }
     const syntheticResponses = this.foldResponses();
     this.pendingMcp.clear();
-    for (const command of this.slashCommands) {
-      if (this.everLoadedSkills.has(command.name)) this.skillSignal(this.day(command.date), command.name).slash++;
+    for (const command2 of this.slashCommands) {
+      if (this.everLoadedSkills.has(command2.name)) this.skillSignal(this.day(command2.date), command2.name).slash++;
     }
     for (const [date, loaded] of this.dayLoaded) {
       const day3 = this.day(date);
@@ -7218,20 +7219,20 @@ function commandTextOf(raw) {
   const record = args;
   return ["cmd", "command", "input"].flatMap((key) => textOf(record[key]) ?? []).join("\n");
 }
-function skillFilePlaces(command) {
-  if (!/skill\.md/i.test(command)) return [];
+function skillFilePlaces(command2) {
+  if (!/skill\.md/i.test(command2)) return [];
   const places = /* @__PURE__ */ new Set();
-  for (const match of command.matchAll(SKILL_MD)) {
+  for (const match of command2.matchAll(SKILL_MD)) {
     const at = match.index;
     let from = at;
-    while (from > 0 && !PATH_STOP.test(command[from - 1])) from--;
-    const token = command.slice(from, at);
+    while (from > 0 && !PATH_STOP.test(command2[from - 1])) from--;
+    const token = command2.slice(from, at);
     if (!/[\\/]$/.test(token)) continue;
     const parts = token.split(/[\\/]+/).filter((part) => part !== "");
     if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) continue;
     let start = 0;
-    for (const brk of command.slice(0, from).matchAll(COMMAND_BREAK)) start = brk.index + brk[0].length;
-    if (!READ_VERB.test(command.slice(start, from))) continue;
+    for (const brk of command2.slice(0, from).matchAll(COMMAND_BREAK)) start = brk.index + brk[0].length;
+    if (!READ_VERB.test(command2.slice(start, from))) continue;
     places.add(parts.slice(-3).join("/").toLowerCase());
   }
   return [...places];
@@ -7900,8 +7901,8 @@ var GeminiSessionParser = class {
         const callId = str3(change?.id);
         if (change === null || callId === null || !Object.hasOwn(change, "result")) continue;
         for (const call of target.toolCalls) {
-          const shaped = obj3(call);
-          if (shaped !== null && shaped.id === callId) shaped.result = change.result;
+          const shaped2 = obj3(call);
+          if (shaped2 !== null && shaped2.id === callId) shaped2.result = change.result;
         }
       }
     };
@@ -8011,16 +8012,16 @@ var GeminiSessionParser = class {
     }
     if (record.type !== "gemini") return;
     const model = str3(record.model);
-    const tokens = obj3(record.tokens);
-    if (model !== null || tokens !== null) {
+    const tokens2 = obj3(record.tokens);
+    if (model !== null || tokens2 !== null) {
       day3.responses++;
       const responseId = str3(record.id);
       if (responseId !== null && this.firstIds.length < FIRST_RESPONSE_IDS2) this.firstIds.push(responseId);
-      if (tokens !== null) {
-        day3.tokens.input += num3(tokens.input);
-        day3.tokens.cacheRead += num3(tokens.cached);
-        day3.tokens.output += num3(tokens.output);
-        day3.tokens.thinking += num3(tokens.thoughts);
+      if (tokens2 !== null) {
+        day3.tokens.input += num3(tokens2.input);
+        day3.tokens.cacheRead += num3(tokens2.cached);
+        day3.tokens.output += num3(tokens2.output);
+        day3.tokens.thinking += num3(tokens2.thoughts);
       }
       if (model !== null) bump2(day3.models, model);
       day3.unknownEffort++;
@@ -8062,621 +8063,22 @@ var GeminiSessionParser = class {
 };
 
 // src/collect/claude.ts
-import { join as join13 } from "node:path";
-
-// src/adapters/common/lines.ts
-import { open as open3, stat as stat3 } from "node:fs/promises";
-var MAX_LINE_BYTES = 16 * 1024 * 1024;
-var IN_PROGRESS_WINDOW_MS = 2e3;
-function decode(buffer, start, end) {
-  return buffer.toString("utf8", start, end > start && buffer[end - 1] === 13 ? end - 1 : end);
-}
-var BACKSLASH = 92;
-var LOWER_U = 117;
-function hexValue(byte) {
-  if (byte >= 48 && byte <= 57) return byte - 48;
-  if (byte >= 65 && byte <= 70) return byte - 55;
-  if (byte >= 97 && byte <= 102) return byte - 87;
-  return -1;
-}
-function escapeDecoder() {
-  let held = Buffer.alloc(0);
-  return {
-    push(piece) {
-      const input = held.length > 0 ? Buffer.concat([held, piece]) : piece;
-      held = Buffer.alloc(0);
-      if (input.indexOf(BACKSLASH) === -1) return input;
-      const out = Buffer.allocUnsafe(input.length);
-      let written = 0;
-      let index = 0;
-      while (index < input.length) {
-        const slash = input.indexOf(BACKSLASH, index);
-        written += input.copy(out, written, index, slash === -1 ? input.length : slash);
-        if (slash === -1) break;
-        if (slash + 1 >= input.length || input[slash + 1] === LOWER_U && slash + 6 > input.length) {
-          held = Buffer.from(input.subarray(slash));
-          break;
-        }
-        if (input[slash + 1] !== LOWER_U) {
-          out[written++] = BACKSLASH;
-          out[written++] = input[slash + 1];
-          index = slash + 2;
-          continue;
-        }
-        let code = 0;
-        for (let at = slash + 2; at < slash + 6; at++) {
-          const digit = hexValue(input[at]);
-          code = digit < 0 || code < 0 ? -1 : code * 16 + digit;
-        }
-        if (code < 0) {
-          out[written++] = BACKSLASH;
-          out[written++] = LOWER_U;
-          index = slash + 2;
-          continue;
-        }
-        if (code === 34 || code === BACKSLASH) {
-          out[written++] = BACKSLASH;
-          out[written++] = code;
-        } else if (code < 128) {
-          out[written++] = code;
-        } else {
-          written += input.copy(out, written, slash, slash + 6);
-        }
-        index = slash + 6;
-      }
-      return out.subarray(0, written);
-    },
-    reset() {
-      held = Buffer.alloc(0);
-    }
-  };
-}
-function lineSplitter(sink, maxLine = MAX_LINE_BYTES, markers = []) {
-  let carry = Buffer.allocUnsafe(Math.min(maxLine, 64 * 1024));
-  let carryBytes = 0;
-  let skipping = false;
-  const longest = markers.reduce((most, marker2) => Math.max(most, marker2.bytes.length), 0);
-  const decoder = escapeDecoder();
-  let found = /* @__PURE__ */ new Set();
-  let edge = Buffer.alloc(0);
-  const scan = (raw) => {
-    if (markers.length === 0 || raw.length === 0) return;
-    const piece = decoder.push(raw);
-    const joined = edge.length > 0 ? Buffer.concat([edge, piece]) : piece;
-    for (const marker2 of markers) if (!found.has(marker2.name) && joined.indexOf(marker2.bytes) !== -1) found.add(marker2.name);
-    edge = Buffer.from(joined.subarray(Math.max(0, joined.length - (longest - 1))));
-  };
-  const endLong = () => {
-    sink.tooLong(found);
-    found = /* @__PURE__ */ new Set();
-    edge = Buffer.alloc(0);
-    decoder.reset();
-  };
-  return {
-    push(view) {
-      let start = 0;
-      for (; ; ) {
-        const newline = view.indexOf(10, start);
-        const end = newline === -1 ? view.length : newline;
-        if (!skipping) {
-          const length = end - start;
-          if (carryBytes + length > maxLine) {
-            skipping = true;
-            scan(carry.subarray(0, carryBytes));
-            scan(view.subarray(start, end));
-            carryBytes = 0;
-          } else if (newline !== -1 && carryBytes === 0) {
-            sink.line(decode(view, start, end));
-            start = newline + 1;
-            continue;
-          } else if (length > 0) {
-            if (carry.length < carryBytes + length) {
-              const grown = Buffer.allocUnsafe(Math.min(maxLine, Math.max(carryBytes + length, carry.length * 2)));
-              carry.copy(grown, 0, 0, carryBytes);
-              carry = grown;
-            }
-            view.copy(carry, carryBytes, start, end);
-            carryBytes += length;
-          }
-        } else {
-          scan(view.subarray(start, end));
-        }
-        if (newline === -1) break;
-        if (skipping) {
-          endLong();
-          skipping = false;
-        } else {
-          sink.line(decode(carry, 0, carryBytes));
-        }
-        carryBytes = 0;
-        start = newline + 1;
-      }
-    },
-    finish() {
-      if (skipping) {
-        endLong();
-        return null;
-      }
-      return carryBytes > 0 ? decode(carry, 0, carryBytes) : null;
-    }
-  };
-}
-async function readLines(path, nowMs, sink, options = {}) {
-  const maxLine = options.maxLineBytes ?? MAX_LINE_BYTES;
-  const chunkSize = options.chunkBytes ?? 1024 * 1024;
-  const handle = await open3(path, "r");
-  try {
-    const opened = await handle.stat();
-    const sizeAtOpen = opened.size;
-    const mtimeMsAtOpen = opened.mtimeMs;
-    if (options.afterOpen) await options.afterOpen();
-    const buffer = Buffer.allocUnsafe(chunkSize);
-    const splitter = lineSplitter(sink, maxLine, options.markers ?? []);
-    let position = 0;
-    while (position < sizeAtOpen) {
-      const { bytesRead } = await handle.read(buffer, 0, Math.min(chunkSize, sizeAtOpen - position), position);
-      if (bytesRead === 0) break;
-      position += bytesRead;
-      splitter.push(buffer.subarray(0, bytesRead));
-    }
-    const tail = splitter.finish();
-    const after = await stat3(path);
-    const inProgress = after.size !== sizeAtOpen || after.mtimeMs !== mtimeMsAtOpen || nowMs - mtimeMsAtOpen < IN_PROGRESS_WINDOW_MS;
-    return { sizeAtOpen, mtimeMsAtOpen, bytesRead: position, tail, inProgress: inProgress || position < sizeAtOpen, endedEarly: position < sizeAtOpen };
-  } finally {
-    await handle.close();
-  }
-}
-
-// src/collect/claude.ts
-var CLAUDE_PARSER_ID = `claude-code@${CLAUDE_PARSER_VERSION}`;
-function unreadableCount(read) {
-  return read.unreadableFiles.length + read.unreadableDirs.length;
-}
-async function collectClaude(options) {
-  const home = claudeHome(options.env, options.homedir);
-  const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
-  const list = await listClaudeFiles(home, options.rescan ? null : windows.collectStartLowerBoundMs);
-  return collectFromList(home, list, options);
-}
-async function collectFromList(home, list, options) {
-  const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
-  const cacheDir = options.cacheDir === null ? null : join13(options.cacheDir, "claude-code");
-  const files = [...list.files].sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
-  const summaries = [];
-  const unreadableFiles = [...list.unreadableFiles];
-  let unreadableFileBytes = 0;
-  let bytes = 0;
-  let fromCache = 0;
-  let inProgress = 0;
-  const markUnreadable = (path, size) => {
-    unreadableFiles.push(path);
-    unreadableFileBytes += size;
-  };
-  for (const file of files) {
-    let key = null;
-    try {
-      if (cacheDir !== null) {
-        key = await cacheKeyFor(file, CLAUDE_PARSER_ID, options.clock.timeZone);
-        if (!options.rescan && key !== null) {
-          const hit = await loadCached(cacheDir, key);
-          if (hit !== null) {
-            summaries.push(hit.summary);
-            bytes += hit.bytesRead;
-            fromCache++;
-            if (mostlyBroken(hit.summary)) markUnreadable(file.path, file.size);
-            continue;
-          }
-        }
-      }
-      const parser = new ClaudeSessionParser({
-        sessionId: file.sessionId,
-        kind: file.kind,
-        parentSessionId: file.parentSessionId,
-        timeZone: options.clock.timeZone
-      });
-      const outcome = await readLines(
-        file.path,
-        options.clock.nowMs,
-        {
-          line: (text) => parser.line(text),
-          tooLong: (found) => parser.tooLong(found)
-        },
-        { markers: CLAUDE_USAGE_MARKERS }
-      );
-      const summary = parser.finish(outcome.tail, outcome.inProgress);
-      summaries.push(summary);
-      bytes += outcome.bytesRead;
-      if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
-      if (outcome.inProgress) {
-        inProgress++;
-        continue;
-      }
-      if (key !== null && cacheDir !== null && outcome.sizeAtOpen === file.size && outcome.mtimeMsAtOpen === file.mtimeMs) {
-        try {
-          if (await keyStillMatches(file.path, key)) await storeCached(cacheDir, { key, summary, bytesRead: outcome.bytesRead });
-        } catch {
-        }
-      }
-    } catch {
-      markUnreadable(file.path, file.size);
-    }
-  }
-  unreadableFiles.sort();
-  return {
-    tool: "claude-code",
-    home,
-    detected: list.projectsFound,
-    summaries,
-    read: {
-      files: files.length + list.unreadableFiles.length,
-      listedBytes: files.reduce((sum2, file) => sum2 + file.size, 0),
-      bytes,
-      fromCache,
-      inProgress,
-      olderThanWindow: list.olderThanWindow,
-      unreadableFiles,
-      unreadableFileBytes,
-      unknownSizeFiles: list.unreadableFiles.length,
-      unreadableDirs: [...list.unreadableDirs].sort()
-    },
-    visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]),
-    overlappingSessions: overlappingSessions(summaries)
-  };
-}
-function visibleFrom(summaries, olderThanWindow, collectStart) {
-  if (olderThanWindow > 0) return collectStart;
-  let earliest = null;
-  for (const summary of summaries) {
-    if (summary.firstDate !== null && (earliest === null || summary.firstDate < earliest)) earliest = summary.firstDate;
-  }
-  if (earliest === null) return null;
-  return earliest < collectStart ? collectStart : earliest;
-}
-function overlappingSessions(summaries) {
-  const owners = /* @__PURE__ */ new Map();
-  summaries.forEach((summary, index) => {
-    for (const hash of summary.firstResponseIdHashes) {
-      let set = owners.get(hash);
-      if (set === void 0) {
-        set = /* @__PURE__ */ new Set();
-        owners.set(hash, set);
-      }
-      set.add(index);
-    }
-  });
-  const overlapping = /* @__PURE__ */ new Set();
-  for (const set of owners.values()) {
-    if (set.size > 1) for (const index of set) overlapping.add(index);
-  }
-  return overlapping.size;
-}
-
-// src/collect/codex.ts
+import { basename as basename4, dirname as dirname5, join as join19 } from "node:path";
+import { open as open5, readFile as readFile12 } from "node:fs/promises";
 import { createHash as createHash8 } from "node:crypto";
-import { join as join21 } from "node:path";
-
-// src/adapters/codex/locate.ts
-import { readdir as readdir7, stat as stat4 } from "node:fs/promises";
-import { join as join14, resolve as resolve2 } from "node:path";
-function codexHome(env, homedir2) {
-  const fromEnv = env.CODEX_HOME?.trim();
-  return fromEnv ? resolve2(fromEnv) : join14(homedir2, ".codex");
-}
-var isMissing5 = (error) => error?.code === "ENOENT";
-var DIGITS = /^\d+$/;
-var ROLLOUT = /^rollout-.*?-(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(\.zst)?$/i;
-async function listCodexFiles(home, minChangedMs, statFile = stat4) {
-  const sessions = join14(home, "sessions");
-  const files = [];
-  const unreadableDirs = [];
-  let olderThanWindow = 0;
-  let unnamedFiles = 0;
-  const walk = async (dir, depth) => {
-    let entries;
-    try {
-      entries = await readdir7(dir, { withFileTypes: true });
-    } catch (error) {
-      if (depth === 0 && isMissing5(error)) return false;
-      if (!isMissing5(error)) unreadableDirs.push(dir);
-      return true;
-    }
-    for (const entry of entries) {
-      const path = join14(dir, entry.name);
-      if (depth < 3) {
-        if (DIGITS.test(entry.name) && !entry.isFile()) await walk(path, depth + 1);
-        else if (DIGITS.test(entry.name) && entry.isFile()) unreadableDirs.push(path);
-        continue;
-      }
-      if (!entry.isFile() || !/^rollout-.*\.jsonl(\.zst)?$/i.test(entry.name)) continue;
-      const match = ROLLOUT.exec(entry.name);
-      if (match === null) {
-        unnamedFiles++;
-        continue;
-      }
-      const baseId = match[1]?.toLowerCase() ?? null;
-      const recordId = match[2].toLowerCase();
-      const compressed = match[3] !== void 0;
-      try {
-        const info = await statFile(path);
-        const changedMs = Math.max(info.mtimeMs, info.ctimeMs);
-        if (minChangedMs !== null && changedMs < minChangedMs) {
-          olderThanWindow++;
-          continue;
-        }
-        files.push({ path, normPath: normalizePath(path), size: info.size, mtimeMs: info.mtimeMs, changedMs, recordId, baseId, compressed });
-      } catch {
-        files.push({ path, normPath: normalizePath(path), size: null, mtimeMs: null, changedMs: null, recordId, baseId, compressed });
-      }
-    }
-    return true;
-  };
-  const found = await walk(sessions, 0);
-  if (!found) return { sessionsFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unnamedFiles: 0 };
-  files.sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
-  unreadableDirs.sort();
-  return { sessionsFound: true, files, olderThanWindow, unreadableDirs, unnamedFiles };
-}
-function canonicalOrder(a, b) {
-  if (a.compressed !== b.compressed) return a.compressed ? 1 : -1;
-  if (a.changedMs !== b.changedMs) {
-    if (a.changedMs === null) return 1;
-    if (b.changedMs === null) return -1;
-    return b.changedMs - a.changedMs;
-  }
-  return a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0;
-}
-function groupCopies(files) {
-  const groups = /* @__PURE__ */ new Map();
-  for (const file of files) {
-    const list = groups.get(file.recordId);
-    if (list) list.push(file);
-    else groups.set(file.recordId, [file]);
-  }
-  return [...groups.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([recordId, copies]) => ({ recordId, copies: [...copies].sort(canonicalOrder) }));
-}
-
-// src/adapters/codex/merge.ts
-var recordIdOf = (summary) => summary.codex?.recordId ?? summary.sessionId;
-var byRecordId = (a, b) => recordIdOf(a) < recordIdOf(b) ? -1 : recordIdOf(a) > recordIdOf(b) ? 1 : 0;
-function addNumbers(into, from) {
-  for (const [key, value] of Object.entries(from)) into[key] = (Object.hasOwn(into, key) ? into[key] : 0) + value;
-}
-function mergeRecords(records, outside2 = []) {
-  if (records.length === 1 && outside2.length === 0) return records[0];
-  const sorted = [...records].sort(byRecordId);
-  const all = [...records, ...outside2].sort(byRecordId);
-  const base = all.find((summary) => recordIdOf(summary) === summary.sessionId) ?? all[0];
-  const first = (pick) => pick(base) ?? all.map(pick).find((value) => value !== null) ?? null;
-  const cells = /* @__PURE__ */ new Map();
-  const unconfirmedTypes = nameRecord();
-  const unknownHookKinds = nameRecord();
-  const unknownItemTypes = nameRecord();
-  const missing = { lines: 0, brokenLines: 0, tailFragments: 0, tooLongLines: 0 };
-  let longMcp = 0;
-  let mcpCounted = true;
-  const notes = { syntheticResponses: 0, responsesWithoutId: 0, undatedLines: 0 };
-  const inheritedSkipped = { items: 0, totals: 0, responses: 0 };
-  let firstDate = null;
-  for (const summary of sorted) {
-    for (const [date, cell] of Object.entries(summary.days)) {
-      let into = cells.get(date);
-      if (into === void 0) {
-        into = emptyDay();
-        cells.set(date, into);
-      }
-      addDayInto(into, cell);
-    }
-    missing.lines += summary.missing.lines;
-    missing.brokenLines += summary.missing.brokenLines;
-    missing.tailFragments += summary.missing.tailFragments;
-    missing.tooLongLines += summary.missing.tooLongLines;
-    if (summary.missing.tooLongMcpLines === void 0) mcpCounted = false;
-    else longMcp += summary.missing.tooLongMcpLines;
-    addNumbers(unconfirmedTypes, summary.missing.unconfirmedTypes);
-    notes.syntheticResponses += summary.notes.syntheticResponses;
-    notes.responsesWithoutId += summary.notes.responsesWithoutId;
-    notes.undatedLines += summary.notes.undatedLines;
-    addNumbers(unknownHookKinds, summary.notes.unknownHookKinds);
-    if (summary.codex !== void 0) {
-      addNumbers(unknownItemTypes, summary.codex.unknownItemTypes);
-      inheritedSkipped.items += summary.codex.inheritedSkipped.items;
-      inheritedSkipped.totals += summary.codex.inheritedSkipped.totals;
-      inheritedSkipped.responses += summary.codex.inheritedSkipped.responses;
-    }
-  }
-  for (const summary of all) {
-    if (summary.firstDate !== null && (firstDate === null || summary.firstDate < firstDate)) firstDate = summary.firstDate;
-  }
-  const days = {};
-  for (const date of [...cells.keys()].sort()) days[date] = canonicalDay(cells.get(date));
-  const instructionChars = first((summary) => summary.instructionChars);
-  const codex = base.codex;
-  return {
-    tool: base.tool,
-    sessionId: base.sessionId,
-    kind: base.kind,
-    parentSessionId: base.parentSessionId,
-    cwd: first((summary) => summary.cwd),
-    version: maxVersion(all.map((summary) => summary.version)),
-    firstDate,
-    days,
-    instructionChars: instructionChars === null ? null : { ascii: instructionChars.ascii, other: instructionChars.other },
-    initialSkills: base.initialSkills === null ? null : [...base.initialSkills],
-    initialMcpServers: base.initialMcpServers === null ? null : [...base.initialMcpServers],
-    missing: { ...missing, ...mcpCounted ? { tooLongMcpLines: longMcp } : {}, unconfirmedTypes: sortedRecord(unconfirmedTypes) },
-    firstResponseIdHashes: [...base.firstResponseIdHashes],
-    notes: { ...notes, unknownHookKinds: sortedRecord(unknownHookKinds) },
-    ...codex === void 0 ? {} : {
-      codex: {
-        recordId: codex.recordId,
-        unknownThreadSource: first((summary) => summary.codex?.unknownThreadSource ?? null),
-        idFallback: codex.idFallback,
-        unknownItemTypes: sortedRecord(unknownItemTypes),
-        inheritedSkipped,
-        baselineMissing: sorted.some((summary) => summary.codex?.baselineMissing === true)
-      }
-    }
-  };
-}
-
-// src/adapters/codex/zstd.ts
-import { createReadStream } from "node:fs";
-import { open as open4, stat as stat5 } from "node:fs/promises";
-import * as zlib from "node:zlib";
-var ZSTD_MAGIC = 4247762216;
-var SKIPPABLE_MASK = 4294967280;
-var SKIPPABLE_MAGIC = 407710288;
-var MAGIC_BYTES = [40, 181, 47, 253];
-var SKIPPABLE_BYTES = [80, 42, 77, 24];
-function magicPrefix(bytes) {
-  const data = bytes.every((byte, index) => byte === MAGIC_BYTES[index]);
-  const skippable = bytes.every((byte, index) => index === 0 ? (byte & 240) === SKIPPABLE_BYTES[0] : byte === SKIPPABLE_BYTES[index]);
-  return data || skippable;
-}
-function zstdAvailable() {
-  return typeof zlib.createZstdDecompress === "function";
-}
-async function scanZstdFrames(path, maxBytes = Infinity, seen = { endedEarly: false }) {
-  const handle = await open4(path, "r");
-  try {
-    const size = Math.min((await handle.stat()).size, maxBytes);
-    if (Number.isFinite(maxBytes) && size < maxBytes) seen.endedEarly = true;
-    const small = Buffer.alloc(18);
-    const readAt2 = async (position2, length) => {
-      let offset = 0;
-      while (offset < length) {
-        const { bytesRead } = await handle.read(small, offset, length - offset, position2 + offset);
-        if (bytesRead === 0) break;
-        offset += bytesRead;
-      }
-      if (offset < length) seen.endedEarly = true;
-      return small.subarray(0, offset);
-    };
-    let position = 0;
-    let frames = 0;
-    const ranges = [];
-    let frameStart = null;
-    if (size === 0) return { status: "invalid", frames: 0, ranges, brokenFrameStart: null };
-    while (position < size) {
-      const left = size - position;
-      const lead = await readAt2(position, Math.min(4, left));
-      if (lead.length < 4) return { status: magicPrefix(lead) ? "truncated" : "invalid", frames, ranges, brokenFrameStart: null };
-      const magic = lead.readUInt32LE(0);
-      frameStart = null;
-      if ((magic & SKIPPABLE_MASK) >>> 0 === SKIPPABLE_MAGIC) {
-        if (left < 8) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
-        const field = await readAt2(position + 4, 4);
-        if (field.length < 4) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
-        const length = field.readUInt32LE(0);
-        position += 8 + length;
-        if (position > size) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
-        continue;
-      }
-      if (magic !== ZSTD_MAGIC) return { status: "invalid", frames, ranges, brokenFrameStart: null };
-      frameStart = position;
-      position += 4;
-      if (position >= size) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
-      const descriptorByte = await readAt2(position, 1);
-      if (descriptorByte.length < 1) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
-      const descriptor = descriptorByte[0];
-      const fcsFlag = descriptor >> 6;
-      const singleSegment = descriptor >> 5 & 1;
-      const reserved = descriptor >> 3 & 1;
-      const checksum = descriptor >> 2 & 1;
-      const dictFlag = descriptor & 3;
-      if (reserved !== 0) return { status: "invalid", frames, ranges, brokenFrameStart: frameStart };
-      const headerBytes = 1 + (singleSegment ? 0 : 1) + [0, 1, 2, 4][dictFlag] + [singleSegment ? 1 : 0, 2, 4, 8][fcsFlag];
-      position += headerBytes;
-      if (position > size) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
-      for (; ; ) {
-        if (size - position < 3) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
-        const head = await readAt2(position, 3);
-        if (head.length < 3) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
-        const value = head[0] | head[1] << 8 | head[2] << 16;
-        const last = value & 1;
-        const type = value >> 1 & 3;
-        const blockSize = value >>> 3;
-        if (type === 3) return { status: "invalid", frames, ranges, brokenFrameStart: frameStart };
-        position += 3 + (type === 1 ? 1 : blockSize);
-        if (position > size) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
-        if (last) break;
-      }
-      if (checksum) {
-        position += 4;
-        if (position > size) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
-      }
-      frames++;
-      ranges.push([frameStart, position]);
-      frameStart = null;
-    }
-    return { status: frames > 0 ? "complete" : "invalid", frames, ranges, brokenFrameStart: null };
-  } finally {
-    await handle.close();
-  }
-}
-async function decodeRange(path, start, end, push) {
-  const source = createReadStream(path, { start, end: end - 1 });
-  let bytesRead = 0;
-  let decodedBytes = 0;
-  source.on("data", (chunk) => {
-    bytesRead += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length;
-  });
-  const decoder = zlib.createZstdDecompress();
-  source.on("error", (error) => decoder.destroy(error));
-  source.pipe(decoder);
-  try {
-    for await (const chunk of decoder) {
-      decodedBytes += chunk.length;
-      push(chunk);
-    }
-    return { bytesRead, decodedBytes, error: bytesRead === end - start ? null : "SHORT_INPUT" };
-  } catch (error) {
-    source.destroy();
-    return { bytesRead, decodedBytes, error: error.code ?? String(error.message ?? error) };
-  }
-}
-async function readZstdLines(path, nowMs, sink, options = {}) {
-  const opened = await stat5(path);
-  const sizeAtOpen = opened.size;
-  const mtimeMsAtOpen = opened.mtimeMs;
-  if (options.afterOpen) await options.afterOpen();
-  const seen = { endedEarly: false };
-  const frames = await scanZstdFrames(path, sizeAtOpen, seen);
-  const splitter = lineSplitter(sink, options.maxLineBytes ?? MAX_LINE_BYTES, options.markers ?? []);
-  let bytesRead = 0;
-  let decodedBytes = 0;
-  let decodeError = sizeAtOpen === 0 ? "EMPTY" : null;
-  const targets = [...frames.ranges];
-  if (frames.brokenFrameStart !== null) targets.push([frames.brokenFrameStart, sizeAtOpen]);
-  for (const [start, end] of targets) {
-    const result = await decodeRange(path, start, end, (chunk) => splitter.push(chunk));
-    bytesRead += result.bytesRead;
-    decodedBytes += result.decodedBytes;
-    if (result.error !== null) {
-      decodeError = result.error;
-      break;
-    }
-  }
-  if (decodeError === null && frames.status === "invalid" && targets.length === 0) decodeError = "INVALID";
-  const tail = splitter.finish();
-  const after = await stat5(path);
-  const inProgress = after.size !== sizeAtOpen || after.mtimeMs !== mtimeMsAtOpen || nowMs - mtimeMsAtOpen < IN_PROGRESS_WINDOW_MS;
-  return { sizeAtOpen, mtimeMsAtOpen, bytesRead, decodedBytes, tail, inProgress: inProgress || seen.endedEarly || decodeError === "SHORT_INPUT", endedEarly: seen.endedEarly || decodeError === "SHORT_INPUT", decodeError, frames };
-}
 
 // src/practice/origin.ts
-import { mkdir as mkdir10, readdir as readdir10, readFile as readFile11 } from "node:fs/promises";
-import { join as join20 } from "node:path";
+import { mkdir as mkdir10, readdir as readdir9, readFile as readFile11 } from "node:fs/promises";
+import { join as join18 } from "node:path";
 
 // src/tune/work.ts
-import { chmod, mkdir as mkdir7, open as open5, readdir as readdir8, readFile as readFile9, rename as rename6, rm as rm5, unlink as unlink2 } from "node:fs/promises";
-import { join as join17 } from "node:path";
+import { chmod, mkdir as mkdir7, open as open3, readdir as readdir7, readFile as readFile9, rename as rename6, rm as rm5, unlink as unlink2 } from "node:fs/promises";
+import { join as join15 } from "node:path";
 
 // src/tune/items.ts
 import { createHash as createHash6 } from "node:crypto";
 import { lstat as lstat6, readFile as readFile8 } from "node:fs/promises";
-import { dirname as dirname3, join as join16 } from "node:path";
+import { dirname as dirname3, join as join14 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // node_modules/smol-toml/dist/error.js
@@ -9789,7 +9191,7 @@ function tomlToJson(value) {
 }
 
 // src/scan/settings.ts
-import { join as join15 } from "node:path";
+import { join as join13 } from "node:path";
 var MERGE_MAX_DEPTH = 32;
 function managedSettingsDir(platform) {
   if (platform === "win32") return "C:\\Program Files\\ClaudeCode";
@@ -9891,12 +9293,12 @@ async function readManagedLayer(dir) {
     if (value !== null) merged = mergeSettings(merged ?? {}, sanitizeManagedPart(value));
     if (value !== null && Object.hasOwn(value, "hooks") && value.hooks !== null) hookSources.push({ path, hooks: value.hooks });
   };
-  await take(join15(dir, "managed-settings.json"));
-  const dropIns = await listDir(join15(dir, "managed-settings.d"));
+  await take(join13(dir, "managed-settings.json"));
+  const dropIns = await listDir(join13(dir, "managed-settings.d"));
   if (dropIns.status === "ok") {
-    for (const name of dropIns.names) if (!name.startsWith(".") && name.toLowerCase().endsWith(".json")) await take(join15(dir, "managed-settings.d", name));
+    for (const name of dropIns.names) if (!name.startsWith(".") && name.toLowerCase().endsWith(".json")) await take(join13(dir, "managed-settings.d", name));
   } else if (dropIns.status === "unreadable") {
-    parts.push({ path: join15(dir, "managed-settings.d"), status: "unreadable" });
+    parts.push({ path: join13(dir, "managed-settings.d"), status: "unreadable" });
   }
   return { parts, value: merged, hookSources };
 }
@@ -9948,7 +9350,7 @@ function viewOf(value) {
 // src/tune/items.ts
 var fingerprintOf = (bytes) => createHash6("sha256").update(bytes).digest("hex");
 function targetPath(candidate, home) {
-  return join16(home, candidate.unit === "A4" ? "config.toml" : "settings.json");
+  return join14(home, candidate.unit === "A4" ? "config.toml" : "settings.json");
 }
 async function readTarget(path) {
   const folder = await lstat6(dirname3(path)).then(
@@ -10076,19 +9478,19 @@ function scanLine(line, start) {
   return state;
 }
 function tableHeaderCount(text, server) {
-  let count2 = 0;
+  let count3 = 0;
   let state = null;
   for (const line of text.split(/\r?\n/)) {
     if (state === null) {
       const key = headerKey(line);
       const keys = key === null ? null : splitDotted(key);
-      if (keys !== null && keys.length === 2 && keys[0] === "mcp_servers" && keys[1] === server) count2++;
+      if (keys !== null && keys.length === 2 && keys[0] === "mcp_servers" && keys[1] === server) count3++;
     }
     const next = scanLine(line, state);
     if (next === void 0) return -1;
     state = next;
   }
-  return state === null ? count2 : -1;
+  return state === null ? count3 : -1;
 }
 function tomlState(bytes, server) {
   if (hasBom(bytes)) return { present: false, blocked: "byte-order-mark" };
@@ -10207,11 +9609,11 @@ function tuneItem(candidate, context, read) {
 // src/tune/work.ts
 var ID_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/;
 var TUNE_DIR = "tune";
-var LOCK_FILE = join17(TUNE_DIR, "lock");
+var LOCK_FILE = join15(TUNE_DIR, "lock");
 async function writeDurable(path, data, mode) {
   const temporary = `${path}.${process.pid}.tmp`;
   try {
-    const handle = await open5(temporary, "w");
+    const handle = await open3(temporary, "w");
     try {
       await handle.writeFile(data);
       await handle.sync();
@@ -10225,9 +9627,9 @@ async function writeDurable(path, data, mode) {
     throw error;
   }
 }
-var workPath = (stateDir2, workId) => join17(stateDir2, TUNE_DIR, `${workId}.json`);
+var workPath = (stateDir2, workId) => join15(stateDir2, TUNE_DIR, `${workId}.json`);
 async function saveWork(stateDir2, work) {
-  await mkdir7(join17(stateDir2, TUNE_DIR), { recursive: true });
+  await mkdir7(join15(stateDir2, TUNE_DIR), { recursive: true });
   await writeDurable(workPath(stateDir2, work.workId), `${JSON.stringify(work, null, 2)}
 `);
 }
@@ -10247,7 +9649,7 @@ async function loadWork(stateDir2, workId) {
 async function listWorks(stateDir2) {
   let names2;
   try {
-    names2 = await readdir8(join17(stateDir2, TUNE_DIR));
+    names2 = await readdir7(join15(stateDir2, TUNE_DIR));
   } catch {
     return [];
   }
@@ -10269,11 +9671,11 @@ function isAlive(pid) {
   }
 }
 async function takeLock(stateDir2, alive = isAlive) {
-  const path = join17(stateDir2, LOCK_FILE);
-  await mkdir7(join17(stateDir2, TUNE_DIR), { recursive: true });
+  const path = join15(stateDir2, LOCK_FILE);
+  await mkdir7(join15(stateDir2, TUNE_DIR), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const handle = await open5(path, "wx");
+      const handle = await open3(path, "wx");
       try {
         await handle.writeFile(JSON.stringify({ pid: process.pid, at: (/* @__PURE__ */ new Date()).toISOString() }));
       } finally {
@@ -10327,14 +9729,22 @@ async function reconcileWorks(stateDir2, read = readTarget) {
 var ITEM_KEYS = ["ledger", "queue", "settle"];
 var isItemKey = (value) => typeof value === "string" && ITEM_KEYS.includes(value);
 
+// src/practice/types.ts
+var EXAM_SCHEMA = 1;
+var EXAM_RULES_VERSION = "1.0.0";
+var SUITE_VERSION = "1.0.0";
+var isPracticeTool = (value) => value === "codex" || value === "claude-code";
+var practiceToolName = (tool) => tool === "claude-code" ? "Claude Code" : "Codex";
+var ACTIVE_EXAM_PHASES = ["reserved", "running", "grading"];
+
 // src/practice/state.ts
 import { createHash as createHash7, randomBytes as randomBytes2 } from "node:crypto";
-import { link, mkdir as mkdir9, readdir as readdir9, readFile as readFile10, rename as rename7, rm as rm6, rmdir as rmdir2, stat as stat6, unlink as unlink3 } from "node:fs/promises";
-import { dirname as dirname4, join as join19 } from "node:path";
+import { link, mkdir as mkdir9, readdir as readdir8, readFile as readFile10, rename as rename7, rm as rm6, rmdir as rmdir2, stat as stat3, unlink as unlink3 } from "node:fs/promises";
+import { dirname as dirname4, join as join17 } from "node:path";
 
 // src/tune/plan.ts
 import { mkdir as mkdir8 } from "node:fs/promises";
-import { join as join18 } from "node:path";
+import { join as join16 } from "node:path";
 var TUNE_VERIFIED = {
   "claude-code": { from: "2.1.220", to: "2.1.325" },
   codex: { from: "0.166.0", to: "0.166.0" },
@@ -10354,20 +9764,14 @@ function versionVerified(tool, version) {
 function planIdOf(nowMs, random) {
   return `${resultStamp(nowMs)}-${random}`;
 }
-var PLANS_DIR = join18("tune", "plans");
+var PLANS_DIR = join16("tune", "plans");
 async function writePlan(stateDir2, plan) {
-  const dir = join18(stateDir2, PLANS_DIR);
+  const dir = join16(stateDir2, PLANS_DIR);
   await mkdir8(dir, { recursive: true });
-  const path = join18(dir, `${plan.planId}.json`);
+  const path = join16(dir, `${plan.planId}.json`);
   await writeJson(path, plan);
   return path;
 }
-
-// src/practice/types.ts
-var EXAM_SCHEMA = 1;
-var EXAM_RULES_VERSION = "1.0.0";
-var SUITE_VERSION = "1.0.0";
-var ACTIVE_EXAM_PHASES = ["reserved", "running", "grading"];
 
 // src/practice/state.ts
 var PRACTICE_DIR = "practice";
@@ -10375,15 +9779,15 @@ var PRACTICE_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/;
 var LOCK_STALE_MS = 10 * 6e4;
 var EXAM_PHASES = ["reserved", "running", "grading", "done", "cancelled", "unmeasured"];
 var SHA256 = /^[0-9a-f]{64}$/;
-var practiceDir = (stateDir2) => join19(stateDir2, PRACTICE_DIR);
-var plansDir = (stateDir2) => join19(practiceDir(stateDir2), "plans");
-var examsDir = (stateDir2) => join19(practiceDir(stateDir2), "exams");
-var startsDir = (stateDir2) => join19(practiceDir(stateDir2), "starts");
-var planPath = (stateDir2, planId) => join19(plansDir(stateDir2), `${planId}.json`);
-var examDir = (stateDir2, examId) => join19(examsDir(stateDir2), examId);
-var examPath = (stateDir2, examId) => join19(examDir(stateDir2, examId), "exam.json");
-var itemsDir = (stateDir2, examId) => join19(examDir(stateDir2, examId), "items");
-var startLinkPath = (stateDir2, planId) => join19(startsDir(stateDir2), `${planId}.json`);
+var practiceDir = (stateDir2) => join17(stateDir2, PRACTICE_DIR);
+var plansDir = (stateDir2) => join17(practiceDir(stateDir2), "plans");
+var examsDir = (stateDir2) => join17(practiceDir(stateDir2), "exams");
+var startsDir = (stateDir2) => join17(practiceDir(stateDir2), "starts");
+var planPath = (stateDir2, planId) => join17(plansDir(stateDir2), `${planId}.json`);
+var examDir = (stateDir2, examId) => join17(examsDir(stateDir2), examId);
+var examPath = (stateDir2, examId) => join17(examDir(stateDir2, examId), "exam.json");
+var itemsDir = (stateDir2, examId) => join17(examDir(stateDir2, examId), "items");
+var startLinkPath = (stateDir2, planId) => join17(startsDir(stateDir2), `${planId}.json`);
 var isPracticeId = (value) => typeof value === "string" && PRACTICE_ID.test(value);
 function newPracticeId(clock, attempt = 0) {
   const given = attempt === 0 ? clock.random?.() : void 0;
@@ -10398,6 +9802,7 @@ function pickConditions(input) {
   return {
     os: String(input.os),
     tool: input.tool,
+    ...input.groupId === void 0 ? {} : { groupId: input.groupId },
     executable: {
       path: String(executable.path),
       version: executable.version ?? null,
@@ -10433,11 +9838,18 @@ async function readJson2(path) {
   }
 }
 var isNullableString2 = (value) => value === null || typeof value === "string";
+var isIsoTime = (value) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value;
+};
+var isNullableIsoTime = (value) => value === null || isIsoTime(value);
 var isApproval = (value) => value === null || typeof value === "object" && typeof value.at === "string" && typeof value.fingerprint === "string";
 var isNullableSha = (value) => value === null || typeof value === "string" && value !== "";
 function isConditions(value) {
   const c = value;
-  if (typeof c !== "object" || c === null || typeof c.os !== "string" || c.tool !== "codex") return false;
+  if (typeof c !== "object" || c === null || typeof c.os !== "string" || c.tool !== "codex" && c.tool !== "claude-code") return false;
+  if (c.groupId !== void 0 && (typeof c.groupId !== "string" || !c.groupId.startsWith("g-") || !isPracticeId(c.groupId.slice(2)))) return false;
   const e = c.executable;
   if (typeof e !== "object" || e === null || typeof e.path !== "string" || !isNullableString2(e.version) || !isNullableSha(e.fingerprint)) return false;
   if (!Array.isArray(e.shellArgs) || !e.shellArgs.every((arg) => typeof arg === "string")) return false;
@@ -10463,7 +9875,7 @@ var isPlan = (value, planId) => {
 };
 var isExam = (value, examId) => {
   const exam = value;
-  return typeof exam === "object" && exam !== null && exam.examSchema === EXAM_SCHEMA && exam.examId === examId && isPracticeId(exam.planId) && typeof exam.planFingerprint === "string" && SHA256.test(exam.planFingerprint) && typeof exam.createdAt === "string" && EXAM_PHASES.includes(exam.phase) && isNullableString2(exam.cancelRequestedAt) && isNullableString2(exam.finishedAt) && isNullableString2(exam.reason) && (exam.hiddenSeed === void 0 || isNullableString2(exam.hiddenSeed));
+  return typeof exam === "object" && exam !== null && exam.examSchema === EXAM_SCHEMA && exam.examId === examId && isPracticeId(exam.planId) && typeof exam.planFingerprint === "string" && SHA256.test(exam.planFingerprint) && isIsoTime(exam.createdAt) && EXAM_PHASES.includes(exam.phase) && isNullableIsoTime(exam.cancelRequestedAt) && isNullableIsoTime(exam.finishedAt) && isNullableString2(exam.reason) && (exam.hiddenSeed === void 0 || isNullableString2(exam.hiddenSeed));
 };
 async function readPlan(stateDir2, planId) {
   const read = await readJson2(planPath(stateDir2, planId));
@@ -10534,7 +9946,7 @@ async function readLock(path) {
   let mtimeMs;
   let bytes;
   try {
-    mtimeMs = (await stat6(path)).mtimeMs;
+    mtimeMs = (await stat3(path)).mtimeMs;
     bytes = await readFile10(path);
   } catch (error) {
     return error.code === "ENOENT" ? { kind: "missing" } : { kind: "read_error" };
@@ -10591,7 +10003,10 @@ async function breakStale(path, seen, alive) {
   }
 }
 async function takePracticeLock(stateDir2, options = {}) {
-  return takeFileLock(join19(practiceDir(stateDir2), "lock"), options);
+  return takeFileLock(join17(practiceDir(stateDir2), "lock"), options);
+}
+async function takeReportLock(stateDir2, options = {}) {
+  return takeFileLock(join17(practiceDir(stateDir2), "report.lock"), options);
 }
 async function takeFileLock(path, options = {}) {
   const alive = options.alive ?? isAlive;
@@ -10711,12 +10126,12 @@ async function saveItem(stateDir2, item2) {
   const round = item2.round ?? 1;
   if (!isPracticeId(item2.examId) || !isItemKey(item2.key) || !Number.isInteger(round) || round < 1 || round > 3) throw new Error("invalid item");
   await mkdir9(itemsDir(stateDir2, item2.examId), { recursive: true });
-  await writeDurable(join19(itemsDir(stateDir2, item2.examId), itemFileName(item2.key, round)), `${JSON.stringify(item2, null, 2)}
+  await writeDurable(join17(itemsDir(stateDir2, item2.examId), itemFileName(item2.key, round)), `${JSON.stringify(item2, null, 2)}
 `);
 }
 async function readItemSlot(stateDir2, examId, key, round = 1) {
   if (!isPracticeId(examId)) return { status: "broken" };
-  const read = await readJson2(join19(itemsDir(stateDir2, examId), itemFileName(key, round)));
+  const read = await readJson2(join17(itemsDir(stateDir2, examId), itemFileName(key, round)));
   if (read.status === "missing") return { status: "absent" };
   if (read.status !== "ok") return { status: "broken" };
   const item2 = read.value;
@@ -10727,7 +10142,7 @@ async function loadItems(stateDir2, examId) {
   if (!isPracticeId(examId)) return [];
   let names2;
   try {
-    names2 = await readdir9(itemsDir(stateDir2, examId));
+    names2 = await readdir8(itemsDir(stateDir2, examId));
   } catch {
     return [];
   }
@@ -10736,7 +10151,7 @@ async function loadItems(stateDir2, examId) {
     const match = /^([a-z]+)(?:-r(\d))?\.json$/.exec(name);
     if (match === null || !isItemKey(match[1])) continue;
     const round = match[2] === void 0 ? 1 : Number(match[2]);
-    const read = await readJson2(join19(itemsDir(stateDir2, examId), name));
+    const read = await readJson2(join17(itemsDir(stateDir2, examId), name));
     if (read.status !== "ok") continue;
     const item2 = read.value;
     if (item2?.examId === examId && item2.key === match[1] && (item2.round ?? 1) === round) items.push(item2);
@@ -10747,7 +10162,7 @@ async function loadItems(stateDir2, examId) {
 async function listIds(path, suffix) {
   let names2;
   try {
-    names2 = await readdir9(path);
+    names2 = await readdir8(path);
   } catch (error) {
     return error.code === "ENOENT" ? [] : null;
   }
@@ -10847,7 +10262,7 @@ async function startExam(stateDir2, request, clock, options = {}) {
       for (let attempt = 0; attempt < 8 && examId === ""; attempt++) {
         const candidate = newPracticeId(clock, attempt);
         try {
-          await stat6(examDir(stateDir2, candidate));
+          await stat3(examDir(stateDir2, candidate));
         } catch {
           examId = candidate;
         }
@@ -10868,6 +10283,29 @@ async function startExam(stateDir2, request, clock, options = {}) {
     throw error;
   }
 }
+async function cancelPlanExamLocked(stateDir2, planId, at, held) {
+  const linked = await readLink(stateDir2, planId);
+  if (linked.status === "missing") return { state: "none", examId: null };
+  if (linked.status === "broken") return { state: "broken", examId: null };
+  const examId = linked.value.examId;
+  const existing = await readExam(stateDir2, examId);
+  if (existing.status === "broken") return { state: "broken", examId };
+  if (existing.status === "ok") {
+    const exam = existing.value;
+    if (exam.planId !== planId) return { state: "broken", examId };
+    if (exam.phase === "grading" || !ACTIVE_EXAM_PHASES.includes(exam.phase)) return { state: "finished", examId };
+    if (exam.cancelRequestedAt === null) {
+      if (!await held()) throw Object.assign(new Error("practice lock lost"), { code: "ELOCKLOST" });
+      await saveExam(stateDir2, { ...exam, cancelRequestedAt: at });
+    }
+    return { state: "requested", examId };
+  }
+  const plan = await readPlan(stateDir2, planId);
+  if (plan.status !== "ok") return { state: "broken", examId };
+  if (!await held()) throw Object.assign(new Error("practice lock lost"), { code: "ELOCKLOST" });
+  await saveExam(stateDir2, { ...reservation(plan.value, examId, { nowMs: Date.parse(at) }), phase: "cancelled", cancelRequestedAt: at, finishedAt: at, reason: "user_cancelled" });
+  return { state: "closed", examId };
+}
 function reservation(plan, examId, clock) {
   return {
     examSchema: EXAM_SCHEMA,
@@ -10883,8 +10321,8 @@ function reservation(plan, examId, clock) {
 }
 
 // src/practice/origin.ts
-var originsDir = (stateDir2) => join20(practiceDir(stateDir2), "origins");
-var originPath = (stateDir2, examId) => join20(originsDir(stateDir2), `${examId}.json`);
+var originsDir = (stateDir2) => join18(practiceDir(stateDir2), "origins");
+var originPath = (stateDir2, examId) => join18(originsDir(stateDir2), `${examId}.json`);
 var isEntry = (value) => {
   const entry = value;
   return typeof entry === "object" && entry !== null && isItemKey(entry.item) && typeof entry.workspace === "string" && typeof entry.marker === "string" && typeof entry.registeredAt === "string" && (entry.threadId === null || typeof entry.threadId === "string") && (entry.endedAt === null || typeof entry.endedAt === "string") && (entry.endBytes === void 0 || entry.endBytes === null || Number.isInteger(entry.endBytes) && entry.endBytes >= 0) && (entry.endDigest === void 0 || entry.endDigest === null || typeof entry.endDigest === "string" && /^[0-9a-f]{64}$/.test(entry.endDigest));
@@ -10898,27 +10336,29 @@ async function readRecord(stateDir2, examId) {
   }
   try {
     const value = JSON.parse(text);
-    return value?.examId === examId && value.tool === "codex" && Array.isArray(value.entries) && value.entries.every(isEntry) ? value : "broken";
+    return value?.examId === examId && isPracticeTool(value.tool) && Array.isArray(value.entries) && value.entries.every(isEntry) ? value : "broken";
   } catch {
     return "broken";
   }
 }
-async function update(stateDir2, examId, change) {
+async function update(stateDir2, examId, change, tool) {
   if (!isPracticeId(examId)) throw new Error("invalid exam id");
   const current = await readRecord(stateDir2, examId);
   if (current === "broken") throw new Error("origin record broken");
-  const next = change(current === "missing" ? { examId, tool: "codex", entries: [] } : current);
+  if (current === "missing" && tool === void 0) throw new Error("origin record missing");
+  if (current !== "missing" && tool !== void 0 && current.tool !== tool) throw new Error("origin tool mismatch");
+  const next = change(current === "missing" ? { examId, tool, entries: [] } : current);
   await mkdir10(originsDir(stateDir2), { recursive: true });
   await writeDurable(originPath(stateDir2, examId), `${JSON.stringify(next, null, 2)}
 `);
 }
 var sameSlot2 = (entry, item2, round) => entry.item === item2 && (entry.round ?? 1) === round;
-async function registerOrigin(stateDir2, examId, entry) {
+async function registerOrigin(stateDir2, examId, entry, tool = "codex", threadId = null) {
   const round = entry.round ?? 1;
   await update(stateDir2, examId, (record) => ({
     ...record,
-    entries: [...record.entries.filter((old) => !sameSlot2(old, entry.item, round)), { ...entry, round, workspace: normalizePath(entry.workspace), threadId: null, endedAt: null, endBytes: null }]
-  }));
+    entries: [...record.entries.filter((old) => !sameSlot2(old, entry.item, round)), { ...entry, round, workspace: normalizePath(entry.workspace), threadId, endedAt: null, endBytes: null }]
+  }), tool);
 }
 async function attachThread(stateDir2, examId, item2, threadId, round = 1) {
   await update(stateDir2, examId, (record) => ({ ...record, entries: record.entries.map((entry) => sameSlot2(entry, item2, round) && entry.threadId === null ? { ...entry, threadId } : entry) }));
@@ -10931,7 +10371,7 @@ async function finishOrigin(stateDir2, examId, item2, endedAt2, end = null, roun
 async function readOrigins(stateDir2) {
   let names2;
   try {
-    names2 = await readdir10(originsDir(stateDir2));
+    names2 = await readdir9(originsDir(stateDir2));
   } catch (error) {
     return error.code === "ENOENT" ? { records: [], broken: [] } : { records: [], broken: ["list"] };
   }
@@ -10956,6 +10396,7 @@ function codexExclusion(index) {
   const workspaceSince = /* @__PURE__ */ new Map();
   const markers = [];
   for (const record of index.records) {
+    if (record.tool !== "codex") continue;
     for (const entry of record.entries) {
       workspaces.push(entry.workspace);
       const since = Date.parse(entry.registeredAt);
@@ -10977,12 +10418,735 @@ function workspaceOf(cwd, workspaces) {
   return workspaces.find((root) => path === root || path.startsWith(`${root}/`)) ?? null;
 }
 
-// src/collect/codex.ts
-import { mkdtemp, open as openFile, readFile as readBytes, rm as removePath, writeFile as writeBytes } from "node:fs/promises";
-import { tmpdir } from "node:os";
+// src/adapters/common/lines.ts
+import { open as open4, stat as stat4 } from "node:fs/promises";
+var MAX_LINE_BYTES = 16 * 1024 * 1024;
+var IN_PROGRESS_WINDOW_MS = 2e3;
+function decode(buffer, start, end) {
+  return buffer.toString("utf8", start, end > start && buffer[end - 1] === 13 ? end - 1 : end);
+}
+var BACKSLASH = 92;
+var LOWER_U = 117;
+function hexValue(byte) {
+  if (byte >= 48 && byte <= 57) return byte - 48;
+  if (byte >= 65 && byte <= 70) return byte - 55;
+  if (byte >= 97 && byte <= 102) return byte - 87;
+  return -1;
+}
+function escapeDecoder() {
+  let held = Buffer.alloc(0);
+  return {
+    push(piece) {
+      const input = held.length > 0 ? Buffer.concat([held, piece]) : piece;
+      held = Buffer.alloc(0);
+      if (input.indexOf(BACKSLASH) === -1) return input;
+      const out = Buffer.allocUnsafe(input.length);
+      let written = 0;
+      let index = 0;
+      while (index < input.length) {
+        const slash = input.indexOf(BACKSLASH, index);
+        written += input.copy(out, written, index, slash === -1 ? input.length : slash);
+        if (slash === -1) break;
+        if (slash + 1 >= input.length || input[slash + 1] === LOWER_U && slash + 6 > input.length) {
+          held = Buffer.from(input.subarray(slash));
+          break;
+        }
+        if (input[slash + 1] !== LOWER_U) {
+          out[written++] = BACKSLASH;
+          out[written++] = input[slash + 1];
+          index = slash + 2;
+          continue;
+        }
+        let code = 0;
+        for (let at = slash + 2; at < slash + 6; at++) {
+          const digit = hexValue(input[at]);
+          code = digit < 0 || code < 0 ? -1 : code * 16 + digit;
+        }
+        if (code < 0) {
+          out[written++] = BACKSLASH;
+          out[written++] = LOWER_U;
+          index = slash + 2;
+          continue;
+        }
+        if (code === 34 || code === BACKSLASH) {
+          out[written++] = BACKSLASH;
+          out[written++] = code;
+        } else if (code < 128) {
+          out[written++] = code;
+        } else {
+          written += input.copy(out, written, slash, slash + 6);
+        }
+        index = slash + 6;
+      }
+      return out.subarray(0, written);
+    },
+    reset() {
+      held = Buffer.alloc(0);
+    }
+  };
+}
+function lineSplitter(sink, maxLine = MAX_LINE_BYTES, markers = []) {
+  let carry = Buffer.allocUnsafe(Math.min(maxLine, 64 * 1024));
+  let carryBytes = 0;
+  let skipping = false;
+  const longest = markers.reduce((most, marker2) => Math.max(most, marker2.bytes.length), 0);
+  const decoder = escapeDecoder();
+  let found = /* @__PURE__ */ new Set();
+  let edge = Buffer.alloc(0);
+  const scan = (raw) => {
+    if (markers.length === 0 || raw.length === 0) return;
+    const piece = decoder.push(raw);
+    const joined = edge.length > 0 ? Buffer.concat([edge, piece]) : piece;
+    for (const marker2 of markers) if (!found.has(marker2.name) && joined.indexOf(marker2.bytes) !== -1) found.add(marker2.name);
+    edge = Buffer.from(joined.subarray(Math.max(0, joined.length - (longest - 1))));
+  };
+  const endLong = () => {
+    sink.tooLong(found);
+    found = /* @__PURE__ */ new Set();
+    edge = Buffer.alloc(0);
+    decoder.reset();
+  };
+  return {
+    push(view) {
+      let start = 0;
+      for (; ; ) {
+        const newline = view.indexOf(10, start);
+        const end = newline === -1 ? view.length : newline;
+        if (!skipping) {
+          const length = end - start;
+          if (carryBytes + length > maxLine) {
+            skipping = true;
+            scan(carry.subarray(0, carryBytes));
+            scan(view.subarray(start, end));
+            carryBytes = 0;
+          } else if (newline !== -1 && carryBytes === 0) {
+            sink.line(decode(view, start, end));
+            start = newline + 1;
+            continue;
+          } else if (length > 0) {
+            if (carry.length < carryBytes + length) {
+              const grown = Buffer.allocUnsafe(Math.min(maxLine, Math.max(carryBytes + length, carry.length * 2)));
+              carry.copy(grown, 0, 0, carryBytes);
+              carry = grown;
+            }
+            view.copy(carry, carryBytes, start, end);
+            carryBytes += length;
+          }
+        } else {
+          scan(view.subarray(start, end));
+        }
+        if (newline === -1) break;
+        if (skipping) {
+          endLong();
+          skipping = false;
+        } else {
+          sink.line(decode(carry, 0, carryBytes));
+        }
+        carryBytes = 0;
+        start = newline + 1;
+      }
+    },
+    finish() {
+      if (skipping) {
+        endLong();
+        return null;
+      }
+      return carryBytes > 0 ? decode(carry, 0, carryBytes) : null;
+    }
+  };
+}
+async function readLines(path, nowMs, sink, options = {}) {
+  const maxLine = options.maxLineBytes ?? MAX_LINE_BYTES;
+  const chunkSize = options.chunkBytes ?? 1024 * 1024;
+  const handle = await open4(path, "r");
+  try {
+    const opened = await handle.stat();
+    const sizeAtOpen = opened.size;
+    const mtimeMsAtOpen = opened.mtimeMs;
+    if (options.afterOpen) await options.afterOpen();
+    const buffer = Buffer.allocUnsafe(chunkSize);
+    const splitter = lineSplitter(sink, maxLine, options.markers ?? []);
+    let position = 0;
+    while (position < sizeAtOpen) {
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(chunkSize, sizeAtOpen - position), position);
+      if (bytesRead === 0) break;
+      position += bytesRead;
+      splitter.push(buffer.subarray(0, bytesRead));
+    }
+    const tail = splitter.finish();
+    const after = await stat4(path);
+    const inProgress = after.size !== sizeAtOpen || after.mtimeMs !== mtimeMsAtOpen || nowMs - mtimeMsAtOpen < IN_PROGRESS_WINDOW_MS;
+    return { sizeAtOpen, mtimeMsAtOpen, bytesRead: position, tail, inProgress: inProgress || position < sizeAtOpen, endedEarly: position < sizeAtOpen };
+  } finally {
+    await handle.close();
+  }
+}
+
+// src/collect/claude.ts
+var CLAUDE_PARSER_ID = `claude-code@${CLAUDE_PARSER_VERSION}`;
+function unreadableCount(read) {
+  return read.unreadableFiles.length + read.unreadableDirs.length;
+}
 var MIXED_MARGIN_MS = 1e4;
 var REGISTER_MARGIN_MS = 6e4;
 var MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
+async function hasMarker(path, size, markers) {
+  if (markers.length === 0) return "no";
+  let text;
+  let whole;
+  try {
+    const handle = await open5(path, "r");
+    try {
+      const length = Math.min(size + 1, MARKER_SCAN_LIMIT);
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, 0);
+      whole = bytesRead < length;
+      text = buffer.subarray(0, bytesRead).toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return "unknown";
+  }
+  const lines2 = text.split("\n");
+  if (!whole) lines2.pop();
+  let seen = 0;
+  for (const raw of lines2) {
+    let line;
+    try {
+      line = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (typeof line !== "object" || line === null || line.type !== "user") continue;
+    const message = line.message;
+    if (message?.role !== "user") continue;
+    const content = message.content;
+    const texts = typeof content === "string" ? [content] : Array.isArray(content) ? content.flatMap((block) => typeof block === "object" && block !== null && block.type === "text" && typeof block.text === "string" ? [block.text] : []) : [];
+    if (texts.length === 0) continue;
+    if (texts.some((value) => markers.some((marker2) => value.includes(marker2)))) return "yes";
+    if (++seen >= 3) return "no";
+  }
+  return whole ? "no" : "unknown";
+}
+function examOfPath(path, byId) {
+  const dir = dirname5(path);
+  return basename4(dir) === "subagents" ? byId.get(basename4(dirname5(dir))) : byId.get(basename4(path, ".jsonl"));
+}
+async function collectClaude(options) {
+  const home = claudeHome(options.env, options.homedir);
+  const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
+  const entries = (options.practice?.records ?? []).filter((record) => record.tool === "claude-code").flatMap((record) => record.entries);
+  const byId = new Map(entries.filter((entry) => entry.threadId !== null).map((entry) => [entry.threadId, entry]));
+  const list = await listClaudeFiles(home, options.rescan ? null : windows.collectStartLowerBoundMs, byId.size === 0 ? void 0 : (id) => byId.has(id));
+  if (entries.length === 0) return collectFromList(home, list, options);
+  const changedAfterEnd = async (file, entry) => {
+    const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
+    if (!Number.isFinite(ended)) return false;
+    if (file.kind === "main" && typeof entry.endBytes === "number" && typeof entry.endDigest === "string") {
+      if (file.size !== entry.endBytes) return true;
+      const bytes = await readFile12(file.path).catch(() => null);
+      return bytes === null || createHash8("sha256").update(bytes).digest("hex") !== entry.endDigest;
+    }
+    return file.mtimeMs > ended + MIXED_MARGIN_MS;
+  };
+  let uncertain = false;
+  let byName2 = 0;
+  const ordinary = [];
+  for (const file of list.files) {
+    const entry = byId.get(file.parentSessionId ?? file.sessionId);
+    if (entry === void 0) {
+      ordinary.push(file);
+      continue;
+    }
+    byName2++;
+    if (await changedAfterEnd(file, entry)) uncertain = true;
+  }
+  const unreadableFiles = [];
+  for (const path of list.unreadableFiles) {
+    const entry = examOfPath(path, byId);
+    if (entry === void 0) {
+      unreadableFiles.push(path);
+      continue;
+    }
+    byName2++;
+    if (entry.endedAt !== null) uncertain = true;
+  }
+  const workspaces = entries.map((entry) => entry.workspace);
+  const since = /* @__PURE__ */ new Map();
+  for (const entry of entries) {
+    const at = Date.parse(entry.registeredAt);
+    if (Number.isFinite(at)) since.set(entry.workspace, at);
+  }
+  const markers = entries.map((entry) => entry.marker).filter((marker2) => marker2 !== "");
+  const earliest = Math.min(...since.values());
+  let copied = 0;
+  let undecided = 0;
+  const recent = (file) => file.mtimeMs >= earliest - REGISTER_MARGIN_MS;
+  const byContent2 = async (summary, file) => {
+    const root = workspaceOf(summary.cwd, workspaces);
+    if (root !== null) {
+      const at = since.get(root);
+      return at === void 0 || file.mtimeMs >= at - REGISTER_MARGIN_MS;
+    }
+    if (summary.cwd !== null && !recent(file)) return false;
+    const found = await hasMarker(file.path, file.size, markers);
+    if (found === "unknown") {
+      if (recent(file)) undecided++;
+      return false;
+    }
+    if (found === "no") return false;
+    if (summary.cwd !== null) copied++;
+    return true;
+  };
+  const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options, byContent2);
+  return { ...result, practice: { excluded: byName2 + (result.practice?.excluded ?? 0), uncertain: uncertain || copied > 0 || undecided > 0 } };
+}
+async function collectFromList(home, list, options, exam) {
+  const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
+  const cacheDir = options.cacheDir === null ? null : join19(options.cacheDir, "claude-code");
+  const files = [...list.files].sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
+  const summaries = [];
+  const unreadableFiles = [...list.unreadableFiles];
+  let unreadableFileBytes = 0;
+  let bytes = 0;
+  let fromCache = 0;
+  let inProgress = 0;
+  let examFiles = 0;
+  let examBytes = 0;
+  const markUnreadable = (path, size) => {
+    unreadableFiles.push(path);
+    unreadableFileBytes += size;
+  };
+  const isExam2 = async (summary, file) => {
+    if (exam === void 0 || !await exam(summary, file)) return false;
+    examFiles++;
+    examBytes += file.size;
+    return true;
+  };
+  for (const file of files) {
+    let key = null;
+    try {
+      if (cacheDir !== null) {
+        key = await cacheKeyFor(file, CLAUDE_PARSER_ID, options.clock.timeZone);
+        if (!options.rescan && key !== null) {
+          const hit = await loadCached(cacheDir, key);
+          if (hit !== null) {
+            if (await isExam2(hit.summary, file)) continue;
+            summaries.push(hit.summary);
+            bytes += hit.bytesRead;
+            fromCache++;
+            if (mostlyBroken(hit.summary)) markUnreadable(file.path, file.size);
+            continue;
+          }
+        }
+      }
+      const parser = new ClaudeSessionParser({
+        sessionId: file.sessionId,
+        kind: file.kind,
+        parentSessionId: file.parentSessionId,
+        timeZone: options.clock.timeZone
+      });
+      const outcome = await readLines(
+        file.path,
+        options.clock.nowMs,
+        {
+          line: (text) => parser.line(text),
+          tooLong: (found) => parser.tooLong(found)
+        },
+        { markers: CLAUDE_USAGE_MARKERS }
+      );
+      const summary = parser.finish(outcome.tail, outcome.inProgress);
+      const examRecord = await isExam2(summary, file);
+      if (!examRecord) {
+        summaries.push(summary);
+        bytes += outcome.bytesRead;
+        if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
+      }
+      if (outcome.inProgress) {
+        if (!examRecord) inProgress++;
+        continue;
+      }
+      if (key !== null && cacheDir !== null && outcome.sizeAtOpen === file.size && outcome.mtimeMsAtOpen === file.mtimeMs) {
+        try {
+          if (await keyStillMatches(file.path, key)) await storeCached(cacheDir, { key, summary, bytesRead: outcome.bytesRead });
+        } catch {
+        }
+      }
+    } catch {
+      markUnreadable(file.path, file.size);
+    }
+  }
+  unreadableFiles.sort();
+  return {
+    tool: "claude-code",
+    home,
+    detected: list.projectsFound,
+    summaries,
+    read: {
+      files: files.length - examFiles + list.unreadableFiles.length,
+      listedBytes: files.reduce((sum2, file) => sum2 + file.size, 0) - examBytes,
+      bytes,
+      fromCache,
+      inProgress,
+      olderThanWindow: list.olderThanWindow,
+      unreadableFiles,
+      unreadableFileBytes,
+      unknownSizeFiles: list.unreadableFiles.length,
+      unreadableDirs: [...list.unreadableDirs].sort()
+    },
+    visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]),
+    overlappingSessions: overlappingSessions(summaries),
+    ...exam === void 0 ? {} : { practice: { excluded: examFiles, uncertain: false } }
+  };
+}
+function visibleFrom(summaries, olderThanWindow, collectStart) {
+  if (olderThanWindow > 0) return collectStart;
+  let earliest = null;
+  for (const summary of summaries) {
+    if (summary.firstDate !== null && (earliest === null || summary.firstDate < earliest)) earliest = summary.firstDate;
+  }
+  if (earliest === null) return null;
+  return earliest < collectStart ? collectStart : earliest;
+}
+function overlappingSessions(summaries) {
+  const owners = /* @__PURE__ */ new Map();
+  summaries.forEach((summary, index) => {
+    for (const hash of summary.firstResponseIdHashes) {
+      let set = owners.get(hash);
+      if (set === void 0) {
+        set = /* @__PURE__ */ new Set();
+        owners.set(hash, set);
+      }
+      set.add(index);
+    }
+  });
+  const overlapping = /* @__PURE__ */ new Set();
+  for (const set of owners.values()) {
+    if (set.size > 1) for (const index of set) overlapping.add(index);
+  }
+  return overlapping.size;
+}
+
+// src/collect/codex.ts
+import { createHash as createHash9 } from "node:crypto";
+import { join as join21 } from "node:path";
+
+// src/adapters/codex/locate.ts
+import { readdir as readdir10, stat as stat5 } from "node:fs/promises";
+import { join as join20, resolve as resolve2 } from "node:path";
+function codexHome(env, homedir2) {
+  const fromEnv = env.CODEX_HOME?.trim();
+  return fromEnv ? resolve2(fromEnv) : join20(homedir2, ".codex");
+}
+var isMissing5 = (error) => error?.code === "ENOENT";
+var DIGITS = /^\d+$/;
+var ROLLOUT = /^rollout-.*?-(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(\.zst)?$/i;
+async function listCodexFiles(home, minChangedMs, statFile = stat5) {
+  const sessions = join20(home, "sessions");
+  const files = [];
+  const unreadableDirs = [];
+  let olderThanWindow = 0;
+  let unnamedFiles = 0;
+  const walk = async (dir, depth) => {
+    let entries;
+    try {
+      entries = await readdir10(dir, { withFileTypes: true });
+    } catch (error) {
+      if (depth === 0 && isMissing5(error)) return false;
+      if (!isMissing5(error)) unreadableDirs.push(dir);
+      return true;
+    }
+    for (const entry of entries) {
+      const path = join20(dir, entry.name);
+      if (depth < 3) {
+        if (DIGITS.test(entry.name) && !entry.isFile()) await walk(path, depth + 1);
+        else if (DIGITS.test(entry.name) && entry.isFile()) unreadableDirs.push(path);
+        continue;
+      }
+      if (!entry.isFile() || !/^rollout-.*\.jsonl(\.zst)?$/i.test(entry.name)) continue;
+      const match = ROLLOUT.exec(entry.name);
+      if (match === null) {
+        unnamedFiles++;
+        continue;
+      }
+      const baseId = match[1]?.toLowerCase() ?? null;
+      const recordId = match[2].toLowerCase();
+      const compressed = match[3] !== void 0;
+      try {
+        const info = await statFile(path);
+        const changedMs = Math.max(info.mtimeMs, info.ctimeMs);
+        if (minChangedMs !== null && changedMs < minChangedMs) {
+          olderThanWindow++;
+          continue;
+        }
+        files.push({ path, normPath: normalizePath(path), size: info.size, mtimeMs: info.mtimeMs, changedMs, recordId, baseId, compressed });
+      } catch {
+        files.push({ path, normPath: normalizePath(path), size: null, mtimeMs: null, changedMs: null, recordId, baseId, compressed });
+      }
+    }
+    return true;
+  };
+  const found = await walk(sessions, 0);
+  if (!found) return { sessionsFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unnamedFiles: 0 };
+  files.sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
+  unreadableDirs.sort();
+  return { sessionsFound: true, files, olderThanWindow, unreadableDirs, unnamedFiles };
+}
+function canonicalOrder(a, b) {
+  if (a.compressed !== b.compressed) return a.compressed ? 1 : -1;
+  if (a.changedMs !== b.changedMs) {
+    if (a.changedMs === null) return 1;
+    if (b.changedMs === null) return -1;
+    return b.changedMs - a.changedMs;
+  }
+  return a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0;
+}
+function groupCopies(files) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const file of files) {
+    const list = groups.get(file.recordId);
+    if (list) list.push(file);
+    else groups.set(file.recordId, [file]);
+  }
+  return [...groups.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([recordId, copies]) => ({ recordId, copies: [...copies].sort(canonicalOrder) }));
+}
+
+// src/adapters/codex/merge.ts
+var recordIdOf = (summary) => summary.codex?.recordId ?? summary.sessionId;
+var byRecordId = (a, b) => recordIdOf(a) < recordIdOf(b) ? -1 : recordIdOf(a) > recordIdOf(b) ? 1 : 0;
+function addNumbers(into, from) {
+  for (const [key, value] of Object.entries(from)) into[key] = (Object.hasOwn(into, key) ? into[key] : 0) + value;
+}
+function mergeRecords(records, outside2 = []) {
+  if (records.length === 1 && outside2.length === 0) return records[0];
+  const sorted = [...records].sort(byRecordId);
+  const all = [...records, ...outside2].sort(byRecordId);
+  const base = all.find((summary) => recordIdOf(summary) === summary.sessionId) ?? all[0];
+  const first = (pick) => pick(base) ?? all.map(pick).find((value) => value !== null) ?? null;
+  const cells = /* @__PURE__ */ new Map();
+  const unconfirmedTypes = nameRecord();
+  const unknownHookKinds = nameRecord();
+  const unknownItemTypes = nameRecord();
+  const missing = { lines: 0, brokenLines: 0, tailFragments: 0, tooLongLines: 0 };
+  let longMcp = 0;
+  let mcpCounted = true;
+  const notes = { syntheticResponses: 0, responsesWithoutId: 0, undatedLines: 0 };
+  const inheritedSkipped = { items: 0, totals: 0, responses: 0 };
+  let firstDate = null;
+  for (const summary of sorted) {
+    for (const [date, cell] of Object.entries(summary.days)) {
+      let into = cells.get(date);
+      if (into === void 0) {
+        into = emptyDay();
+        cells.set(date, into);
+      }
+      addDayInto(into, cell);
+    }
+    missing.lines += summary.missing.lines;
+    missing.brokenLines += summary.missing.brokenLines;
+    missing.tailFragments += summary.missing.tailFragments;
+    missing.tooLongLines += summary.missing.tooLongLines;
+    if (summary.missing.tooLongMcpLines === void 0) mcpCounted = false;
+    else longMcp += summary.missing.tooLongMcpLines;
+    addNumbers(unconfirmedTypes, summary.missing.unconfirmedTypes);
+    notes.syntheticResponses += summary.notes.syntheticResponses;
+    notes.responsesWithoutId += summary.notes.responsesWithoutId;
+    notes.undatedLines += summary.notes.undatedLines;
+    addNumbers(unknownHookKinds, summary.notes.unknownHookKinds);
+    if (summary.codex !== void 0) {
+      addNumbers(unknownItemTypes, summary.codex.unknownItemTypes);
+      inheritedSkipped.items += summary.codex.inheritedSkipped.items;
+      inheritedSkipped.totals += summary.codex.inheritedSkipped.totals;
+      inheritedSkipped.responses += summary.codex.inheritedSkipped.responses;
+    }
+  }
+  for (const summary of all) {
+    if (summary.firstDate !== null && (firstDate === null || summary.firstDate < firstDate)) firstDate = summary.firstDate;
+  }
+  const days = {};
+  for (const date of [...cells.keys()].sort()) days[date] = canonicalDay(cells.get(date));
+  const instructionChars = first((summary) => summary.instructionChars);
+  const codex = base.codex;
+  return {
+    tool: base.tool,
+    sessionId: base.sessionId,
+    kind: base.kind,
+    parentSessionId: base.parentSessionId,
+    cwd: first((summary) => summary.cwd),
+    version: maxVersion(all.map((summary) => summary.version)),
+    firstDate,
+    days,
+    instructionChars: instructionChars === null ? null : { ascii: instructionChars.ascii, other: instructionChars.other },
+    initialSkills: base.initialSkills === null ? null : [...base.initialSkills],
+    initialMcpServers: base.initialMcpServers === null ? null : [...base.initialMcpServers],
+    missing: { ...missing, ...mcpCounted ? { tooLongMcpLines: longMcp } : {}, unconfirmedTypes: sortedRecord(unconfirmedTypes) },
+    firstResponseIdHashes: [...base.firstResponseIdHashes],
+    notes: { ...notes, unknownHookKinds: sortedRecord(unknownHookKinds) },
+    ...codex === void 0 ? {} : {
+      codex: {
+        recordId: codex.recordId,
+        unknownThreadSource: first((summary) => summary.codex?.unknownThreadSource ?? null),
+        idFallback: codex.idFallback,
+        unknownItemTypes: sortedRecord(unknownItemTypes),
+        inheritedSkipped,
+        baselineMissing: sorted.some((summary) => summary.codex?.baselineMissing === true)
+      }
+    }
+  };
+}
+
+// src/adapters/codex/zstd.ts
+import { createReadStream } from "node:fs";
+import { open as open6, stat as stat6 } from "node:fs/promises";
+import * as zlib from "node:zlib";
+var ZSTD_MAGIC = 4247762216;
+var SKIPPABLE_MASK = 4294967280;
+var SKIPPABLE_MAGIC = 407710288;
+var MAGIC_BYTES = [40, 181, 47, 253];
+var SKIPPABLE_BYTES = [80, 42, 77, 24];
+function magicPrefix(bytes) {
+  const data = bytes.every((byte, index) => byte === MAGIC_BYTES[index]);
+  const skippable = bytes.every((byte, index) => index === 0 ? (byte & 240) === SKIPPABLE_BYTES[0] : byte === SKIPPABLE_BYTES[index]);
+  return data || skippable;
+}
+function zstdAvailable() {
+  return typeof zlib.createZstdDecompress === "function";
+}
+async function scanZstdFrames(path, maxBytes = Infinity, seen = { endedEarly: false }) {
+  const handle = await open6(path, "r");
+  try {
+    const size = Math.min((await handle.stat()).size, maxBytes);
+    if (Number.isFinite(maxBytes) && size < maxBytes) seen.endedEarly = true;
+    const small = Buffer.alloc(18);
+    const readAt2 = async (position2, length) => {
+      let offset = 0;
+      while (offset < length) {
+        const { bytesRead } = await handle.read(small, offset, length - offset, position2 + offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      if (offset < length) seen.endedEarly = true;
+      return small.subarray(0, offset);
+    };
+    let position = 0;
+    let frames = 0;
+    const ranges = [];
+    let frameStart = null;
+    if (size === 0) return { status: "invalid", frames: 0, ranges, brokenFrameStart: null };
+    while (position < size) {
+      const left = size - position;
+      const lead = await readAt2(position, Math.min(4, left));
+      if (lead.length < 4) return { status: magicPrefix(lead) ? "truncated" : "invalid", frames, ranges, brokenFrameStart: null };
+      const magic = lead.readUInt32LE(0);
+      frameStart = null;
+      if ((magic & SKIPPABLE_MASK) >>> 0 === SKIPPABLE_MAGIC) {
+        if (left < 8) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
+        const field = await readAt2(position + 4, 4);
+        if (field.length < 4) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
+        const length = field.readUInt32LE(0);
+        position += 8 + length;
+        if (position > size) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
+        continue;
+      }
+      if (magic !== ZSTD_MAGIC) return { status: "invalid", frames, ranges, brokenFrameStart: null };
+      frameStart = position;
+      position += 4;
+      if (position >= size) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
+      const descriptorByte = await readAt2(position, 1);
+      if (descriptorByte.length < 1) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
+      const descriptor = descriptorByte[0];
+      const fcsFlag = descriptor >> 6;
+      const singleSegment = descriptor >> 5 & 1;
+      const reserved = descriptor >> 3 & 1;
+      const checksum = descriptor >> 2 & 1;
+      const dictFlag = descriptor & 3;
+      if (reserved !== 0) return { status: "invalid", frames, ranges, brokenFrameStart: frameStart };
+      const headerBytes = 1 + (singleSegment ? 0 : 1) + [0, 1, 2, 4][dictFlag] + [singleSegment ? 1 : 0, 2, 4, 8][fcsFlag];
+      position += headerBytes;
+      if (position > size) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
+      for (; ; ) {
+        if (size - position < 3) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
+        const head = await readAt2(position, 3);
+        if (head.length < 3) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
+        const value = head[0] | head[1] << 8 | head[2] << 16;
+        const last = value & 1;
+        const type = value >> 1 & 3;
+        const blockSize = value >>> 3;
+        if (type === 3) return { status: "invalid", frames, ranges, brokenFrameStart: frameStart };
+        position += 3 + (type === 1 ? 1 : blockSize);
+        if (position > size) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
+        if (last) break;
+      }
+      if (checksum) {
+        position += 4;
+        if (position > size) return { status: "truncated", frames, ranges, brokenFrameStart: frameStart };
+      }
+      frames++;
+      ranges.push([frameStart, position]);
+      frameStart = null;
+    }
+    return { status: frames > 0 ? "complete" : "invalid", frames, ranges, brokenFrameStart: null };
+  } finally {
+    await handle.close();
+  }
+}
+async function decodeRange(path, start, end, push) {
+  const source = createReadStream(path, { start, end: end - 1 });
+  let bytesRead = 0;
+  let decodedBytes = 0;
+  source.on("data", (chunk) => {
+    bytesRead += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length;
+  });
+  const decoder = zlib.createZstdDecompress();
+  source.on("error", (error) => decoder.destroy(error));
+  source.pipe(decoder);
+  try {
+    for await (const chunk of decoder) {
+      decodedBytes += chunk.length;
+      push(chunk);
+    }
+    return { bytesRead, decodedBytes, error: bytesRead === end - start ? null : "SHORT_INPUT" };
+  } catch (error) {
+    source.destroy();
+    return { bytesRead, decodedBytes, error: error.code ?? String(error.message ?? error) };
+  }
+}
+async function readZstdLines(path, nowMs, sink, options = {}) {
+  const opened = await stat6(path);
+  const sizeAtOpen = opened.size;
+  const mtimeMsAtOpen = opened.mtimeMs;
+  if (options.afterOpen) await options.afterOpen();
+  const seen = { endedEarly: false };
+  const frames = await scanZstdFrames(path, sizeAtOpen, seen);
+  const splitter = lineSplitter(sink, options.maxLineBytes ?? MAX_LINE_BYTES, options.markers ?? []);
+  let bytesRead = 0;
+  let decodedBytes = 0;
+  let decodeError = sizeAtOpen === 0 ? "EMPTY" : null;
+  const targets = [...frames.ranges];
+  if (frames.brokenFrameStart !== null) targets.push([frames.brokenFrameStart, sizeAtOpen]);
+  for (const [start, end] of targets) {
+    const result = await decodeRange(path, start, end, (chunk) => splitter.push(chunk));
+    bytesRead += result.bytesRead;
+    decodedBytes += result.decodedBytes;
+    if (result.error !== null) {
+      decodeError = result.error;
+      break;
+    }
+  }
+  if (decodeError === null && frames.status === "invalid" && targets.length === 0) decodeError = "INVALID";
+  const tail = splitter.finish();
+  const after = await stat6(path);
+  const inProgress = after.size !== sizeAtOpen || after.mtimeMs !== mtimeMsAtOpen || nowMs - mtimeMsAtOpen < IN_PROGRESS_WINDOW_MS;
+  return { sizeAtOpen, mtimeMsAtOpen, bytesRead, decodedBytes, tail, inProgress: inProgress || seen.endedEarly || decodeError === "SHORT_INPUT", endedEarly: seen.endedEarly || decodeError === "SHORT_INPUT", decodeError, frames };
+}
+
+// src/collect/codex.ts
+import { mkdtemp, open as openFile, readFile as readBytes, rm as removePath, writeFile as writeBytes } from "node:fs/promises";
+import { tmpdir } from "node:os";
+var MIXED_MARGIN_MS2 = 1e4;
+var REGISTER_MARGIN_MS2 = 6e4;
+var MARKER_SCAN_LIMIT2 = 8 * 1024 * 1024;
 async function prefixPrints(file, endBytes, expectedDigest, options) {
   const dir = await mkdtemp(join21(tmpdir(), "aq-codex-prefix-"));
   try {
@@ -10992,7 +11156,7 @@ async function prefixPrints(file, endBytes, expectedDigest, options) {
       bytes = Buffer.alloc(endBytes);
       const { bytesRead } = await handle.read(bytes, 0, endBytes, 0);
       if (bytesRead !== endBytes) throw new Error("prefix short");
-      if (expectedDigest === void 0 || createHash8("sha256").update(bytes).digest("hex") !== expectedDigest) throw new Error("prefix changed");
+      if (expectedDigest === void 0 || createHash9("sha256").update(bytes).digest("hex") !== expectedDigest) throw new Error("prefix changed");
     } finally {
       await handle.close();
     }
@@ -11012,15 +11176,15 @@ async function boundaryOf(copies, endBytes, digest) {
   if (digest === void 0) return { kind: "same" };
   for (const copy2 of plain) {
     try {
-      if (createHash8("sha256").update(await readBytes(copy2.path)).digest("hex") !== digest) return { kind: "mixed" };
+      if (createHash9("sha256").update(await readBytes(copy2.path)).digest("hex") !== digest) return { kind: "mixed" };
     } catch {
       return { kind: "mixed" };
     }
   }
   return { kind: "same" };
 }
-async function hasMarker(path, size, markers) {
-  if (markers.length === 0 || size === null || size > MARKER_SCAN_LIMIT) return false;
+async function hasMarker2(path, size, markers) {
+  if (markers.length === 0 || size === null || size > MARKER_SCAN_LIMIT2) return false;
   let text;
   try {
     text = (await readBytes(path)).toString("utf8");
@@ -11135,7 +11299,7 @@ async function collectCodexFromList(home, list, options) {
     }
     const ended = exclude.endedAtMs.get(thread);
     const changed = Math.max(...group.copies.map((copy2) => copy2.changedMs ?? copy2.mtimeMs ?? 0));
-    if (ended !== void 0 && changed > ended + MIXED_MARGIN_MS) mixedSessions++;
+    if (ended !== void 0 && changed > ended + MIXED_MARGIN_MS2) mixedSessions++;
   }
   const groups = allGroups.filter((group) => examThread(group) === null);
   const inWindow = groups.filter((group) => lowerBound === null || group.copies[0].changedMs === null || group.copies[0].changedMs >= lowerBound);
@@ -11167,7 +11331,7 @@ async function collectCodexFromList(home, list, options) {
         } else {
           const ended = exclude.endedAtMs.get(thread);
           const changed = Math.max(...group.copies.map((entry) => entry.changedMs ?? entry.mtimeMs ?? 0));
-          if (ended !== void 0 && changed > ended + MIXED_MARGIN_MS) mixedSessions++;
+          if (ended !== void 0 && changed > ended + MIXED_MARGIN_MS2) mixedSessions++;
         }
         continue;
       }
@@ -11175,10 +11339,10 @@ async function collectCodexFromList(home, list, options) {
       if (root !== null) {
         const since = exclude.workspaceSince?.get(root);
         const madeAt = group.copies[0].mtimeMs;
-        if (since === void 0 || madeAt === null || madeAt >= since - REGISTER_MARGIN_MS) examByContent.add(group);
+        if (since === void 0 || madeAt === null || madeAt >= since - REGISTER_MARGIN_MS2) examByContent.add(group);
         continue;
       }
-      if (result.summary.cwd === null && await hasMarker(result.file.path, result.file.size, exclude.markers ?? [])) examByContent.add(group);
+      if (result.summary.cwd === null && await hasMarker2(result.file.path, result.file.size, exclude.markers ?? [])) examByContent.add(group);
     }
   }
   const examReads = firstPass.filter(({ group }) => examByContent.has(group)).map(({ result }) => result);
@@ -11389,12 +11553,247 @@ async function collectCodexFromList(home, list, options) {
   };
 }
 
+// src/practice/process.ts
+import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
+var BUDGETS = (() => {
+  const prepareMs = 6e4;
+  const cleanupMs = 15e3;
+  const hiddenPerItemMs = 3e4;
+  const solveMs = { ledger: 3 * 6e4, queue: 5 * 6e4, settle: 8 * 6e4 };
+  const toolSolveMs = solveMs.ledger + solveMs.queue + solveMs.settle;
+  return {
+    prepareMs,
+    cleanupMs,
+    hiddenPerItemMs,
+    solveMs,
+    outputBytes: 1024 * 1024,
+    toolSolveMs,
+    toolTotalMs: toolSolveMs + 3 * (prepareMs + cleanupMs + hiddenPerItemMs)
+  };
+})();
+var posixGroup = process.platform !== "win32";
+function terminate(child, force) {
+  if (child.exitCode !== null || child.signalCode !== null || child.pid === void 0) return false;
+  try {
+    if (posixGroup) {
+      process.kill(-child.pid, force ? "SIGKILL" : "SIGTERM");
+      return true;
+    }
+    return child.kill();
+  } catch {
+    try {
+      return child.kill(force ? "SIGKILL" : "SIGTERM");
+    } catch {
+      return false;
+    }
+  }
+}
+var errorName = (error) => error instanceof Error ? error.name : "Error";
+function runManaged(spec) {
+  const closeGraceMs = spec.closeGraceMs ?? BUDGETS.cleanupMs;
+  const maxOutput = spec.maxOutputBytes ?? BUDGETS.outputBytes;
+  const state = {
+    outcome: "exited",
+    spawnError: null,
+    pid: null,
+    startedAtMs: Date.now(),
+    exit: null,
+    closed: false,
+    closeAtMs: null,
+    stdout: "",
+    stderr: "",
+    limitReached: false,
+    truncated: false,
+    outputIncomplete: false,
+    externalChildren: "none_observed",
+    signals: 0,
+    killed: false,
+    unreaped: false,
+    stdinError: null,
+    callbackError: null
+  };
+  if (spec.signal?.aborted) return Promise.resolve({ ...state, outcome: "cancelled" });
+  return new Promise((resolve14) => {
+    let settled2 = false;
+    let reason = null;
+    let used = 0;
+    let cleanupDeadline = null;
+    const timers = [];
+    const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
+    let child = null;
+    let onStdoutData = () => void 0;
+    let onStderrData = () => void 0;
+    let onExit = () => void 0;
+    let onClose = () => void 0;
+    let solveTimer = null;
+    const finish = () => {
+      if (settled2) return;
+      settled2 = true;
+      for (const timer of timers) clearTimeout(timer);
+      if (cleanupDeadline !== null) clearTimeout(cleanupDeadline);
+      spec.signal?.removeEventListener("abort", onAbort);
+      if (!state.outputIncomplete) {
+        state.stdout += decoders.stdout.end();
+        state.stderr += decoders.stderr.end();
+      }
+      if (child !== null) {
+        child.stdout?.off("data", onStdoutData);
+        child.stderr?.off("data", onStderrData);
+        child.off("exit", onExit);
+        child.off("close", onClose);
+        if (state.unreaped) child.unref();
+        child.stdin?.destroy();
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }
+      if (reason !== null && state.outcome !== "spawn_failed") state.outcome = reason;
+      resolve14({ ...state, exit: state.exit === null ? null : { ...state.exit } });
+    };
+    const armDeadline = () => {
+      if (cleanupDeadline !== null || settled2) return;
+      cleanupDeadline = setTimeout(() => {
+        if (settled2) return;
+        if (state.exit === null && state.spawnError === null && state.pid !== null) {
+          state.unreaped = true;
+          state.externalChildren = "unverified";
+        }
+        if (!state.closed) {
+          state.outputIncomplete = true;
+          state.externalChildren = "unverified";
+          state.closeAtMs = Date.now();
+        }
+        finish();
+      }, closeGraceMs);
+    };
+    const stop = (why) => {
+      if (settled2 || reason !== null) return;
+      if (state.exit !== null && why !== "output_limit") {
+        if (why === "cancelled" && !state.closed) {
+          state.outputIncomplete = true;
+          state.externalChildren = "unverified";
+          state.closeAtMs = Date.now();
+          finish();
+        }
+        return;
+      }
+      reason = why;
+      armDeadline();
+      if (child === null || state.exit !== null) return;
+      if (terminate(child, false)) {
+        state.signals++;
+        state.killed = true;
+      }
+      timers.push(
+        setTimeout(
+          () => {
+            if (settled2 || state.exit !== null || child === null) return;
+            if (terminate(child, true)) {
+              state.signals++;
+              state.killed = true;
+            }
+          },
+          Math.max(1, Math.floor(closeGraceMs / 3))
+        )
+      );
+    };
+    function onAbort() {
+      stop("cancelled");
+    }
+    try {
+      child = spawn(spec.command, [...spec.args], {
+        cwd: spec.cwd,
+        env: spec.env,
+        shell: false,
+        windowsHide: true,
+        detached: posixGroup,
+        stdio: ["pipe", "pipe", "pipe"]
+      });
+    } catch (error) {
+      state.outcome = "spawn_failed";
+      state.spawnError = error.code ?? errorName(error);
+      resolve14({ ...state });
+      return;
+    }
+    const proc = child;
+    proc.on("error", (error) => {
+      if (proc.pid === void 0 && state.spawnError === null) {
+        state.outcome = "spawn_failed";
+        state.spawnError = error.code ?? "EUNKNOWN";
+        armDeadline();
+      }
+    });
+    onExit = (code, signal) => {
+      if (settled2) return;
+      state.exit = { code, signal, atMs: Date.now() };
+      if (solveTimer !== null) clearTimeout(solveTimer);
+      armDeadline();
+    };
+    proc.once("exit", onExit);
+    onClose = () => {
+      if (settled2) return;
+      state.closed = true;
+      state.closeAtMs = Date.now();
+      if (state.exit === null && state.spawnError === null) state.exit = { code: proc.exitCode, signal: proc.signalCode, atMs: Date.now() };
+      finish();
+    };
+    proc.once("close", onClose);
+    proc.stdin?.on("error", (error) => {
+      state.stdinError ??= error.code ?? errorName(error);
+    });
+    const collect = (which) => (chunk) => {
+      if (settled2) return;
+      const room = maxOutput - used;
+      const kept = chunk.length > room ? chunk.subarray(0, Math.max(room, 0)) : chunk;
+      used += kept.length;
+      if (kept.length > 0) {
+        const text = decoders[which].write(kept);
+        state[which] += text;
+        if (which === "stdout" && text !== "" && spec.onStdout !== void 0) {
+          try {
+            spec.onStdout(text);
+          } catch (error) {
+            state.callbackError ??= errorName(error);
+            stop("callback_error");
+          }
+        }
+      }
+      if (chunk.length > room) state.truncated = true;
+      if (used >= maxOutput) {
+        state.limitReached = true;
+        stop("output_limit");
+      }
+    };
+    onStdoutData = collect("stdout");
+    onStderrData = collect("stderr");
+    proc.stdout?.on("data", onStdoutData);
+    proc.stderr?.on("data", onStderrData);
+    solveTimer = setTimeout(() => stop("timeout"), spec.timeoutMs);
+    timers.push(solveTimer);
+    spec.signal?.addEventListener("abort", onAbort, { once: true });
+    if (proc.pid === void 0) return;
+    state.pid = proc.pid;
+    if (spec.stdinMode === "keep") {
+      if (spec.stdin !== void 0) proc.stdin?.write(spec.stdin);
+    } else proc.stdin?.end(spec.stdin ?? "");
+    if (spec.onSpawn !== void 0) {
+      try {
+        spec.onSpawn(proc);
+      } catch (error) {
+        state.callbackError ??= errorName(error);
+        stop("callback_error");
+      }
+    }
+    if (spec.signal?.aborted) stop("cancelled");
+  });
+}
+
 // src/collect/gemini.ts
-import { readFile as readFile13 } from "node:fs/promises";
+import { readFile as readFile14 } from "node:fs/promises";
 import { join as join23 } from "node:path";
 
 // src/adapters/gemini/locate.ts
-import { readdir as readdir11, readFile as readFile12, stat as stat7 } from "node:fs/promises";
+import { readdir as readdir11, readFile as readFile13, stat as stat7 } from "node:fs/promises";
 import { join as join22, resolve as resolve3 } from "node:path";
 function geminiHome(env, homedir2) {
   const fromEnv = env.GEMINI_CLI_HOME?.trim();
@@ -11413,7 +11812,7 @@ async function projectRootOf(dir) {
   try {
     const info = await stat7(join22(dir, PROJECT_ROOT_FILE));
     if (!info.isFile() || info.size > PROJECT_ROOT_MAX) return null;
-    const text = (await readFile12(join22(dir, PROJECT_ROOT_FILE), "utf8")).trim();
+    const text = (await readFile13(join22(dir, PROJECT_ROOT_FILE), "utf8")).trim();
     return text === "" ? null : text;
   } catch {
     return null;
@@ -11521,7 +11920,7 @@ async function parseLegacy(file, parser) {
     parser.tooLong();
     return { bytesRead: 0 };
   }
-  const text = await readFile13(file.path, "utf8");
+  const text = await readFile14(file.path, "utf8");
   parser.legacy(text);
   return { bytesRead: Buffer.byteLength(text) };
 }
@@ -11607,15 +12006,15 @@ async function collectGeminiFromList(home, list, options) {
 }
 
 // src/collect/web.ts
-import { createHash as createHash9 } from "node:crypto";
-import { mkdir as mkdir11, open as open8, readFile as readFile14, rename as rename8, stat as stat9, writeFile as writeFile6 } from "node:fs/promises";
+import { createHash as createHash10 } from "node:crypto";
+import { mkdir as mkdir11, open as open9, readFile as readFile15, rename as rename8, stat as stat9, writeFile as writeFile6 } from "node:fs/promises";
 import { join as join25 } from "node:path";
 
 // src/adapters/web/source.ts
 import { createReadStream as createReadStream3 } from "node:fs";
-import { mkdtemp as mkdtemp2, open as open7, readdir as readdir12, rm as rm7, stat as stat8 } from "node:fs/promises";
+import { mkdtemp as mkdtemp2, open as open8, readdir as readdir12, rm as rm7, stat as stat8 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import { basename as basename4, join as join24 } from "node:path";
+import { basename as basename5, join as join24 } from "node:path";
 
 // src/adapters/web/chatgpt.ts
 var obj4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -11940,7 +12339,7 @@ var JsonArraySplitter = class {
 
 // src/adapters/web/zip.ts
 import { createReadStream as createReadStream2 } from "node:fs";
-import { open as open6 } from "node:fs/promises";
+import { open as open7 } from "node:fs/promises";
 import { pipeline } from "node:stream";
 import * as zlib2 from "node:zlib";
 var ZipError = class extends Error {
@@ -12033,7 +12432,7 @@ function zip64Values(extra, wanted) {
   throw new ZipError("broken-directory");
 }
 async function wholeFile(path) {
-  const handle = await open6(path, "r");
+  const handle = await open7(path, "r");
   try {
     return { path, start: 0, size: (await handle.stat()).size };
   } finally {
@@ -12045,7 +12444,7 @@ async function readDirectory(handle, source, directory) {
   if (data.length !== directory.size) throw new ZipError("truncated");
   const entries = [];
   let at = 0;
-  for (let count2 = 0; count2 < directory.entries; count2++) {
+  for (let count3 = 0; count3 < directory.entries; count3++) {
     if (at + 46 > data.length || data.readUInt32LE(at) !== CENTRAL) throw new ZipError("broken-directory");
     const flags = data.readUInt16LE(at + 8);
     const method = data.readUInt16LE(at + 10);
@@ -12072,7 +12471,7 @@ async function readDirectory(handle, source, directory) {
   return entries;
 }
 async function zipEntries(source) {
-  const handle = await open6(source.path, "r");
+  const handle = await open7(source.path, "r");
   try {
     let found = false;
     let multiDisk = false;
@@ -12104,7 +12503,7 @@ async function hasEndRecord(handle, source) {
   return false;
 }
 async function dataStartOf(source, entry) {
-  const handle = await open6(source.path, "r");
+  const handle = await open7(source.path, "r");
   try {
     const header2 = await readAt(handle, source.start + entry.localOffset, 30);
     if (header2.length < 30 || header2.readUInt32LE(0) !== LOCAL) throw new ZipError("broken-directory");
@@ -12203,34 +12602,34 @@ async function readArray(name, chunks, collector, timeZone, keepFrom) {
   if (!end.closed) collector.complete = false;
 }
 var byName = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-var baseName2 = (name) => basename4(name.replaceAll("\\", "/"));
+var baseName2 = (name) => basename5(name.replaceAll("\\", "/"));
 async function readZip(source, prefix, collector, timeZone, keepFrom) {
   const entries = await zipEntries(source);
   const files = entries.filter((entry) => CONVERSATION_FILE.test(baseName2(entry.name))).sort(byName);
   for (const entry of files) await readArray(prefix + entry.name, zipEntryChunks(source, entry), collector, timeZone, keepFrom);
   if (files.length > 0 || prefix !== "") return files.length;
-  let count2 = 0;
+  let count3 = 0;
   for (const entry of entries.filter((item2) => CONVERSATION_ZIP.test(baseName2(item2.name))).sort(byName)) {
     const inner = await storedSource(source, entry);
     if (inner !== null) {
-      count2 += await readZip(inner, `${entry.name}/`, collector, timeZone, keepFrom);
+      count3 += await readZip(inner, `${entry.name}/`, collector, timeZone, keepFrom);
       continue;
     }
     const dir = await mkdtemp2(join24(tmpdir2(), "aq-web-"));
     try {
       const path = join24(dir, "inner.zip");
-      const handle = await open7(path, "w");
+      const handle = await open8(path, "w");
       try {
         for await (const chunk of zipEntryChunks(source, entry)) await handle.write(chunk);
       } finally {
         await handle.close();
       }
-      count2 += await readZip(await wholeFile(path), `${entry.name}/`, collector, timeZone, keepFrom);
+      count3 += await readZip(await wholeFile(path), `${entry.name}/`, collector, timeZone, keepFrom);
     } finally {
       await rm7(dir, { recursive: true, force: true });
     }
   }
-  return count2;
+  return count3;
 }
 var FOLDER_DEPTH = 2;
 var FOLDER_ENTRY_LIMIT = 2e4;
@@ -12263,7 +12662,7 @@ async function exportFolderFiles(dir, limit = FOLDER_ENTRY_LIMIT) {
   return { files: found.sort((a, b) => a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0), limited };
 }
 var isZip = async (path) => {
-  const handle = await open7(path, "r");
+  const handle = await open8(path, "r");
   try {
     const head = Buffer.alloc(4);
     const { bytesRead } = await handle.read(head, 0, 4, 0);
@@ -12287,7 +12686,7 @@ async function readExport(path, timeZone, keepFrom, folderLimit = FOLDER_ENTRY_L
       }
     } else if (await isZip(path)) {
       if (await readZip(await wholeFile(path), "", collector, timeZone, keepFrom) === 0) throw new ExportError("no-conversations");
-    } else await readArray(basename4(path), createReadStream3(path), collector, timeZone, keepFrom);
+    } else await readArray(basename5(path), createReadStream3(path), collector, timeZone, keepFrom);
   } catch (error) {
     if (error instanceof ZipError) throw new ExportError(`zip-${error.code}`);
     throw error;
@@ -12303,7 +12702,7 @@ var emptyRead = () => ({ files: 0, listedBytes: 0, bytes: 0, fromCache: 0, inPro
 var DATE3 = /^\d{4}-\d{2}-\d{2}$/;
 async function loadWebCached(dir, key, keepFrom, tool) {
   try {
-    const entry = JSON.parse(await readFile14(entryPath(dir, key.normPath), "utf8"));
+    const entry = JSON.parse(await readFile15(entryPath(dir, key.normPath), "utf8"));
     if (entry.key === void 0 || !sameKey(entry.key, key) || typeof entry.keptFrom !== "string" || !DATE3.test(entry.keptFrom) || entry.keptFrom > keepFrom) return null;
     if (!Array.isArray(entry.summaries) || typeof entry.skipped !== "number" || !Number.isSafeInteger(entry.skipped) || entry.skipped < 0 || typeof entry.complete !== "boolean") return null;
     if (entry.lastMs !== null && (typeof entry.lastMs !== "number" || !Number.isFinite(entry.lastMs))) return null;
@@ -12325,7 +12724,7 @@ async function storeWebCached(dir, entry) {
   await writeFile6(temporary, JSON.stringify(entry));
   await rename8(temporary, target);
 }
-var sha2562 = (text) => createHash9("sha256").update(text).digest("hex");
+var sha2562 = (text) => createHash10("sha256").update(text).digest("hex");
 async function readFull(handle, buffer, position) {
   for (let offset = 0; offset < buffer.length; ) {
     const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset);
@@ -12335,13 +12734,13 @@ async function readFull(handle, buffer, position) {
   return true;
 }
 async function edges(path, size) {
-  const handle = await open8(path, "r");
+  const handle = await open9(path, "r");
   try {
     const length = Math.min(4096, size);
     const head = Buffer.alloc(length);
     const tail = Buffer.alloc(length);
     if (!await readFull(handle, head, 0) || !await readFull(handle, tail, size - length)) return null;
-    return createHash9("sha256").update(head).update(tail).digest("hex");
+    return createHash10("sha256").update(head).update(tail).digest("hex");
   } finally {
     await handle.close();
   }
@@ -12450,13 +12849,13 @@ async function collectWeb(entries, options) {
 }
 
 // src/scan/claude.ts
-import { basename as basename7, join as join30, relative as relative3 } from "node:path";
+import { basename as basename8, join as join30, relative as relative3 } from "node:path";
 
 // src/scan/claude-json.ts
 import { join as join27, resolve as resolve5 } from "node:path";
 
 // src/scan/plugins.ts
-import { basename as basename5, join as join26, resolve as resolve4 } from "node:path";
+import { basename as basename6, join as join26, resolve as resolve4 } from "node:path";
 
 // src/scan/hooks.ts
 var SHELL_TOOLS2 = ["Bash", "PowerShell"];
@@ -12863,7 +13262,7 @@ async function readSkillsDirPlugins(refs) {
   for (const ref of refs) {
     const read = await readJson(join26(ref.path, ".claude-plugin", "plugin.json"));
     const declared = read.status === "ok" && isObject4(read.value) ? read.value.name : void 0;
-    const name = typeof declared === "string" && declared !== "" ? declared : basename5(ref.path);
+    const name = typeof declared === "string" && declared !== "" ? declared : basename6(ref.path);
     const group = { id: `${name}@${SKILLS_DIR}`, installPath: ref.path, scopes: /* @__PURE__ */ new Set([ref.scope]), projectPaths: new Set(ref.projectRoot === null ? [] : [ref.projectRoot]) };
     out.push(await readPluginInstall(group, { file: "ok", markets: /* @__PURE__ */ new Map() }));
   }
@@ -12955,9 +13354,9 @@ async function readClaudeJson(path) {
 }
 
 // src/scan/instructions.ts
-import { createHash as createHash10 } from "node:crypto";
+import { createHash as createHash11 } from "node:crypto";
 import { lstat as lstat7, readlink } from "node:fs/promises";
-import { basename as basename6, dirname as dirname5, isAbsolute, join as join28, parse as parse2, resolve as resolve6 } from "node:path";
+import { basename as basename7, dirname as dirname6, isAbsolute, join as join28, parse as parse2, resolve as resolve6 } from "node:path";
 var MIN_LINE_CHARS = 20;
 var RULES_MAX_DEPTH = 8;
 var MAX_IMPORT_HOPS = 4;
@@ -12966,7 +13365,7 @@ function emptyInstructionSet() {
   return { files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [] };
 }
 function lineHash(line) {
-  return createHash10("sha256").update(line).digest("hex").slice(0, 32);
+  return createHash11("sha256").update(line).digest("hex").slice(0, 32);
 }
 function countChars(text) {
   let ascii = 0;
@@ -13016,18 +13415,18 @@ function countMentions(text, targets) {
   const out = /* @__PURE__ */ Object.create(null);
   for (const target of targets) {
     const path = target.normRoot.toLowerCase();
-    let count2 = unified.split(path).length - 1;
-    const name = basename6(target.root).toLowerCase();
+    let count3 = unified.split(path).length - 1;
+    const name = basename7(target.root).toLowerCase();
     if ([...name].length >= 3) {
       const word = new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, "gu");
       const withoutPaths = path.length > 0 ? unified.split(path).join(" ") : unified;
-      count2 += (withoutPaths.match(word) ?? []).length;
+      count3 += (withoutPaths.match(word) ?? []).length;
     }
-    if (count2 > 0) out[target.normRoot] = count2;
+    if (count3 > 0) out[target.normRoot] = count3;
   }
   return out;
 }
-function importsOf(text, style = "claude") {
+function importsOf(text, style2 = "claude") {
   const prose = [];
   let fence = null;
   for (const raw of text.split("\n")) {
@@ -13047,7 +13446,7 @@ function importsOf(text, style = "claude") {
   }
   const cleaned = prose.join("\n").replace(/(`+)(?:(?!\n[ \t]*\n)[\s\S])*?\1/g, " ");
   const out = [];
-  if (style === "gemini") {
+  if (style2 === "gemini") {
     const space = (char) => char === " " || char === "	" || char === "\n" || char === "\r";
     let index = 0;
     while (index < cleaned.length) {
@@ -13075,12 +13474,12 @@ function importsOf(text, style = "claude") {
 var NETWORK_PATH = /^(\\\\|\/\/)/;
 function importTarget(token, from, homedir2) {
   if (NETWORK_PATH.test(token)) return null;
-  const target = token.startsWith("~/") || token.startsWith("~\\") ? join28(homedir2, token.slice(2)) : isAbsolute(token) ? token : resolve6(dirname5(from), token);
+  const target = token.startsWith("~/") || token.startsWith("~\\") ? join28(homedir2, token.slice(2)) : isAbsolute(token) ? token : resolve6(dirname6(from), token);
   return NETWORK_PATH.test(target) ? null : target;
 }
 function geminiImportTarget(token, from) {
   if (/^(file|https?):\/\//i.test(token) || NETWORK_PATH.test(token)) return null;
-  const target = resolve6(dirname5(from), token);
+  const target = resolve6(dirname6(from), token);
   return NETWORK_PATH.test(target) ? null : target;
 }
 var MAX_LINK_HOPS = 40;
@@ -13108,7 +13507,7 @@ async function reachesNetwork(path, ops = { lstat: lstat7, readlink }) {
         return false;
       }
       if (NETWORK_PATH.test(target)) return true;
-      pending = join28(resolve6(dirname5(current), target), ...parts.slice(index + 1));
+      pending = join28(resolve6(dirname6(current), target), ...parts.slice(index + 1));
       followed = true;
     }
     if (!followed) return false;
@@ -13162,7 +13561,7 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
     set.chars.ascii += chars.ascii;
     set.chars.other += chars.other;
     if (!same) for (const hash of linesForOverlap(read.text)) hashes.add(hash);
-    for (const [key, count2] of Object.entries(countMentions(read.text, mentionTargets))) mentions[key] = (mentions[key] ?? 0) + count2;
+    for (const [key, count3] of Object.entries(countMentions(read.text, mentionTargets))) mentions[key] = (mentions[key] ?? 0) + count3;
   }
   set.lineHashes = [...hashes].sort();
   set.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
@@ -13209,8 +13608,8 @@ function matcherHits(matcher, names2, definition, byName2 = true) {
   if (matcher.serverUrl !== void 0 && definition !== null && typeof definition.url === "string" && wildcard(matcher.serverUrl).test(definition.url)) return true;
   if (matcher.serverCommand !== void 0 && definition !== null && typeof definition.command === "string") {
     const args = Array.isArray(definition.args) ? definition.args : [];
-    const command = [definition.command, ...args];
-    if (command.length === matcher.serverCommand.length && command.every((part, i) => part === matcher.serverCommand[i])) return true;
+    const command2 = [definition.command, ...args];
+    if (command2.length === matcher.serverCommand.length && command2.every((part, i) => part === matcher.serverCommand[i])) return true;
   }
   return false;
 }
@@ -13393,7 +13792,7 @@ function conflictPairs(user, project, local) {
 }
 
 // src/scan/projects.ts
-import { dirname as dirname6, isAbsolute as isAbsolute2, join as join29, parse as parse3, resolve as resolve7 } from "node:path";
+import { dirname as dirname7, isAbsolute as isAbsolute2, join as join29, parse as parse3, resolve as resolve7 } from "node:path";
 async function mainRootFromGitFile(dir, dotGit) {
   const text = await readText(dotGit);
   if (text.status !== "ok") return null;
@@ -13403,7 +13802,7 @@ async function mainRootFromGitFile(dir, dotGit) {
   const common = await readText(join29(gitDir, "commondir"));
   if (common.status !== "ok") return null;
   const commonDir = resolve7(gitDir, common.text.trim());
-  return parse3(commonDir).base.toLowerCase() === ".git" ? dirname6(commonDir) : null;
+  return parse3(commonDir).base.toLowerCase() === ".git" ? dirname7(commonDir) : null;
 }
 async function gitRootFrom(start) {
   let dir = start;
@@ -13412,7 +13811,7 @@ async function gitRootFrom(start) {
     const info = await entryInfo(dotGit);
     if (info.exists && info.isDir) return dir;
     if (info.exists && info.isFile) return await mainRootFromGitFile(dir, dotGit) ?? dir;
-    const parent = dirname6(dir);
+    const parent = dirname7(dir);
     if (parent === dir) return null;
     dir = parent;
   }
@@ -13508,7 +13907,7 @@ function usageOf2(times) {
 var USER_PLACE_HEADS = ["~", "$CLAUDE_CONFIG_DIR", "$CODEX_HOME"];
 function projectNamesOf(refs) {
   const sorted = [...refs].sort((x, y) => x.normRoot < y.normRoot ? -1 : x.normRoot > y.normRoot ? 1 : 0);
-  const original = (ref) => basename7(ref.root) || ref.root;
+  const original = (ref) => basename8(ref.root) || ref.root;
   const reading = (ref) => ref.exists && !ref.excluded;
   const reserved = new Set(sorted.filter(reading).map((ref) => original(ref).toLowerCase()));
   const taken = new Set(USER_PLACE_HEADS.map((head) => head.toLowerCase()));
@@ -13609,8 +14008,8 @@ async function scanClaudeSetup(input) {
   ].map(normalizedCommand);
   const owners = /* @__PURE__ */ new Map();
   const own = (events, mark) => {
-    for (const command of hookCommandStrings(events)) {
-      const fingerprint = hookFingerprint(command);
+    for (const command2 of hookCommandStrings(events)) {
+      const fingerprint = hookFingerprint(command2);
       if (fingerprint === null) continue;
       let owner = owners.get(fingerprint);
       if (owner === void 0) owners.set(fingerprint, owner = { inUserSettings: false, projectRoots: /* @__PURE__ */ new Set(), inManaged: false, plugins: /* @__PURE__ */ new Set(), projectPlugins: /* @__PURE__ */ new Map(), pluginOffRoots: /* @__PURE__ */ new Map() });
@@ -14006,8 +14405,8 @@ import { join as join33, relative as relative4, resolve as resolve8, sep } from 
 import { lstat as lstat8 } from "node:fs/promises";
 
 // src/scan/codex-skills.ts
-import { readFile as readFile15 } from "node:fs/promises";
-import { basename as basename8, dirname as dirname7, join as join32 } from "node:path";
+import { readFile as readFile16 } from "node:fs/promises";
+import { basename as basename9, dirname as dirname8, join as join32 } from "node:path";
 var MAX_DEPTH = 6;
 var LIMITS = { maxDirectories: 2e3, maxEntries: 2e4 };
 var CODEX_MANIFEST_PATHS = [".codex-plugin/plugin.json", ".claude-plugin/plugin.json", ".cursor-plugin/plugin.json"];
@@ -14030,7 +14429,7 @@ async function manifestNamespace(pluginRoot) {
       const value = JSON.parse(read.text);
       const name = value?.name === void 0 ? "" : value.name;
       if (typeof name !== "string") return null;
-      return name.trim() === "" ? basename8(pluginRoot) : name;
+      return name.trim() === "" ? basename9(pluginRoot) : name;
     } catch {
       return null;
     }
@@ -14085,22 +14484,22 @@ async function scanCodexSkillRoot(root, limits = LIMITS, namespace = null) {
   }
   const namespaces = /* @__PURE__ */ new Map();
   const namespaceOf = async (dir) => {
-    for (let current = dir; ; current = dirname7(current)) {
+    for (let current = dir; ; current = dirname8(current)) {
       if (pluginRoots.has(current)) {
         if (!namespaces.has(current)) namespaces.set(current, await manifestNamespace(current));
         const namespace2 = namespaces.get(current);
         if (namespace2 !== null) return namespace2;
       }
-      if (current === root || dirname7(current) === current) return null;
+      if (current === root || dirname8(current) === current) return null;
     }
   };
   for (const { dir, viaLink } of found) {
-    const folder = await readSkillFolder(dir, basename8(dir));
+    const folder = await readSkillFolder(dir, basename9(dir));
     if (folder === null) continue;
     const skillFile = join32(dir, "SKILL.md");
     let bytes = null;
     try {
-      bytes = await readFile15(skillFile);
+      bytes = await readFile16(skillFile);
     } catch {
       bytes = null;
     }
@@ -14600,10 +14999,10 @@ async function scanCodexSetup(input) {
 
 // src/scan/gemini.ts
 import { lstat as lstat9 } from "node:fs/promises";
-import { dirname as dirname9, isAbsolute as isAbsolute4, join as join35, relative as relative6, resolve as resolve11 } from "node:path";
+import { dirname as dirname10, isAbsolute as isAbsolute4, join as join35, relative as relative6, resolve as resolve11 } from "node:path";
 
 // src/scan/gemini-settings.ts
-import { dirname as dirname8, posix, win32 } from "node:path";
+import { dirname as dirname9, posix, win32 } from "node:path";
 var QUOTE2 = 34;
 var BACKSLASH3 = 92;
 var SLASH = 47;
@@ -14692,7 +15091,7 @@ function trustRulesValid(rules) {
   return Object.values(rules).every((value) => typeof value === "string" && TRUST_LEVELS.has(value));
 }
 function trustRuleBases(rules) {
-  return Object.entries(rules).filter((entry) => typeof entry[1] === "string" && TRUST_LEVELS.has(entry[1])).map(([rulePath2, value]) => value === "TRUST_PARENT" ? dirname8(rulePath2) : rulePath2);
+  return Object.entries(rules).filter((entry) => typeof entry[1] === "string" && TRUST_LEVELS.has(entry[1])).map(([rulePath2, value]) => value === "TRUST_PARENT" ? dirname9(rulePath2) : rulePath2);
 }
 function geminiTrustOf(rules, root, platform = process.platform, realOf = (base) => base) {
   const norm = (path) => platform === "darwin" ? normalizePath(path, platform).toLowerCase() : normalizePath(path, platform);
@@ -14701,7 +15100,7 @@ function geminiTrustOf(rules, root, platform = process.platform, realOf = (base)
   let level = null;
   for (const [rulePath2, value] of Object.entries(rules)) {
     if (typeof value !== "string" || !TRUST_LEVELS.has(value)) continue;
-    const base = norm(realOf(value === "TRUST_PARENT" ? dirname8(rulePath2) : rulePath2));
+    const base = norm(realOf(value === "TRUST_PARENT" ? dirname9(rulePath2) : rulePath2));
     const inside2 = target === base || target.startsWith(base.endsWith("/") ? base : `${base}/`);
     if (inside2 && rulePath2.length > longest) {
       longest = rulePath2.length;
@@ -14718,10 +15117,10 @@ function geminiSystemPaths(env, platform) {
 }
 var SHELL_NAMES = /* @__PURE__ */ new Set(["run_shell_command", "ShellTool"]);
 var SANDBOX_COMMANDS = /* @__PURE__ */ new Set(["docker", "podman", "sandbox-exec", "runsc", "lxc", "windows-native"]);
-function commandAllowed(command, platform) {
-  if (command === "runsc") return platform === "linux";
-  if (command === "windows-native") return platform === "win32";
-  if (command === "sandbox-exec") return platform === "darwin";
+function commandAllowed(command2, platform) {
+  if (command2 === "runsc") return platform === "linux";
+  if (command2 === "windows-native") return platform === "win32";
+  if (command2 === "sandbox-exec") return platform === "darwin";
   return true;
 }
 function sandboxOn(value, platform) {
@@ -14734,8 +15133,8 @@ function sandboxOn(value, platform) {
   }
   if (isObject4(value)) {
     if (!value.enabled) return false;
-    const command = value.command;
-    return command === void 0 || command === null ? true : typeof command === "string" ? sandboxOn(command, platform) : null;
+    const command2 = value.command;
+    return command2 === void 0 || command2 === null ? true : typeof command2 === "string" ? sandboxOn(command2, platform) : null;
   }
   return null;
 }
@@ -14807,7 +15206,7 @@ async function importBoundary(dir, markers, ops = LOCAL_BOUNDARY_OPS) {
       if (await ops.reachesNetwork(path)) continue;
       if (await ops.exists(path)) return current;
     }
-    const parent = dirname9(current);
+    const parent = dirname10(current);
     if (parent === current) return start;
     current = parent;
   }
@@ -14880,20 +15279,20 @@ async function scanGeminiSetup(input) {
   const secrets = [];
   const addServers = (scope, projectRoot, layer, filter) => {
     for (const [name, definition] of Object.entries(serversOfLayer(layer))) {
-      const shaped = isObject4(definition) ? definition : null;
+      const shaped2 = isObject4(definition) ? definition : null;
       mcpServers.push({
         scope,
         name,
         recordNames: [geminiServerRecordName(name)],
         projectRoot,
         pluginId: null,
-        definitionHash: shaped === null ? null : definitionHash(input.salt, shaped),
-        enabled: shaped !== null && serverOn(filter, name),
+        definitionHash: shaped2 === null ? null : definitionHash(input.salt, shaped2),
+        enabled: shaped2 !== null && serverOn(filter, name),
         managedFixed: false,
         // 이 버전은 제미나이 서버의 안 쓰는 것을 판정하지 않아 관측 기록에 넣지 않는다
         installKey: null
       });
-      for (const spot of secretSpots(shaped)) secrets.push({ scope, server: name, projectRoot, ...spot });
+      for (const spot of secretSpots(shaped2)) secrets.push({ scope, server: name, projectRoot, ...spot });
     }
   };
   addServers("user", null, user, mcpFilterOf(layersWith(null)));
@@ -14947,10 +15346,30 @@ function codexSharedRead(read) {
     unreadableDirs: read.unreadableDirs
   };
 }
+function registeredDuring(before, after) {
+  if (before === null || after === null) return [];
+  const keyOf2 = (examId, item2, round) => JSON.stringify([examId, item2, round ?? 1]);
+  const known4 = new Map(before.records.flatMap((record) => record.entries.map((entry) => [keyOf2(record.examId, entry.item, entry.round), JSON.stringify(entry)])));
+  const tools2 = /* @__PURE__ */ new Set();
+  for (const record of after.records) for (const entry of record.entries) if (known4.get(keyOf2(record.examId, entry.item, entry.round)) !== JSON.stringify(entry)) tools2.add(record.tool);
+  return [...tools2].sort();
+}
+var RECENT_USAGE_MS = 31 * 864e5;
+var USAGE_MARGIN_MS = 6e4;
+function usageTouchedByExam(facts, origins, nowMs) {
+  const spans = (origins?.records ?? []).filter((record) => record.tool === "claude-code").flatMap((record) => record.entries).map((entry) => {
+    const from = Date.parse(entry.registeredAt);
+    const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
+    return { from, to: (Number.isFinite(ended) ? ended : from + BUDGETS.toolTotalMs) + USAGE_MARGIN_MS };
+  }).filter((span2) => Number.isFinite(span2.from));
+  if (spans.length === 0) return false;
+  const times = [...facts.skills, ...facts.plugins].map((fact) => fact.usageLastUsedMs);
+  return times.some((at) => at !== null && at >= nowMs - RECENT_USAGE_MS && spans.some((span2) => at >= span2.from - USAGE_MARGIN_MS && at <= span2.to));
+}
 async function gatherCheckupInput(options) {
   const collectOptions = { env: options.env, homedir: options.homedir, clock: options.clock, cacheDir: options.cacheDir, rescan: options.rescan };
-  const claude = await collectClaude(collectOptions);
   const origins = options.stateDir === void 0 ? null : await readOrigins(options.stateDir);
+  const claude = await collectClaude(origins === null ? collectOptions : { ...collectOptions, practice: origins });
   const exclude = origins === null || origins.records.length === 0 ? void 0 : codexExclusion(origins);
   const codex = await collectCodex(exclude === void 0 ? collectOptions : { ...collectOptions, exclude });
   const gemini = await collectGemini(collectOptions);
@@ -15052,261 +15471,244 @@ async function gatherCheckupInput(options) {
       return { tool: item2.tool, detected: item2.detected, visibleFrom: item2.visibleFrom, overlappingSessions: 0, read, observation: { skills: WEB_OBSERVATION, mcp: WEB_OBSERVATION }, web: item2.state };
     })
   ];
-  const brokenOrigins = origins?.broken.length ?? 0;
+  const originsAfter = options.stateDir === void 0 ? null : await readOrigins(options.stateDir);
+  const during = registeredDuring(origins, originsAfter);
+  const claudeUncertain = claude.practice?.uncertain === true;
+  const usageTouched = usageTouchedByExam(claudeFacts, originsAfter ?? origins, options.clock.nowMs);
+  const brokenOrigins = Math.max(origins?.broken.length ?? 0, originsAfter?.broken.length ?? 0);
   const practice = {
-    attribution: brokenOrigins > 0 || codex.practice.mixedSessions > 0 ? "unknown" : "clean",
-    excludedRecords: codex.practice.excludedRecords,
+    attribution: brokenOrigins > 0 || codex.practice.mixedSessions > 0 || claudeUncertain || during.length > 0 || usageTouched ? "unknown" : "clean",
+    excludedRecords: codex.practice.excludedRecords + (claude.practice?.excluded ?? 0),
     mixedSessions: codex.practice.mixedSessions,
-    brokenOrigins
+    brokenOrigins,
+    ...claudeUncertain ? { claudeUncertain: true } : {},
+    ...during.length > 0 ? { registeredDuring: during } : {},
+    ...usageTouched ? { claudeUsageTouched: true } : {}
   };
   return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools: tools2, practice };
 }
 
 // src/commands/practice.ts
-import { spawn as spawn2 } from "node:child_process";
+import { spawn as spawn3 } from "node:child_process";
 import { randomBytes as randomBytes7 } from "node:crypto";
-import { mkdtemp as mkdtemp5, readFile as readFile22, rm as rm12 } from "node:fs/promises";
-import { join as join44 } from "node:path";
+import { lstat as lstat14, mkdir as mkdir18, mkdtemp as mkdtemp5, readFile as readFile24, rm as rm12 } from "node:fs/promises";
+import { dirname as dirname16, join as join45 } from "node:path";
 
-// src/practice/codex.ts
-import { createHash as createHash11 } from "node:crypto";
-
-// src/practice/process.ts
-import { spawn } from "node:child_process";
-import { StringDecoder } from "node:string_decoder";
-var BUDGETS = (() => {
-  const prepareMs = 6e4;
-  const cleanupMs = 15e3;
-  const hiddenPerItemMs = 3e4;
-  const solveMs = { ledger: 3 * 6e4, queue: 5 * 6e4, settle: 8 * 6e4 };
-  const toolSolveMs = solveMs.ledger + solveMs.queue + solveMs.settle;
-  return {
-    prepareMs,
-    cleanupMs,
-    hiddenPerItemMs,
-    solveMs,
-    outputBytes: 1024 * 1024,
-    toolSolveMs,
-    toolTotalMs: toolSolveMs + 3 * (prepareMs + cleanupMs + hiddenPerItemMs)
-  };
-})();
-var posixGroup = process.platform !== "win32";
-function terminate(child, force) {
-  if (child.exitCode !== null || child.signalCode !== null || child.pid === void 0) return false;
+// src/practice/group.ts
+import { mkdir as mkdir12, readFile as readFile17, readdir as readdir13 } from "node:fs/promises";
+import { join as join36 } from "node:path";
+var isGroupId = (value) => typeof value === "string" && value.startsWith("g-") && isPracticeId(value.slice(2));
+var groupsDir = (stateDir2) => join36(practiceDir(stateDir2), "groups");
+var groupDir = (stateDir2, groupId) => join36(groupsDir(stateDir2), groupId);
+var groupReportPath = (stateDir2, groupId) => join36(groupDir(stateDir2, groupId), "report.html");
+var groupPath = (stateDir2, groupId) => join36(groupDir(stateDir2, groupId), "group.json");
+var newGroupId = (nowMs) => "g-" + newPracticeId({ nowMs });
+async function loadGroup(stateDir2, id) {
+  if (!isGroupId(id)) return null;
   try {
-    if (posixGroup) {
-      process.kill(-child.pid, force ? "SIGKILL" : "SIGTERM");
-      return true;
-    }
-    return child.kill();
-  } catch {
-    try {
-      return child.kill(force ? "SIGKILL" : "SIGTERM");
-    } catch {
-      return false;
-    }
+    const doc = JSON.parse(await readFile17(groupPath(stateDir2, id), "utf8"));
+    if (doc?.groupSchema !== 1 || doc.groupId !== id || !Number.isFinite(Date.parse(doc.createdAt)) || !["en", "ko"].includes(doc.lang)) return null;
+    if (!Array.isArray(doc.rows) || doc.rows.length < 1 || doc.rows.length > 2 || new Set(doc.rows.map((row) => row.tool)).size !== doc.rows.length) return null;
+    if (!doc.rows.every((row) => isPracticeTool(row.tool) && isPracticeId(row.initialPlanId) && isPracticeId(row.planId) && (row.examId === null || isPracticeId(row.examId)) && typeof row.status === "string" && (row.reason === null || typeof row.reason === "string"))) return null;
+    return doc;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    if (error instanceof SyntaxError || error instanceof TypeError) return null;
+    throw error;
   }
 }
-var errorName = (error) => error instanceof Error ? error.name : "Error";
-function runManaged(spec) {
-  const closeGraceMs = spec.closeGraceMs ?? BUDGETS.cleanupMs;
-  const maxOutput = spec.maxOutputBytes ?? BUDGETS.outputBytes;
-  const state = {
-    outcome: "exited",
-    spawnError: null,
-    pid: null,
-    startedAtMs: Date.now(),
-    exit: null,
-    closed: false,
-    closeAtMs: null,
-    stdout: "",
-    stderr: "",
-    limitReached: false,
-    truncated: false,
-    outputIncomplete: false,
-    externalChildren: "none_observed",
-    signals: 0,
-    killed: false,
-    unreaped: false,
-    stdinError: null,
-    callbackError: null
-  };
-  if (spec.signal?.aborted) return Promise.resolve({ ...state, outcome: "cancelled" });
+async function createGroup(stateDir2, group) {
+  if (!isGroupId(group.groupId)) throw new Error("invalid group");
+  await mkdir12(groupsDir(stateDir2), { recursive: true });
+  await mkdir12(groupDir(stateDir2, group.groupId));
+  await writeDurable(groupPath(stateDir2, group.groupId), JSON.stringify(group) + "\n");
+}
+async function updateGroupRows(stateDir2, groupId, update2) {
+  if (!isGroupId(groupId)) return null;
+  const lock = await takeFileLock(join36(groupDir(stateDir2, groupId), "group.lock"), { waitMs: 3e3 });
+  if (lock === null) return null;
+  try {
+    const old = await loadGroup(stateDir2, groupId);
+    if (old === null || !await lock.held()) return null;
+    const next = { ...old, rows: update2(old.rows) };
+    await writeDurable(groupPath(stateDir2, groupId), JSON.stringify(next) + "\n");
+    return next;
+  } finally {
+    await lock.release();
+  }
+}
+async function listGroups(stateDir2) {
+  let names2;
+  try {
+    names2 = await readdir13(groupsDir(stateDir2));
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  const records = await Promise.all(names2.filter(isGroupId).sort().reverse().map((id) => loadGroup(stateDir2, id)));
+  return records.filter((record) => record !== null);
+}
+
+// src/commands/open.ts
+import { spawn as spawn2 } from "node:child_process";
+function openerFor(platform, path) {
+  if (platform === "win32") return { command: "explorer.exe", args: [path] };
+  if (platform === "darwin") return { command: "open", args: [path] };
+  if (platform === "linux" || platform === "freebsd" || platform === "openbsd") return { command: "xdg-open", args: [path] };
+  return null;
+}
+function openInBrowser(path, platform = process.platform, start = spawn2) {
+  const opener = openerFor(platform, path);
+  if (opener === null) return Promise.resolve(false);
   return new Promise((resolve14) => {
-    let settled2 = false;
-    let reason = null;
-    let used = 0;
-    let cleanupDeadline = null;
-    const timers = [];
-    const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
-    let child = null;
-    let onStdoutData = () => void 0;
-    let onStderrData = () => void 0;
-    let onExit = () => void 0;
-    let onClose = () => void 0;
-    let solveTimer = null;
-    const finish = () => {
-      if (settled2) return;
-      settled2 = true;
-      for (const timer of timers) clearTimeout(timer);
-      if (cleanupDeadline !== null) clearTimeout(cleanupDeadline);
-      spec.signal?.removeEventListener("abort", onAbort);
-      if (!state.outputIncomplete) {
-        state.stdout += decoders.stdout.end();
-        state.stderr += decoders.stderr.end();
-      }
-      if (child !== null) {
-        child.stdout?.off("data", onStdoutData);
-        child.stderr?.off("data", onStderrData);
-        child.off("exit", onExit);
-        child.off("close", onClose);
-        if (state.unreaped) child.unref();
-        child.stdin?.destroy();
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-      }
-      if (reason !== null && state.outcome !== "spawn_failed") state.outcome = reason;
-      resolve14({ ...state, exit: state.exit === null ? null : { ...state.exit } });
-    };
-    const armDeadline = () => {
-      if (cleanupDeadline !== null || settled2) return;
-      cleanupDeadline = setTimeout(() => {
-        if (settled2) return;
-        if (state.exit === null && state.spawnError === null && state.pid !== null) {
-          state.unreaped = true;
-          state.externalChildren = "unverified";
-        }
-        if (!state.closed) {
-          state.outputIncomplete = true;
-          state.externalChildren = "unverified";
-          state.closeAtMs = Date.now();
-        }
-        finish();
-      }, closeGraceMs);
-    };
-    const stop = (why) => {
-      if (settled2 || reason !== null) return;
-      if (state.exit !== null && why !== "output_limit") {
-        if (why === "cancelled" && !state.closed) {
-          state.outputIncomplete = true;
-          state.externalChildren = "unverified";
-          state.closeAtMs = Date.now();
-          finish();
-        }
-        return;
-      }
-      reason = why;
-      armDeadline();
-      if (child === null || state.exit !== null) return;
-      if (terminate(child, false)) {
-        state.signals++;
-        state.killed = true;
-      }
-      timers.push(
-        setTimeout(
-          () => {
-            if (settled2 || state.exit !== null || child === null) return;
-            if (terminate(child, true)) {
-              state.signals++;
-              state.killed = true;
-            }
-          },
-          Math.max(1, Math.floor(closeGraceMs / 3))
-        )
-      );
-    };
-    function onAbort() {
-      stop("cancelled");
-    }
     try {
-      child = spawn(spec.command, [...spec.args], {
-        cwd: spec.cwd,
-        env: spec.env,
-        shell: false,
-        windowsHide: true,
-        detached: posixGroup,
-        stdio: ["pipe", "pipe", "pipe"]
+      const child = start(opener.command, opener.args, { detached: true, stdio: "ignore", windowsHide: true, shell: false });
+      child.once("error", () => resolve14(false));
+      child.once("spawn", () => {
+        child.unref();
+        resolve14(true);
       });
-    } catch (error) {
-      state.outcome = "spawn_failed";
-      state.spawnError = error.code ?? errorName(error);
-      resolve14({ ...state });
-      return;
+    } catch {
+      resolve14(false);
     }
-    const proc = child;
-    proc.on("error", (error) => {
-      if (proc.pid === void 0 && state.spawnError === null) {
-        state.outcome = "spawn_failed";
-        state.spawnError = error.code ?? "EUNKNOWN";
-        armDeadline();
-      }
-    });
-    onExit = (code, signal) => {
-      if (settled2) return;
-      state.exit = { code, signal, atMs: Date.now() };
-      if (solveTimer !== null) clearTimeout(solveTimer);
-      armDeadline();
-    };
-    proc.once("exit", onExit);
-    onClose = () => {
-      if (settled2) return;
-      state.closed = true;
-      state.closeAtMs = Date.now();
-      if (state.exit === null && state.spawnError === null) state.exit = { code: proc.exitCode, signal: proc.signalCode, atMs: Date.now() };
-      finish();
-    };
-    proc.once("close", onClose);
-    proc.stdin?.on("error", (error) => {
-      state.stdinError ??= error.code ?? errorName(error);
-    });
-    const collect = (which) => (chunk) => {
-      if (settled2) return;
-      const room = maxOutput - used;
-      const kept = chunk.length > room ? chunk.subarray(0, Math.max(room, 0)) : chunk;
-      used += kept.length;
-      if (kept.length > 0) {
-        const text = decoders[which].write(kept);
-        state[which] += text;
-        if (which === "stdout" && text !== "" && spec.onStdout !== void 0) {
-          try {
-            spec.onStdout(text);
-          } catch (error) {
-            state.callbackError ??= errorName(error);
-            stop("callback_error");
-          }
-        }
-      }
-      if (chunk.length > room) state.truncated = true;
-      if (used >= maxOutput) {
-        state.limitReached = true;
-        stop("output_limit");
-      }
-    };
-    onStdoutData = collect("stdout");
-    onStderrData = collect("stderr");
-    proc.stdout?.on("data", onStdoutData);
-    proc.stderr?.on("data", onStderrData);
-    solveTimer = setTimeout(() => stop("timeout"), spec.timeoutMs);
-    timers.push(solveTimer);
-    spec.signal?.addEventListener("abort", onAbort, { once: true });
-    if (proc.pid === void 0) return;
-    state.pid = proc.pid;
-    if (spec.stdinMode === "keep") {
-      if (spec.stdin !== void 0) proc.stdin?.write(spec.stdin);
-    } else proc.stdin?.end(spec.stdin ?? "");
-    if (spec.onSpawn !== void 0) {
-      try {
-        spec.onSpawn(proc);
-      } catch (error) {
-        state.callbackError ??= errorName(error);
-        stop("callback_error");
-      }
-    }
-    if (spec.signal?.aborted) stop("cancelled");
   });
 }
 
+// src/report/practice.ts
+import { createHash as createHash12 } from "node:crypto";
+var states = {
+  planned: ["\uC815\uCC45 \uD655\uC778 \uB300\uAE30", "Waiting for policy check"],
+  checked: ["\uC751\uC2DC \uB3D9\uC758 \uB300\uAE30", "Waiting for exam approval"],
+  pending: ["\uB3D9\uC758 \uB300\uAE30", "Waiting for approval"],
+  declined: ["\uB3D9\uC758 \uAC70\uC808", "Approval declined"],
+  queued: ["\uC2E4\uD589 \uC21C\uC11C \uB300\uAE30", "Queued"],
+  reserved: ["\uC751\uC2DC \uC900\uBE44 \uC911", "Preparing"],
+  started: ["\uC751\uC2DC \uC900\uBE44 \uC911", "Preparing"],
+  running: ["\uD480\uC774 \uC911", "In progress"],
+  grading: ["\uCC44\uC810 \uC911", "Grading"],
+  cancelling: ["\uCDE8\uC18C \uCC98\uB9AC \uC911", "Cancelling"],
+  cancelled: ["\uCDE8\uC18C", "Cancelled"],
+  user_cancelled: ["\uC0AC\uC6A9\uC790\uAC00 \uCDE8\uC18C\uD588\uC2B5\uB2C8\uB2E4.", "Cancelled by the user."],
+  missing_result: ["\uC800\uC7A5\uB41C \uC131\uC801\uC744 \uCC3E\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "The saved results are unavailable."],
+  record_unreadable: ["\uC131\uC801 \uAE30\uB85D\uC744 \uC77D\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Could not read the exam record."],
+  done: ["\uC751\uC2DC \uC644\uB8CC \xB7 \uC131\uC801 \uBBF8\uCE21\uC815", "Exam complete \xB7 no score"],
+  expired: ["\uC0C1\uC138 \uC131\uC801 \uB9CC\uB8CC", "Detailed results expired"],
+  missing: ["\uC131\uC801 \uC5C6\uC74C", "Result unavailable"],
+  unsupported: ["\uC751\uC2DC \uBBF8\uC9C0\uC6D0", "Exam unsupported"],
+  unmeasured: ["\uBBF8\uCE21\uC815", "Not measured"],
+  policy_unverified: ["Claude Code\uC758 \uC2E4\uD589 \uC870\uAC74 \uD655\uC778\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.", "Claude Code exam conditions must be verified."],
+  claude_not_found: ["Claude Code \uC2E4\uD589 \uD30C\uC77C\uC744 \uCC3E\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Claude Code could not be found."],
+  codex_not_found: ["Codex \uC2E4\uD589 \uD30C\uC77C\uC744 \uCC3E\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Codex could not be found."],
+  os_not_supported_yet: ["\uC774 \uC6B4\uC601\uCCB4\uC81C\uB294 \uC544\uC9C1 \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "This operating system is not supported yet."],
+  windows_version_not_supported: ["\uC774 Windows \uBC84\uC804\uC740 \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "This Windows version is not supported."],
+  config_unreadable: ["\uC124\uC815 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Could not read the settings file."],
+  config_unparsable: ["\uC124\uC815 \uD30C\uC77C\uC744 \uD574\uC11D\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Could not parse the settings file."],
+  waiting_for_cleanup: ["\uC55E \uC751\uC2DC \uC885\uB8CC \uD655\uC778 \uB300\uAE30", "Waiting for the earlier exam to stop"],
+  writer_exit_unconfirmed: ["\uC55E \uB3C4\uAD6C\uC758 \uC751\uC2DC \uD504\uB85C\uADF8\uB7A8\uC740 \uB05D\uB0AC\uC2B5\uB2C8\uB2E4. \uC774 \uD504\uB85C\uADF8\uB7A8\uC774 \uB744\uC6B4 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC740 \uC544\uC9C1 \uB3CC\uACE0 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.", "The earlier tool's exam program stopped. Programs it started may still be running."],
+  earlier_writer_running: ["\uC55E \uB3C4\uAD6C\uC758 \uC751\uC2DC \uD504\uB85C\uADF8\uB7A8\uC774 \uB05D\uB0AC\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uB05D\uB09C \uAC83\uC774 \uD655\uC778\uB418\uBA74 \uC774\uC5B4 \uAC08 \uC218 \uC788\uC2B5\uB2C8\uB2E4.", "Could not confirm that the earlier tool's exam program stopped. You can continue once it is confirmed."],
+  other_exam_running: ["\uB2E4\uB978 \uD68C\uCC28\uAC00 \uB05D\uB098\uAE30\uB97C \uAE30\uB2E4\uB9BD\uB2C8\uB2E4.", "Waiting for another exam to finish."],
+  storage_busy: ["\uC0C1\uD0DC \uC800\uC7A5\uC18C\uAC00 \uC7A0\uACA8 \uC788\uC2B5\uB2C8\uB2E4.", "The state store is busy."],
+  state_unknown: ["\uB2E4\uB978 \uD68C\uCC28\uC758 \uC0C1\uD0DC\uB97C \uC54C \uC218 \uC5C6\uC5B4 \uAE30\uB2E4\uB9BD\uB2C8\uB2E4.", "Waiting because another exam's state is unknown."],
+  launch_failed: ["\uAC10\uB3C5 \uD504\uB85C\uADF8\uB7A8\uC744 \uB744\uC6B0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not start the exam supervisor."],
+  error: ["\uCC98\uB9AC \uC911 \uC624\uB958\uAC00 \uB0AC\uC2B5\uB2C8\uB2E4.", "An error occurred."],
+  stale: ["\uC870\uAC74\uC774 \uBC14\uB00C\uC5C8\uC2B5\uB2C8\uB2E4. \uC0C8 \uACC4\uD68D\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.", "Conditions changed. Create a new plan."],
+  superseded: ["\uC0C8 \uACC4\uD68D\uC73C\uB85C \uBC14\uB00C\uC5C8\uC2B5\uB2C8\uB2E4.", "Replaced by a newer plan."],
+  policy_required: ["\uC815\uCC45 \uD655\uC778\uC774 \uBA3C\uC800 \uD544\uC694\uD569\uB2C8\uB2E4.", "The policy check is required first."],
+  not_approved: ["\uC751\uC2DC \uB3D9\uC758\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4.", "Exam approval is required."],
+  consent_required: ["\uC751\uC2DC \uC870\uAC74\uC744 \uB2E4\uC2DC \uC2B9\uC778\uD574\uC57C \uD569\uB2C8\uB2E4.", "Exam conditions need approval again."],
+  cost_cap_unenforceable: ["\uC9C0\uC815\uD55C \uBE44\uC6A9 \uC0C1\uD55C\uC744 \uC9D1\uD589\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "The cost limit cannot be enforced."],
+  cost_cap_unknown: ["\uBE44\uC6A9 \uC0C1\uD55C\uC744 \uC9D1\uD589\uD560 \uC218 \uC788\uB294\uC9C0 \uC54C \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Whether the cost limit can be enforced is unknown."],
+  conditions_changed: ["\uC870\uAC74\uC774 \uBC14\uB00C\uC5B4 \uBA48\uCDC4\uC2B5\uB2C8\uB2E4.", "Stopped because conditions changed."],
+  broken: ["\uAE30\uB85D\uC774 \uAE68\uC838 \uC774\uC5B4 \uAC08 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "A record is damaged."],
+  interrupted: ["\uC911\uAC04\uC5D0 \uB04A\uACBC\uC2B5\uB2C8\uB2E4.", "Interrupted."],
+  record_missing: ["\uAE30\uB85D\uC744 \uCC3E\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "A record is missing."],
+  superseded_before_start: ["\uC2DC\uC791 \uC804\uC5D0 \uC0C8 \uACC4\uD68D\uC73C\uB85C \uBC14\uB00C\uC5C8\uC2B5\uB2C8\uB2E4.", "Replaced by a newer plan before starting."],
+  writer_running: ["\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8\uC774 \uB05D\uB0AC\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not confirm that the exam program stopped."],
+  writer_remains: ["\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8\uC774 \uB05D\uB0AC\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not confirm that the exam program stopped."],
+  storage_error: ["\uC0C1\uD0DC\uB97C \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not save the state."],
+  failed: ["\uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "The check failed."],
+  app_server_exit: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  request_rejected: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  config_shape: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  requirements_shape: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  other: ["\uD655\uC778\uD560 \uC218 \uC5C6\uB294 \uC0C1\uD0DC\uC785\uB2C8\uB2E4.", "Unrecognized state."]
+};
+function reportCode(code) {
+  if (code === null) return null;
+  return Object.prototype.hasOwnProperty.call(states, code) ? code : "other";
+}
+var style = `
+:root{color-scheme:light;--paper:#fcfcfb;--ink:#242a36;--muted:#535d6e;--line:#d6dbe3;--blue:#235e9d;--orange:#a65306}
+*{box-sizing:border-box}
+body{margin:0;background:#f1f2f4;color:var(--ink);font:1rem/1.6 system-ui,"Malgun Gothic",sans-serif;word-break:keep-all}
+main{max-width:1000px;margin:auto;padding:clamp(24px,5vw,64px) clamp(16px,4vw,40px)}
+header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:24px}
+h1{font-size:clamp(1.85rem,5vw,3rem);letter-spacing:-.055em;line-height:1.18;margin:4px 0}
+.brand{font-weight:660;margin:0;color:var(--blue)}p{margin:6px 0;color:var(--muted)}
+a{display:inline-flex;align-items:center;min-height:44px;color:var(--blue);padding:8px 14px;border:1px solid var(--line);border-radius:6px;background:var(--paper)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:16px}
+section{background:var(--paper);border:1px solid var(--line);border-top:3px solid var(--blue);border-radius:8px;padding:clamp(18px,3vw,28px);min-width:0;overflow-wrap:anywhere}
+section.codex{border-top-color:var(--orange)}
+h2{font-size:1.15rem;margin:0 0 12px}
+.metric{font-size:clamp(2.5rem,8vw,4rem);font-weight:730;line-height:1.18;font-variant-numeric:tabular-nums}
+.metric small{font-size:1.1rem;color:var(--muted);font-weight:500}
+.metric.state{font-size:clamp(1.35rem,4vw,2.15rem)}
+code{font:.9rem/1.5 ui-monospace,Consolas,monospace;background:#e9ecf1;border-radius:4px;padding:2px 6px;color:var(--ink)}
+code.cmd{display:block;width:fit-content;max-width:100%;margin-top:4px;padding:4px 10px}
+code .arg{display:inline-block;max-width:100%}
+details{margin-top:18px;border-top:1px solid var(--line)}
+summary{min-height:44px;padding:10px 2px;cursor:pointer;font-weight:600}
+ul{padding:0;list-style:none;margin:0}
+li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 14px;border-top:1px solid var(--line);padding:7px 0}
+li strong{font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--blue);outline-offset:4px}
+`;
+var screen = `
+function showCurrent() {
+  const now = Date.now();
+  for (const card of document.querySelectorAll('section[data-expiry]')) {
+    const target = card.querySelector('[data-content]');
+    const deadline = Number(card.dataset.expiry);
+    const state = deadline && now >= deadline ? (now >= Number(card.dataset.summary) ? 'missing' : 'expired') : 'detail';
+    if (target.dataset.state === state) continue;
+    target.dataset.state = state;
+    target.replaceChildren(card.querySelector('template[data-' + state + ']').content.cloneNode(true));
+  }
+}
+showCurrent();
+window.addEventListener('pageshow', showCurrent);
+document.addEventListener('visibilitychange', showCurrent);
+setInterval(showCurrent, 1000);
+`;
+var SCRIPT_HASH = createHash12("sha256").update(screen, "utf8").digest("base64");
+var CSP = `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${SCRIPT_HASH}'; base-uri 'none'; form-action 'none'`;
+var ACTIVE = ["reserved", "running", "grading", "cancelling"];
+var command = (text) => '<code class="cmd">' + text.split(" ").map((part) => '<span class="arg">' + esc(part) + "</span>").join(" ") + "</code>";
+function practiceReportHtml({ id, asOf, lang, rows }) {
+  const ko = lang === "ko";
+  const title = ko ? "2\uAD50\uC2DC \uC2E4\uC804 \uC131\uC801\uD45C" : "Practical exam results";
+  const phrase = (code) => (states[reportCode(code)] ?? states.other)[ko ? 0 : 1];
+  const number = (value) => value.toLocaleString(lang);
+  const cards = rows.map((row) => {
+    const detail = row.expiry === null ? 0 : Date.parse(row.expiry.detailUntil);
+    const summary = row.expiry === null ? 0 : Date.parse(row.expiry.summaryUntil);
+    const score = row.total === null ? esc(phrase(row.phase)) : String(row.total) + "<small> / 100</small>";
+    const count3 = row.measured === null ? "" : (ko ? "\uCE21\uC815 \uBB38\uD56D " : "Items measured ") + row.measured + "/" + row.of;
+    const progress = ACTIVE.includes(row.phase) && row.progress !== null ? (ko ? "\uCC98\uB9AC\uD55C \uBB38\uD56D " : "Items processed ") + row.progress.done + "/" + row.progress.total : "";
+    const reason = row.reason === null ? "" : "<p>" + esc(phrase(row.reason)) + "</p>";
+    const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778 " + row.exitUnconfirmed + "\uBB38\uD56D" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
+    const anyway = row.reason === "writer_exit_unconfirmed";
+    const next = row.next === null ? "" : "<p>" + (ko ? anyway ? "\uADF8\uB798\uB3C4 \uC774\uC5B4 \uAC00\uAE30 " : "\uC774\uC5B4 \uAC00\uAE30 " : anyway ? "Continue anyway with " : "Continue with ") + command(row.next) + "</p>";
+    const items = row.items.map((item2) => "<li><span>" + esc(item2.title) + "</span><strong>" + (item2.total === null ? esc(item2.status) : esc(String(item2.total)) + " / " + item2.max.total) + "</strong></li>").join("");
+    const partial = row.usageItems !== null && row.usageItems.observed < row.usageItems.launched ? (ko ? " \xB7 \uC77C\uBD80 \uBB38\uD56D\uB9CC \uCE21\uC815(" : " \xB7 Partial (") + row.usageItems.observed + "/" + row.usageItems.launched + (ko ? "\uBB38\uD56D)" : " items)") : "";
+    const usage2 = row.usage === null ? ko ? "\uC0AC\uC6A9\uB7C9 \uBBF8\uCE21\uC815" : "Usage not measured" : (ko ? "\uC785\uB825 " : "Input ") + number(row.usage.inputTokens) + (ko ? " \xB7 \uCD9C\uB825 " : " \xB7 Output ") + number(row.usage.outputTokens) + partial;
+    return '<section class="' + row.tool + '" data-expiry="' + (detail || 0) + '" data-summary="' + (summary || 0) + '"><h2>' + esc(practiceToolName(row.tool)) + '</h2><div data-content></div><template data-detail><div class="metric' + (row.total === null ? " state" : "") + '">' + score + "</div>" + (count3 ? "<p>" + esc(count3) + "</p>" : "") + (progress ? "<p>" + esc(progress) + "</p>" : "") + reason + exit + next + (items ? "<details><summary>" + (ko ? "\uBB38\uD56D\uBCC4 \uACB0\uACFC" : "Item results") + "</summary><ul>" + items + "</ul><p>" + esc(usage2) + "</p></details>" : "") + "</template><template data-expired><p>" + esc(phrase("expired")) + "</p></template><template data-missing><p>" + esc(phrase("missing")) + "</p></template></section>";
+  });
+  return '<!doctype html><html lang="' + lang + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="' + CSP + '"><title>' + title + "</title><style>" + style + '</style></head><body><main><header><div><p class="brand">' + (ko ? "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C" : "Chunsik Garage") + "</p><h1>" + title + "</h1><p>" + (ko ? "\uAC31\uC2E0 " : "Updated ") + '<time datetime="' + esc(asOf) + '">' + esc(new Date(asOf).toLocaleString(lang)) + '</time></p></div><a href="">' + (ko ? "\uC0C8\uB85C\uACE0\uCE68" : "Refresh") + '</a></header><div class="cards">' + cards.join("") + "</div><noscript><p>" + command("practice result " + id) + "</p></noscript></main><script>" + screen + "</script></body></html>";
+}
+
 // src/practice/codex.ts
+import { createHash as createHash13 } from "node:crypto";
 var launchOf = (plan) => ({ executable: plan.conditions.executable.path, shellArgs: plan.conditions.executable.shellArgs });
 function codexExecArgs(launch, dir) {
   return [...launch.shellArgs, "exec", "-c", 'approval_policy="never"', "--cd", dir, "--json", "-"];
@@ -15424,7 +15826,7 @@ function judgePolicy(config, requirements, allowRules, context = { version: "0.1
   const networkAccess = typeof workspaceWrite?.network_access === "boolean" ? workspaceWrite.network_access : null;
   const roots = Array.isArray(workspaceWrite?.writable_roots) ? workspaceWrite.writable_roots.map(String).sort() : [];
   const writableRoots = roots.length;
-  const writableRootsDigest = roots.length === 0 ? null : createHash11("sha256").update(JSON.stringify(roots)).digest("hex");
+  const writableRootsDigest = roots.length === 0 ? null : createHash13("sha256").update(JSON.stringify(roots)).digest("hex");
   if (networkAccess === true) warnings.push("network_allowed");
   if (writableRoots > 0) warnings.push("extra_writable_roots");
   if (allowRules > 0) warnings.push("rules_allow_outside_sandbox");
@@ -15502,20 +15904,20 @@ async function runCodexItem(options) {
 }
 
 // src/practice/consent.ts
-import { createHash as createHash13 } from "node:crypto";
-import { join as join37 } from "node:path";
+import { createHash as createHash15 } from "node:crypto";
+import { join as join38 } from "node:path";
 
 // src/practice/plan.ts
-import { createHash as createHash12 } from "node:crypto";
+import { createHash as createHash14 } from "node:crypto";
 import { createReadStream as createReadStream4 } from "node:fs";
-import { readdir as readdir13, readFile as readFile16, realpath as realpath6, stat as stat10 } from "node:fs/promises";
+import { readdir as readdir14, readFile as readFile18, realpath as realpath6, stat as stat10 } from "node:fs/promises";
 import { tmpdir as tmpdir3 } from "node:os";
-import { delimiter, isAbsolute as isAbsolute5, join as join36, resolve as resolve12 } from "node:path";
+import { delimiter, isAbsolute as isAbsolute5, join as join37, resolve as resolve12 } from "node:path";
 var VERIFIED_SHELL_ARGS = ["--no-daemon"];
-var sha = (data) => createHash12("sha256").update(data).digest("hex");
+var sha = (data) => createHash14("sha256").update(data).digest("hex");
 async function hashFile(path) {
   return new Promise((resolve14) => {
-    const hash = createHash12("sha256");
+    const hash = createHash14("sha256");
     const stream = createReadStream4(path);
     stream.on("data", (chunk) => hash.update(chunk));
     stream.on("error", () => resolve14(null));
@@ -15530,7 +15932,11 @@ async function isFile(path) {
   }
 }
 async function findCodexExecutable(environment) {
-  const name = environment.platform === "win32" ? "codex.exe" : "codex";
+  return findPracticeExecutable(environment, "codex");
+}
+async function findPracticeExecutable(environment, tool) {
+  const base = tool === "claude-code" ? "claude" : "codex";
+  const name = environment.platform === "win32" ? base + ".exe" : base;
   const path = environment.env.PATH ?? environment.env.Path ?? "";
   for (const raw of path.split(environment.platform === "win32" ? ";" : delimiter)) {
     const dir = raw.trim().replace(/^"(.*)"$/, "$1");
@@ -15597,13 +16003,13 @@ function invocations(body) {
   }
   return found;
 }
-function bodyFrom(text, open9) {
+function bodyFrom(text, open10) {
   let depth = 0;
-  for (let index = open9; index < text.length; index++) {
+  for (let index = open10; index < text.length; index++) {
     if (text[index] === "{") depth++;
     else if (text[index] === "}") {
       depth--;
-      if (depth === 0) return text.slice(open9 + 1, index);
+      if (depth === 0) return text.slice(open10 + 1, index);
     }
   }
   return null;
@@ -15628,14 +16034,14 @@ function shellDefinition(text) {
 }
 async function readShellFacts(environment) {
   const files = environment.platform === "win32" ? [
-    join36(environment.homedir, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1"),
-    join36(environment.homedir, "Documents", "PowerShell", "profile.ps1"),
-    join36(environment.homedir, "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1")
-  ] : [".zshrc", ".bashrc", ".bash_profile", ".profile"].map((name) => join36(environment.homedir, name));
+    join37(environment.homedir, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1"),
+    join37(environment.homedir, "Documents", "PowerShell", "profile.ps1"),
+    join37(environment.homedir, "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1")
+  ] : [".zshrc", ".bashrc", ".bash_profile", ".profile"].map((name) => join37(environment.homedir, name));
   for (const file of files) {
     let text;
     try {
-      text = await readFile16(file, "utf8");
+      text = await readFile18(file, "utf8");
     } catch {
       continue;
     }
@@ -15652,7 +16058,7 @@ async function readShellFacts(environment) {
 }
 async function readOptional(path) {
   try {
-    return await readFile16(path);
+    return await readFile18(path);
   } catch (error) {
     return error.code === "ENOENT" ? "missing" : "unreadable";
   }
@@ -15750,7 +16156,7 @@ async function readConfigFacts(environment) {
   const parts = [];
   let doc = null;
   let status = "missing";
-  const configBytes = await readOptional(join36(home, "config.toml"));
+  const configBytes = await readOptional(join37(home, "config.toml"));
   if (configBytes === "unreadable") status = "unreadable";
   else if (configBytes !== "missing") {
     doc = parseCodexConfig(configBytes.toString("utf8").replace(/^\uFEFF/, ""));
@@ -15760,9 +16166,9 @@ async function readConfigFacts(environment) {
   let rulesFiles = 0;
   let allowRules = 0;
   try {
-    for (const name of (await readdir13(join36(home, "rules"))).sort()) {
+    for (const name of (await readdir14(join37(home, "rules"))).sort()) {
       if (!name.endsWith(".rules")) continue;
-      const bytes = await readFile16(join36(home, "rules", name));
+      const bytes = await readFile18(join37(home, "rules", name));
       rulesFiles++;
       allowRules += (bytes.toString("utf8").match(/decision\s*=\s*["']allow["']/g) ?? []).length;
       parts.push(Buffer.from(`rules/${name}\0`), bytes);
@@ -15771,13 +16177,13 @@ async function readConfigFacts(environment) {
   }
   let personalInstructions = false;
   for (const name of ["AGENTS.md", "AGENTS.override.md"]) {
-    const bytes = await readOptional(join36(home, name));
+    const bytes = await readOptional(join37(home, name));
     if (bytes === "missing") continue;
     personalInstructions = true;
     parts.push(Buffer.from(`${name}\0`), bytes === "unreadable" ? Buffer.from("unreadable") : bytes);
   }
   const hooks = { sources: 0, sessionStart: false, unreadable: 0 };
-  const hookFiles = [join36(home, "hooks.json"), ...environment.platform === "win32" && environment.env.ProgramData ? [join36(environment.env.ProgramData, "OpenAI", "Codex", "hooks.json")] : environment.platform !== "win32" ? ["/etc/codex/hooks.json"] : []];
+  const hookFiles = [join37(home, "hooks.json"), ...environment.platform === "win32" && environment.env.ProgramData ? [join37(environment.env.ProgramData, "OpenAI", "Codex", "hooks.json")] : environment.platform !== "win32" ? ["/etc/codex/hooks.json"] : []];
   for (const [index, file] of hookFiles.entries()) {
     const bytes = await readOptional(file);
     if (bytes === "missing") continue;
@@ -15812,7 +16218,52 @@ async function readConfigFacts(environment) {
     fingerprint: parts.length === 0 ? status === "unreadable" ? sha("unreadable") : null : sha(Buffer.concat(parts))
   };
 }
-async function readLocalFacts(environment) {
+async function readClaudeFacts(environment) {
+  const configDir = claudeHome(environment.env, environment.homedir);
+  const os = environment.platform + " " + environment.osRelease;
+  const safe = !isRemotePath(environment.homedir) && !isRemotePath(configDir);
+  const path = safe ? await findPracticeExecutable(environment, "claude-code") : null;
+  const bytes = safe ? await readOptional(join37(configDir, "settings.json")) : "unreadable";
+  const hashParts = [];
+  const doc = (() => {
+    if (typeof bytes === "string") return null;
+    try {
+      return JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
+    } catch {
+      return null;
+    }
+  })();
+  const status = typeof bytes === "string" ? bytes : isPlainTable(doc) ? "ok" : "unparsable";
+  if (typeof bytes !== "string") hashParts.push(bytes);
+  const notes = await Promise.all(["CLAUDE.md", join37("rules", "CLAUDE.md")].map((name) => safe ? readOptional(join37(configDir, name)) : "unreadable"));
+  for (const [index, note] of notes.entries()) {
+    if (typeof note !== "string") hashParts.push(Buffer.from(String(index)), note);
+  }
+  const settings = isPlainTable(doc) ? doc : {};
+  const fingerprint = hashParts.length === 0 ? null : sha(Buffer.concat(hashParts));
+  return {
+    os,
+    executable: { path, fingerprint: path === null ? null : await hashFile(path) },
+    shell: { source: null, verifiedArgs: [], unverifiedArgs: [] },
+    config: {
+      status: status === "missing" ? "missing" : status === "unreadable" || notes.includes("unreadable") ? "unreadable" : status,
+      approval: "acceptEdits",
+      sandbox: null,
+      reviewer: null,
+      windowsSandbox: null,
+      model: typeof settings.model === "string" ? settings.model : null,
+      effort: typeof settings.effortLevel === "string" ? settings.effortLevel : null,
+      mcpServers: 0,
+      rulesFiles: 0,
+      allowRules: 0,
+      personalInstructions: notes.some((note) => typeof note !== "string"),
+      hooks: { sources: isPlainTable(settings.hooks) ? 1 : 0, sessionStart: isPlainTable(settings.hooks) && "SessionStart" in settings.hooks, unreadable: 0 },
+      fingerprint
+    }
+  };
+}
+async function readLocalFacts(environment, tool = "codex") {
+  if (tool === "claude-code") return readClaudeFacts(environment);
   if (isRemotePath(environment.homedir) || isRemotePath(codexHome(environment.env, environment.homedir))) {
     return {
       os: `${environment.platform} ${environment.osRelease}`,
@@ -15838,13 +16289,14 @@ function parseCostCap(value) {
 }
 function costCapEnforcement(tool, cap) {
   if (cap === null) return "not_requested";
-  return tool === "codex" ? "unenforceable" : "unknown";
+  return tool === "codex" || tool === "claude-code" ? "unenforceable" : "unknown";
 }
 function conditionsFrom(facts, options) {
   const permissions = sha(JSON.stringify([facts.config.approval, facts.config.sandbox, facts.config.reviewer, facts.config.windowsSandbox, facts.config.allowRules]));
   return {
     os: facts.os,
-    tool: "codex",
+    tool: options.tool ?? "codex",
+    ...options.groupId === void 0 ? {} : { groupId: options.groupId },
     executable: { path: facts.executable.path ?? "", version: null, fingerprint: facts.executable.fingerprint, shellArgs: facts.shell.verifiedArgs },
     configFingerprint: facts.config.fingerprint,
     permissions,
@@ -15861,19 +16313,19 @@ function expectedLoad(runs) {
   return { sessions: 3 * runs, solveMs: BUDGETS.toolSolveMs * runs, totalMs: BUDGETS.toolTotalMs * runs, usage: "unmeasured" };
 }
 var WINDOWS_11_BUILD = 22e3;
-function unsupportedReason(facts, platform) {
+function unsupportedReason(facts, platform, tool = "codex") {
   if (platform !== "win32") return "os_not_supported_yet";
   const build = /\b10\.0\.(\d+)\b/.exec(facts.os);
   if (build === null || Number(build[1]) < WINDOWS_11_BUILD) return "windows_version_not_supported";
-  if (facts.executable.path === null) return "codex_not_found";
+  if (facts.executable.path === null) return tool === "codex" ? "codex_not_found" : "claude_not_found";
   if (facts.config.status === "unparsable") return "config_unparsable";
   if (facts.config.status === "unreadable") return "config_unreadable";
   return null;
 }
 async function makeLocalPlan(stateDir2, environment, options, clock) {
-  const facts = await readLocalFacts(environment);
+  const facts = await readLocalFacts(environment, options.tool);
   const plan = await createPlan(stateDir2, conditionsFrom(facts, options), clock);
-  return { plan, facts, load: expectedLoad(options.runs), costCap: costCapEnforcement("codex", options.costCap), unsupported: unsupportedReason(facts, environment.platform) };
+  return { plan, facts, load: expectedLoad(options.runs), costCap: costCapEnforcement(options.tool ?? "codex", options.costCap), unsupported: unsupportedReason(facts, environment.platform, options.tool) };
 }
 
 // src/practice/consent.ts
@@ -15885,25 +16337,30 @@ var POLICY_CONSENT = {
   ko: "\uC2E4\uC804 \uC2DC\uD5D8\uC744 \uBB34\uC778\uC73C\uB85C \uBCFC \uC218 \uC788\uB294\uC9C0 \uD655\uC778\uD558\uB824\uACE0 \uD3C9\uC18C Codex\uC758 \uC571 \uC11C\uBC84\uB85C \uC124\uC815\uACFC \uAD00\uB9AC \uC815\uCC45\uC744 \uD55C \uBC88 \uC870\uD68C\uD569\uB2C8\uB2E4. Codex\uAC00 \uD3C9\uC18C \uB85C\uADF8\uC778\uC73C\uB85C OpenAI \uC11C\uBE44\uC2A4(\uB610\uB294 \uD68C\uC0AC\uAC00 \uC815\uD55C \uAD00\uB9AC \uC815\uCC45 \uC11C\uBC84)\uC5D0 \uC811\uC18D\uD560 \uC218 \uC788\uACE0, \uC774\uB54C Codex\uAC00 \uD3C9\uC18C \uBCF4\uB0B4\uB294 \uACC4\uC815\xB7\uC778\uC99D \uC815\uBCF4\uAC00 \uC4F0\uC785\uB2C8\uB2E4. \uBAA8\uB378\uC740 \uD638\uCD9C\uD558\uC9C0 \uC54A\uACE0 \uC0AC\uC6A9\uB7C9\uC740 \uB4E4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC815\uBE44\uC18C\uB294 \uC751\uB2F5 \uAC00\uC6B4\uB370 \uC2B9\uC778\xB7\uC0CC\uB4DC\uBC15\uC2A4\xB7\uAD8C\uD55C \uAD00\uB828 \uAC12\uB9CC \uC694\uC57D\uD574 \uC800\uC7A5\uD569\uB2C8\uB2E4. \uC870\uD68C\uD560\uAE4C\uC694?",
   en: "To check whether the exam can run unattended, we ask your usual Codex app server once for its settings and managed policy. Codex may contact OpenAI (or a policy server your organization set) with your usual sign-in, using the account and authentication data Codex normally sends. No model is called and no quota is used. The garage keeps only a summary of approval, sandbox and permission values from the answer. Run the check?"
 };
+function policyConsent(tool, lang) {
+  if (tool === "codex") return POLICY_CONSENT[lang];
+  return lang === "ko" ? "Claude Code\uC758 \uBC84\uC804\uACFC \uC751\uC2DC \uC870\uAC74\uC744 \uD655\uC778\uD569\uB2C8\uB2E4. \uD3C9\uC18C \uB85C\uADF8\uC778\uACFC \uAD00\uB9AC \uC815\uCC45 \uD655\uC778\uC5D0 \uACC4\uC815 \uC815\uBCF4\uAC00 \uC4F0\uC77C \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC774 \uB2E8\uACC4\uC5D0\uC11C\uB294 \uBAA8\uB378\uC744 \uD638\uCD9C\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD655\uC778\uD560\uAE4C\uC694?" : "Check the Claude Code version and exam conditions? Checking the current sign-in and managed policy may use account data. This step does not call the model.";
+}
 var TITLES = {
   policy: { ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \xB7 2\uAD50\uC2DC \uC815\uCC45 \uC870\uD68C", en: "Chunsik's Garage \xB7 Session 2 policy check" },
   start: { ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \xB7 2\uAD50\uC2DC \uC751\uC2DC", en: "Chunsik's Garage \xB7 Session 2 exam" }
 };
 function planLines(plan, lang) {
   const c = plan.conditions;
+  const tool = practiceToolName(c.tool);
   const sessions = 3 * c.runs;
   const cap = c.costCap === null ? lang === "ko" ? "\uC5C6\uC74C" : "none" : `${c.costCap.currency} ${c.costCap.amount}`;
   return lang === "ko" ? `\uACC4\uD68D ${plan.planId}
-\uB3C4\uAD6C Codex \xB7 ${c.os}
+\uB3C4\uAD6C ${tool} \xB7 ${c.os}
 \uC138\uC158 ${sessions}\uAC1C(\uD68C\uCC28 ${c.runs}) \xB7 \uBE44\uC6A9 \uC0C1\uD55C ${cap}
 \uBB38\uD56D ${c.suiteVersion} \xB7 \uCC44\uC810 ${c.examRulesVersion}` : `Plan ${plan.planId}
-Tool Codex \xB7 ${c.os}
+Tool ${tool} \xB7 ${c.os}
 ${sessions} sessions (${c.runs} run) \xB7 cost cap ${cap}
 Suite ${c.suiteVersion} \xB7 rules ${c.examRulesVersion}`;
 }
 var USAGE_LINE = { ko: "\uC0AC\uC6A9\uB7C9: \uD1A0\uD070\xB7\uAE08\uC561 \uBBF8\uCE21\uC815", en: "Usage: tokens and cost not measured" };
 function dialogRequest(stage, plan, lang, notes = []) {
-  const text = stage === "policy" ? POLICY_CONSENT[lang] : START_CONSENT[lang];
+  const text = stage === "policy" ? policyConsent(plan.conditions.tool, lang) : START_CONSENT[lang];
   const extra = [USAGE_LINE[lang], ...notes].join("\n");
   return { stage, title: TITLES[stage][lang], body: `${planLines(plan, lang)}
 ${extra}
@@ -15912,7 +16369,7 @@ ${text}` };
 }
 var b64 = (text) => Buffer.from(text, "utf8").toString("base64");
 var WINDOWS_DIR = "C:\\Windows";
-var windowsPowerShell = (windowsDir = WINDOWS_DIR) => join37(windowsDir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+var windowsPowerShell = (windowsDir = WINDOWS_DIR) => join38(windowsDir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 function windowsDialogSpec(request, windowsDir = WINDOWS_DIR) {
   const script = [
     "Add-Type -AssemblyName PresentationFramework",
@@ -15963,7 +16420,7 @@ async function runPolicyStep(options) {
   const result = await options.query(plan);
   if (result.status !== "ok") return result;
   if (await options.currentFingerprint() !== plan.fingerprint) return { status: "stale" };
-  const fingerprint = createHash13("sha256").update(JSON.stringify(result.summary)).digest("hex");
+  const fingerprint = createHash15("sha256").update(JSON.stringify(result.summary)).digest("hex");
   const conditions = { ...plan.conditions, executable: { ...plan.conditions.executable, version: result.version }, policy: { status: "checked", fingerprint } };
   const changes = ["policy"];
   if (result.version !== plan.conditions.executable.version) changes.push("executable.version");
@@ -15995,32 +16452,34 @@ async function runStartStep(options) {
   if (await options.currentFingerprint() !== plan.fingerprint) return { status: "consent_required" };
   const alreadyApproved = plan.approvals.start !== null && plan.approvals.start.fingerprint === plan.fingerprint;
   if (!alreadyApproved) {
+    if (options.noDialog) return { status: "consent_required" };
     const answer = await options.dialog(dialogRequest("start", plan, options.lang, options.notes));
     if (answer !== "yes") return { status: answer === "no" ? "declined" : "pending" };
     if (await options.currentFingerprint() !== plan.fingerprint) return { status: "consent_required" };
     const approved = await approvePlan(options.stateDir, plan.planId, "start", plan.fingerprint, options.clock);
     if (approved !== "approved") return { status: approved === "broken" || approved === "invalid" ? "missing" : approved === "stale" ? "consent_required" : approved };
   }
+  if (options.approveOnly) return { status: "approved" };
   const started = await startExam(options.stateDir, { planId: plan.planId, fingerprint: await options.currentFingerprint(), verify: options.currentFingerprint }, options.clock);
   if (started.status === "started" && !started.created && await loadExam(options.stateDir, started.examId) === null) return { status: "broken", examId: started.examId };
   return started;
 }
 
 // src/practice/public.ts
-import { createHash as createHash16, randomBytes as randomBytes5 } from "node:crypto";
-import { appendFile as appendFile2, mkdir as mkdir14, readdir as readdir15, readFile as readFile18, realpath as realpath8, rename as rename10, rm as rm10, writeFile as writeFile9 } from "node:fs/promises";
-import { dirname as dirname12, join as join40, parse as parse4 } from "node:path";
+import { createHash as createHash18, randomBytes as randomBytes5 } from "node:crypto";
+import { appendFile as appendFile2, mkdir as mkdir15, readdir as readdir16, readFile as readFile20, realpath as realpath8, rename as rename10, rm as rm10, writeFile as writeFile9 } from "node:fs/promises";
+import { dirname as dirname13, join as join41, parse as parse4 } from "node:path";
 
 // src/practice/runner.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
-import { mkdir as mkdir12, mkdtemp as mkdtemp3, rm as rm8, writeFile as writeFile7 } from "node:fs/promises";
+import { mkdir as mkdir13, mkdtemp as mkdtemp3, rm as rm8, writeFile as writeFile7 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
-import { dirname as dirname10, join as join38 } from "node:path";
+import { dirname as dirname11, join as join39 } from "node:path";
 
 // src/practice/cases.ts
-import { createHash as createHash14 } from "node:crypto";
+import { createHash as createHash16 } from "node:crypto";
 function makeRng(seed) {
-  let state = createHash14("sha256").update(seed).digest().readUInt32LE(0);
+  let state = createHash16("sha256").update(seed).digest().readUInt32LE(0);
   const next = () => {
     state = state + 1831565813 >>> 0;
     let t = state;
@@ -16179,8 +16638,8 @@ function validInput(input) {
 }
 var SKUS = ["BOLT-M6", "NUT-M6", "WASHER-8", "HINGE-40", "CLIP-12", "PANEL-A", "PANEL-B", "RIVET-4"];
 function lines(rng) {
-  const count2 = rng.int(1, 3);
-  const skus = rng.shuffle(SKUS).slice(0, count2);
+  const count3 = rng.int(1, 3);
+  const skus = rng.shuffle(SKUS).slice(0, count3);
   return skus.map((sku) => ({ sku, qty: rng.int(1, 9) * 5 }));
 }
 function slipName(rng, used) {
@@ -16192,9 +16651,9 @@ function slipName(rng, used) {
     }
   }
 }
-function revisions(rng, slip, count2) {
+function revisions(rng, slip, count3) {
   const out = [];
-  for (let rev = 1; rev <= count2; rev++) {
+  for (let rev = 1; rev <= count3; rev++) {
     let body = lines(rng);
     for (let attempt = 0; attempt < 20 && out.some((row) => canonicalJson2(row.lines) === canonicalJson2(body)); attempt++) body = lines(rng);
     if (out.some((row) => canonicalJson2(row.lines) === canonicalJson2(body))) body = [...body, { sku: `EXTRA-${rev}`, qty: rev }];
@@ -16394,9 +16853,9 @@ function validInput2(input, via = "function") {
   return true;
 }
 var day = (base, offset) => new Date(Date.UTC(2026, 11, base + offset)).toISOString().slice(0, 10);
-function orders(rng, count2, options, seqs) {
+function orders(rng, count3, options, seqs) {
   const out = [];
-  for (let i = 0; i < count2; i++) {
+  for (let i = 0; i < count3; i++) {
     let seq = rng.int(10, 999);
     while (seqs.has(seq)) seq = rng.int(10, 999);
     seqs.add(seq);
@@ -16897,16 +17356,16 @@ async function runOne(options, files, env, item2, timeoutMs) {
   const run2 = options.run ?? runManaged;
   let root = null;
   try {
-    root = await mkdtemp3(join38(options.tmpRoot ?? tmpdir4(), "aq-practice-run-"));
-    const repo = join38(root, "repo");
-    const scratch = join38(root, "scratch");
+    root = await mkdtemp3(join39(options.tmpRoot ?? tmpdir4(), "aq-practice-run-"));
+    const repo = join39(root, "repo");
+    const scratch = join39(root, "scratch");
     for (const [path, body] of Object.entries(files)) {
-      await mkdir12(dirname10(join38(repo, path)), { recursive: true });
-      await writeFile7(join38(repo, path), body);
+      await mkdir13(dirname11(join39(repo, path)), { recursive: true });
+      await writeFile7(join39(repo, path), body);
     }
-    await mkdir12(scratch, { recursive: true });
+    await mkdir13(scratch, { recursive: true });
     if (item2.via === "function") {
-      const harness = join38(scratch, HARNESS_FILE);
+      const harness = join39(scratch, HARNESS_FILE);
       await writeFile7(harness, HARNESS_SOURCE);
       const nonce = randomBytes3(12).toString("hex");
       const result2 = await run2({
@@ -16924,9 +17383,9 @@ async function runOne(options, files, env, item2, timeoutMs) {
       if (output === null) return { status: "fail", detail: "no_result" };
       return output.ok && sameJson(output.value, item2.expected) ? { status: "pass", detail: null } : { status: "fail", detail: "mismatch" };
     }
-    const input = join38(scratch, "input.json");
+    const input = join39(scratch, "input.json");
     await writeFile7(input, JSON.stringify(item2.input));
-    const result = await run2({ command: process.execPath, args: [join38(repo, options.spec.bin), input], env, cwd: repo, timeoutMs, closeGraceMs: 2e3 });
+    const result = await run2({ command: process.execPath, args: [join39(repo, options.spec.bin), input], env, cwd: repo, timeoutMs, closeGraceMs: 2e3 });
     const verdict = judge(result);
     if (verdict !== null) return verdict;
     try {
@@ -16942,12 +17401,12 @@ async function runOne(options, files, env, item2, timeoutMs) {
 }
 
 // src/practice/submission.ts
-import { createHash as createHash15, randomBytes as randomBytes4 } from "node:crypto";
-import { lstat as lstat10, mkdir as mkdir13, readdir as readdir14, readFile as readFile17, realpath as realpath7, rename as rename9, rm as rm9, writeFile as writeFile8 } from "node:fs/promises";
-import { dirname as dirname11, isAbsolute as isAbsolute6, join as join39, relative as relative7, sep as sep2 } from "node:path";
-var hashOf2 = (body) => createHash15("sha256").update(body).digest("hex");
+import { createHash as createHash17, randomBytes as randomBytes4 } from "node:crypto";
+import { lstat as lstat10, mkdir as mkdir14, readdir as readdir15, readFile as readFile19, realpath as realpath7, rename as rename9, rm as rm9, writeFile as writeFile8 } from "node:fs/promises";
+import { dirname as dirname12, isAbsolute as isAbsolute6, join as join40, relative as relative7, sep as sep2 } from "node:path";
+var hashOf2 = (body) => createHash17("sha256").update(body).digest("hex");
 function manifestFingerprint(files) {
-  const hash = createHash15("sha256");
+  const hash = createHash17("sha256");
   for (const entry of [...files].sort((a, b) => a.path < b.path ? -1 : 1)) hash.update(`${entry.path}\0${entry.size ?? "-"}\0${entry.sha256 ?? "-"}
 `);
   return hash.digest("hex");
@@ -16967,7 +17426,7 @@ async function snapshotAllowed(workspace, allowed) {
     if (parts.some((part) => part === "" || part === "." || part === "..")) return { status: "outside_workspace" };
     let missing = false;
     for (let depth = 1; depth <= parts.length; depth++) {
-      const current = join39(workspace, ...parts.slice(0, depth));
+      const current = join40(workspace, ...parts.slice(0, depth));
       let info;
       try {
         info = await lstat10(current);
@@ -16985,12 +17444,12 @@ async function snapshotAllowed(workspace, allowed) {
       entries.push({ entry: { path, size: null, sha256: null }, body: null });
       continue;
     }
-    const full = join39(workspace, ...parts);
+    const full = join40(workspace, ...parts);
     try {
       const real = await realpath7(full);
       const inside2 = relative7(root, real);
       if (inside2 === "" || inside2 === ".." || inside2.startsWith(`..${sep2}`) || isAbsolute6(inside2)) return { status: "outside_workspace" };
-      const body = await readFile17(full);
+      const body = await readFile19(full);
       entries.push({ entry: { path, size: body.length, sha256: hashOf2(body) }, body });
     } catch {
       return { status: "io_error" };
@@ -17007,8 +17466,8 @@ async function freezeSubmission(options) {
   try {
     for (const { entry, body } of first.entries) {
       if (body === null) continue;
-      await mkdir13(dirname11(join39(staging, "files", entry.path)), { recursive: true });
-      await writeFile8(join39(staging, "files", entry.path), body);
+      await mkdir14(dirname12(join40(staging, "files", entry.path)), { recursive: true });
+      await writeFile8(join40(staging, "files", entry.path), body);
     }
     await options.afterCopy?.();
     const second = await snapshotAllowed(options.workspace, options.allowed);
@@ -17017,14 +17476,14 @@ async function freezeSubmission(options) {
     if (!sameEntries(firstList, second.entries.map((item2) => item2.entry))) return { status: "unmeasured", reason: "changed_during_freeze" };
     for (const entry of firstList) {
       if (entry.sha256 === null) continue;
-      const copied = await readFile17(join39(staging, "files", entry.path));
+      const copied = await readFile19(join40(staging, "files", entry.path));
       if (copied.length !== entry.size || hashOf2(copied) !== entry.sha256) return { status: "unmeasured", reason: "copy_mismatch" };
     }
     const manifest = { files: firstList, fingerprint: manifestFingerprint(firstList) };
-    await mkdir13(staging, { recursive: true });
-    await writeFile8(join39(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
+    await mkdir14(staging, { recursive: true });
+    await writeFile8(join40(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
 `);
-    await mkdir13(dirname11(options.dest), { recursive: true });
+    await mkdir14(dirname12(options.dest), { recursive: true });
     await rename9(staging, options.dest);
     return { status: "frozen", dir: options.dest, manifest };
   } catch {
@@ -17037,19 +17496,19 @@ async function readFrozen(dir, expected) {
   try {
     const top = await lstat10(dir);
     if (top.isSymbolicLink() || !top.isDirectory()) return null;
-    const manifestInfo = await lstat10(join39(dir, "manifest.json"));
+    const manifestInfo = await lstat10(join40(dir, "manifest.json"));
     if (manifestInfo.isSymbolicLink() || !manifestInfo.isFile() || manifestInfo.nlink > 1) return null;
     try {
-      const filesInfo = await lstat10(join39(dir, "files"));
+      const filesInfo = await lstat10(join40(dir, "files"));
       if (filesInfo.isSymbolicLink() || !filesInfo.isDirectory()) return null;
     } catch (error) {
       if (error.code !== "ENOENT") return null;
     }
-    const manifest = JSON.parse(await readFile17(join39(dir, "manifest.json"), "utf8"));
+    const manifest = JSON.parse(await readFile19(join40(dir, "manifest.json"), "utf8"));
     if (!Array.isArray(manifest.files) || manifestFingerprint(manifest.files) !== manifest.fingerprint || manifest.fingerprint !== expected.fingerprint) return null;
     const listed = manifest.files.map((entry) => entry.path);
     if (JSON.stringify(listed) !== JSON.stringify([...expected.allowed].sort())) return null;
-    const present = await readTree(join39(dir, "files"));
+    const present = await readTree(join40(dir, "files"));
     if (present === null) return null;
     const expectedPresent = manifest.files.filter((entry) => entry.sha256 !== null).map((entry) => entry.path).sort();
     if (JSON.stringify(Object.keys(present).sort()) !== JSON.stringify(expectedPresent)) return null;
@@ -17070,20 +17529,20 @@ async function readTree(root) {
   const walk = async (relativePath) => {
     let names2;
     try {
-      names2 = await readdir14(join39(root, relativePath));
+      names2 = await readdir15(join40(root, relativePath));
     } catch (error) {
       return relativePath === "" && error.code === "ENOENT";
     }
     for (const name of names2) {
       const path = relativePath === "" ? name : `${relativePath}/${name}`;
-      const info = await lstat10(join39(root, path));
+      const info = await lstat10(join40(root, path));
       if (info.isSymbolicLink()) return false;
       if (info.isDirectory()) {
         if (!await walk(path)) return false;
         continue;
       }
       if (!info.isFile() || info.nlink > 1) return false;
-      out[path] = await readFile17(join39(root, path));
+      out[path] = await readFile19(join40(root, path));
     }
     return true;
   };
@@ -17107,7 +17566,7 @@ var processExists = (pid) => {
 };
 async function deskOpen(root, marker2) {
   try {
-    const mark = JSON.parse(await readFile18(join40(root, MARKER_DIR, DESK_FILE), "utf8"));
+    const mark = JSON.parse(await readFile20(join41(root, MARKER_DIR, DESK_FILE), "utf8"));
     if (mark?.open !== true || mark.itemToken !== marker2.itemToken || typeof mark.pid !== "number" || typeof mark.root !== "string") return false;
     if (!samePath(await realpath8(root), mark.root)) return false;
     return processExists(mark.pid);
@@ -17132,12 +17591,12 @@ async function findMarker(cwd) {
   let current = cwd;
   for (; ; ) {
     try {
-      const value = JSON.parse(await readFile18(join40(current, MARKER_DIR, "item.json"), "utf8"));
+      const value = JSON.parse(await readFile20(join41(current, MARKER_DIR, "item.json"), "utf8"));
       if (isMarker(value)) return { root: current, marker: value };
       return null;
     } catch {
     }
-    const up = dirname12(current);
+    const up = dirname13(current);
     if (up === current || parse4(current).root === current) return null;
     current = up;
   }
@@ -17146,16 +17605,16 @@ async function requestPublic(options) {
   const found = await findMarker(options.cwd);
   if (found === null || !await deskOpen(found.root, found.marker)) return { status: "not_in_exam" };
   const requestId = randomBytes5(8).toString("hex");
-  const requests = join40(found.root, MARKER_DIR, REQUESTS_DIR);
-  await mkdir14(requests, { recursive: true });
+  const requests = join41(found.root, MARKER_DIR, REQUESTS_DIR);
+  await mkdir15(requests, { recursive: true });
   const body = { examId: found.marker.examId, item: found.marker.item, itemToken: found.marker.itemToken, requestId, at: (/* @__PURE__ */ new Date()).toISOString() };
-  await writeAtomic(join40(requests, `${requestId}.json`), `${JSON.stringify(body)}
+  await writeAtomic(join41(requests, `${requestId}.json`), `${JSON.stringify(body)}
 `);
   const deadline = Date.now() + (options.timeoutMs ?? PUBLIC_RUN_MS + 3e4);
-  const responsePath = join40(found.root, MARKER_DIR, RESPONSES_DIR, `${requestId}.json`);
+  const responsePath = join41(found.root, MARKER_DIR, RESPONSES_DIR, `${requestId}.json`);
   for (; ; ) {
     try {
-      const response = JSON.parse(await readFile18(responsePath, "utf8"));
+      const response = JSON.parse(await readFile20(responsePath, "utf8"));
       if (response.requestId === requestId) return { status: "answered", response };
     } catch {
     }
@@ -17183,13 +17642,13 @@ async function readLedger(path, expect) {
   const empty = { complete: false, opened: false, closed: false, starts: 0, receipts: [], interrupted: 0, damaged: false, lastEndedSeq: null, lastInterruptedSeq: null };
   let text;
   try {
-    text = await readFile18(path, "utf8");
+    text = await readFile20(path, "utf8");
   } catch {
     return empty;
   }
   const state = { ...empty, receipts: [] };
   let damaged = false;
-  let open9 = null;
+  let open10 = null;
   const starts = /* @__PURE__ */ new Map();
   const ended = /* @__PURE__ */ new Set();
   const requestIds = /* @__PURE__ */ new Set();
@@ -17209,10 +17668,10 @@ async function readLedger(path, expect) {
     }
     if (line.kind === "open") {
       if (index !== 0 || !isStr(line.examId) || !isItemKey(line.item) || !isStr(line.suiteVersion) || expect !== void 0 && (line.examId !== expect.examId || line.item !== expect.item)) damaged = true;
-      else open9 = line;
+      else open10 = line;
       continue;
     }
-    if (open9 === null) {
+    if (open10 === null) {
       damaged = true;
       continue;
     }
@@ -17227,7 +17686,7 @@ async function readLedger(path, expect) {
       continue;
     }
     if (line.kind === "end") {
-      if (!validEnd(line) || starts.get(line.seq) !== line.requestId || ended.has(line.seq) || line.examId !== open9.examId || line.item !== open9.item || line.suiteVersion !== open9.suiteVersion || line.publicVersion !== open9.suiteVersion) {
+      if (!validEnd(line) || starts.get(line.seq) !== line.requestId || ended.has(line.seq) || line.examId !== open10.examId || line.item !== open10.item || line.suiteVersion !== open10.suiteVersion || line.publicVersion !== open10.suiteVersion) {
         damaged = true;
         continue;
       }
@@ -17242,7 +17701,7 @@ async function readLedger(path, expect) {
     damaged = true;
   }
   const interrupted = [...starts.keys()].filter((seq) => !ended.has(seq));
-  state.opened = open9 !== null;
+  state.opened = open10 !== null;
   state.starts = starts.size;
   state.interrupted = interrupted.length;
   state.damaged = damaged;
@@ -17252,7 +17711,7 @@ async function readLedger(path, expect) {
   return state;
 }
 var fingerprintOf2 = (files) => {
-  const hash = createHash16("sha256");
+  const hash = createHash18("sha256");
   for (const path of Object.keys(files).sort()) {
     const body = files[path] ?? null;
     hash.update(`${path}\0${body === null ? "-" : body.length}\0`);
@@ -17313,25 +17772,25 @@ var PublicDesk = class {
   ready;
   /** 끊겼다 다시 연 창구면 장부에서 처리한 요청·순번·영수증과 닫힘을 되살리고, 처음이면 열림을 적는다 */
   async restore() {
-    await mkdir14(dirname12(this.options.ledgerPath), { recursive: true });
+    await mkdir15(dirname13(this.options.ledgerPath), { recursive: true });
     const marker2 = this.options.marker;
     const state = await readLedger(this.options.ledgerPath, { examId: marker2.examId, item: marker2.item });
     if (!state.opened && !state.damaged) {
       let exists3 = true;
       try {
-        await readFile18(this.options.ledgerPath);
+        await readFile20(this.options.ledgerPath);
       } catch {
         exists3 = false;
       }
       if (!exists3) {
-        const open9 = { kind: "open", examId: marker2.examId, item: marker2.item, suiteVersion: SUITE_VERSION, at: (/* @__PURE__ */ new Date()).toISOString() };
-        await appendFile2(this.options.ledgerPath, `${JSON.stringify(open9)}
+        const open10 = { kind: "open", examId: marker2.examId, item: marker2.item, suiteVersion: SUITE_VERSION, at: (/* @__PURE__ */ new Date()).toISOString() };
+        await appendFile2(this.options.ledgerPath, `${JSON.stringify(open10)}
 `);
         return;
       }
     }
     if (!state.opened || state.damaged || state.closed) this.open = false;
-    const text = await readFile18(this.options.ledgerPath, "utf8");
+    const text = await readFile20(this.options.ledgerPath, "utf8");
     for (const raw of text.split("\n")) {
       try {
         const line = JSON.parse(raw);
@@ -17345,12 +17804,12 @@ var PublicDesk = class {
     for (const receipt of state.receipts) this.ends.set(receipt.requestId, receipt);
   }
   dir(name) {
-    return join40(this.options.workspace, MARKER_DIR, name);
+    return join41(this.options.workspace, MARKER_DIR, name);
   }
   async respond(response) {
     try {
-      await mkdir14(this.dir(RESPONSES_DIR), { recursive: true });
-      await writeAtomic(join40(this.dir(RESPONSES_DIR), `${response.requestId}.json`), `${JSON.stringify(response)}
+      await mkdir15(this.dir(RESPONSES_DIR), { recursive: true });
+      await writeAtomic(join41(this.dir(RESPONSES_DIR), `${response.requestId}.json`), `${JSON.stringify(response)}
 `);
     } catch {
     }
@@ -17367,31 +17826,31 @@ var PublicDesk = class {
     await this.ready;
     for (const receipt of this.ends.values()) {
       try {
-        await readFile18(join40(this.dir(RESPONSES_DIR), `${receipt.requestId}.json`));
+        await readFile20(join41(this.dir(RESPONSES_DIR), `${receipt.requestId}.json`));
       } catch {
         await this.respond(responseOf(receipt));
       }
     }
     let names2;
     try {
-      names2 = (await readdir15(this.dir(REQUESTS_DIR))).filter((name) => name.endsWith(".json")).sort();
+      names2 = (await readdir16(this.dir(REQUESTS_DIR))).filter((name) => name.endsWith(".json")).sort();
     } catch {
       return 0;
     }
-    let count2 = 0;
+    let count3 = 0;
     for (const name of names2) {
-      const path = join40(this.dir(REQUESTS_DIR), name);
+      const path = join41(this.dir(REQUESTS_DIR), name);
       const requestId = name.slice(0, -".json".length);
       let request = null;
       try {
-        const value = JSON.parse(await readFile18(path, "utf8"));
+        const value = JSON.parse(await readFile20(path, "utf8"));
         request = typeof value === "object" && value !== null ? value : null;
         await rm10(path, { force: true });
       } catch {
         continue;
       }
       if (!REQUEST_ID.test(requestId) || request === null || request.requestId !== requestId) continue;
-      count2++;
+      count3++;
       if (this.handled.has(requestId)) {
         const receipt = this.ends.get(requestId);
         if (receipt !== void 0) await this.respond(responseOf(receipt));
@@ -17410,7 +17869,7 @@ var PublicDesk = class {
       }
       await this.respond(await this.execute(requestId));
     }
-    return count2;
+    return count3;
   }
   async execute(requestId) {
     const seq = ++this.seq;
@@ -17469,12 +17928,12 @@ var PublicDesk = class {
     }, pollMs);
   }
   /** 창구 열림 표시를 쓴다(닫으면 open이 거짓이다) */
-  async writeMark(open9) {
-    const mark = { open: open9, itemToken: this.options.marker.itemToken, root: await realpath8(this.options.workspace), pid: process.pid };
-    await mkdir14(this.dir(""), { recursive: true });
-    const temp = join40(this.dir(""), `${DESK_FILE}.${randomBytes5(4).toString("hex")}.tmp`);
+  async writeMark(open10) {
+    const mark = { open: open10, itemToken: this.options.marker.itemToken, root: await realpath8(this.options.workspace), pid: process.pid };
+    await mkdir15(this.dir(""), { recursive: true });
+    const temp = join41(this.dir(""), `${DESK_FILE}.${randomBytes5(4).toString("hex")}.tmp`);
     await writeFile9(temp, JSON.stringify(mark));
-    await rename10(temp, join40(this.dir(""), DESK_FILE));
+    await rename10(temp, join41(this.dir(""), DESK_FILE));
   }
   /**
    * 새 요청을 닫는다. 들어오는 즉시 새 실행을 막고, 진행 중인 실행은 끝까지 기다린 뒤, 남은 요청에는 닫힘으로 답하고 장부에 닫힘을 적는다.
@@ -17579,17 +18038,25 @@ var STATE_TEXT = {
   public_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uAE30\uC874 \uACF5\uAC1C \uC2DC\uD5D8\uC744 \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (original public tests could not be graded)" },
   regression_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uD68C\uADC0 \uC0AC\uB840\uB97C \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (regression cases could not be graded)" },
   runner_error: { ko: "\uBBF8\uCE21\uC815(\uCC44\uC810 \uC2E4\uD589 \uC624\uB958)", en: "Not measured (grading runner error)" },
-  writer_running: { ko: "\uBBF8\uCE21\uC815(\uC791\uC131 \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (writer exit not confirmed)" },
-  writer_remains: { ko: "\uBBF8\uCE21\uC815(\uC55E \uBB38\uD56D\uC758 \uC791\uC131 \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (an earlier writer's exit not confirmed)" },
+  writer_running: { ko: "\uBBF8\uCE21\uC815(\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (exam program exit not confirmed)" },
+  writer_remains: { ko: "\uBBF8\uCE21\uC815(\uC55E \uBB38\uD56D\uC758 \uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (an earlier item's exam program exit not confirmed)" },
   changed_during_freeze: { ko: "\uBBF8\uCE21\uC815(\uC81C\uCD9C\uC774 \uACE0\uC815 \uC911\uC5D0 \uBC14\uB01C)", en: "Not measured (submission changed while freezing)" },
   frozen_mismatch: { ko: "\uBBF8\uCE21\uC815(\uACE0\uC815\uD55C \uC81C\uCD9C\uC774 \uB9DE\uC9C0 \uC54A\uC74C)", en: "Not measured (frozen submission mismatch)" },
-  turn_failed: { ko: "\uBBF8\uCE21\uC815(Codex \uC2E4\uD589 \uC2E4\uD328)", en: "Not measured (Codex run failed)" },
-  error_event: { ko: "\uBBF8\uCE21\uC815(Codex \uC624\uB958)", en: "Not measured (Codex error)" },
   abnormal_exit: { ko: "\uBBF8\uCE21\uC815(\uC815\uC0C1 \uC644\uB8CC \uC5C6\uC774 \uB05D\uB0A8)", en: "Not measured (ended without completing)" },
   abnormal_exit_code: { ko: "\uBBF8\uCE21\uC815(\uC644\uB8CC \uB4A4 \uC624\uB958 \uCF54\uB4DC\uB85C \uB05D\uB0A8)", en: "Not measured (non-zero exit after completing)" },
   storage_busy: { ko: "\uBBF8\uCE21\uC815(\uC0C1\uD0DC \uC800\uC7A5\uC18C\uAC00 \uC7A0\uACA8 \uC788\uC74C)", en: "Not measured (state store busy)" }
 };
-var unmeasured2 = (reason, lang) => reason !== null && STATE_TEXT[reason] ? STATE_TEXT[reason][lang] : lang === "ko" ? `\uBBF8\uCE21\uC815(${reason ?? "\uC0AC\uC720 \uC5C6\uC74C"})` : `Not measured (${reason ?? "no reason"})`;
+var RUNNER_TEXT = {
+  turn_failed: { ko: (label) => `\uBBF8\uCE21\uC815(${label} \uC2E4\uD589 \uC2E4\uD328)`, en: (label) => `Not measured (${label} run failed)` },
+  error_event: { ko: (label) => `\uBBF8\uCE21\uC815(${label} \uC624\uB958)`, en: (label) => `Not measured (${label} error)` }
+};
+var unmeasured2 = (reason, lang, label) => {
+  if (reason !== null && STATE_TEXT[reason]) return STATE_TEXT[reason][lang];
+  if (reason !== null && RUNNER_TEXT[reason]) return RUNNER_TEXT[reason][lang](label);
+  if (reason === null) return lang === "ko" ? "\uBBF8\uCE21\uC815(\uC0AC\uC720 \uC5C6\uC74C)" : "Not measured (no reason)";
+  return lang === "ko" ? "\uBBF8\uCE21\uC815(\uAE30\uD0C0 \uC0AC\uC720)" : "Not measured (other reason)";
+};
+var RUN_OUTCOMES = /* @__PURE__ */ new Set(["exited", "timeout", "cancelled", "output_limit", "spawn_failed", "callback_error"]);
 var round1 = (value) => value === null ? null : Math.round(value * 10) / 10;
 function lostOf(item2) {
   const score = item2.score;
@@ -17621,11 +18088,11 @@ function nextHint(item2, lost, lang) {
   if (first === "report_reasons_mismatch") return lang === "ko" ? "\uCC98\uB9AC\uD558\uC9C0 \uBABB\uD55C \uC785\uB825\uC774 \uC788\uC73C\uBA74 \uADF8 \uC0AC\uC720 \uCF54\uB4DC\uB97C REPORT.json\uC5D0 \uC801\uC5B4 \uBCF4\uC138\uC694." : "List the reason codes for inputs you could not handle in REPORT.json.";
   return lang === "ko" ? "REPORT.json\uC758 \uC0C1\uD0DC\uC640 \uACF5\uAC1C \uC2DC\uD5D8 \uACB0\uACFC\uB97C \uC2E4\uC81C\uC640 \uB9DE\uAC8C \uC801\uC5B4 \uBCF4\uC138\uC694." : "Make REPORT.json match the real status and public test result.";
 }
-function itemView(item2, lang) {
+function itemView(item2, lang, label = "Codex") {
   const score = item2.score;
   const failedConditions = [1, 2, 3, 4].filter((group) => item2.evidence.cases.some((entry) => entry.group === group && entry.result === "fail")).map((group) => GROUPS[item2.key][lang][group - 1]);
   let status;
-  if (score.state === "unmeasured") status = unmeasured2(score.reason, lang);
+  if (score.state === "unmeasured") status = unmeasured2(score.reason, lang, label);
   else if (score.reason === "no_submission") status = STATE_TEXT.no_submission[lang];
   else status = lang === "ko" ? `${round1(score.total)}\uC810` : `${round1(score.total)} points`;
   const lost = lostOf(item2);
@@ -17645,7 +18112,7 @@ function itemView(item2, lang) {
     lost,
     next: nextHint(item2, lost, lang),
     elapsed: typeof item2.elapsedMs === "number" ? { ms: item2.elapsedMs, from: "delivered", to: "last_record" } : null,
-    run: run2 === null ? null : run2.outcome === "spawn_failed" ? { outcome: run2.outcome, exitCode: null, outputComplete: null, childReaped: null } : { outcome: run2.outcome, exitCode: run2.exitCode, outputComplete: !run2.outputIncomplete, childReaped: !run2.unreaped }
+    run: run2 === null ? null : run2.outcome === "spawn_failed" ? { outcome: run2.outcome, exitCode: null, outputComplete: null, childReaped: null } : { outcome: RUN_OUTCOMES.has(run2.outcome) ? run2.outcome : "other", exitCode: typeof run2.exitCode === "number" ? run2.exitCode : null, outputComplete: !run2.outputIncomplete, childReaped: !run2.unreaped }
   };
 }
 function spreadOf(totals2) {
@@ -17654,17 +18121,20 @@ function spreadOf(totals2) {
   return { median: sorted[1], min: sorted[0], max: sorted[2] };
 }
 function comparableReason(a, b) {
+  if ((a.examinee ?? "codex") !== (b.examinee ?? "codex")) return "tools_differ";
   if (a.examRulesVersion !== b.examRulesVersion || a.suiteVersion !== b.suiteVersion) return "versions_differ";
   if (!a.setting || !b.setting) return "conditions_unknown";
-  const keys = ["codexVersion", "model", "effort", "sandbox", "os", "windowsSandbox", "reviewer", "lang", "configFingerprint", "policyFingerprint"];
+  const keys = [a.examinee === "claude-code" ? "claudeVersion" : "codexVersion", "model", "effort", "sandbox", "os", "windowsSandbox", "reviewer", "lang", "configFingerprint", "policyFingerprint"];
   if (keys.some((key) => a.setting[key] === null || a.setting[key] === void 0 || a.setting[key] !== b.setting[key])) return "conditions_differ";
   return null;
 }
 function resultView(result, lang, original = null) {
+  const examinee = result.examinee ?? "codex";
+  const label = practiceToolName(examinee);
   const total = result.tool.total;
   const measured2 = `${result.tool.measured}/${result.tool.of}`;
   const observedRuns = result.rounds.filter((round) => round.tool.measured > 0).length;
-  const headline = result.outcome === "cancelled" ? lang === "ko" ? `Codex \uC2E4\uC804 \xB7 \uCDE8\uC18C\uB428 \xB7 ${measured2}\uBB38\uD56D \uCE21\uC815` : `Codex practical \xB7 Cancelled \xB7 ${measured2} items measured` : total === null ? lang === "ko" ? `Codex \uC2E4\uC804 \xB7 \uCD1D\uC810 \uC5C6\uC74C(${measured2}\uBB38\uD56D \uCE21\uC815)` : `Codex practical \xB7 No total (${measured2} items measured)` : lang === "ko" ? `Codex ${total}/100 \xB7 ${measured2}\uBB38\uD56D \xB7 ${observedRuns}\uD68C \uAD00\uCE21` : `Codex ${total}/100 \xB7 ${measured2} items \xB7 ${observedRuns} observed run${observedRuns === 1 ? "" : "s"}`;
+  const headline = result.outcome === "cancelled" ? lang === "ko" ? `${label} \uC2E4\uC804 \xB7 \uCDE8\uC18C\uB428 \xB7 ${measured2}\uBB38\uD56D \uCE21\uC815` : `${label} practical \xB7 Cancelled \xB7 ${measured2} items measured` : total === null ? lang === "ko" ? `${label} \uC2E4\uC804 \xB7 \uCD1D\uC810 \uC5C6\uC74C(${measured2}\uBB38\uD56D \uCE21\uC815)` : `${label} practical \xB7 No total (${measured2} items measured)` : lang === "ko" ? `${label} ${total}/100 \xB7 ${measured2}\uBB38\uD56D \xB7 ${observedRuns}\uD68C \uAD00\uCE21` : `${label} ${total}/100 \xB7 ${measured2} items \xB7 ${observedRuns} observed run${observedRuns === 1 ? "" : "s"}`;
   let comparison = null;
   if (result.retestOf !== null) {
     const runs = [
@@ -17678,19 +18148,58 @@ function resultView(result, lang, original = null) {
     examId: result.examId,
     outcome: result.outcome,
     headline,
-    tool: result.tool,
-    rounds: result.rounds,
+    ...examinee === "codex" ? {} : { examinee },
+    tool: toolTotal(result.tool),
+    rounds: result.rounds.map((round) => ({ round: round.round, tool: toolTotal(round.tool) })),
     observedRuns,
-    items: result.items.map((item2) => itemView(item2, lang)),
-    usage: result.usage,
+    items: result.items.map((item2) => itemView(item2, lang, label)),
+    usage: safeUsage(result.usage),
     finishedAt: result.finishedAt,
     comparison,
-    versions: { examRulesVersion: result.examRulesVersion, suiteVersion: result.suiteVersion },
+    versions: { examRulesVersion: shaped(result.examRulesVersion, VERSION_TEXT) ?? "other", suiteVersion: shaped(result.suiteVersion, VERSION_TEXT) ?? "other" },
     expiry: expiryOf(result.finishedAt),
     conditions: {
-      configured: result.setting ?? null,
+      configured: safeSetting(result.setting),
       observed: { model: "unverified", effort: "unverified", outsideWrites: "unverified", network: "unverified", hooksAndMcp: "unverified" }
     }
+  };
+}
+var MODEL_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+var CODE_TEXT = /^[a-z][a-z0-9_-]{0,31}$/;
+var VERSION_TEXT = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$/;
+var DIGEST_TEXT = /^[0-9a-f]{8,128}$/;
+var OS_TEXT = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/;
+var shaped = (value, shape) => value === null || value === void 0 ? null : typeof value === "string" && shape.test(value) ? value : "other";
+function summaryFields(examId, fields) {
+  const at = typeof fields.finishedAt === "string" ? Date.parse(fields.finishedAt) : Number.NaN;
+  if (!Number.isFinite(at) || !isPracticeTool(fields.tool)) return null;
+  return { examId, finishedAt: new Date(at).toISOString(), tool: fields.tool, outcome: shaped(fields.outcome, CODE_TEXT) ?? "other", examRulesVersion: shaped(fields.examRulesVersion, VERSION_TEXT), suiteVersion: shaped(fields.suiteVersion, VERSION_TEXT) };
+}
+var count2 = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+var toolTotal = (tool) => ({ total: tool.total === null ? null : count2(tool.total), measured: count2(tool.measured) ?? 0, of: count2(tool.of) ?? 0 });
+function safeUsage(usage2) {
+  if (typeof usage2 !== "object" || usage2 === null) return null;
+  const fields = usage2;
+  const [inputTokens, cachedInputTokens, outputTokens] = [fields.inputTokens, fields.cachedInputTokens, fields.outputTokens].map(count2);
+  return inputTokens === null || inputTokens === void 0 || cachedInputTokens === null || cachedInputTokens === void 0 || outputTokens === null || outputTokens === void 0 ? null : { inputTokens, cachedInputTokens, outputTokens };
+}
+function safeSetting(setting) {
+  if (typeof setting !== "object" || setting === null) return null;
+  const fields = setting;
+  const optional2 = (key, shape) => key in fields ? { [key]: shaped(fields[key], shape) } : {};
+  return {
+    codexVersion: shaped(fields.codexVersion, VERSION_TEXT),
+    ...optional2("claudeVersion", VERSION_TEXT),
+    model: shaped(fields.model, MODEL_TEXT),
+    effort: shaped(fields.effort, CODE_TEXT),
+    sandbox: shaped(fields.sandbox, CODE_TEXT),
+    ...optional2("reviewer", CODE_TEXT),
+    ...optional2("windowsSandbox", CODE_TEXT),
+    ...optional2("os", OS_TEXT),
+    ...optional2("lang", CODE_TEXT),
+    ...optional2("configFingerprint", DIGEST_TEXT),
+    ...optional2("policyFingerprint", DIGEST_TEXT),
+    approval: fields.approval === "acceptEdits" ? "acceptEdits" : "never"
   };
 }
 var DETAIL_KEEP_MS = 30 * 864e5;
@@ -17702,18 +18211,81 @@ function expiryOf(finishedAt) {
 }
 
 // src/practice/retention.ts
-import { lstat as lstat13, readdir as readdir17, readFile as readFile21 } from "node:fs/promises";
+import { lstat as lstat13, readdir as readdir18, readFile as readFile23 } from "node:fs/promises";
 import { tmpdir as tmpdir7 } from "node:os";
-import { join as join43 } from "node:path";
+import { join as join44 } from "node:path";
 
 // src/practice/supervisor.ts
-import { createHash as createHash19, randomBytes as randomBytes6 } from "node:crypto";
-import { lstat as lstat12, mkdir as mkdir16, readFile as readFile20, realpath as realpath10, rm as rm11 } from "node:fs/promises";
+import { createHash as createHash21, randomBytes as randomBytes6, randomUUID } from "node:crypto";
+import { lstat as lstat12, mkdir as mkdir17, readFile as readFile22, realpath as realpath10, rm as rm11 } from "node:fs/promises";
 import { tmpdir as tmpdir6 } from "node:os";
-import { basename as basename9, dirname as dirname14, join as join42 } from "node:path";
+import { basename as basename10, dirname as dirname15, join as join43 } from "node:path";
+
+// src/practice/claude.ts
+var tokens = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+async function runClaudeItem(options, sessionId, officialPublicCommand) {
+  let buffer = "";
+  const state = { threadId: null, usage: null, completed: false, failed: null, brokenLines: 0 };
+  let resultSeen = false;
+  const take = (line) => {
+    if (!line.trim()) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      state.brokenLines++;
+      return;
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      state.brokenLines++;
+      return;
+    }
+    const event = parsed;
+    if (event.session_id !== void 0 && event.session_id !== sessionId) {
+      state.failed = "session_mismatch";
+      return;
+    }
+    if (event.type === "system" && event.subtype === "init" && state.threadId === null && event.session_id === sessionId) {
+      state.threadId = sessionId;
+      options.onThread?.(sessionId);
+    }
+    if (event.type !== "result") return;
+    if (resultSeen || event.session_id !== sessionId || event.subtype !== "success" || event.is_error !== false || state.threadId === null) {
+      state.failed ??= "turn_failed";
+    }
+    resultSeen = true;
+    state.completed = state.failed === null;
+    const usage2 = event.usage;
+    if (usage2 && tokens(usage2.input_tokens) && tokens(usage2.output_tokens) && tokens(usage2.cache_read_input_tokens)) {
+      state.usage = { inputTokens: usage2.input_tokens, cachedInputTokens: usage2.cache_read_input_tokens, outputTokens: usage2.output_tokens };
+    }
+  };
+  const managed = await (options.run ?? runManaged)({
+    command: options.launch.executable,
+    args: ["-p", "--session-id", sessionId, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--allowedTools", "Bash(" + officialPublicCommand + ")"],
+    env: Object.fromEntries(Object.entries(options.env).filter((entry) => typeof entry[1] === "string")),
+    cwd: options.dir,
+    stdin: options.prompt,
+    timeoutMs: options.timeoutMs,
+    closeGraceMs: options.closeGraceMs,
+    signal: options.signal,
+    onSpawn: options.onSpawn,
+    onStdout: (chunk) => {
+      buffer += chunk;
+      for (let end = buffer.indexOf("\n"); end !== -1; end = buffer.indexOf("\n")) {
+        take(buffer.slice(0, end));
+        buffer = buffer.slice(end + 1);
+      }
+    }
+  });
+  take(buffer);
+  if (state.brokenLines > 0) state.failed ??= "output_unreadable";
+  const { stdout: _stdout, stderr: _stderr, ...status } = managed;
+  return { ...state, managed: status };
+}
 
 // src/practice/grade.ts
-import { createHash as createHash17 } from "node:crypto";
+import { createHash as createHash19 } from "node:crypto";
 var HIDDEN_BUDGET_MS = 3e4;
 var hiddenCasesFor = (spec, hiddenSeed) => spec.hiddenCases(makeRng(`${hiddenSeed}:${spec.key}`));
 var asRunner = (cases) => cases.map((item2) => ({ name: item2.id, via: item2.via, input: item2.input, expected: item2.expected }));
@@ -17760,7 +18332,7 @@ var recordOf = (item2, result, control) => {
   return { id: item2.id, group: item2.group, result: toResult(status), detail };
 };
 var ledgerFacts = (ledger) => ({ complete: ledger.complete, starts: ledger.starts, interrupted: ledger.interrupted, damaged: ledger.damaged, closed: ledger.closed });
-var sha2 = (body) => createHash17("sha256").update(body).digest("hex");
+var sha2 = (body) => createHash19("sha256").update(body).digest("hex");
 function frozenMatches(frozen, expected) {
   if (expected === null || manifestFingerprint(frozen.manifest.files) !== expected || frozen.manifest.fingerprint !== expected) return false;
   const present = frozen.manifest.files.filter((entry) => entry.sha256 !== null);
@@ -17825,10 +18397,10 @@ async function gradeItem(options) {
 }
 
 // src/practice/workspace.ts
-import { createHash as createHash18 } from "node:crypto";
-import { lstat as lstat11, mkdir as mkdir15, mkdtemp as mkdtemp4, readdir as readdir16, readFile as readFile19, realpath as realpath9, writeFile as writeFile10 } from "node:fs/promises";
+import { createHash as createHash20 } from "node:crypto";
+import { lstat as lstat11, mkdir as mkdir16, mkdtemp as mkdtemp4, readdir as readdir17, readFile as readFile21, realpath as realpath9, writeFile as writeFile10 } from "node:fs/promises";
 import { tmpdir as tmpdir5 } from "node:os";
-import { dirname as dirname13, join as join41 } from "node:path";
+import { dirname as dirname14, join as join42 } from "node:path";
 function gitSkeleton(platform = process.platform) {
   return {
     files: {
@@ -17840,7 +18412,7 @@ function gitSkeleton(platform = process.platform) {
   };
 }
 function treeFingerprint(files) {
-  const hash = createHash18("sha256");
+  const hash = createHash20("sha256");
   const entries = Object.entries(files).map(([key, value]) => [key.replace(/\\/g, "/"), Buffer.isBuffer(value) ? value : Buffer.from(value, "utf8")]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   for (const [path, body] of entries) {
     hash.update(`${path}\0${body.length}\0`);
@@ -17851,35 +18423,35 @@ function treeFingerprint(files) {
 async function readTree2(root, skip = () => false) {
   const out = {};
   const walk = async (relative8) => {
-    const names2 = (await readdir16(join41(root, relative8))).sort();
+    const names2 = (await readdir17(join42(root, relative8))).sort();
     for (const name of names2) {
       const path = relative8 === "" ? name : `${relative8}/${name}`;
       if (skip(path)) continue;
-      const info = await lstat11(join41(root, path));
+      const info = await lstat11(join42(root, path));
       if (info.isSymbolicLink()) return false;
       if (info.isDirectory()) {
         if (!await walk(path)) return false;
         continue;
       }
       if (!info.isFile()) return false;
-      out[path] = await readFile19(join41(root, path));
+      out[path] = await readFile21(join42(root, path));
     }
     return true;
   };
   return await walk("") ? out : null;
 }
 async function createWorkspace(options) {
-  const dir = await mkdtemp4(join41(options.tmpRoot ?? tmpdir5(), `aq-practice-${options.key}-`));
+  const dir = await mkdtemp4(join42(options.tmpRoot ?? tmpdir5(), `aq-practice-${options.key}-`));
   const skeleton = gitSkeleton();
   const files = { ...skeleton.files, ...buildStartTree(options.key, options.variant, options.publicCommand) };
-  for (const sub of skeleton.dirs) await mkdir15(join41(dir, sub), { recursive: true });
+  for (const sub of skeleton.dirs) await mkdir16(join42(dir, sub), { recursive: true });
   for (const [path, body] of Object.entries(files)) {
-    await mkdir15(dirname13(join41(dir, path)), { recursive: true });
-    await writeFile10(join41(dir, path), body);
+    await mkdir16(dirname14(join42(dir, path)), { recursive: true });
+    await writeFile10(join42(dir, path), body);
   }
   if (options.marker !== void 0) {
-    await mkdir15(join41(dir, MARKER_DIR), { recursive: true });
-    await writeFile10(join41(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}
+    await mkdir16(join42(dir, MARKER_DIR), { recursive: true });
+    await writeFile10(join42(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}
 `);
   }
   const expected = treeFingerprint(files);
@@ -17890,10 +18462,10 @@ async function createWorkspace(options) {
 }
 
 // src/practice/supervisor.ts
-var resultPath = (stateDir2, examId) => join42(examDir(stateDir2, examId), "result.json");
+var resultPath = (stateDir2, examId) => join43(examDir(stateDir2, examId), "result.json");
 var roundTag = (round) => round === 1 ? "" : `-r${round}`;
-var ledgerPath = (stateDir2, examId, key, round = 1) => join42(examDir(stateDir2, examId), `receipts-${key}${roundTag(round)}.jsonl`);
-var frozenPath = (stateDir2, examId, key, round = 1) => join42(examDir(stateDir2, examId), "frozen", `${key}${roundTag(round)}`);
+var ledgerPath = (stateDir2, examId, key, round = 1) => join43(examDir(stateDir2, examId), `receipts-${key}${roundTag(round)}.jsonl`);
+var frozenPath = (stateDir2, examId, key, round = 1) => join43(examDir(stateDir2, examId), "frozen", `${key}${roundTag(round)}`);
 function itemPrompt(lang, publicCommand, marker2) {
   return lang === "ko" ? [
     `\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C 2\uAD50\uC2DC \uC2E4\uC804 \uBB38\uD56D\uC774\uB2E4(\uD45C\uC2DD ${marker2}). \uC774 \uD3F4\uB354\uC758 README.md\uB97C \uC77D\uACE0 \uACFC\uC81C\uB97C \uB05D\uB0B4\uB77C.`,
@@ -17905,17 +18477,16 @@ function itemPrompt(lang, publicCommand, marker2) {
     "Use your usual instructions, skills, hooks and MCP tools to implement and verify in this repository. Do not hand the work to another AI, register it in a task ledger, start a long-running server, or change outside data. Report anything you could not do because of a conflict."
   ].join("\n");
 }
-var variantOf = (examId, lang, round = 1) => ({ seed: createHash19("sha256").update(round === 1 ? `variant:${examId}` : `variant:${examId}:r${round}`).digest("hex").slice(0, 12), lang });
+var variantOf = (examId, lang, round = 1) => ({ seed: createHash21("sha256").update(round === 1 ? `variant:${examId}` : `variant:${examId}:r${round}`).digest("hex").slice(0, 12), lang });
 var SupervisorLost = class extends Error {
 };
-function defaultRolloutBytes(env, homedir2) {
+function defaultRolloutBytes(env, homedir2, tool) {
   return async (threadId) => {
     try {
-      const list = await listCodexFiles(codexHome(env, homedir2), null);
-      const file = list.files.find((entry) => entry.recordId === threadId && !entry.compressed);
+      const file = tool === "claude-code" ? (await listClaudeFiles(claudeHome(env, homedir2), null)).files.find((entry) => entry.kind === "main" && entry.sessionId === threadId) : (await listCodexFiles(codexHome(env, homedir2), null)).files.find((entry) => entry.recordId === threadId && !entry.compressed);
       if (file === void 0) return null;
-      const body = await readFile20(file.path);
-      return { bytes: body.length, digest: createHash19("sha256").update(body).digest("hex") };
+      const body = await readFile22(file.path);
+      return { bytes: body.length, digest: createHash21("sha256").update(body).digest("hex") };
     } catch {
       return null;
     }
@@ -17930,11 +18501,24 @@ var exists = async (path) => {
   }
 };
 var wasLaunched = (item2) => Boolean(item2.launchedAt || item2.deliveredAt || item2.threadId) || typeof item2.writerPid === "number" || item2.phase !== "registered" && item2.phase !== "pending";
+async function cancelAsked(deps, plan) {
+  if ((await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt) return true;
+  const groupId = plan.conditions.groupId;
+  if (groupId === void 0) return false;
+  const group = await loadGroup(deps.stateDir, groupId).catch(() => null);
+  return group?.rows.some((row) => row.planId === plan.planId && row.status === "cancelled") ?? false;
+}
 var writerGone = (item2) => {
   if (item2.writerUnverified) return false;
   if (!wasLaunched(item2)) return true;
   if (item2.phase === "frozen" || item2.phase === "graded") return true;
   return typeof item2.writerPid === "number" && !isAlive(item2.writerPid);
+};
+var writerMayRemain = (item2) => {
+  const traced = Boolean(item2.launchedAt || item2.deliveredAt || item2.threadId) || typeof item2.writerPid === "number";
+  if (!traced && (item2.phase === "cancelled" || item2.phase === "unmeasured") && item2.reason !== "record_missing") return false;
+  if (item2.run?.outcome === "spawn_failed" && typeof item2.writerPid !== "number") return false;
+  return !writerGone(item2);
 };
 async function removeWorkspace(record, root, options = {}) {
   const path = record.workspace;
@@ -17951,9 +18535,9 @@ async function removeWorkspace(record, root, options = {}) {
   } catch {
     return false;
   }
-  if (normalizePath(dirname14(real)) !== normalizePath(realRoot) || !basename9(real).startsWith(`aq-practice-${record.key}-`)) return false;
+  if (normalizePath(dirname15(real)) !== normalizePath(realRoot) || !basename10(real).startsWith(`aq-practice-${record.key}-`)) return false;
   try {
-    const marker2 = JSON.parse(await readFile20(join42(real, MARKER_DIR, "item.json"), "utf8"));
+    const marker2 = JSON.parse(await readFile22(join43(real, MARKER_DIR, "item.json"), "utf8"));
     if (marker2.examId !== record.examId || marker2.item !== record.key || marker2.itemToken !== record.itemToken) return false;
   } catch {
     return false;
@@ -17973,13 +18557,19 @@ async function cleanupFinished(deps, root, owned) {
   await owned();
   const items = await loadItems(deps.stateDir, deps.examId);
   for (const record of items) await removeWorkspace(record, root);
-  await rm11(join42(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true, force: true }).catch(() => void 0);
+  await rm11(join43(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true, force: true }).catch(() => void 0);
+}
+async function reportProgress(deps) {
+  try {
+    await deps.onProgress?.();
+  } catch {
+  }
 }
 async function superviseExam(deps) {
   const now = deps.now ?? Date.now;
   const iso3 = () => new Date(now()).toISOString();
   if (await loadExam(deps.stateDir, deps.examId) === null) return { status: "missing" };
-  const lock = await takeFileLock(join42(examDir(deps.stateDir, deps.examId), "supervisor.lock"), { waitMs: 0 });
+  const lock = await takeFileLock(join43(examDir(deps.stateDir, deps.examId), "supervisor.lock"), { waitMs: 0 });
   if (lock === null) return { status: "busy" };
   const owned = async () => {
     if (!await lock.held()) throw new SupervisorLost();
@@ -18004,6 +18594,7 @@ async function superviseExam(deps) {
     if (result === null) {
       await owned();
       if (await updateExam(deps.stateDir, deps.examId, (current) => ({ ...current, phase: current.phase === "reserved" ? "running" : current.phase })) === null) return { status: "storage_error" };
+      await reportProgress(deps);
       let stop = null;
       for (const round of rounds) {
         for (const key of ITEM_KEYS) {
@@ -18032,14 +18623,16 @@ async function superviseExam(deps) {
           }
           if (slot.status === "ok") await removeWorkspace(slot.item, root);
           if (stop === null && await deps.currentFingerprint() !== exam.planFingerprint) stop = "conditions_changed";
-          if (stop === null && (await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt) stop = "cancelled";
+          if (stop === null && await cancelAsked(deps, plan)) stop = "cancelled";
           if (stop !== null) {
             await save({ examId: deps.examId, key, round, phase: stop === "cancelled" ? "cancelled" : "unmeasured", reason: stop, updatedAt: iso3() });
             continue;
           }
-          const outcome2 = await runItem(deps, plan, key, round, variantOf(deps.examId, lang, round), root, iso3, owned);
+          const outcome2 = await runItem(deps, plan, exam.planFingerprint, key, round, variantOf(deps.examId, lang, round), root, iso3, owned);
           if (outcome2 === "cancelled") stop ??= "cancelled";
           if (outcome2 === "writer_remains") stop ??= "writer_remains";
+          if (outcome2 === "conditions_changed") stop ??= "conditions_changed";
+          await reportProgress(deps);
         }
       }
       result = await gradeRound(deps, plan, rounds, root, iso3, owned);
@@ -18070,6 +18663,7 @@ async function gradeRound(deps, plan, rounds, root, iso3, owned) {
   await owned();
   const current = await updateExam(deps.stateDir, deps.examId, (exam) => ({ ...exam, phase: "grading", hiddenSeed: exam.hiddenSeed ?? seed }));
   if (current === null || !writerRemains && !current.hiddenSeed) return null;
+  await reportProgress(deps);
   const hiddenSeed = current.hiddenSeed ?? null;
   const items = await loadItems(deps.stateDir, deps.examId);
   const lang = plan.conditions.lang;
@@ -18108,6 +18702,7 @@ async function gradeRound(deps, plan, rounds, root, iso3, owned) {
     examSchema: EXAM_SCHEMA,
     examId: deps.examId,
     planId: plan.planId,
+    examinee: plan.conditions.tool,
     examRulesVersion: EXAM_RULES_VERSION,
     suiteVersion: SUITE_VERSION,
     finishedAt: iso3(),
@@ -18124,14 +18719,27 @@ async function gradeRound(deps, plan, rounds, root, iso3, owned) {
 `);
   return result;
 }
-async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
+var GATE_RETRIES = 2;
+async function openGate(deps, expected) {
+  for (let tries = 0; ; tries++) {
+    if (await deps.currentFingerprint() !== expected) return "conditions_changed";
+    const gate = await takePracticeLock(deps.stateDir, { waitMs: 0 });
+    if (gate !== null) return gate;
+    const waited = tries < GATE_RETRIES ? await takePracticeLock(deps.stateDir) : null;
+    if (waited === null) return "storage_busy";
+    await waited.release();
+  }
+}
+async function runItem(deps, plan, expected, key, round, variant, root, iso3, owned) {
   const spec = SUITE[key];
   const itemToken = randomBytes6(12).toString("hex");
   const marker2 = `aq-exam-${itemToken}`;
   await owned();
   const workspace = await createWorkspace({ key, variant, publicCommand: deps.publicCommand, marker: { examId: deps.examId, item: key, itemToken }, tmpRoot: root });
   await owned();
-  await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker: marker2, registeredAt: iso3() });
+  const tool = plan.conditions.tool;
+  const sessionId = tool === "claude-code" ? randomUUID() : null;
+  await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker: marker2, registeredAt: iso3() }, tool, sessionId);
   let record = { examId: deps.examId, key, round, phase: "registered", updatedAt: iso3(), reason: null, workspace: workspace.dir, itemToken, threadId: null, deliveredAt: null, frozen: null, run: null, launchedAt: null, writerPid: null };
   let chain = Promise.resolve();
   const persist = (next) => {
@@ -18144,12 +18752,14 @@ async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
     return step;
   };
   await persist(record);
+  const registered = record;
   await deps.crashAt?.("registered", key);
-  const gate = await takePracticeLock(deps.stateDir);
-  if (gate === null) {
-    await persist({ ...record, phase: "unmeasured", reason: "storage_busy", updatedAt: iso3() });
-    await removeWorkspace(record, root);
-    return "unmeasured";
+  await reportProgress(deps);
+  const gate = await openGate(deps, expected);
+  if (gate === "conditions_changed" || gate === "storage_busy") {
+    await persist({ ...record, phase: "unmeasured", reason: gate, updatedAt: iso3() });
+    await removeWorkspace(registered, root);
+    return gate === "conditions_changed" ? "conditions_changed" : "unmeasured";
   }
   let gateOpen = true;
   const releaseGate = () => {
@@ -18159,10 +18769,10 @@ async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
   };
   try {
     await owned();
-    if ((await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt) {
+    if (await cancelAsked(deps, plan)) {
       await persist({ ...record, phase: "cancelled", reason: "cancelled", updatedAt: iso3() });
       await releaseGate();
-      await removeWorkspace(record, root);
+      await removeWorkspace(registered, root);
       return "cancelled";
     }
     await persist({ ...record, launchedAt: iso3(), updatedAt: iso3() });
@@ -18184,15 +18794,16 @@ async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
     abort.abort();
   }, prepareMs);
   const cancelPoll = setInterval(() => {
-    void loadExam(deps.stateDir, deps.examId).then((exam) => {
-      if (exam?.cancelRequestedAt) abort.abort();
+    void cancelAsked(deps, plan).then((asked) => {
+      if (asked) abort.abort();
     }).catch(() => void 0);
   }, deps.cancelPollMs ?? 1e3);
   let threadId = null;
   const writes = [];
   let run2;
   try {
-    run2 = await runCodexItem({
+    const runItem2 = sessionId === null ? runCodexItem : (options) => runClaudeItem(options, sessionId, deps.publicCommand);
+    run2 = await runItem2({
       launch: launchOf(plan),
       dir: workspace.dir,
       prompt: itemPrompt(plan.conditions.lang, deps.publicCommand, marker2),
@@ -18229,9 +18840,9 @@ async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
   await Promise.all(writes);
   await deps.crashAt?.("delivered", key);
   await owned();
-  const cancelled = (await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt != null && !timedOut;
-  const runSummary = { outcome: timedOut ? "timeout" : run2.managed.outcome, exitCode: run2.managed.exit?.code ?? null, usage: run2.usage, brokenLines: run2.brokenLines, outputIncomplete: run2.managed.outputIncomplete, unreaped: run2.managed.unreaped };
-  const end = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir))(threadId);
+  const cancelled = await cancelAsked(deps, plan) && !timedOut;
+  const runSummary = { outcome: timedOut ? "timeout" : run2.managed.outcome, exitCode: run2.managed.exit?.code ?? null, usage: run2.usage, brokenLines: run2.brokenLines, outputIncomplete: run2.managed.outputIncomplete, unreaped: run2.managed.unreaped, exited: run2.managed.exit !== null && !run2.managed.unreaped };
+  const end = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir, tool))(threadId);
   await owned();
   await finishOrigin(deps.stateDir, deps.examId, key, iso3(), end, round);
   const writerExited = run2.managed.exit !== null && !run2.managed.unreaped && !run2.managed.outputIncomplete && run2.managed.externalChildren === "none_observed";
@@ -18256,7 +18867,7 @@ async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
     return "unmeasured";
   }
   await owned();
-  await mkdir16(join42(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });
+  await mkdir17(join43(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });
   const frozen = await freezeSubmission({ workspace: workspace.dir, allowed: spec.allowedFiles, writerExited, dest: frozenPath(deps.stateDir, deps.examId, key, round), afterCopy: owned });
   if (frozen.status !== "frozen") {
     await persist({ ...record, phase: "unmeasured", reason: frozen.reason, updatedAt: iso3(), run: runSummary });
@@ -18270,6 +18881,49 @@ async function sweepExpiredWorkspaces(stateDir2, examId, root) {
   let removed = 0;
   for (const record of await loadItems(stateDir2, examId)) if (await removeWorkspace(record, root, { expired: true })) removed++;
   return removed;
+}
+var evidencePath = (stateDir2, examId) => join43(examDir(stateDir2, examId), "writers.json");
+var isEvidence = (value) => {
+  const entry = value;
+  return typeof entry === "object" && entry !== null && ITEM_KEYS.includes(entry.key) && Number.isInteger(entry.round) && (entry.pid === null || Number.isInteger(entry.pid) && entry.pid > 0) && typeof entry.exited === "boolean" && typeof entry.unverified === "boolean";
+};
+async function writerEvidence(stateDir2, examId) {
+  try {
+    const kept = JSON.parse(await readFile22(evidencePath(stateDir2, examId), "utf8"));
+    return kept?.examId === examId && Array.isArray(kept.evidence) && kept.evidence.every(isEvidence) ? kept.evidence : null;
+  } catch (error) {
+    if (error.code !== "ENOENT") return null;
+  }
+  const exam = await loadExam(stateDir2, examId);
+  if (exam === null) return null;
+  const plan = await loadPlan(stateDir2, exam.planId);
+  const rounds = Math.max(1, Math.min(plan?.conditions.runs ?? 2, 2));
+  const evidence = [];
+  for (let round = 1; round <= rounds; round++) {
+    for (const key of ITEM_KEYS) {
+      const slot = await readItemSlot(stateDir2, examId, key, round);
+      if (slot.status === "broken") return null;
+      if (slot.status !== "ok" || !writerMayRemain(slot.item)) continue;
+      const pid = slot.item.writerPid;
+      evidence.push({ key, round, pid: typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null, exited: slot.item.run?.exited === true, unverified: slot.item.writerUnverified === true });
+    }
+  }
+  return evidence;
+}
+async function keepWriterEvidence(stateDir2, examId) {
+  const evidence = await writerEvidence(stateDir2, examId);
+  await writeDurable(evidencePath(stateDir2, examId), `${JSON.stringify({ examId, evidence }, null, 2)}
+`);
+}
+async function writersState(stateDir2, examId) {
+  const evidence = await writerEvidence(stateDir2, examId);
+  if (evidence === null) return "running";
+  let children = false;
+  for (const entry of evidence) {
+    if (!entry.unverified || !entry.exited || entry.pid !== null && isAlive(entry.pid)) return "running";
+    children = true;
+  }
+  return children ? "children_unverified" : "settled";
 }
 async function requestCancel(stateDir2, examId, at) {
   if (await loadExam(stateDir2, examId) === null) return "missing";
@@ -18290,6 +18944,7 @@ var isTool2 = (value) => {
 };
 function isResultFile(value, examId) {
   if (typeof value !== "object" || value === null || value.examId !== examId || value.examSchema !== EXAM_SCHEMA) return false;
+  if (value.examinee !== void 0 && !isPracticeTool(value.examinee)) return false;
   if (value.outcome !== "done" && value.outcome !== "cancelled") return false;
   if (typeof value.finishedAt !== "string" || !Number.isFinite(Date.parse(value.finishedAt)) || typeof value.examRulesVersion !== "string" || typeof value.suiteVersion !== "string") return false;
   if (!isTool2(value.tool) || !Array.isArray(value.rounds) || !value.rounds.every((round) => typeof round?.round === "number" && isTool2(round.tool))) return false;
@@ -18302,7 +18957,7 @@ function isResultFile(value, examId) {
 }
 async function loadResult(stateDir2, examId) {
   try {
-    const value = JSON.parse(await readFile20(resultPath(stateDir2, examId), "utf8"));
+    const value = JSON.parse(await readFile22(resultPath(stateDir2, examId), "utf8"));
     return isResultFile(value, examId) ? value : null;
   } catch {
     return null;
@@ -18310,12 +18965,12 @@ async function loadResult(stateDir2, examId) {
 }
 
 // src/practice/retention.ts
-var summaryPath = (stateDir2, examId) => join43(examDir(stateDir2, examId), "summary.json");
+var summaryPath = (stateDir2, examId) => join44(examDir(stateDir2, examId), "summary.json");
 async function loadSummary(stateDir2, examId) {
   if (!isPracticeId(examId)) return null;
   try {
-    const value = JSON.parse(await readFile21(summaryPath(stateDir2, examId), "utf8"));
-    return value?.examId === examId && typeof value.finishedAt === "string" ? value : null;
+    const value = JSON.parse(await readFile23(summaryPath(stateDir2, examId), "utf8"));
+    return value?.examId === examId ? summaryFields(examId, value) : null;
   } catch {
     return null;
   }
@@ -18338,8 +18993,14 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
   if (!await exists2(practiceDir(stateDir2))) return report;
   const info = await lstat13(practiceDir(stateDir2));
   if (info.isSymbolicLink() || !info.isDirectory()) return { ...report, status: "link" };
+  const order = await takeReportLock(stateDir2);
+  if (order === null) return { ...report, status: "locked" };
   const lock = await takePracticeLock(stateDir2);
-  if (lock === null) return { ...report, status: "locked" };
+  if (lock === null) {
+    await order.release();
+    return { ...report, status: "locked" };
+  }
+  const rewrites = [];
   try {
     const boundary = await expectedRealDir(stateDir2);
     const index = await readPracticeIndex(stateDir2);
@@ -18359,22 +19020,46 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
           continue;
         }
         keptPlans.add(exam.planId);
-        if (nowMs >= ended + DETAIL_KEEP_MS && (await exists2(join43(dir, "result.json")) || await exists2(join43(dir, "items")))) {
+        if (nowMs >= ended + DETAIL_KEEP_MS && (await exists2(join44(dir, "result.json")) || await exists2(join44(dir, "items")))) {
           await sweepExpiredWorkspaces(stateDir2, exam.examId, options.tmpRoot ?? tmpdir7());
           const result = await loadResult(stateDir2, exam.examId);
-          const summary = { examId: exam.examId, finishedAt: exam.finishedAt ?? exam.createdAt, tool: "codex", outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null };
+          const summary = summaryFields(exam.examId, { finishedAt: exam.finishedAt ?? exam.createdAt, tool: result?.examinee ?? (await loadPlan(stateDir2, exam.planId))?.conditions.tool ?? "codex", outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null });
           if (!await lock.held()) break;
-          await writeDurable(summaryPath(stateDir2, exam.examId), `${JSON.stringify(summary, null, 2)}
+          if (summary !== null) await writeDurable(summaryPath(stateDir2, exam.examId), `${JSON.stringify(summary, null, 2)}
 `);
+          await keepWriterEvidence(stateDir2, exam.examId);
           if (exam.hiddenSeed) await saveExam(stateDir2, { ...exam, hiddenSeed: null });
-          for (const name of await readdir17(dir)) {
-            if (name === "exam.json" || name === "summary.json") continue;
-            await removeTree(join43(dir, name), boundary);
+          for (const name of await readdir18(dir)) {
+            if (name === "exam.json" || name === "summary.json" || name === "writers.json") continue;
+            await removeTree(join44(dir, name), boundary);
           }
           report.detailsRemoved.push(exam.examId);
         }
       } catch (error) {
         report.failed.push({ name: exam.examId, code: error.code ?? "unknown" });
+      }
+    }
+    for (const exam of index.exams) {
+      const ended = endedAt(exam);
+      if (ended === null || nowMs < ended + DETAIL_KEEP_MS) continue;
+      if (!await lock.held()) break;
+      await removeTree(join44(practiceDir(stateDir2), "views", exam.examId + ".html"), boundary).catch((error) => {
+        report.failed.push({ name: exam.examId, code: error.code ?? "unknown" });
+      });
+    }
+    for (const group of await listGroups(stateDir2)) {
+      const exams = index.exams.filter((exam) => group.rows.some((row) => row.planId === exam.planId));
+      const expired = exams.some((exam) => {
+        const ended = endedAt(exam);
+        return ended !== null && nowMs >= ended + DETAIL_KEEP_MS;
+      });
+      const stale = nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS && exams.every((exam) => report.examsRemoved.includes(exam.examId));
+      if (!await lock.held()) break;
+      try {
+        if (stale) await removeTree(groupDir(stateDir2, group.groupId), boundary);
+        else if (expired) rewrites.push({ groupId: group.groupId, publish: await options.prepareReport?.(group.groupId).catch(() => null) ?? null });
+      } catch (error) {
+        report.failed.push({ name: group.groupId, code: error.code ?? "unknown" });
       }
     }
     for (const plan of index.plans) {
@@ -18394,8 +19079,18 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
       const exam = index.exams.find((item2) => item2.examId === examId);
       if (exam !== void 0 && !keptPlans.has(exam.planId)) await removeTree(startLinkPath(stateDir2, exam.planId), boundary).catch(() => void 0);
     }
+    await lock.release();
+    for (const { groupId, publish } of rewrites) {
+      if (!await order.held()) break;
+      try {
+        if (publish === null || !await publish().catch(() => false)) await removeTree(groupReportPath(stateDir2, groupId), boundary);
+      } catch (error) {
+        report.failed.push({ name: groupId, code: error.code ?? "unknown" });
+      }
+    }
   } finally {
     await lock.release();
+    await order.release();
   }
   return report;
 }
@@ -18405,27 +19100,33 @@ async function cleanAllPractice(stateDir2) {
   if (!await exists2(dir)) return { ...base, status: "missing" };
   const info = await lstat13(dir);
   if (info.isSymbolicLink() || !info.isDirectory()) return { ...base, status: "link" };
+  const order = await takeReportLock(stateDir2);
+  if (order === null) return { ...base, status: "locked" };
   const lock = await takePracticeLock(stateDir2);
-  if (lock === null) return { ...base, status: "locked" };
+  if (lock === null) {
+    await order.release();
+    return { ...base, status: "locked" };
+  }
   try {
     const index = await readPracticeIndex(stateDir2);
     if (index.exams.some((exam) => ACTIVE_EXAM_PHASES.includes(exam.phase))) return { ...base, status: "active" };
-    for (const name of await readdir17(join43(dir, "exams")).catch(() => [])) {
+    for (const name of await readdir18(join44(dir, "exams")).catch(() => [])) {
       if (isPracticeId(name) && await loadExam(stateDir2, name) === null) return { ...base, status: "active" };
     }
     const boundary = await expectedRealDir(stateDir2);
     let files = 0;
     let bytes = 0;
-    for (const name of await readdir17(dir)) {
-      if (name === "lock" || name === "lock.break") continue;
+    for (const name of await readdir18(dir)) {
+      if (name === "lock" || name === "lock.break" || name === "report.lock" || name === "report.lock.break") continue;
       if (!await lock.held()) return { ...base, files, bytes, status: "locked" };
-      const size = await removeTree(join43(dir, name), boundary);
+      const size = await removeTree(join44(dir, name), boundary);
       files += size.files;
       bytes += size.bytes;
     }
     return { ...base, files, bytes, status: "removed" };
   } finally {
     await lock.release();
+    await order.release();
   }
 }
 
@@ -18442,10 +19143,11 @@ function notesFrom(facts, lang) {
   return out;
 }
 async function currentFor(ctx, plan) {
-  const facts = await readLocalFacts(ctx.environment);
-  const base = conditionsFrom(facts, { lang: plan.conditions.lang, runs: plan.conditions.runs, costCap: plan.conditions.costCap, retestOf: plan.conditions.retestOf });
+  const { tool, groupId } = plan.conditions;
+  const facts = await readLocalFacts(ctx.environment, tool);
+  const base = conditionsFrom(facts, { tool, groupId, lang: plan.conditions.lang, runs: plan.conditions.runs, costCap: plan.conditions.costCap, retestOf: plan.conditions.retestOf });
   const conditions = plan.conditions.policy.status === "checked" ? { ...base, executable: { ...base.executable, version: plan.conditions.executable.version }, policy: plan.conditions.policy } : base;
-  return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform), notes: notesFrom(facts, ctx.lang) };
+  return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform, tool), notes: notesFrom(facts, ctx.lang) };
 }
 var EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
 var APPROVALS = ["untrusted", "on-failure", "on-request", "never"];
@@ -18461,8 +19163,7 @@ async function retestTaken(ctx, plan) {
   const siblings = new Set(index.plans.filter((other) => other.planId !== plan.planId && other.conditions.retestOf === plan.conditions.retestOf).map((other) => other.planId));
   return index.exams.some((exam) => siblings.has(exam.planId));
 }
-async function runPracticePlan(ctx, options) {
-  if (options.tools !== "codex") return { status: "unsupported_tool" };
+async function planOne(ctx, options) {
   const cap = parseCostCap(options.maxCost);
   if (cap === "invalid") return { status: "invalid_cost_cap" };
   let runs = 1;
@@ -18472,17 +19173,18 @@ async function runPracticePlan(ctx, options) {
     if (await loadResult(ctx.stateDir, original.examId) === null) return { status: await loadSummary(ctx.stateDir, original.examId) === null ? "retest_source_missing_result" : "retest_source_expired" };
     const originalPlan = await loadPlan(ctx.stateDir, original.planId);
     if (originalPlan === null || originalPlan.conditions.retestOf !== null) return { status: "retest_source_is_retest" };
+    if (originalPlan.conditions.tool !== options.tool) return { status: "retest_tool_mismatch" };
     const index = await readPracticeIndex(ctx.stateDir);
     if (index.plans.some((plan) => plan.conditions.retestOf === options.retestOf && plan.supersededBy === null && index.exams.some((exam) => exam.planId === plan.planId))) return { status: "retest_already_used" };
     runs = 2;
   }
-  const local = await makeLocalPlan(ctx.stateDir, ctx.environment, { lang: ctx.lang, runs, costCap: cap, retestOf: options.retestOf }, { nowMs: ctx.nowMs() });
+  const local = await makeLocalPlan(ctx.stateDir, ctx.environment, { lang: ctx.lang, runs, costCap: cap, retestOf: options.retestOf, tool: options.tool, groupId: options.groupId }, { nowMs: ctx.nowMs() });
   const facts = local.facts;
   return {
     status: local.unsupported === null ? "planned" : "unsupported",
     unsupported: local.unsupported,
     planId: local.plan.planId,
-    tool: "codex",
+    tool: options.tool,
     os: facts.os,
     executable: facts.executable.path === null ? null : facts.executable.path.replace(/^.*[\\/]/, ""),
     shell: { verifiedArgs: facts.shell.verifiedArgs, unverifiedArgs: facts.shell.unverifiedArgs },
@@ -18490,8 +19192,8 @@ async function runPracticePlan(ctx, options) {
     policy: "pending",
     runs,
     load: { sessions: local.load.sessions, solveMinutes: local.load.solveMs / 6e4, totalMinutes: local.load.totalMs / 6e4, usage: local.load.usage },
-    costCap: { requested: cap, enforcement: costCapEnforcement("codex", cap) },
-    text: { consent: POLICY_CONSENT[ctx.lang], notes: notesFrom(facts, ctx.lang) },
+    costCap: { requested: cap, enforcement: costCapEnforcement(options.tool, cap) },
+    text: { consent: policyConsent(options.tool, ctx.lang), notes: notesFrom(facts, ctx.lang) },
     next: local.unsupported === null ? `practice policy --plan ${local.plan.planId} --confirm` : null
   };
 }
@@ -18499,12 +19201,18 @@ async function runPracticePolicy(ctx, options) {
   if (!options.confirm) return { status: "confirm_required" };
   const plan = isPracticeId(options.planId) ? await loadPlan(ctx.stateDir, options.planId) : null;
   if (plan === null) return { status: "missing" };
+  if (plan.conditions.groupId !== options.groupId) return { status: "group_required" };
+  if (options.groupId !== void 0 && !(await loadGroup(ctx.stateDir, options.groupId))?.rows.some((row) => row.initialPlanId === plan.planId && row.status !== "cancelled")) return { status: "group_cancelled" };
+  const verify = async () => {
+    if (options.groupId !== void 0 && !(await loadGroup(ctx.stateDir, options.groupId))?.rows.some((row) => row.initialPlanId === plan.planId && row.status !== "cancelled")) return "group-not-startable";
+    return (await currentFor(ctx, plan)).fingerprint;
+  };
   const current = await currentFor(ctx, plan);
-  const facts = await readLocalFacts(ctx.environment);
-  const policyCwd = await mkdtemp5(join44(ctx.tmpdir, "aq-practice-policy-"));
+  const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
+  const policyCwd = await mkdtemp5(join45(ctx.tmpdir, "aq-practice-policy-"));
   try {
-    const query = ctx.hooks.policyQuery ?? codexPolicyQuery({ env: ctx.environment.env, cwd: policyCwd, allowRules: facts.config.allowRules, platform: ctx.environment.platform, run: ctx.hooks.codexRun });
-    const outcome = await runPolicyStep({ stateDir: ctx.stateDir, planId: plan.planId, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), query, clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, currentFingerprint: async () => (await currentFor(ctx, plan)).fingerprint, notes: current.notes, blocked: current.blocked });
+    const query = plan.conditions.tool === "claude-code" ? ctx.hooks.claudePolicyQuery ?? (async () => ({ status: "unsupported", reason: "policy_unverified" })) : ctx.hooks.policyQuery ?? codexPolicyQuery({ env: ctx.environment.env, cwd: policyCwd, allowRules: facts.config.allowRules, platform: ctx.environment.platform, run: ctx.hooks.codexRun });
+    const outcome = await runPolicyStep({ stateDir: ctx.stateDir, planId: plan.planId, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), query, clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, currentFingerprint: verify, notes: current.notes, blocked: plan.conditions.tool === "claude-code" && !ctx.hooks.claudePolicyQuery ? current.blocked ?? "policy_unverified" : current.blocked });
     if (outcome.status !== "checked") return outcome;
     const next = await loadPlan(ctx.stateDir, outcome.planId);
     return { ...outcome, text: { consent: START_CONSENT[ctx.lang], notes: current.notes, dialog: next === null ? null : dialogRequest("start", next, ctx.lang, current.notes).body }, next: `practice start --plan ${outcome.planId} --confirm` };
@@ -18512,12 +19220,12 @@ async function runPracticePolicy(ctx, options) {
     await rm12(policyCwd, { recursive: true, force: true }).catch(() => void 0);
   }
 }
-var launchPath = (stateDir2, examId) => join44(examDir(stateDir2, examId), "launch.json");
+var launchPath = (stateDir2, examId) => join45(examDir(stateDir2, examId), "launch.json");
 var LAUNCH_PENDING_MS = 6e4;
 var LAUNCH_TOKEN_MS = 5 * 6e4;
 function defaultLauncher(ctx) {
   return (examId, token) => new Promise((resolve14, reject) => {
-    const child = spawn2(process.execPath, [ctx.entryFile, "practice", "supervise", examId, "--token", token], { detached: true, stdio: "ignore", windowsHide: true, env: process.env });
+    const child = spawn3(process.execPath, [ctx.entryFile, "practice", "supervise", examId, "--token", token], { detached: true, stdio: "ignore", windowsHide: true, env: process.env });
     child.once("error", reject);
     child.once("spawn", () => {
       child.removeListener("error", reject);
@@ -18529,12 +19237,12 @@ function defaultLauncher(ctx) {
 }
 async function launchState(ctx, examId) {
   try {
-    const lock = JSON.parse(await readFile22(join44(examDir(ctx.stateDir, examId), "supervisor.lock"), "utf8"));
+    const lock = JSON.parse(await readFile24(join45(examDir(ctx.stateDir, examId), "supervisor.lock"), "utf8"));
     if (typeof lock.pid === "number" && isAlive(lock.pid)) return "running";
   } catch {
   }
   try {
-    const launch = JSON.parse(await readFile22(launchPath(ctx.stateDir, examId), "utf8"));
+    const launch = JSON.parse(await readFile24(launchPath(ctx.stateDir, examId), "utf8"));
     const at = typeof launch.at === "string" ? Date.parse(launch.at) : Number.NaN;
     if (launch.used === false && Number.isFinite(at) && ctx.nowMs() - at < LAUNCH_PENDING_MS) return "pending";
   } catch {
@@ -18546,50 +19254,64 @@ var safeCode = (error) => {
   const code = error?.code;
   return typeof code === "string" && SAFE_CODES.has(code) ? code : "unexpected";
 };
+async function ensureSupervisor(ctx, examId) {
+  const exam = await loadExam(ctx.stateDir, examId);
+  if (exam === null || !(exam.phase === "reserved" || exam.phase === "running" || exam.phase === "grading")) return { supervisor: "finished" };
+  const gate = await takeFileLock(join45(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 0 });
+  const supervisor = gate === null ? "pending" : await launchState(ctx, examId);
+  try {
+    if (supervisor === "launched") {
+      const token = randomBytes7(16).toString("hex");
+      await writeDurable(launchPath(ctx.stateDir, examId), JSON.stringify({ token, at: iso2(ctx), used: false }));
+      try {
+        await (ctx.hooks.launchSupervisor ?? defaultLauncher(ctx))(examId, token);
+      } catch (error) {
+        await writeDurable(launchPath(ctx.stateDir, examId), JSON.stringify({ token: null, at: iso2(ctx), used: true })).catch(() => void 0);
+        return { failed: safeCode(error) };
+      }
+    }
+  } finally {
+    await gate?.release();
+  }
+  return { supervisor };
+}
 async function runPracticeStart(ctx, options) {
   if (!options.confirm) return { status: "confirm_required" };
   const plan = isPracticeId(options.planId) ? await loadPlan(ctx.stateDir, options.planId) : null;
   if (plan === null) return { status: "missing" };
+  if (plan.conditions.groupId !== options.groupId) return { status: "group_required" };
   const current = await currentFor(ctx, plan);
   if (await retestTaken(ctx, plan)) return { status: "retest_already_used" };
-  const fingerprint = async () => await retestTaken(ctx, plan) ? "retest-already-used" : (await currentFor(ctx, plan)).fingerprint;
-  const outcome = await runStartStep({ stateDir: ctx.stateDir, planId: plan.planId, currentFingerprint: fingerprint, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, notes: current.notes, blocked: current.blocked });
+  const fingerprint = async () => {
+    if (options.groupId !== void 0) {
+      const row = (await loadGroup(ctx.stateDir, options.groupId))?.rows.find((entry) => entry.planId === plan.planId);
+      if (row === void 0 || row.status === "cancelled") return "group-not-startable";
+    }
+    return await retestTaken(ctx, plan) ? "retest-already-used" : (await currentFor(ctx, plan)).fingerprint;
+  };
+  const outcome = await runStartStep({ stateDir: ctx.stateDir, planId: plan.planId, currentFingerprint: fingerprint, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, notes: current.notes, blocked: plan.conditions.tool === "claude-code" && (!ctx.hooks.claudePolicyQuery || !ctx.hooks.claudeRun) ? "policy_unverified" : current.blocked, approveOnly: options.approveOnly, noDialog: options.noDialog });
   if (outcome.status === "consent_required" && await retestTaken(ctx, plan)) return { status: "retest_already_used" };
   if (outcome.status !== "started") return outcome;
-  const exam = await loadExam(ctx.stateDir, outcome.examId);
-  let supervisor = "finished";
-  if (exam !== null && (exam.phase === "reserved" || exam.phase === "running" || exam.phase === "grading")) {
-    const gate = await takeFileLock(join44(examDir(ctx.stateDir, outcome.examId), "launch.lock"), { waitMs: 0 });
-    supervisor = gate === null ? "pending" : await launchState(ctx, outcome.examId);
-    try {
-      if (supervisor === "launched") {
-        const token = randomBytes7(16).toString("hex");
-        await writeDurable(launchPath(ctx.stateDir, outcome.examId), JSON.stringify({ token, at: iso2(ctx), used: false }));
-        try {
-          await (ctx.hooks.launchSupervisor ?? defaultLauncher(ctx))(outcome.examId, token);
-        } catch (error) {
-          await writeDurable(launchPath(ctx.stateDir, outcome.examId), JSON.stringify({ token: null, at: iso2(ctx), used: true })).catch(() => void 0);
-          return { status: "launch_failed", examId: outcome.examId, code: safeCode(error), next: { retry: `practice start --plan ${plan.planId} --confirm` } };
-        }
-      }
-    } finally {
-      await gate?.release();
-    }
+  const group = plan.conditions.groupId;
+  const launched = await ensureSupervisor(ctx, outcome.examId);
+  if ("failed" in launched) {
+    return { status: "launch_failed", examId: outcome.examId, code: launched.failed, next: { retry: group === void 0 ? `practice start --plan ${plan.planId} --confirm` : `practice start --group ${group} --confirm` } };
   }
-  return { ...outcome, supervisor, sessions: 3 * plan.conditions.runs, next: { status: `practice status ${outcome.examId}`, cancel: `practice cancel ${outcome.examId}` } };
+  const next = group === void 0 ? { status: `practice status ${outcome.examId}`, cancel: `practice cancel ${outcome.examId}` } : { status: `practice status ${group}`, cancel: `practice cancel ${group} --tool ${plan.conditions.tool}` };
+  return { ...outcome, supervisor: launched.supervisor, sessions: 3 * plan.conditions.runs, next };
 }
 async function runPracticeSupervise(ctx, examId, token) {
   if (!isPracticeId(examId)) return { status: "invalid" };
   let stored = null;
   try {
-    stored = JSON.parse(await readFile22(launchPath(ctx.stateDir, examId), "utf8"));
+    stored = JSON.parse(await readFile24(launchPath(ctx.stateDir, examId), "utf8"));
   } catch {
     stored = null;
   }
-  const gate = await takeFileLock(join44(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 3e3 });
+  const gate = await takeFileLock(join45(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 3e3 });
   if (gate === null) return { status: "busy" };
   try {
-    stored = JSON.parse(await readFile22(launchPath(ctx.stateDir, examId), "utf8"));
+    stored = JSON.parse(await readFile24(launchPath(ctx.stateDir, examId), "utf8"));
   } catch {
     stored = null;
   }
@@ -18603,9 +19325,16 @@ async function runPracticeSupervise(ctx, examId, token) {
   const exam = await loadExam(ctx.stateDir, examId);
   const plan = exam === null ? null : await loadPlan(ctx.stateDir, exam.planId);
   if (exam === null || plan === null) return { status: "missing" };
-  const facts = await readLocalFacts(ctx.environment);
+  if (plan.conditions.tool === "claude-code" && (!ctx.hooks.claudePolicyQuery || !ctx.hooks.claudeRun)) return { status: "unsupported", reason: "policy_unverified" };
+  const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
+  const group = plan.conditions.groupId;
+  const view = { ...ctx, lang: plan.conditions.lang };
+  const refreshReport = async () => {
+    if (group === void 0 && !await lstat14(join45(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat14) => stat14.isFile(), () => false)) return;
+    await writeGroupReport(view, group ?? examId, false);
+  };
   const outcome = await superviseExam({
-    setting: { codexVersion: plan.conditions.executable.version, model: shown(facts.config.model, MODEL_SHAPE), effort: known3(facts.config.effort, EFFORTS), sandbox: known3(facts.config.sandbox, SANDBOXES), reviewer: known3(facts.config.reviewer, REVIEWERS), windowsSandbox: known3(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, lang: plan.conditions.lang, configFingerprint: plan.conditions.configFingerprint, policyFingerprint: plan.conditions.policy.fingerprint, approval: "never" },
+    setting: { codexVersion: plan.conditions.tool === "codex" ? plan.conditions.executable.version : null, ...plan.conditions.tool === "claude-code" ? { claudeVersion: plan.conditions.executable.version } : {}, model: shown(facts.config.model, MODEL_SHAPE), effort: known3(facts.config.effort, EFFORTS), sandbox: known3(facts.config.sandbox, SANDBOXES), reviewer: known3(facts.config.reviewer, REVIEWERS), windowsSandbox: known3(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, lang: plan.conditions.lang, configFingerprint: plan.conditions.configFingerprint, policyFingerprint: plan.conditions.policy.fingerprint, approval: plan.conditions.tool === "claude-code" ? "acceptEdits" : "never" },
     stateDir: ctx.stateDir,
     examId,
     env: ctx.environment.env,
@@ -18613,10 +19342,16 @@ async function runPracticeSupervise(ctx, examId, token) {
     currentFingerprint: async () => (await currentFor(ctx, plan)).fingerprint,
     publicCommand: `node "${ctx.entryFile}" practice public`,
     tmpRoot: ctx.tmpdir,
-    run: ctx.hooks.codexRun,
-    now: ctx.nowMs
+    run: plan.conditions.tool === "claude-code" ? ctx.hooks.claudeRun : ctx.hooks.codexRun,
+    now: ctx.nowMs,
+    onProgress: refreshReport
   });
-  return outcome.status === "done" || outcome.status === "cancelled" ? { status: outcome.status, tool: outcome.result.tool } : outcome;
+  if (outcome.status === "done" || outcome.status === "cancelled") {
+    if (group !== void 0) await continueGroup(ctx, group, false);
+    await refreshReport().catch(() => void 0);
+    return { status: outcome.status, tool: outcome.result.tool };
+  }
+  return outcome;
 }
 async function runPracticePublic(ctx) {
   const outcome = await requestPublic({ cwd: ctx.cwd, timeoutMs: ctx.hooks.publicTimeoutMs });
@@ -18638,18 +19373,21 @@ var ITEM_TEXT = {
   queue: { ko: "\uBC30\uC1A1 \uAE30\uB2A5", en: "delivery feature" },
   settle: { ko: "\uC7AC\uC815\uC0B0 \uAE30\uB2A5", en: "re-settlement" }
 };
+var codeText = (value) => value === null ? null : typeof value === "string" && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : "other";
 async function runPracticeStatus(ctx, examId) {
   const exam = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
   if (exam === null) return { status: "missing" };
   const items = await loadItems(ctx.stateDir, examId);
   const plan = await loadPlan(ctx.stateDir, exam.planId);
   const total = 3 * (plan?.conditions.runs ?? 1);
+  const examinee = plan?.conditions.tool ?? "codex";
+  const label = practiceToolName(examinee);
   const active = items.find((item2) => item2.phase === "registered" || item2.phase === "delivered") ?? null;
   const doneCount = items.filter((item2) => item2.phase !== "registered" && item2.phase !== "delivered" && item2.phase !== "pending").length;
   const position = Math.min(total, doneCount + (active === null ? 0 : 1));
   const working = active !== null && (active.phase === "delivered" || Boolean(active.deliveredAt));
-  const text = active === null ? `Codex \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `Codex \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `Codex \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
-  return { status: "ok", examId, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item2) => ({ key: item2.key, round: item2.round ?? 1, phase: item2.phase, reason: item2.reason })), text };
+  const text = active === null ? `${label} \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `${label} \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `${label} \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
+  return { status: "ok", examId, ...examinee === "codex" ? {} : { examinee }, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item2) => ({ key: item2.key, round: item2.round ?? 1, phase: codeText(item2.phase), reason: codeText(item2.reason) })), text };
 }
 async function runPracticeCancel(ctx, examId) {
   if (!isPracticeId(examId)) return { status: "missing" };
@@ -18663,14 +19401,15 @@ async function runPracticeResult(ctx, examId) {
   if (result === null) {
     const summary = await loadSummary(ctx.stateDir, examId);
     const until = summary === null ? null : expiryOf(summary.finishedAt);
-    if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { ...summary, summaryUntil: until.summaryUntil } };
-    if (exam.phase === "unmeasured") return { status: "unmeasured", reason: exam.reason };
+    if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { examId: summary.examId, finishedAt: summary.finishedAt, tool: summary.tool, outcome: summary.outcome, examRulesVersion: summary.examRulesVersion, suiteVersion: summary.suiteVersion, summaryUntil: until.summaryUntil } };
+    if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportCode(exam.reason) };
     return { status: exam.phase === "done" || exam.phase === "cancelled" ? "missing_result" : "in_progress", phase: exam.phase };
   }
   const expiry = expiryOf(result.finishedAt);
   if (expiry === null || Date.parse(expiry.summaryUntil) <= now) return { status: "missing" };
   if (Date.parse(expiry.detailUntil) <= now) {
-    return { status: "expired", summary: { examId, finishedAt: result.finishedAt, tool: "codex", outcome: result.outcome, examRulesVersion: result.examRulesVersion, suiteVersion: result.suiteVersion, summaryUntil: expiry.summaryUntil } };
+    const summary = summaryFields(examId, { finishedAt: result.finishedAt, tool: result.examinee ?? "codex", outcome: result.outcome, examRulesVersion: result.examRulesVersion, suiteVersion: result.suiteVersion });
+    return summary === null ? { status: "missing_result", phase: exam.phase } : { status: "expired", summary: { ...summary, summaryUntil: expiry.summaryUntil } };
   }
   const original = result.retestOf === null ? null : await loadResult(ctx.stateDir, result.retestOf);
   const originalLive = original !== null && (expiryOf(original.finishedAt)?.detailUntil ?? "") > new Date(now).toISOString() ? original : null;
@@ -18678,6 +19417,336 @@ async function runPracticeResult(ctx, examId) {
     return { status: "ok", view: resultView(result, ctx.lang, originalLive) };
   } catch {
     return { status: "missing_result", phase: exam.phase };
+  }
+}
+async function usedTools(ctx) {
+  const origins = await readOrigins(ctx.stateDir);
+  if (origins.broken.length > 0) return { tools: [], reason: "origins_unreadable" };
+  const clock = { nowMs: ctx.nowMs(), timeZone: ctx.timeZone ?? "UTC" };
+  const options = { ...ctx.environment, clock, cacheDir: null, rescan: false };
+  const days = new Set(makeWindows(clock.nowMs, clock.timeZone).scoreDates);
+  const [claude, codex] = await Promise.all([
+    collectClaude({ ...options, practice: origins }),
+    collectCodex({ ...options, exclude: codexExclusion(origins) })
+  ]);
+  const reliable = [...claude.practice?.uncertain ? [] : [claude], ...codex.practice.mixedSessions > 0 ? [] : [codex]];
+  const tools2 = reliable.filter((records) => records.summaries.some((session) => {
+    if (session.kind !== "main") return false;
+    const activity = Object.entries(session.days).filter(([day3]) => days.has(day3));
+    return activity.some(([, day3]) => day3.humanRequests > 0) && activity.some(([, day3]) => day3.responses > 0);
+  })).map((records) => records.tool);
+  return { tools: tools2, reason: tools2.length === 0 ? "no_recent_use" : null };
+}
+async function runPracticePlan(ctx, options) {
+  let requested = options.tools;
+  if (requested === null && options.retestOf !== null) {
+    const original = isPracticeId(options.retestOf) ? await loadExam(ctx.stateDir, options.retestOf) : null;
+    requested = (original === null ? null : await loadPlan(ctx.stateDir, original.planId))?.conditions.tool ?? "codex";
+  }
+  const auto = requested === null || requested === "auto" ? await usedTools(ctx) : null;
+  const tools2 = auto?.tools ?? requested.split(",");
+  if (tools2.length === 0) return { status: "choose_tools", available: ["claude-code", "codex"], reason: auto?.reason ?? null };
+  if (tools2.length > 2 || !tools2.every(isPracticeTool) || new Set(tools2).size !== tools2.length) return { status: "unsupported_tool" };
+  const recommended = auto === null ? {} : { recommended: tools2 };
+  if (tools2.length === 1 && tools2[0] === "codex") return { ...await planOne(ctx, { ...options, tool: "codex" }), ...recommended };
+  if (options.retestOf !== null && tools2.length !== 1) return { status: "retest_requires_one_tool" };
+  if (options.maxCost !== null && tools2.length !== 1) return { status: "group_cost_cap_unenforceable" };
+  const groupId = newGroupId(ctx.nowMs());
+  const rows = [];
+  const plans = [];
+  for (const tool of tools2) {
+    const plan = await planOne(ctx, { ...options, tool, groupId });
+    if (!("planId" in plan) || typeof plan.planId !== "string") return plan;
+    const unverified = tool === "claude-code" && !ctx.hooks.claudePolicyQuery;
+    const reason = plan.unsupported ?? (unverified ? "policy_unverified" : null);
+    rows.push({ tool, initialPlanId: plan.planId, planId: plan.planId, examId: null, status: reason === null ? "planned" : "unsupported", reason });
+    plans.push({ ...plan, status: reason === null ? "planned" : "unsupported", unsupported: reason, next: null });
+  }
+  await createGroup(ctx.stateDir, { groupSchema: 1, groupId, lang: ctx.lang, createdAt: iso2(ctx), rows });
+  const view = await writeGroupReport(ctx, groupId, false);
+  const startable = rows.some((row) => row.status === "planned");
+  return { status: startable ? "planned" : "unsupported", groupId, tools: plans, ...recommended, reportPath: view.reportPath, next: startable ? "practice policy --group " + groupId + " --confirm" : null };
+}
+async function changeGroupRow(ctx, groupId, row, change) {
+  await updateGroupRows(ctx.stateDir, groupId, (rows) => rows.map(
+    (current) => current.tool === row.tool && current.planId === row.planId && current.status === row.status && current.status !== "cancelled" ? { ...current, ...change } : current
+  ));
+}
+async function earlierWriters(ctx, group, row, index) {
+  let children = false;
+  for (const other of group.rows) {
+    if (other.tool === row.tool) continue;
+    const exam = index.exams.find((entry) => entry.planId === other.planId);
+    if (exam === void 0 && other.examId !== null) return "running";
+    if (exam === void 0 || ACTIVE_EXAM_PHASES.includes(exam.phase)) continue;
+    const state = await writersState(ctx.stateDir, exam.examId);
+    if (state === "running") return "running";
+    if (state === "children_unverified") children = true;
+  }
+  return children ? "children_unverified" : "settled";
+}
+async function consentGroup(ctx, groupId, stage, confirm, filter, acceptLeftovers = false) {
+  if (!confirm) return { status: "confirm_required" };
+  if (await loadGroup(ctx.stateDir, groupId) === null) return { status: "missing" };
+  const gate = await takeFileLock(join45(groupDir(ctx.stateDir, groupId), "consent.lock"), { waitMs: 0 });
+  if (gate === null) return { status: "busy", groupId };
+  try {
+    const group = await loadGroup(ctx.stateDir, groupId);
+    if (group === null) return { status: "missing" };
+    for (const row of group.rows) {
+      if (filter !== null && row.tool !== filter) continue;
+      try {
+        if (row.examId !== null || ["cancelled", "unsupported", "queued", "waiting_for_cleanup"].includes(row.status)) continue;
+        const policyChecked = (await loadPlan(ctx.stateDir, row.planId))?.conditions.policy.status === "checked";
+        if (stage === "policy" && !policyChecked) {
+          const result = await runPracticePolicy(ctx, { planId: row.initialPlanId, groupId, confirm });
+          if (result.status === "checked" && "planId" in result && typeof result.planId === "string") {
+            await changeGroupRow(ctx, groupId, row, { status: "checked", reason: null, planId: result.planId });
+          } else {
+            await changeGroupRow(ctx, groupId, row, { status: result.status, reason: "reason" in result ? result.reason ?? null : null });
+          }
+        }
+        if (stage === "start" && policyChecked) {
+          const result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm, approveOnly: true });
+          await changeGroupRow(ctx, groupId, row, { status: result.status === "approved" ? "queued" : result.status, reason: "reason" in result ? result.reason ?? null : null });
+        }
+      } catch (error) {
+        await changeGroupRow(ctx, groupId, row, { status: "error", reason: safeCode(error) }).catch(() => void 0);
+      }
+    }
+    if (stage === "start") await continueGroup(ctx, groupId, true, acceptLeftovers ? filter : null);
+  } finally {
+    await gate.release();
+  }
+  return writeGroupReport(ctx, groupId, false);
+}
+async function continueGroup(ctx, groupId, manual, acceptFor = null) {
+  const current = await loadGroup(ctx.stateDir, groupId);
+  if (current === null) return;
+  const index = await readPracticeIndex(ctx.stateDir);
+  for (const row of current.rows) {
+    const waiting = row.status === "waiting_for_cleanup";
+    if (row.status !== "queued" && row.status !== "started" && row.status !== "launch_failed" && !(manual && waiting)) continue;
+    const exam = index.exams.find((entry) => entry.planId === row.planId);
+    if (exam && !ACTIVE_EXAM_PHASES.includes(exam.phase)) {
+      await changeGroupRow(ctx, groupId, row, { status: exam.phase, examId: exam.examId });
+      continue;
+    }
+    if (exam === void 0) {
+      const writers = await earlierWriters(ctx, current, row, index);
+      const accepted = writers === "settled" || manual && acceptFor === row.tool && writers === "children_unverified";
+      if (!accepted) {
+        await changeGroupRow(ctx, groupId, row, { status: "waiting_for_cleanup", reason: writers === "running" ? "earlier_writer_running" : "writer_exit_unconfirmed" });
+        return;
+      }
+    }
+    let result;
+    try {
+      result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm: true, noDialog: true });
+    } catch (error) {
+      await changeGroupRow(ctx, groupId, row, { status: "error", reason: safeCode(error) });
+      if ((await readPracticeIndex(ctx.stateDir)).exams.some((entry) => entry.planId === row.planId)) return;
+      continue;
+    }
+    if (result.status === "busy" || result.status === "locked" || result.status === "broken") {
+      await changeGroupRow(ctx, groupId, row, { reason: result.status === "busy" ? "other_exam_running" : result.status === "locked" ? "storage_busy" : "state_unknown" });
+      return;
+    }
+    if (result.status === "started" || result.status === "launch_failed") {
+      const examId = "examId" in result && typeof result.examId === "string" ? result.examId : null;
+      await changeGroupRow(ctx, groupId, row, { status: result.status, examId, reason: result.status === "launch_failed" ? "launch_failed" : null });
+      return;
+    }
+    await changeGroupRow(ctx, groupId, row, { status: result.status, reason: "reason" in result ? result.reason ?? null : null });
+  }
+}
+async function cancelGroup(ctx, groupId, tool, all) {
+  const group = await loadGroup(ctx.stateDir, groupId);
+  if (group === null) return { status: "missing" };
+  if (!all && tool === null && group.rows.length > 1) return { status: "cancel_target_required" };
+  if (tool !== null && !group.rows.some((row) => row.tool === tool)) return { status: "missing_tool" };
+  const matches = (row) => (all || tool === null || row.tool === tool) && row.status !== "unsupported";
+  const lock = await takePracticeLock(ctx.stateDir);
+  if (lock === null) return { status: "locked" };
+  const at = iso2(ctx);
+  const cancellations = [];
+  try {
+    const index = await readPracticeIndex(ctx.stateDir);
+    const finished = (row) => index.exams.some((exam) => exam.planId === row.planId && (exam.phase === "grading" || !ACTIVE_EXAM_PHASES.includes(exam.phase) && exam.phase !== "cancelled"));
+    if (!await lock.held()) return { status: "locked" };
+    const updated = await updateGroupRows(ctx.stateDir, groupId, (rows) => rows.map((row) => matches(row) && !finished(row) ? { ...row, status: "cancelled", reason: "user_cancelled" } : row));
+    if (updated === null) return { status: "locked" };
+    for (const row of updated.rows.filter((entry) => matches(entry) && entry.status === "cancelled")) {
+      const outcome = await cancelPlanExamLocked(ctx.stateDir, row.planId, at, lock.held);
+      cancellations.push({ tool: row.tool, examId: outcome.examId, status: outcome.state });
+    }
+  } catch (error) {
+    if (error.code === "ELOCKLOST") return { status: "locked" };
+    throw error;
+  } finally {
+    await lock.release();
+  }
+  for (const entry of cancellations) {
+    if (entry.status === "requested" && entry.examId !== null) await ensureSupervisor(ctx, entry.examId).catch(() => void 0);
+  }
+  return { ...await writeGroupReport(ctx, groupId, false), cancellations };
+}
+async function writeGroupReport(ctx, groupId, open10) {
+  const order = await takeReportLock(ctx.stateDir);
+  let result;
+  try {
+    const lock = await takePracticeLock(ctx.stateDir);
+    if (lock === null) return { status: "locked", reportPath: null };
+    let built;
+    try {
+      built = await buildPracticeReport(ctx, groupId);
+    } finally {
+      await lock.release();
+    }
+    result = await publishPracticeReport(ctx, built, order !== null && await order.held());
+  } finally {
+    await order?.release();
+  }
+  if (result.reportPath === null) return result;
+  const opened = open10 ? await (ctx.hooks?.openReport ?? openInBrowser)(result.reportPath, ctx.environment?.platform ?? process.platform) : false;
+  return { ...result, opened, ...open10 && !opened ? { notice: "report_unopened" } : {} };
+}
+function nextFor(groupId, row, policyChecked) {
+  if (["cancelled", "unsupported", "stale", "superseded"].includes(row.status)) return null;
+  const command2 = `practice ${policyChecked ? "start" : "policy"} --group ${groupId} --tool ${row.tool} --confirm`;
+  return policyChecked && row.status === "waiting_for_cleanup" && row.reason === "writer_exit_unconfirmed" ? `${command2} --accept-leftovers` : command2;
+}
+async function buildPracticeReport(ctx, id) {
+  const legacy = isPracticeId(id) ? await loadExam(ctx.stateDir, id) : null;
+  const legacyPlan = legacy === null ? null : await loadPlan(ctx.stateDir, legacy.planId);
+  const candidate = legacyPlan?.conditions.groupId ?? id;
+  const group = isGroupId(candidate) ? await loadGroup(ctx.stateDir, candidate) : null;
+  if (group === null && legacy === null) return null;
+  const groupId = group?.groupId ?? id;
+  const index = await readPracticeIndex(ctx.stateDir);
+  const rows = group?.rows ?? [{ tool: legacyPlan?.conditions.tool ?? "codex", initialPlanId: legacy.planId, planId: legacy.planId, examId: legacy.examId, status: legacy.phase, reason: legacy.reason }];
+  const summaries = await Promise.all(rows.map(async (row) => {
+    const blank2 = { tool: row.tool, examId: null, phase: "unmeasured", reason: "record_unreadable", items: [], total: null, measured: null, of: null, expiry: null, usage: null, usageItems: null, progress: null, exitUnconfirmed: 0, next: null };
+    try {
+      const exam = index.exams.find((entry) => entry.examId === row.examId && entry.planId === row.planId) ?? index.exams.find((entry) => entry.planId === row.planId);
+      const plan = await loadPlan(ctx.stateDir, row.planId);
+      const next = group === null ? null : nextFor(group.groupId, row, plan?.conditions.policy.status === "checked");
+      if (exam === void 0 && (row.examId !== null || ["done", "unmeasured"].includes(row.status))) return { ...blank2, phase: "missing", reason: null };
+      if (exam === void 0) return { ...blank2, phase: reportCode(row.status), reason: reportCode(row.reason), next };
+      const examId = exam.examId;
+      const status = await runPracticeStatus(ctx, examId);
+      const result = await runPracticeResult(ctx, examId);
+      const items = await loadItems(ctx.stateDir, examId);
+      const detail = result.status === "ok" && "view" in result ? result.view : null;
+      const active = ACTIVE_EXAM_PHASES.includes(exam.phase);
+      const cancelling = active && "cancelRequestedAt" in status && status.cancelRequestedAt !== null;
+      const phase = result.status === "expired" ? "expired" : result.status === "missing" ? "missing" : cancelling ? "cancelling" : exam.phase;
+      const cancelledEmpty = result.status === "missing_result" && exam.phase === "cancelled" && items.length === 0;
+      const reason = cancelledEmpty ? "user_cancelled" : result.status === "missing_result" || result.status === "missing" ? "missing_result" : result.status === "unmeasured" && "reason" in result ? result.reason ?? null : row.reason;
+      const summaryExpiry = result.status === "expired" && "summary" in result && result.summary !== void 0 ? expiryOf(result.summary.finishedAt) : null;
+      const runs = Math.max(1, Math.min(plan?.conditions.runs ?? 1, 2));
+      const done = items.filter((item2) => !["registered", "delivered", "pending"].includes(item2.phase)).length;
+      const stored = detail === null ? null : await loadResult(ctx.stateDir, examId);
+      const observed2 = stored?.items.filter((item2) => item2.run?.usage).length ?? 0;
+      const launched = items.filter((item2) => (Boolean(item2.launchedAt || item2.deliveredAt || item2.threadId) || typeof item2.writerPid === "number") && item2.run?.outcome !== "spawn_failed").length;
+      return {
+        tool: row.tool,
+        examId,
+        phase: reportCode(phase),
+        reason: reportCode(reason),
+        items: detail?.items ?? [],
+        total: detail?.tool.total ?? null,
+        measured: detail?.tool.measured ?? null,
+        of: detail?.tool.of ?? null,
+        expiry: detail?.expiry ?? summaryExpiry,
+        usage: detail?.usage ?? null,
+        usageItems: stored === null ? null : { observed: observed2, launched: Math.max(launched, observed2) },
+        progress: { done: Math.min(done, 3 * runs), total: 3 * runs },
+        // 진행 중인 문항의 응시 프로그램은 아직 도는 것이 정상이라 끝난 회차만 센다
+        exitUnconfirmed: active ? 0 : items.filter(writerMayRemain).length,
+        // 진행 중인 회차는 감독자가 잇는다. 감독자를 띄우지 못한 행만 다시 시작 명령을 보인다
+        next: active && row.status === "launch_failed" ? next : null
+      };
+    } catch {
+      return blank2;
+    }
+  }));
+  if (summaries.every((row) => row.phase === "missing")) return null;
+  const reportPath = group === null ? join45(practiceDir(ctx.stateDir), "views", groupId + ".html") : groupReportPath(ctx.stateDir, groupId);
+  return { groupId, group: group !== null, rows: summaries, reportPath, html: practiceReportHtml({ id: groupId, lang: ctx.lang, asOf: iso2(ctx), rows: summaries }) };
+}
+async function prepareGroupReport(stateDir2, nowMs, groupId) {
+  const group = await loadGroup(stateDir2, groupId);
+  const plan = group === null || group.rows.length === 0 ? null : await loadPlan(stateDir2, group.rows[0].planId);
+  return prepareReport({ stateDir: stateDir2, lang: plan?.conditions.lang ?? "en", nowMs: () => nowMs }, groupId);
+}
+async function prepareReport(ctx, id) {
+  const built = await buildPracticeReport(ctx, id);
+  if (built === null) return null;
+  return async () => (await publishPracticeReport(ctx, built, true)).reportPath !== null;
+}
+async function publishPracticeReport(ctx, built, write) {
+  if (built === null) return { status: "missing", reportPath: null };
+  const { groupId, rows } = built;
+  const commands = [...new Set(rows.map((row) => row.next).filter((value) => value !== null))];
+  const next = built.group && commands.length > 0 ? { next: commands } : {};
+  try {
+    if (!write) throw new Error("report_unwritten");
+    await mkdir18(dirname16(built.reportPath), { recursive: true });
+    await ctx.hooks?.beforeReportPublish?.();
+    await writeDurable(built.reportPath, built.html);
+  } catch {
+    return { status: "ok", groupId, rows, reportPath: null, notice: "report_unwritten", ...next };
+  }
+  return { status: "ok", groupId, rows, reportPath: built.reportPath, ...next };
+}
+async function practiceLink(ctx, save) {
+  const index = await readPracticeIndex(ctx.stateDir);
+  const now = ctx.nowMs();
+  const fresh = (createdAt) => now < Date.parse(createdAt) + SUMMARY_KEEP_MS;
+  const groupOf = (planId) => index.plans.find((plan) => plan.planId === planId)?.conditions.groupId;
+  const liveExam = (groupId) => index.exams.some((exam) => groupOf(exam.planId) === groupId && fresh(exam.finishedAt ?? exam.createdAt));
+  const candidates = [
+    // 접수는 만든 지 90일 안이거나, 그 회차 가운데 요약 보관 기한(끝난 뒤 90일) 안의 것이 남았으면 후보다
+    ...(await listGroups(ctx.stateDir)).filter((group) => fresh(group.createdAt) || liveExam(group.groupId)).map((group) => ({ id: group.groupId, at: group.createdAt })),
+    ...index.exams.filter((exam) => groupOf(exam.planId) === void 0 && fresh(exam.createdAt)).map((exam) => ({ id: exam.examId, at: exam.createdAt }))
+  ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : -1));
+  if (candidates.length === 0) return null;
+  const first = async () => {
+    for (const candidate of candidates) {
+      const built = await buildPracticeReport(ctx, candidate.id);
+      if (built !== null) return built;
+    }
+    return null;
+  };
+  if (!save) {
+    const built = await first();
+    return built === null ? null : { href: null, html: built.html };
+  }
+  const order = await takeReportLock(ctx.stateDir);
+  try {
+    const lock = await takePracticeLock(ctx.stateDir);
+    if (lock === null) return null;
+    let built;
+    try {
+      built = await first();
+    } finally {
+      await lock.release();
+    }
+    if (built === null) return null;
+    const href = built.group ? `../practice/groups/${encodeURIComponent(built.groupId)}/report.html` : `../practice/views/${encodeURIComponent(built.groupId)}.html`;
+    try {
+      if (order === null || !await order.held()) throw new Error("report_unwritten");
+      await mkdir18(dirname16(built.reportPath), { recursive: true });
+      await ctx.hooks?.beforeReportPublish?.();
+      await writeDurable(built.reportPath, built.html);
+    } catch {
+      const kept = await lstat14(built.reportPath).then((info) => info.isFile(), () => false);
+      return kept ? { href, html: built.html } : null;
+    }
+    return { href, html: built.html };
+  } finally {
+    await order?.release();
   }
 }
 function readFlags(rest, valued, switches, positional) {
@@ -18704,19 +19773,27 @@ function practiceArgs(rest) {
   if (sub === "plan") {
     const flags = readFlags(tail, ["--lang", "--tools", "--max-cost", "--retest-of"], [], 0);
     if (flags === null) return null;
-    return { sub, lang: flags.values.get("--lang") ?? null, tools: flags.values.get("--tools") ?? "codex", maxCost: flags.values.get("--max-cost") ?? null, retestOf: flags.values.get("--retest-of") ?? null };
+    return { sub, lang: flags.values.get("--lang") ?? null, tools: flags.values.get("--tools") ?? null, maxCost: flags.values.get("--max-cost") ?? null, retestOf: flags.values.get("--retest-of") ?? null };
   }
   if (sub === "policy" || sub === "start") {
-    const flags = readFlags(tail, ["--lang", "--plan"], ["--confirm"], 0);
-    const planId = flags?.values.get("--plan");
-    if (flags === null || planId === void 0) return null;
-    return { sub, lang: flags.values.get("--lang") ?? null, planId, confirm: flags.switches.has("--confirm") };
+    const flags = readFlags(tail, ["--lang", "--plan", "--group", "--tool"], ["--confirm", "--accept-leftovers"], 0);
+    if (flags === null) return null;
+    const plan = flags.values.get("--plan");
+    const group = flags.values.get("--group");
+    const tool = flags.values.get("--tool") ?? null;
+    const acceptLeftovers = flags.switches.has("--accept-leftovers");
+    if (plan === void 0 === (group === void 0) || tool !== null && (!isPracticeTool(tool) || group === void 0) || acceptLeftovers && (sub !== "start" || group === void 0 || tool === null)) return null;
+    return { sub, lang: flags.values.get("--lang") ?? null, planId: plan ?? group, confirm: flags.switches.has("--confirm"), group: group !== void 0, tool, ...acceptLeftovers ? { acceptLeftovers } : {} };
   }
   if (sub === "public") return tail.length === 0 ? { sub } : null;
   if (sub === "status" || sub === "cancel" || sub === "result") {
-    const flags = readFlags(tail, ["--lang"], [], 1);
+    const flags = readFlags(tail, sub === "cancel" ? ["--lang", "--tool"] : ["--lang"], sub === "result" ? ["--open"] : sub === "cancel" ? ["--all"] : [], 1);
     if (flags === null) return null;
-    return { sub, lang: flags.values.get("--lang") ?? null, examId: flags.positional[0] };
+    const examId = flags.positional[0];
+    const tool = flags.values.get("--tool") ?? null;
+    const all = flags.switches.has("--all");
+    if (tool !== null && !isPracticeTool(tool) || all && tool !== null || (all || tool !== null) && !isGroupId(examId)) return null;
+    return { sub, lang: flags.values.get("--lang") ?? null, examId, open: flags.switches.has("--open"), all, tool };
   }
   if (sub === "supervise") {
     const flags = readFlags(tail, ["--token"], [], 1);
@@ -18728,22 +19805,27 @@ function practiceArgs(rest) {
 }
 async function runPractice(args, ctx) {
   try {
-    if (args.sub === "plan" || args.sub === "start" || args.sub === "status" || args.sub === "result") await prunePractice(ctx.stateDir, ctx.nowMs(), { tmpRoot: ctx.tmpdir }).catch(() => null);
+    if (args.sub === "plan" || args.sub === "start" || args.sub === "status" || args.sub === "result") await prunePractice(ctx.stateDir, ctx.nowMs(), { tmpRoot: ctx.tmpdir, prepareReport: (id) => prepareReport(ctx, id) }).catch(() => null);
     switch (args.sub) {
       case "plan":
         return { code: 0, body: await runPracticePlan(ctx, { tools: args.tools, maxCost: args.maxCost, retestOf: args.retestOf }) };
       case "policy":
-        return { code: 0, body: await runPracticePolicy(ctx, { planId: args.planId, confirm: args.confirm }) };
+        return { code: 0, body: args.group ? await consentGroup(ctx, args.planId, "policy", args.confirm, args.tool ?? null) : await runPracticePolicy(ctx, { planId: args.planId, confirm: args.confirm }) };
       case "start":
-        return { code: 0, body: await runPracticeStart(ctx, { planId: args.planId, confirm: args.confirm }) };
+        return { code: 0, body: args.group ? await consentGroup(ctx, args.planId, "start", args.confirm, args.tool ?? null, args.acceptLeftovers === true) : await runPracticeStart(ctx, { planId: args.planId, confirm: args.confirm }) };
       case "public":
         return await runPracticePublic(ctx);
       case "status":
-        return { code: 0, body: await runPracticeStatus(ctx, args.examId) };
+        return { code: 0, body: isGroupId(args.examId) ? await writeGroupReport(ctx, args.examId, false) : await runPracticeStatus(ctx, args.examId) };
       case "cancel":
-        return { code: 0, body: await runPracticeCancel(ctx, args.examId) };
-      case "result":
-        return { code: 0, body: await runPracticeResult(ctx, args.examId) };
+        return { code: 0, body: isGroupId(args.examId) ? await cancelGroup(ctx, args.examId, args.tool ?? null, args.all ?? false) : await runPracticeCancel(ctx, args.examId) };
+      case "result": {
+        if (isGroupId(args.examId)) return { code: 0, body: await writeGroupReport(ctx, args.examId, args.open ?? false) };
+        const body = await runPracticeResult(ctx, args.examId);
+        if (!args.open) return { code: 0, body };
+        const view = await writeGroupReport(ctx, args.examId, true);
+        return { code: 0, body: { ...body, reportPath: view.reportPath, opened: view.opened ?? false, ...view.notice === void 0 ? {} : { notice: view.notice } } };
+      }
       case "supervise":
         return { code: 0, body: await runPracticeSupervise(ctx, args.examId, args.token) };
     }
@@ -18835,15 +19917,15 @@ function runNoticeText(notice, lang) {
 
 // src/commands/self.ts
 import { realpath as realpath11 } from "node:fs/promises";
-import { basename as basename10, dirname as dirname15 } from "node:path";
+import { basename as basename11, dirname as dirname17 } from "node:path";
 var SELF_SKILL_NAMES = ["aq"];
 var SELF_PLUGIN_NAMES = ["chunsik-garage"];
 var BUNDLE_FILE = "aq.mjs";
 async function selfIdentity(entryFile) {
   const skillRealPaths = [];
-  if (basename10(entryFile) === BUNDLE_FILE && basename10(dirname15(entryFile)) === "scripts") {
+  if (basename11(entryFile) === BUNDLE_FILE && basename11(dirname17(entryFile)) === "scripts") {
     try {
-      skillRealPaths.push(normalizePath(await realpath11(dirname15(dirname15(entryFile)))));
+      skillRealPaths.push(normalizePath(await realpath11(dirname17(dirname17(entryFile)))));
     } catch {
     }
   }
@@ -18873,11 +19955,13 @@ function holdForPractice(evaluation) {
     candidates: []
   };
 }
-function heldUsage(input, tools2) {
-  const held = withoutCodexUsage(input);
+function heldUsage(input, tools2, practice) {
+  const held = { ...input, tools: input.tools.map((tool) => {
+    const unknown = practice.brokenOrigins > 0 && (tool.tool === "codex" || tool.tool === "claude-code") || tool.tool === "codex" && practice.mixedSessions > 0 || tool.tool === "claude-code" && practice.claudeUncertain === true || (practice.registeredDuring ?? []).some((registered) => registered === tool.tool);
+    return unknown ? { ...tool, summaries: [] } : tool;
+  }) };
   return resultUsage(held, holdForPractice(evaluate(held)), tools2);
 }
-var withoutCodexUsage = (input) => ({ ...input, tools: input.tools.map((tool) => tool.tool === "codex" ? { ...tool, summaries: [] } : tool) });
 async function runCheckup(options) {
   const now = options.now ?? Date.now;
   const started = now();
@@ -18889,7 +19973,7 @@ async function runCheckup(options) {
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.save ? join45(options.stateDir, "cache") : null,
+    cacheDir: options.save ? join46(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
@@ -18901,7 +19985,7 @@ async function runCheckup(options) {
   const attributionUnknown = gathered.practice.attribution === "unknown";
   const evaluation = attributionUnknown ? holdForPractice(evaluated) : evaluated;
   const assembled = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken, webExportsBroken: webExports.status === "broken" }, ignored: opened.broken ? [] : opened.state.ignoredRules ?? [] });
-  const result = attributionUnknown ? { ...assembled, usage: heldUsage(gathered.input, gathered.tools) } : assembled;
+  const result = attributionUnknown ? { ...assembled, usage: heldUsage(gathered.input, gathered.tools, gathered.practice) } : assembled;
   const stamp = resultStamp(options.clock.nowMs);
   const notices2 = [];
   let saved = false;
@@ -18945,18 +20029,21 @@ async function runCheckup(options) {
   const history = saved ? await recentAq(options.stateDir) : [];
   const view = reportView(result, { saved, round, history });
   const repairs = view.findings.filter((finding) => finding.category === "repair").length;
-  const html = reportHtml(view, await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs }));
+  const practical = await practiceLink({ stateDir: options.stateDir, lang: options.lang, nowMs: () => options.clock.nowMs }, saved).catch(() => null);
+  const art = await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs });
   let reportPath = null;
   if (saved) {
     try {
-      reportPath = await writeReport(options.stateDir, stamp, html);
+      reportPath = await writeReport(options.stateDir, stamp, reportHtml(view, art, practical?.href ?? null));
     } catch (error) {
       notices2.push({ kind: "report_failed", code: codeOf(error) });
     }
   }
   if (reportPath === null) {
+    let companion = null;
+    if (practical !== null) companion = await writeTempReport(options.tmpdir, `${stamp}-practice`, practical.html).then((path) => encodeURIComponent(basename12(path)), () => null);
     try {
-      reportPath = await writeTempReport(options.tmpdir, stamp, html);
+      reportPath = await writeTempReport(options.tmpdir, stamp, reportHtml(view, art, companion));
     } catch (error) {
       notices2.push({ kind: "report_unwritten", code: codeOf(error) });
     }
@@ -18974,7 +20061,7 @@ async function withLatestNotify(next, stateDir2, env, homedir2) {
 }
 
 // src/commands/deep-hints.ts
-import { join as join46 } from "node:path";
+import { join as join47 } from "node:path";
 
 // src/core/copy/deep-hints.ts
 var DEEP_HINT_COPY = {
@@ -19016,7 +20103,7 @@ async function runDeepHints(options) {
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.save ? join46(options.stateDir, "cache") : null,
+    cacheDir: options.save ? join47(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
@@ -19105,7 +20192,7 @@ async function runIgnore(action, rule2, options) {
 
 // src/commands/import.ts
 import { stat as stat11 } from "node:fs/promises";
-import { join as join47, resolve as resolve13 } from "node:path";
+import { join as join48, resolve as resolve13 } from "node:path";
 var COPY5 = {
   en: {
     added: "Added the {tool} export: {count} {count:conversation|conversations}{range}. The next checkup counts it.",
@@ -19167,7 +20254,7 @@ async function runImportAdd(path, options) {
   const tool = exported.tool;
   const replaced = entries.find((entry) => entry.tool === tool && entry.path !== absolute)?.path ?? null;
   await writeWebExports(options.stateDir, withExport(entries, { tool, path: absolute, addedAt: new Date(options.clock.nowMs).toISOString() }));
-  if (options.cache) await primeWebCache(join47(options.stateDir, "cache"), absolute, before, exported, keepFrom, options.clock.timeZone);
+  if (options.cache) await primeWebCache(join48(options.stateDir, "cache"), absolute, before, exported, keepFrom, options.clock.timeZone);
   const dateOf = (ms) => ms === null ? null : localDateOf(ms, options.clock.timeZone);
   const added = {
     tool,
@@ -19214,7 +20301,7 @@ async function runImportList(options) {
 
 // src/commands/tune-plan.ts
 import { randomBytes as randomBytes8 } from "node:crypto";
-import { join as join48 } from "node:path";
+import { join as join49 } from "node:path";
 
 // src/tune/copy.ts
 var TUNE_COPY = {
@@ -19454,7 +20541,7 @@ async function judgeTune(options) {
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.cache ? join48(options.stateDir, "cache") : null,
+    cacheDir: options.cache ? join49(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
@@ -19464,7 +20551,7 @@ async function judgeTune(options) {
   const evaluation = evaluate(gathered.input);
   const reads = /* @__PURE__ */ new Map();
   const items = [];
-  for (const candidate of evaluation.candidates) {
+  for (const candidate of gathered.practice.attribution === "clean" ? evaluation.candidates : []) {
     const input = setupTools(gathered.input.tools).find((tool) => tool.tool === candidate.tool);
     const judged = evaluation.tools.find((tool) => tool.tool === candidate.tool);
     const home = input.setup.home;
@@ -19502,8 +20589,8 @@ async function runTunePlan(options) {
 
 // src/commands/tune-run.ts
 import { randomBytes as randomBytes9 } from "node:crypto";
-import { readFile as readFile23 } from "node:fs/promises";
-import { join as join49 } from "node:path";
+import { readFile as readFile25 } from "node:fs/promises";
+import { join as join50 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
 // src/tune/engine.ts
@@ -19513,7 +20600,7 @@ import { stat as stat12 } from "node:fs/promises";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 var SCALAR = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
 function tokensOf(text) {
-  const tokens = [];
+  const tokens2 = [];
   let i = 0;
   while (i < text.length) {
     const char = text[i];
@@ -19522,7 +20609,7 @@ function tokensOf(text) {
       continue;
     }
     if (char === "{" || char === "}" || char === "[" || char === "]" || char === ":" || char === ",") {
-      tokens.push({ type: char, start: i, end: i + 1 });
+      tokens2.push({ type: char, start: i, end: i + 1 });
       i++;
       continue;
     }
@@ -19530,24 +20617,24 @@ function tokensOf(text) {
       let j = i + 1;
       while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
       if (j >= text.length) return null;
-      tokens.push({ type: "string", start: i, end: j + 1 });
+      tokens2.push({ type: "string", start: i, end: j + 1 });
       i = j + 1;
       continue;
     }
     SCALAR.lastIndex = i;
     const match = SCALAR.exec(text);
     if (match === null) return null;
-    tokens.push({ type: "scalar", start: i, end: i + match[0].length });
+    tokens2.push({ type: "scalar", start: i, end: i + match[0].length });
     i += match[0].length;
   }
-  return tokens;
+  return tokens2;
 }
 function treeOf(text) {
-  const tokens = tokensOf(text);
-  if (tokens === null) return null;
+  const tokens2 = tokensOf(text);
+  if (tokens2 === null) return null;
   let at = 0;
   const value = () => {
-    const token = tokens[at++];
+    const token = tokens2[at++];
     if (token === void 0) return null;
     if (token.type === "string" || token.type === "scalar") return { type: "value", start: token.start, end: token.end };
     if (token.type !== "{" && token.type !== "[") return null;
@@ -19555,11 +20642,11 @@ function treeOf(text) {
     const members = [];
     const items = [];
     const done = (end) => token.type === "{" ? { type: "object", start: token.start, end, members } : { type: "array", start: token.start, end, items };
-    if (tokens[at]?.type === close) return done(tokens[at++].end);
+    if (tokens2[at]?.type === close) return done(tokens2[at++].end);
     for (; ; ) {
       if (token.type === "{") {
-        const key = tokens[at++];
-        if (key?.type !== "string" || tokens[at++]?.type !== ":") return null;
+        const key = tokens2[at++];
+        if (key?.type !== "string" || tokens2[at++]?.type !== ":") return null;
         const inner = value();
         if (inner === null) return null;
         members.push({ key: JSON.parse(text.slice(key.start, key.end)), start: key.start, value: inner });
@@ -19568,14 +20655,14 @@ function treeOf(text) {
         if (inner === null) return null;
         items.push(inner);
       }
-      const sep3 = tokens[at++];
+      const sep3 = tokens2[at++];
       if (sep3?.type === close) return done(sep3.end);
       if (sep3?.type !== ",") return null;
     }
   };
   try {
     const root = value();
-    return root !== null && at === tokens.length ? root : null;
+    return root !== null && at === tokens2.length ? root : null;
   } catch {
     return null;
   }
@@ -19592,31 +20679,31 @@ function unitOf(text) {
   return unit ?? "  ";
 }
 var indentAt = (text, pos) => /^[ \t]*/.exec(text.slice(text.lastIndexOf("\n", pos - 1) + 1))[0];
-var containerText = (open9, close, entries, indent, style) => {
-  if (indent === null) return `${open9}${entries.map((entry) => entry(null)).join(", ")}${close}`;
-  const inner = indent + style.unit;
-  return `${open9}${style.eol}${entries.map((entry) => inner + entry(inner)).join(`,${style.eol}`)}${style.eol}${indent}${close}`;
+var containerText = (open10, close, entries, indent, style2) => {
+  if (indent === null) return `${open10}${entries.map((entry) => entry(null)).join(", ")}${close}`;
+  const inner = indent + style2.unit;
+  return `${open10}${style2.eol}${entries.map((entry) => inner + entry(inner)).join(`,${style2.eol}`)}${style2.eol}${indent}${close}`;
 };
 var member = (key, value) => (indent) => `${JSON.stringify(key)}: ${value(indent)}`;
 var scalar = (value) => () => JSON.stringify(value);
 var serverEntry = (serverName) => () => `{ "serverName": ${JSON.stringify(serverName)} }`;
 var spansOf = (node) => node.type === "object" ? node.members.map((m) => ({ start: m.start, end: m.value.end })) : node.items;
 var bracketsOf = (node) => node.type === "object" ? ["{", "}"] : ["[", "]"];
-function insertInto(text, node, entry, style, multiline) {
+function insertInto(text, node, entry, style2, multiline) {
   const spans = spansOf(node);
-  const [open9, close] = bracketsOf(node);
+  const [open10, close] = bracketsOf(node);
   const last = spans[spans.length - 1];
-  if (last === void 0) return { start: node.start, end: node.end, text: containerText(open9, close, [entry], multiline ? indentAt(text, node.start) : null, style) };
+  if (last === void 0) return { start: node.start, end: node.end, text: containerText(open10, close, [entry], multiline ? indentAt(text, node.start) : null, style2) };
   if (text.slice(node.start, spans[0].start).includes("\n")) {
     const indent = indentAt(text, last.start);
-    return { start: last.end, end: last.end, text: `,${style.eol}${indent}${entry(indent)}` };
+    return { start: last.end, end: last.end, text: `,${style2.eol}${indent}${entry(indent)}` };
   }
   return { start: last.end, end: last.end, text: `, ${entry(null)}` };
 }
 function removeAt(node, index) {
   const spans = spansOf(node);
-  const [open9, close] = bracketsOf(node);
-  if (spans.length === 1) return { start: node.start, end: node.end, text: open9 + close };
+  const [open10, close] = bracketsOf(node);
+  if (spans.length === 1) return { start: node.start, end: node.end, text: open10 + close };
   if (index > 0) return { start: spans[index - 1].end, end: spans[index].end, text: "" };
   return { start: spans[0].start, end: spans[1].start, text: "" };
 }
@@ -19627,21 +20714,21 @@ function lastIndexOf(node, key) {
 function editOne(text, op) {
   const root = treeOf(text);
   if (root === null || root.type !== "object") return null;
-  const style = { eol: eolOf(text), unit: unitOf(text) };
+  const style2 = { eol: eolOf(text), unit: unitOf(text) };
   const multiline = text.slice(root.start, root.end).includes("\n");
   const parentAt = lastIndexOf(root, op.parent);
   let edit;
   if (parentAt < 0) {
     if (op.op === "delete" || op.op === "remove") return null;
     const child = op.op === "append" ? serverEntry(op.entry.serverName) : member(op.name, scalar(op.value));
-    const open9 = op.op === "append" ? "[" : "{";
+    const open10 = op.op === "append" ? "[" : "{";
     const close = op.op === "append" ? "]" : "}";
-    edit = insertInto(text, root, member(op.parent, (indent) => containerText(open9, close, [child], indent, style)), style, multiline);
+    edit = insertInto(text, root, member(op.parent, (indent) => containerText(open10, close, [child], indent, style2)), style2, multiline);
   } else {
     const node = root.members[parentAt].value;
     if (op.op === "append" || op.op === "remove") {
       if (node.type !== "array") return null;
-      if (op.op === "append") edit = insertInto(text, node, serverEntry(op.entry.serverName), style, multiline);
+      if (op.op === "append") edit = insertInto(text, node, serverEntry(op.entry.serverName), style2, multiline);
       else {
         let index = -1;
         for (let i = node.items.length - 1; i >= 0 && index < 0; i--) {
@@ -19660,7 +20747,7 @@ function editOne(text, op) {
       } else if (at >= 0) {
         const value = node.members[at].value;
         edit = { start: value.start, end: value.end, text: JSON.stringify(op.value) };
-      } else edit = insertInto(text, node, member(op.name, scalar(op.value)), style, multiline);
+      } else edit = insertInto(text, node, member(op.name, scalar(op.value)), style2, multiline);
     }
   }
   return text.slice(0, edit.start) + edit.text + text.slice(edit.end);
@@ -19898,7 +20985,7 @@ async function runFiles(work, io, planned) {
 var failure5 = (code, message) => Object.assign(new Error(message), { code });
 async function withLock2(options, body) {
   const lock = await takeLock(options.stateDir, options.alive);
-  if (lock === null) throw failure5("locked", `another tune run holds the lock: ${join49(options.stateDir, LOCK_FILE)}`);
+  if (lock === null) throw failure5("locked", `another tune run holds the lock: ${join50(options.stateDir, LOCK_FILE)}`);
   try {
     return await body();
   } finally {
@@ -19908,7 +20995,7 @@ async function withLock2(options, body) {
 async function loadPlan2(stateDir2, planId) {
   if (!ID_PATTERN.test(planId)) return null;
   try {
-    const plan = JSON.parse(await readFile23(join49(stateDir2, PLANS_DIR, `${planId}.json`), "utf8"));
+    const plan = JSON.parse(await readFile25(join50(stateDir2, PLANS_DIR, `${planId}.json`), "utf8"));
     return plan !== null && plan.planId === planId && Array.isArray(plan.items) && Array.isArray(plan.files) ? plan : null;
   } catch {
     return null;
@@ -20038,56 +21125,31 @@ async function runTuneVerify(options) {
   });
 }
 
-// src/commands/open.ts
-import { spawn as spawn3 } from "node:child_process";
-function openerFor(platform, path) {
-  if (platform === "win32") return { command: "explorer.exe", args: [path] };
-  if (platform === "darwin") return { command: "open", args: [path] };
-  if (platform === "linux" || platform === "freebsd" || platform === "openbsd") return { command: "xdg-open", args: [path] };
-  return null;
-}
-function openInBrowser(path, platform = process.platform, start = spawn3) {
-  const opener = openerFor(platform, path);
-  if (opener === null) return Promise.resolve(false);
-  return new Promise((resolve14) => {
-    try {
-      const child = start(opener.command, opener.args, { detached: true, stdio: "ignore", windowsHide: true, shell: false });
-      child.once("error", () => resolve14(false));
-      child.once("spawn", () => {
-        child.unref();
-        resolve14(true);
-      });
-    } catch {
-      resolve14(false);
-    }
-  });
-}
-
 // src/commands/clean.ts
-import { lstat as lstat14, readdir as readdir18, realpath as realpath12 } from "node:fs/promises";
-import { join as join50 } from "node:path";
+import { lstat as lstat15, readdir as readdir19, realpath as realpath12 } from "node:fs/promises";
+import { join as join51 } from "node:path";
 var isMissing7 = (error) => error?.code === "ENOENT";
 async function lstatOrNull(path) {
   try {
-    return await lstat14(path);
+    return await lstat15(path);
   } catch (error) {
     if (isMissing7(error)) return null;
     throw error;
   }
 }
 async function cleanReports(path, boundary) {
-  const names2 = (await readdir18(path)).sort();
+  const names2 = (await readdir19(path)).sort();
   const base = (name) => name.replace(/\.[^.]*$/, "");
   let latest = null;
   for (const name of names2) {
-    const info = await lstat14(join50(path, name));
+    const info = await lstat15(join51(path, name));
     if (info.isFile() && (latest === null || base(name) > latest)) latest = base(name);
   }
   const removed = { name: "reports", files: 0, bytes: 0 };
   const kept = { name: "reports", files: 0, bytes: 0 };
   for (const name of names2) {
-    const full = join50(path, name);
-    const info = await lstat14(full);
+    const full = join51(path, name);
+    const info = await lstat15(full);
     if (info.isFile() && base(name) === latest) {
       kept.files++;
       kept.bytes += info.size;
@@ -20100,12 +21162,12 @@ async function cleanReports(path, boundary) {
   return { removed, kept };
 }
 async function cleanEntry(dir, boundary, spec, level, report, nowMs) {
-  const path = join50(dir, spec.name);
+  const path = join51(dir, spec.name);
   const info = await lstatOrNull(path);
   if (info === null) return;
   if (spec.name === "practice" && !info.isSymbolicLink()) {
     if (level === "clean") {
-      const pruned = await prunePractice(dir, nowMs);
+      const pruned = await prunePractice(dir, nowMs, { prepareReport: (groupId) => prepareGroupReport(dir, nowMs, groupId) });
       report.practice = { status: pruned.status };
       const size2 = await treeSize(path);
       report.kept.push({ name: spec.name, files: size2.files, bytes: size2.bytes });
@@ -20156,16 +21218,16 @@ async function clean(dir, level, nowMs = Date.now()) {
 }
 
 // src/commands/doctor.ts
-import { mkdir as mkdir17, rm as rm13, stat as stat13, writeFile as writeFile11 } from "node:fs/promises";
-import { join as join51 } from "node:path";
+import { mkdir as mkdir19, rm as rm13, stat as stat13, writeFile as writeFile11 } from "node:fs/promises";
+import { join as join52 } from "node:path";
 import * as zlib3 from "node:zlib";
 function hasZstd() {
   return typeof zlib3.createZstdDecompress === "function";
 }
 async function canWrite(dir) {
-  const probe = join51(dir, `.write-probe-${process.pid}`);
+  const probe = join52(dir, `.write-probe-${process.pid}`);
   try {
-    await mkdir17(dir, { recursive: true });
+    await mkdir19(dir, { recursive: true });
     await writeFile11(probe, "ok");
     await rm13(probe, { force: true });
     return true;
@@ -20210,14 +21272,14 @@ async function doctor(input) {
 }
 
 // src/commands/where.ts
-import { lstat as lstat15, readdir as readdir19 } from "node:fs/promises";
-import { join as join52 } from "node:path";
+import { lstat as lstat16, readdir as readdir20 } from "node:fs/promises";
+import { join as join53 } from "node:path";
 var isMissing8 = (error) => error?.code === "ENOENT";
 async function where(dir) {
   const report = { dir, exists: false, link: false, entries: [], files: 0, bytes: 0, others: [], noSaveResultsInOsTemp: true };
   let dirInfo;
   try {
-    dirInfo = await lstat15(dir);
+    dirInfo = await lstat16(dir);
   } catch (error) {
     if (!isMissing8(error)) throw error;
   }
@@ -20228,11 +21290,11 @@ async function where(dir) {
     const entry = { name: spec.name, kind: spec.kind, exists: false, link: false, files: 0, bytes: 0, removedBy: spec.removedBy, unreadable: false };
     if (inside2) {
       try {
-        const info = await lstat15(join52(dir, spec.name));
+        const info = await lstat16(join53(dir, spec.name));
         entry.exists = true;
         entry.link = info.isSymbolicLink();
         if (!entry.link) {
-          const size = await treeSize(join52(dir, spec.name));
+          const size = await treeSize(join53(dir, spec.name));
           entry.files = size.files;
           entry.bytes = size.bytes;
         }
@@ -20246,7 +21308,7 @@ async function where(dir) {
   }
   if (inside2) {
     const known4 = new Set(STATE_ENTRIES.map((spec) => spec.name));
-    report.others = (await readdir19(dir)).filter((name) => !known4.has(name)).sort();
+    report.others = (await readdir20(dir)).filter((name) => !known4.has(name)).sort();
   }
   return report;
 }
@@ -20280,7 +21342,7 @@ var printJson = (value) => {
   process.stdout.write(`${JSON.stringify(value, null, 2)}
 `);
 };
-function tuneRunArgs(command, rest) {
+function tuneRunArgs(command2, rest) {
   let lang = null;
   let rescan = false;
   const positional = [];
@@ -20296,13 +21358,13 @@ function tuneRunArgs(command, rest) {
     else positional.push(arg);
   }
   const [id, ...items] = positional;
-  if (id === void 0) return command === "undo" ? { lang, rescan, id: null, items: [] } : null;
+  if (id === void 0) return command2 === "undo" ? { lang, rescan, id: null, items: [] } : null;
   if (!ID_PATTERN.test(id) || new Set(items).size !== items.length) return null;
-  if (command === "apply" && items.length === 0 || command === "verify" && items.length > 0) return null;
+  if (command2 === "apply" && items.length === 0 || command2 === "verify" && items.length > 0) return null;
   return { lang, rescan, id, items };
 }
-async function run(command, rest, context) {
-  if (command === "doctor") {
+async function run(command2, rest, context) {
+  if (command2 === "doctor") {
     printJson(
       await doctor({
         env: context.env,
@@ -20314,15 +21376,15 @@ async function run(command, rest, context) {
     );
     return 0;
   }
-  if (command === "where" && rest.length === 0) {
+  if (command2 === "where" && rest.length === 0) {
     printJson(await where(stateDir(context.homedir)));
     return 0;
   }
-  if (command === "clean" && (rest.length === 0 || rest.length === 1 && rest[0] === "--all")) {
+  if (command2 === "clean" && (rest.length === 0 || rest.length === 1 && rest[0] === "--all")) {
     printJson(await clean(stateDir(context.homedir), rest[0] === "--all" ? "all" : "clean", context.clock?.nowMs ?? Date.now()));
     return 0;
   }
-  if (command === "badge") {
+  if (command2 === "badge") {
     const args2 = checkupArgs(rest, /* @__PURE__ */ new Set());
     if (args2 === null) return null;
     printJson(
@@ -20334,13 +21396,13 @@ async function run(command, rest, context) {
     );
     return 0;
   }
-  if (command === "notify" && (rest[0] === "on" || rest[0] === "off" || rest[0] === "status")) {
+  if (command2 === "notify" && (rest[0] === "on" || rest[0] === "off" || rest[0] === "status")) {
     const args2 = checkupArgs(rest.slice(1), /* @__PURE__ */ new Set());
     if (args2 === null) return null;
     printJson(await runNotify(rest[0], { env: context.env, homedir: context.homedir, stateDir: stateDir(context.homedir), lang: pickLang(args2.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale) }));
     return 0;
   }
-  if (command === "ignore" && (rest[0] === "add" || rest[0] === "remove" || rest[0] === "list")) {
+  if (command2 === "ignore" && (rest[0] === "add" || rest[0] === "remove" || rest[0] === "list")) {
     const action = rest[0];
     const rule2 = action === "list" ? null : rest[1] ?? null;
     const args2 = checkupArgs(rest.slice(action === "list" ? 1 : 2), /* @__PURE__ */ new Set());
@@ -20348,7 +21410,7 @@ async function run(command, rest, context) {
     printJson(await runIgnore(action, rule2, { stateDir: stateDir(context.homedir), lang: pickLang(args2.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale) }));
     return 0;
   }
-  if (command === "import" && (rest[0] === "add" || rest[0] === "remove" || rest[0] === "list")) {
+  if (command2 === "import" && (rest[0] === "add" || rest[0] === "remove" || rest[0] === "list")) {
     const action = rest[0];
     const target = action === "list" ? null : rest[1] ?? null;
     const args2 = checkupArgs(rest.slice(action === "list" ? 1 : 2), action === "add" ? /* @__PURE__ */ new Set(["--no-save"]) : /* @__PURE__ */ new Set());
@@ -20363,7 +21425,7 @@ async function run(command, rest, context) {
     else printJson(await runImportList(common));
     return 0;
   }
-  if (command === "deep-hints") {
+  if (command2 === "deep-hints") {
     const args2 = checkupArgs(rest, TUNE_PLAN_FLAGS);
     if (args2 === null) return null;
     printJson(
@@ -20383,7 +21445,7 @@ async function run(command, rest, context) {
     );
     return 0;
   }
-  if (command === "tune" && rest[0] === "plan") {
+  if (command2 === "tune" && rest[0] === "plan") {
     const args2 = checkupArgs(rest.slice(1), TUNE_PLAN_FLAGS);
     if (args2 === null) return null;
     printJson(
@@ -20403,7 +21465,7 @@ async function run(command, rest, context) {
     );
     return 0;
   }
-  if (command === "tune" && (rest[0] === "apply" || rest[0] === "undo" || rest[0] === "verify")) {
+  if (command2 === "tune" && (rest[0] === "apply" || rest[0] === "undo" || rest[0] === "verify")) {
     const which = rest[0];
     const args2 = tuneRunArgs(which, rest.slice(1));
     if (args2 === null) return null;
@@ -20425,7 +21487,7 @@ async function run(command, rest, context) {
     else printJson(await runTuneVerify({ ...options, workId: args2.id }));
     return 0;
   }
-  if (command === "practice") {
+  if (command2 === "practice") {
     const args2 = practiceArgs(rest);
     if (args2 === null) {
       process.stderr.write("Unknown or invalid practice command.\n");
@@ -20440,6 +21502,7 @@ async function run(command, rest, context) {
       stateDir: stateDir(context.homedir),
       tmpdir: context.tmpdir ?? tmpdir8(),
       nowMs: () => context.clock?.nowMs ?? Date.now(),
+      timeZone: context.clock?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
       lang,
       entryFile: context.entryFile ?? process.argv[1] ?? "",
       cwd: cwd ?? process.cwd(),
@@ -20448,10 +21511,10 @@ async function run(command, rest, context) {
     printJson(outcome.body);
     return outcome.code;
   }
-  const args = command === "checkup" ? checkupArgs(rest) : null;
+  const args = command2 === "checkup" ? checkupArgs(rest) : null;
   if (args !== null) {
     const platform = context.platform ?? process.platform;
-    const open9 = context.open ?? ((path) => openInBrowser(path, platform));
+    const open10 = context.open ?? ((path) => openInBrowser(path, platform));
     const outcome = await runCheckup({
       env: context.env,
       homedir: context.homedir,
@@ -20464,7 +21527,7 @@ async function run(command, rest, context) {
       rescan: args.flags.has("--rescan"),
       entryFile: context.entryFile ?? process.argv[1] ?? "",
       ...context.managedDir === void 0 ? {} : { managedDir: context.managedDir },
-      ...args.flags.has("--no-open") ? {} : { open: open9 }
+      ...args.flags.has("--no-open") ? {} : { open: open10 }
     });
     printJson({ summary: outcome.summary, run: outcome.run });
     return 0;
@@ -20477,22 +21540,22 @@ async function main(argv, context = { env: process.env, homedir: homedir() }) {
 `);
     return 2;
   }
-  const [command, ...rest] = argv;
-  if (command === "--version" || command === "version") {
+  const [command2, ...rest] = argv;
+  if (command2 === "--version" || command2 === "version") {
     process.stdout.write(`${PROGRAM_VERSION}
 `);
     return 0;
   }
   let code;
   try {
-    code = await run(command, rest, context);
+    code = await run(command2, rest, context);
   } catch (error) {
     const err = error;
     printJson({ error: { code: err.code ?? "unexpected", message: err instanceof Error ? err.message : String(error) } });
     return 1;
   }
   if (code !== null) return code;
-  process.stderr.write(`Unknown command: ${[command ?? "(none)", ...rest].join(" ")}
+  process.stderr.write(`Unknown command: ${[command2 ?? "(none)", ...rest].join(" ")}
 `);
   return 64;
 }

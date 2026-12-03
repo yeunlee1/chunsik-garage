@@ -10,7 +10,9 @@ export const EXAM_RULES_VERSION = "1.0.0";
 /** 문항 묶음(세 저장소·생성기) 버전 */
 export const SUITE_VERSION = "1.0.0";
 
-export type PracticeTool = "codex";
+export type PracticeTool = "codex" | "claude-code";
+export const isPracticeTool = (value: unknown): value is PracticeTool => value === "codex" || value === "claude-code";
+export const practiceToolName = (tool: PracticeTool): string => tool === "claude-code" ? "Claude Code" : "Codex";
 export type PracticeLang = "ko" | "en";
 
 export interface CostCap {
@@ -23,6 +25,7 @@ export interface PlanConditions {
   /** 운영체제와 버전(예: win32 10.0.26300) */
   os: string;
   tool: PracticeTool;
+  groupId?: string;
   executable: {
     /** 실제 실행 파일의 절대 경로 */
     path: string;
@@ -112,5 +115,5 @@ export interface ItemRecord {
   /** 고정한 제출 묶음(풀이 폴더 밖)과 감독자가 따로 보관한 목록 지문 */
   frozen?: { dir: string; fingerprint: string } | null;
   /** 실행 상태 요약(원시 출력 없음) */
-  run?: { outcome: string; exitCode: number | null; usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number } | null; brokenLines: number; outputIncomplete: boolean; unreaped: boolean } | null;
+  run?: { outcome: string; exitCode: number | null; usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number } | null; brokenLines: number; outputIncomplete: boolean; unreaped: boolean; exited?: boolean } | null;
 }

@@ -1,8 +1,11 @@
 // Claude Code 기록을 모아 세션 요약 목록과 읽은 양을 낸다. 바뀐 파일만 다시 읽고, 결과는 정규화한 경로 차례다(설계 8, 9.2~9.4, 9.8, 20.1)
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { open, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { workspaceOf, type OriginEntry, type OriginIndex } from "../practice/origin.ts";
 import { makeWindows, type LocalDate } from "../adapters/common/dates.ts";
 import { readLines } from "../adapters/common/lines.ts";
-import { claudeHome, listClaudeFiles, type FileList } from "../adapters/claude/locate.ts";
+import { claudeHome, listClaudeFiles, type FileList, type LogFile } from "../adapters/claude/locate.ts";
 import { mostlyBroken, CLAUDE_USAGE_MARKERS } from "../adapters/claude/observation.ts";
 import { CLAUDE_PARSER_VERSION, ClaudeSessionParser } from "../adapters/claude/parser.ts";
 import type { SessionSummary } from "../adapters/types.ts";
@@ -51,6 +54,7 @@ export interface ClaudeCollectResult {
   read: ClaudeReadStats;
   visibleFrom: LocalDate | null;
   overlappingSessions: number;
+  practice?: { excluded: number; uncertain: boolean };
 }
 
 export const CLAUDE_PARSER_ID = `claude-code@${CLAUDE_PARSER_VERSION}`;
@@ -60,15 +64,154 @@ export function unreadableCount(read: ClaudeReadStats): number {
   return read.unreadableFiles.length + read.unreadableDirs.length;
 }
 
-export async function collectClaude(options: CollectOptions): Promise<ClaudeCollectResult> {
+/** 끝난 시험 기록이 이만큼보다 늦게 바뀌었으면 끝난 뒤 이어 쓴 것으로 본다(Codex 수집과 같다) */
+const MIXED_MARGIN_MS = 10_000;
+/** 문항 폴더를 등록하기 이만큼 전보다 앞서 바뀐 기록은 같은 폴더여도 시험이 아니다 */
+const REGISTER_MARGIN_MS = 60_000;
+/** 첫 안내 표식을 찾으려고 기록 앞에서부터 읽는 크기 한도 */
+const MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
+
+/**
+ * 기록 앞쪽의 사람 입력(세 개까지)에 첫 안내 표식이 있는지. 도구 결과나 어시스턴트 출력에 인용된 것은 보지 않는다.
+ * 앞에서부터 한도만큼만 읽는다. 사람 입력 세 개를 보기 전에 한도에 닿았거나 읽지 못하면 가를 수 없어 unknown이다
+ */
+async function hasMarker(path: string, size: number, markers: readonly string[]): Promise<"yes" | "no" | "unknown"> {
+  if (markers.length === 0) return "no";
+  let text: string;
+  let whole: boolean;
+  try {
+    const handle = await open(path, "r");
+    try {
+      // 목록을 만든 뒤 늘어났는지도 알도록 한 바이트 더 읽어 본다
+      const length = Math.min(size + 1, MARKER_SCAN_LIMIT);
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, 0);
+      whole = bytesRead < length;
+      text = buffer.subarray(0, bytesRead).toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return "unknown";
+  }
+  const lines = text.split("\n");
+  // 끝까지 읽지 못했으면 마지막 줄은 잘렸을 수 있다
+  if (!whole) lines.pop();
+  let seen = 0;
+  for (const raw of lines) {
+    let line: unknown;
+    try {
+      line = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (typeof line !== "object" || line === null || (line as { type?: unknown }).type !== "user") continue;
+    const message = (line as { message?: { role?: unknown; content?: unknown } }).message;
+    if (message?.role !== "user") continue;
+    const content = message.content;
+    const texts = typeof content === "string"
+      ? [content]
+      : Array.isArray(content)
+        ? content.flatMap((block: unknown) => (typeof block === "object" && block !== null && (block as { type?: unknown }).type === "text" && typeof (block as { text?: unknown }).text === "string" ? [(block as { text: string }).text] : []))
+        : [];
+    // 도구 결과만 든 줄은 사람 입력이 아니다
+    if (texts.length === 0) continue;
+    if (texts.some((value) => markers.some((marker) => value.includes(marker)))) return "yes";
+    if (++seen >= 3) return "no";
+  }
+  return whole ? "no" : "unknown";
+}
+
+/** 읽지 못한 파일의 경로에서 시험 세션을 찾는다(하위 세션은 부모 폴더 이름으로) */
+function examOfPath(path: string, byId: ReadonlyMap<string, OriginEntry>): OriginEntry | undefined {
+  const dir = dirname(path);
+  return basename(dir) === "subagents" ? byId.get(basename(dirname(dir))) : byId.get(basename(path, ".jsonl"));
+}
+
+/**
+ * 2교시 Claude 시험 기록을 세기 전에 가른다. 이름(사전에 정한 세션 ID, 하위 세션은 부모 폴더)이 등록된 것은 읽지 않고 빼고,
+ * 이름이 달라도 읽어 보니 첫 cwd가 등록 뒤의 문항 폴더이거나, cwd가 없고 첫 안내 표식이 있으면 뺀다(Codex 수집과 같은 근거).
+ * 진행 중이거나 끝을 적지 못한 시험은 빼기만 한다. 끝난 시험 기록이 끝난 뒤 바뀌었으면(종료 바이트·지문, 없으면 끝난 시각으로 본다) 일반 사용과 섞인 것이라 uncertain이다
+ */
+export async function collectClaude(options: CollectOptions & { practice?: OriginIndex }): Promise<ClaudeCollectResult> {
   const home = claudeHome(options.env, options.homedir);
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
-  const list = await listClaudeFiles(home, options.rescan ? null : windows.collectStartLowerBoundMs);
-  return collectFromList(home, list, options);
+  const entries = (options.practice?.records ?? []).filter((record) => record.tool === "claude-code").flatMap((record) => record.entries);
+  const byId = new Map(entries.filter((entry) => entry.threadId !== null).map((entry) => [entry.threadId!, entry]));
+  const list = await listClaudeFiles(home, options.rescan ? null : windows.collectStartLowerBoundMs, byId.size === 0 ? undefined : (id) => byId.has(id));
+  if (entries.length === 0) return collectFromList(home, list, options);
+
+  const changedAfterEnd = async (file: LogFile, entry: OriginEntry): Promise<boolean> => {
+    const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
+    if (!Number.isFinite(ended)) return false;
+    if (file.kind === "main" && typeof entry.endBytes === "number" && typeof entry.endDigest === "string") {
+      if (file.size !== entry.endBytes) return true;
+      const bytes = await readFile(file.path).catch(() => null);
+      return bytes === null || createHash("sha256").update(bytes).digest("hex") !== entry.endDigest;
+    }
+    // 종료 지문이 없는 본 기록과 하위 세션 기록은 끝난 시각 뒤에 바뀌었는지로 본다
+    return file.mtimeMs > ended + MIXED_MARGIN_MS;
+  };
+  let uncertain = false;
+  let byName = 0;
+  const ordinary: LogFile[] = [];
+  for (const file of list.files) {
+    const entry = byId.get(file.parentSessionId ?? file.sessionId);
+    if (entry === undefined) {
+      ordinary.push(file);
+      continue;
+    }
+    byName++;
+    if (await changedAfterEnd(file, entry)) uncertain = true;
+  }
+  // 크기도 보지 못한 시험 기록은 빼되, 끝난 문항이면 끝난 뒤 바뀌었는지 알 수 없다
+  const unreadableFiles: string[] = [];
+  for (const path of list.unreadableFiles) {
+    const entry = examOfPath(path, byId);
+    if (entry === undefined) {
+      unreadableFiles.push(path);
+      continue;
+    }
+    byName++;
+    if (entry.endedAt !== null) uncertain = true;
+  }
+
+  const workspaces = entries.map((entry) => entry.workspace);
+  const since = new Map<string, number>();
+  for (const entry of entries) {
+    const at = Date.parse(entry.registeredAt);
+    if (Number.isFinite(at)) since.set(entry.workspace, at);
+  }
+  const markers = entries.map((entry) => entry.marker).filter((marker) => marker !== "");
+  const earliest = Math.min(...since.values());
+  let copied = 0;
+  // 시험 등록 뒤에 바뀌었는데 표식을 가를 수 없던 기록(앞부분이 너무 크거나 읽지 못함). 평소 사용으로 세되 귀속 불명이다
+  let undecided = 0;
+  const recent = (file: LogFile): boolean => file.mtimeMs >= earliest - REGISTER_MARGIN_MS;
+  const byContent = async (summary: SessionSummary, file: LogFile): Promise<boolean> => {
+    const root = workspaceOf(summary.cwd, workspaces);
+    if (root !== null) {
+      const at = since.get(root);
+      return at === undefined || file.mtimeMs >= at - REGISTER_MARGIN_MS;
+    }
+    if (summary.cwd !== null && !recent(file)) return false;
+    const found = await hasMarker(file.path, file.size, markers);
+    if (found === "unknown") {
+      if (recent(file)) undecided++;
+      return false;
+    }
+    if (found === "no") return false;
+    // 다른 폴더가 적혀 있어도 시험 등록 뒤에 바뀐 기록에 첫 안내 표식이 남았으면 시험 기록의 사본이거나 재개한 것이다. 빼되, 일반 사용과 섞였을 수 있어 귀속 불명이다
+    if (summary.cwd !== null) copied++;
+    return true;
+  };
+  const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options, byContent);
+  return { ...result, practice: { excluded: byName + (result.practice?.excluded ?? 0), uncertain: uncertain || copied > 0 || undecided > 0 } };
 }
 
 /** 파일 목록을 받아 모은다. 목록의 차례와 상관없이 정규화한 경로 차례로 읽고 낸다. */
-export async function collectFromList(home: string, list: FileList, options: CollectOptions): Promise<ClaudeCollectResult> {
+/** 파일마다 요약을 얻은 뒤 exam이 참이면 2교시 시험 기록이라 요약·읽은 양에 넣지 않고 practice.excluded로만 센다 */
+export async function collectFromList(home: string, list: FileList, options: CollectOptions, exam?: (summary: SessionSummary, file: LogFile) => Promise<boolean>): Promise<ClaudeCollectResult> {
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
   const cacheDir = options.cacheDir === null ? null : join(options.cacheDir, "claude-code");
   const files = [...list.files].sort((a, b) => (a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0));
@@ -78,9 +221,17 @@ export async function collectFromList(home: string, list: FileList, options: Col
   let bytes = 0;
   let fromCache = 0;
   let inProgress = 0;
+  let examFiles = 0;
+  let examBytes = 0;
   const markUnreadable = (path: string, size: number): void => {
     unreadableFiles.push(path);
     unreadableFileBytes += size;
+  };
+  const isExam = async (summary: SessionSummary, file: LogFile): Promise<boolean> => {
+    if (exam === undefined || !(await exam(summary, file))) return false;
+    examFiles++;
+    examBytes += file.size;
+    return true;
   };
 
   for (const file of files) {
@@ -91,6 +242,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
         if (!options.rescan && key !== null) {
           const hit = await loadCached(cacheDir, key);
           if (hit !== null) {
+            if (await isExam(hit.summary, file)) continue;
             summaries.push(hit.summary);
             bytes += hit.bytesRead;
             fromCache++;
@@ -116,12 +268,15 @@ export async function collectFromList(home: string, list: FileList, options: Col
         { markers: CLAUDE_USAGE_MARKERS },
       );
       const summary = parser.finish(outcome.tail, outcome.inProgress);
-      summaries.push(summary);
-      bytes += outcome.bytesRead;
-      // 읽는 동안 줄어 연 크기까지 읽지 못했으면 앞부분만 읽은 것이라 읽지 못한 파일로도 센다(관측이 빠짐없다고 하지 않게)
-      if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
+      const examRecord = await isExam(summary, file);
+      if (!examRecord) {
+        summaries.push(summary);
+        bytes += outcome.bytesRead;
+        // 읽는 동안 줄어 연 크기까지 읽지 못했으면 앞부분만 읽은 것이라 읽지 못한 파일로도 센다(관측이 빠짐없다고 하지 않게)
+        if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
+      }
       if (outcome.inProgress) {
-        inProgress++;
+        if (!examRecord) inProgress++;
         continue;
       }
       if (key !== null && cacheDir !== null && outcome.sizeAtOpen === file.size && outcome.mtimeMsAtOpen === file.mtimeMs) {
@@ -144,8 +299,8 @@ export async function collectFromList(home: string, list: FileList, options: Col
     detected: list.projectsFound,
     summaries,
     read: {
-      files: files.length + list.unreadableFiles.length,
-      listedBytes: files.reduce((sum, file) => sum + file.size, 0),
+      files: files.length - examFiles + list.unreadableFiles.length,
+      listedBytes: files.reduce((sum, file) => sum + file.size, 0) - examBytes,
       bytes,
       fromCache,
       inProgress,
@@ -157,6 +312,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
     },
     visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]!),
     overlappingSessions: overlappingSessions(summaries),
+    ...(exam === undefined ? {} : { practice: { excluded: examFiles, uncertain: false } }),
   };
 }
 

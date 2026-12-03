@@ -61,6 +61,7 @@ export function pickConditions(input: PlanConditions): PlanConditions {
   return {
     os: String(input.os),
     tool: input.tool,
+    ...(input.groupId === undefined ? {} : { groupId: input.groupId }),
     executable: {
       path: String(executable.path),
       version: executable.version ?? null,
@@ -102,6 +103,16 @@ async function readJson(path: string): Promise<JsonRead> {
 }
 
 const isNullableString = (value: unknown): boolean => value === null || typeof value === "string";
+/**
+ * 이 프로그램이 쓰는 시각 모양(toISOString)인지. 바뀐 기록의 원문이 시각 칸으로 조회에 나가거나 취소 요청으로 읽히지 않게 한다.
+ * 달력에 없는 날(2월 31일 같은 것)은 Date.parse가 다음 날로 넘겨 읽으므로, 다시 쓴 모양이 원문과 같을 때만 받는다
+ */
+const isIsoTime = (value: unknown): value is string => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value;
+};
+const isNullableIsoTime = (value: unknown): boolean => value === null || isIsoTime(value);
 const isApproval = (value: unknown): value is Approval | null =>
   value === null || (typeof value === "object" && typeof (value as Approval).at === "string" && typeof (value as Approval).fingerprint === "string");
 
@@ -110,7 +121,8 @@ const isNullableSha = (value: unknown): boolean => value === null || (typeof val
 /** 저장된 조건의 자료형을 칸마다 본다 */
 export function isConditions(value: unknown): value is PlanConditions {
   const c = value as PlanConditions | null;
-  if (typeof c !== "object" || c === null || typeof c.os !== "string" || c.tool !== "codex") return false;
+  if (typeof c !== "object" || c === null || typeof c.os !== "string" || (c.tool !== "codex" && c.tool !== "claude-code")) return false;
+  if (c.groupId !== undefined && (typeof c.groupId !== "string" || !c.groupId.startsWith("g-") || !isPracticeId(c.groupId.slice(2)))) return false;
   const e = c.executable as PlanConditions["executable"] | null;
   if (typeof e !== "object" || e === null || typeof e.path !== "string" || !isNullableString(e.version) || !isNullableSha(e.fingerprint)) return false;
   if (!Array.isArray(e.shellArgs) || !e.shellArgs.every((arg) => typeof arg === "string")) return false;
@@ -141,7 +153,7 @@ const isExam = (value: unknown, examId: string): value is ExamRecord => {
   const exam = value as ExamRecord | null;
   return (
     typeof exam === "object" && exam !== null && exam.examSchema === EXAM_SCHEMA && exam.examId === examId && isPracticeId(exam.planId) && typeof exam.planFingerprint === "string" && SHA256.test(exam.planFingerprint) &&
-    typeof exam.createdAt === "string" && EXAM_PHASES.includes(exam.phase) && isNullableString(exam.cancelRequestedAt) && isNullableString(exam.finishedAt) && isNullableString(exam.reason) && (exam.hiddenSeed === undefined || isNullableString(exam.hiddenSeed))
+    isIsoTime(exam.createdAt) && EXAM_PHASES.includes(exam.phase) && isNullableIsoTime(exam.cancelRequestedAt) && isNullableIsoTime(exam.finishedAt) && isNullableString(exam.reason) && (exam.hiddenSeed === undefined || isNullableString(exam.hiddenSeed))
   );
 };
 
@@ -338,6 +350,14 @@ async function breakStale(path: string, seen: LockSeen, alive: (pid: number) => 
  */
 export async function takePracticeLock(stateDir: string, options: LockOptions = {}): Promise<PracticeLock | null> {
   return takeFileLock(join(practiceDir(stateDir), "lock"), options);
+}
+
+/**
+ * 성적표 게시 차례. 성적표 파일은 2교시 잠금 밖에서 쓰므로(느린 쓰기가 취소·기동을 막지 않게), 쓰는 쪽과 정리는 이 잠금으로 차례를 지킨다.
+ * 2교시 잠금과 함께 쥘 때는 늘 이것을 먼저 잡는다
+ */
+export async function takeReportLock(stateDir: string, options: LockOptions = {}): Promise<PracticeLock | null> {
+  return takeFileLock(join(practiceDir(stateDir), "report.lock"), options);
 }
 
 /** 같은 방식(배타 게시·주인 확인·버려진 잠금만 치움)의 잠금을 다른 자리에 잡는다. 감독자 잠금(exams/<번호>/supervisor.lock)이 쓴다 */
@@ -693,6 +713,40 @@ export async function startExam(stateDir: string, request: StartRequest, clock: 
     if ((error as NodeJS.ErrnoException).code === "ESTORAGE") return { status: "storage_error" };
     throw error;
   }
+}
+
+export type PlanCancel =
+  | { state: "none" | "broken"; examId: string | null }
+  | { state: "requested" | "closed" | "finished"; examId: string };
+
+/**
+ * 2교시 잠금을 쥔 쪽에서 부른다(held로 잠금이 아직 자기 것인지 쓰기 직전에 본다). 이 계획의 회차에 취소를 적는다.
+ * 끝나지 않은 회차는 취소 시각을 적어 감독자가 처리하게 하고(requested), 연결만 게시되고 시험 기록이 없는 예약(띄우기 전에 끊긴 것)은
+ * 취소된 회차로 닫아(closed) 다른 계획의 시작을 막지 않게 한다. 회차가 없으면 none, 이미 끝났으면 finished, 연결·기록이 깨졌으면 broken이다
+ */
+export async function cancelPlanExamLocked(stateDir: string, planId: string, at: string, held: () => Promise<boolean>): Promise<PlanCancel> {
+  const linked = await readLink(stateDir, planId);
+  if (linked.status === "missing") return { state: "none", examId: null };
+  if (linked.status === "broken") return { state: "broken", examId: null };
+  const examId = linked.value.examId;
+  const existing = await readExam(stateDir, examId);
+  if (existing.status === "broken") return { state: "broken", examId };
+  if (existing.status === "ok") {
+    const exam = existing.value;
+    if (exam.planId !== planId) return { state: "broken", examId };
+    // 채점에 들어간 회차는 직접 취소(requestCancel)와 같이 이미 끝난 것으로 본다
+    if (exam.phase === "grading" || !ACTIVE_EXAM_PHASES.includes(exam.phase)) return { state: "finished", examId };
+    if (exam.cancelRequestedAt === null) {
+      if (!(await held())) throw Object.assign(new Error("practice lock lost"), { code: "ELOCKLOST" });
+      await saveExam(stateDir, { ...exam, cancelRequestedAt: at });
+    }
+    return { state: "requested", examId };
+  }
+  const plan = await readPlan(stateDir, planId);
+  if (plan.status !== "ok") return { state: "broken", examId };
+  if (!(await held())) throw Object.assign(new Error("practice lock lost"), { code: "ELOCKLOST" });
+  await saveExam(stateDir, { ...reservation(plan.value, examId, { nowMs: Date.parse(at) }), phase: "cancelled", cancelRequestedAt: at, finishedAt: at, reason: "user_cancelled" });
+  return { state: "closed", examId };
 }
 
 function reservation(plan: PlanRecord, examId: string, clock: PracticeClock): ExamRecord {

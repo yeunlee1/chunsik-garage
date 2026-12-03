@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
 import { writeDurable } from "../tune/work.ts";
 import { isItemKey, type PracticeItemKey } from "./item-keys.ts";
+import { isPracticeTool, type PracticeTool } from "./types.ts";
 import { isPracticeId, practiceDir } from "./state.ts";
 
 export interface OriginEntry {
@@ -27,7 +28,7 @@ export interface OriginEntry {
 
 export interface OriginRecord {
   examId: string;
-  tool: "codex";
+  tool: PracticeTool;
   entries: OriginEntry[];
 }
 
@@ -53,17 +54,19 @@ async function readRecord(stateDir: string, examId: string): Promise<OriginRecor
   }
   try {
     const value = JSON.parse(text) as OriginRecord;
-    return value?.examId === examId && value.tool === "codex" && Array.isArray(value.entries) && value.entries.every(isEntry) ? value : "broken";
+    return value?.examId === examId && isPracticeTool(value.tool) && Array.isArray(value.entries) && value.entries.every(isEntry) ? value : "broken";
   } catch {
     return "broken";
   }
 }
 
-async function update(stateDir: string, examId: string, change: (record: OriginRecord) => OriginRecord): Promise<void> {
+async function update(stateDir: string, examId: string, change: (record: OriginRecord) => OriginRecord, tool?: PracticeTool): Promise<void> {
   if (!isPracticeId(examId)) throw new Error("invalid exam id");
   const current = await readRecord(stateDir, examId);
   if (current === "broken") throw new Error("origin record broken");
-  const next = change(current === "missing" ? { examId, tool: "codex", entries: [] } : current);
+  if (current === "missing" && tool === undefined) throw new Error("origin record missing");
+  if (current !== "missing" && tool !== undefined && current.tool !== tool) throw new Error("origin tool mismatch");
+  const next = change(current === "missing" ? { examId, tool: tool!, entries: [] } : current);
   await mkdir(originsDir(stateDir), { recursive: true });
   await writeDurable(originPath(stateDir, examId), `${JSON.stringify(next, null, 2)}\n`);
 }
@@ -71,12 +74,12 @@ async function update(stateDir: string, examId: string, change: (record: OriginR
 /** 응시 CLI를 띄우기 전에 문항을 등록한다(같은 문항은 다시 등록해도 하나다) */
 const sameSlot = (entry: OriginEntry, item: PracticeItemKey, round: number): boolean => entry.item === item && (entry.round ?? 1) === round;
 
-export async function registerOrigin(stateDir: string, examId: string, entry: Omit<OriginEntry, "threadId" | "endedAt" | "endBytes" | "workspace"> & { workspace: string }): Promise<void> {
+export async function registerOrigin(stateDir: string, examId: string, entry: Omit<OriginEntry, "threadId" | "endedAt" | "endBytes" | "workspace"> & { workspace: string }, tool: PracticeTool = "codex", threadId: string | null = null): Promise<void> {
   const round = entry.round ?? 1;
   await update(stateDir, examId, (record) => ({
     ...record,
-    entries: [...record.entries.filter((old) => !sameSlot(old, entry.item, round)), { ...entry, round, workspace: normalizePath(entry.workspace), threadId: null, endedAt: null, endBytes: null }],
-  }));
+    entries: [...record.entries.filter((old) => !sameSlot(old, entry.item, round)), { ...entry, round, workspace: normalizePath(entry.workspace), threadId, endedAt: null, endBytes: null }],
+  }), tool);
 }
 
 /** 첫 thread.started의 실제 ID를 보강한다 */
@@ -145,6 +148,7 @@ export function codexExclusion(index: OriginIndex): CodexExclusion {
   const workspaceSince = new Map<string, number>();
   const markers: string[] = [];
   for (const record of index.records) {
+    if (record.tool !== "codex") continue;
     for (const entry of record.entries) {
       workspaces.push(entry.workspace);
       const since = Date.parse(entry.registeredAt);

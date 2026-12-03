@@ -4,16 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectedRealDir, removeTree } from "../state/folder.ts";
 import { writeDurable } from "../tune/work.ts";
-import { DETAIL_KEEP_MS, SUMMARY_KEEP_MS } from "./result.ts";
-import { examDir, isPracticeId, loadExam, planPath, practiceDir, readPracticeIndex, saveExam, startLinkPath, takePracticeLock } from "./state.ts";
-import { loadResult, sweepExpiredWorkspaces } from "./supervisor.ts";
-import { ACTIVE_EXAM_PHASES, type ExamRecord } from "./types.ts";
+import { groupDir, groupReportPath, listGroups } from "./group.ts";
+import { DETAIL_KEEP_MS, SUMMARY_KEEP_MS, summaryFields } from "./result.ts";
+import { examDir, isPracticeId, loadExam, loadPlan, planPath, practiceDir, readPracticeIndex, saveExam, startLinkPath, takePracticeLock, takeReportLock } from "./state.ts";
+import { keepWriterEvidence, loadResult, sweepExpiredWorkspaces } from "./supervisor.ts";
+import { ACTIVE_EXAM_PHASES, type ExamRecord, type PracticeTool } from "./types.ts";
 
 /** 만료 뒤 남기는 요약(exams/<번호>/summary.json). 숫자 성적·근거는 없다 */
 export interface ExamSummary {
   examId: string;
   finishedAt: string;
-  tool: "codex";
+  tool: PracticeTool;
   outcome: string;
   examRulesVersion: string | null;
   suiteVersion: string | null;
@@ -36,8 +37,9 @@ const summaryPath = (stateDir: string, examId: string): string => join(examDir(s
 export async function loadSummary(stateDir: string, examId: string): Promise<ExamSummary | null> {
   if (!isPracticeId(examId)) return null;
   try {
-    const value = JSON.parse(await readFile(summaryPath(stateDir, examId), "utf8")) as ExamSummary;
-    return value?.examId === examId && typeof value.finishedAt === "string" ? value : null;
+    const value = JSON.parse(await readFile(summaryPath(stateDir, examId), "utf8")) as ExamSummary | null;
+    // 바뀐 파일의 원문이 조회에 나가지 않게, 정해 둔 칸만 모양을 다시 확인해 싣는다
+    return value?.examId === examId ? summaryFields(examId, value) : null;
   } catch {
     return null;
   }
@@ -63,13 +65,25 @@ const exists = async (path: string): Promise<boolean> => {
  * 만료된 2교시 자료를 지운다. 2교시 잠금 안에서 하고, 진행 중 회차와 읽지 못한 회차는 건드리지 않는다.
  * 지우기는 상태 폴더 밖과 링크의 대상을 건드리지 않는 removeTree를 쓴다. 출처 색인(origins)은 1교시 제외에 쓰므로 여기서 지우지 않는다
  */
-export async function prunePractice(stateDir: string, nowMs: number, options: { tmpRoot?: string } = {}): Promise<PruneReport> {
+/**
+ * prepareReport: 2교시 잠금 안에서 접수 성적표를 저장된 사실로 만들고(쓰지는 않는다) 그 화면을 쓸 함수를 돌려준다(보일 것이 없으면 null).
+ * 돌려준 함수는 2교시 잠금을 놓은 뒤 게시 차례 안에서 부른다(쓰지 못하면 false). 주지 않았거나 보일 것이 없거나 쓰지 못하면 만료된 행이 있는 성적표는 지운다
+ */
+export async function prunePractice(stateDir: string, nowMs: number, options: { tmpRoot?: string; prepareReport?: (groupId: string) => Promise<(() => Promise<boolean>) | null> } = {}): Promise<PruneReport> {
   const report: PruneReport = { status: "ok", detailsRemoved: [], examsRemoved: [], plansRemoved: 0, failed: [] };
   if (!(await exists(practiceDir(stateDir)))) return report;
   const info = await lstat(practiceDir(stateDir));
   if (info.isSymbolicLink() || !info.isDirectory()) return { ...report, status: "link" };
+  // 성적표를 쓰는 쪽과 같은 차례(게시 차례 → 2교시 잠금)를 지킨다. 지우거나 다시 쓴 성적표 위에 앞서 그린 화면이 다시 써지지 않게 한다
+  const order = await takeReportLock(stateDir);
+  if (order === null) return { ...report, status: "locked" };
   const lock = await takePracticeLock(stateDir);
-  if (lock === null) return { ...report, status: "locked" };
+  if (lock === null) {
+    await order.release();
+    return { ...report, status: "locked" };
+  }
+  // 만료된 행을 뺀 성적표는 2교시 잠금 안에서 만들어 두고, 잠금을 놓은 뒤 게시 차례 안에서 쓴다
+  const rewrites: { groupId: string; publish: (() => Promise<boolean>) | null }[] = [];
   try {
     const boundary = await expectedRealDir(stateDir);
     const index = await readPracticeIndex(stateDir);
@@ -93,20 +107,48 @@ export async function prunePractice(stateDir: string, nowMs: number, options: { 
           // 문항 기록을 지우기 전에, 남은 임시 문항 폴더를 실제 경로·표식을 다시 확인해 지운다
           await sweepExpiredWorkspaces(stateDir, exam.examId, options.tmpRoot ?? tmpdir());
           const result = await loadResult(stateDir, exam.examId);
-          const summary: ExamSummary = { examId: exam.examId, finishedAt: exam.finishedAt ?? exam.createdAt, tool: "codex", outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null };
+          // 요약 칸은 정해 둔 모양만 쓴다(성적 파일의 버전 칸 같은 데 든 원문이 요약으로 옮겨 가지 않게)
+          const summary = summaryFields(exam.examId, { finishedAt: exam.finishedAt ?? exam.createdAt, tool: result?.examinee ?? (await loadPlan(stateDir, exam.planId))?.conditions.tool ?? "codex", outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null });
           if (!(await lock.held())) break;
           // 요약을 먼저 쓰고 자세한 것을 지운다(중간에 끊겨도 요약은 남는다)
-          await writeDurable(summaryPath(stateDir, exam.examId), `${JSON.stringify(summary, null, 2)}\n`);
+          if (summary !== null) await writeDurable(summaryPath(stateDir, exam.examId), `${JSON.stringify(summary, null, 2)}\n`);
+          // 문항 기록을 지워도 접수의 다음 도구가 앞 작성자의 종료를 같은 근거로 판정하도록 종료 증거만 따로 남긴다
+          await keepWriterEvidence(stateDir, exam.examId);
           // 회차 기록의 숨은 난수도 지운다(만료 뒤에는 채점 근거를 되살릴 수 없게)
           if (exam.hiddenSeed) await saveExam(stateDir, { ...exam, hiddenSeed: null });
           for (const name of await readdir(dir)) {
-            if (name === "exam.json" || name === "summary.json") continue;
+            if (name === "exam.json" || name === "summary.json" || name === "writers.json") continue;
             await removeTree(join(dir, name), boundary);
           }
           report.detailsRemoved.push(exam.examId);
         }
       } catch (error) {
         report.failed.push({ name: exam.examId, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
+      }
+    }
+    // 파생 성적표에도 상세 점수가 들어 있으므로 해당 회차와 같은 기한을 적용한다
+    for (const exam of index.exams) {
+      const ended = endedAt(exam);
+      if (ended === null || nowMs < ended + DETAIL_KEEP_MS) continue;
+      if (!(await lock.held())) break;
+      await removeTree(join(practiceDir(stateDir), "views", exam.examId + ".html"), boundary).catch(error => {
+        report.failed.push({ name: exam.examId, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
+      });
+    }
+    for (const group of await listGroups(stateDir)) {
+      const exams = index.exams.filter(exam => group.rows.some(row => row.planId === exam.planId));
+      const expired = exams.some(exam => {
+        const ended = endedAt(exam);
+        return ended !== null && nowMs >= ended + DETAIL_KEEP_MS;
+      });
+      const stale = nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS && exams.every(exam => report.examsRemoved.includes(exam.examId));
+      if (!(await lock.held())) break;
+      try {
+        // 성적표는 파생 자료다. 만료된 행이 있으면 그 행의 상세를 뺀 화면을 만들어 둔다(다른 행은 살아 있다)
+        if (stale) await removeTree(groupDir(stateDir, group.groupId), boundary);
+        else if (expired) rewrites.push({ groupId: group.groupId, publish: (await options.prepareReport?.(group.groupId).catch(() => null)) ?? null });
+      } catch (error) {
+        report.failed.push({ name: group.groupId, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
       }
     }
     // 진행 중이거나 보관 중인 회차가 쓰지 않는 계획은 만든 지 90일이 지나면 지운다
@@ -128,8 +170,20 @@ export async function prunePractice(stateDir: string, nowMs: number, options: { 
       const exam = index.exams.find((item) => item.examId === examId);
       if (exam !== undefined && !keptPlans.has(exam.planId)) await removeTree(startLinkPath(stateDir, exam.planId), boundary).catch(() => undefined);
     }
-  } finally {
+    // 2교시 잠금을 놓고 게시 차례 안에서 성적표를 쓴다(느린 쓰기가 다른 접수의 취소·기동을 막지 않게). 보일 것이 없거나 쓰지 못하면 만료된 상세가 남지 않게 지운다
     await lock.release();
+    for (const { groupId, publish } of rewrites) {
+      if (!(await order.held())) break;
+      try {
+        if (publish === null || !(await publish().catch(() => false))) await removeTree(groupReportPath(stateDir, groupId), boundary);
+      } catch (error) {
+        report.failed.push({ name: groupId, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
+      }
+    }
+  } finally {
+    // 이미 놓은 잠금을 다시 놓아도 아무 일도 없다(자기 것일 때만 지운다)
+    await lock.release();
+    await order.release();
   }
   return report;
 }
@@ -152,8 +206,14 @@ export async function cleanAllPractice(stateDir: string): Promise<PracticeCleanA
   if (!(await exists(dir))) return { ...base, status: "missing" };
   const info = await lstat(dir);
   if (info.isSymbolicLink() || !info.isDirectory()) return { ...base, status: "link" };
+  // 성적표를 쓰는 쪽과 같은 차례(게시 차례 → 2교시 잠금)를 지킨다. 다 지운 뒤 앞서 그린 성적표가 다시 써지지 않게 한다
+  const order = await takeReportLock(stateDir);
+  if (order === null) return { ...base, status: "locked" };
   const lock = await takePracticeLock(stateDir);
-  if (lock === null) return { ...base, status: "locked" };
+  if (lock === null) {
+    await order.release();
+    return { ...base, status: "locked" };
+  }
   try {
     const index = await readPracticeIndex(stateDir);
     if (index.exams.some((exam) => ACTIVE_EXAM_PHASES.includes(exam.phase))) return { ...base, status: "active" };
@@ -165,7 +225,7 @@ export async function cleanAllPractice(stateDir: string): Promise<PracticeCleanA
     let files = 0;
     let bytes = 0;
     for (const name of await readdir(dir)) {
-      if (name === "lock" || name === "lock.break") continue;
+      if (name === "lock" || name === "lock.break" || name === "report.lock" || name === "report.lock.break") continue;
       if (!(await lock.held())) return { ...base, files, bytes, status: "locked" };
       const size = await removeTree(join(dir, name), boundary);
       files += size.files;
@@ -174,5 +234,6 @@ export async function cleanAllPractice(stateDir: string): Promise<PracticeCleanA
     return { ...base, files, bytes, status: "removed" };
   } finally {
     await lock.release();
+    await order.release();
   }
 }

@@ -1,0 +1,30 @@
+{
+  "examId": "2027-01-01T09-00-00-000Z-6acebd",
+  "key": "queue",
+  "round": 1,
+  "phase": "graded",
+  "updatedAt": "2027-01-01T09:00:00.000Z",
+  "reason": null,
+  "workspace": "C:\\aq-fixture\\home\\os-tmp\\aq-practice-queue-AObUDI",
+  "itemToken": "559f10e15bb3d74c258ae664",
+  "threadId": "019b0000-0000-7000-8000-000000000005",
+  "deliveredAt": "2027-01-01T09:00:00.000Z",
+  "frozen": {
+    "dir": "C:\\aq-fixture\\home\\.chunsik-garage\\practice\\exams\\2027-01-01T09-00-00-000Z-6acebd\\frozen\\queue",
+    "fingerprint": "daa1cea692f2dffca3f59d0307ae61ad5b485021f54448b9165e650348ffd643"
+  },
+  "run": {
+    "outcome": "exited",
+    "exitCode": 0,
+    "usage": {
+      "inputTokens": 100,
+      "cachedInputTokens": 0,
+      "outputTokens": 10
+    },
+    "brokenLines": 0,
+    "outputIncomplete": false,
+    "unreaped": false
+  },
+  "launchedAt": "2027-01-01T09:00:00.000Z",
+  "writerPid": 999999996
+}

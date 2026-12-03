@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clean } from "../../src/commands/clean.ts";
 import { registerOrigin } from "../../src/practice/origin.ts";
 import { cleanAllPractice, loadSummary, prunePractice } from "../../src/practice/retention.ts";
-import { approvePlan, createPlan, examDir, loadExam, practiceDir, startExam, takePracticeLock, updateExam } from "../../src/practice/state.ts";
+import { approvePlan, createPlan, examDir, loadExam, practiceDir, startExam, takeFileLock, takePracticeLock, updateExam } from "../../src/practice/state.ts";
 import { EXAM_RULES_VERSION, SUITE_VERSION, type PlanConditions } from "../../src/practice/types.ts";
 import { stateDir as stateDirOf } from "../../src/state/folder.ts";
 import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
@@ -71,7 +71,8 @@ describe("보관 기한", () => {
     expect(["result.json", "receipts-ledger.jsonl", "items"].map((name) => existsSync(join(at, name)))).toEqual([false, false, false]);
     const summary = await loadSummary(dir, examId);
     expect(summary).toEqual({ examId, finishedAt: FINISHED, tool: "codex", outcome: "done", examRulesVersion: "1.0.0", suiteVersion: "1.0.0" });
-    expect(JSON.stringify(summary)).not.toContain("90");
+    // 회차 번호의 무작위 끝자리에 90이 들어갈 수 있어 번호는 빼고 점수가 없는지 본다
+    expect(JSON.stringify({ ...summary, examId: "" })).not.toContain("90");
     expect((await loadExam(dir, examId))?.hiddenSeed).toBeNull();
     expect((await prunePractice(dir, F + 90 * DAY - 1, { tmpRoot: tmp })).examsRemoved).toEqual([]);
     expect((await prunePractice(dir, F + 90 * DAY, { tmpRoot: tmp })).examsRemoved).toEqual([examId]);
@@ -103,6 +104,18 @@ describe("보관 기한", () => {
     expect((await prunePractice(dir, F + 90 * DAY, { tmpRoot: tmp })).status).toBe("locked");
     await held!.release();
   });
+
+  it("성적표를 쓰는 쪽이 게시 차례를 쥐고 있으면 정리·전체 정리는 지우지 않고 locked이며, 끝난 뒤 차례 표시를 남기지 않는다", async () => {
+    const examId = await exam("done");
+    // 성적표 파일은 2교시 잠금 밖에서 쓴다. 정리가 지운 뒤 앞서 그린 옛 성적표가 다시 써지지 않게, 정리도 같은 게시 차례를 기다린다
+    const held = await takeFileLock(join(practiceDir(dir), "report.lock"));
+    expect((await prunePractice(dir, F + 90 * DAY, { tmpRoot: tmp })).status).toBe("locked");
+    expect((await cleanAllPractice(dir)).status).toBe("locked");
+    expect(existsSync(examDir(dir, examId))).toBe(true);
+    await held!.release();
+    expect((await cleanAllPractice(dir)).status).toBe("removed");
+    expect(existsSync(join(practiceDir(dir), "report.lock"))).toBe(false);
+  }, 20_000);
 });
 
 describe("정리 명령", () => {

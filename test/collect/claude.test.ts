@@ -9,7 +9,6 @@ import { ClaudeSessionParser } from "../../src/adapters/claude/parser.ts";
 import { claudeObservation } from "../../src/adapters/claude/observation.ts";
 import { claudeHome, listClaudeFiles } from "../../src/adapters/claude/locate.ts";
 import { CLAUDE_PARSER_ID, collectClaude, collectFromList, overlappingSessions, unreadableCount, visibleFrom, type CollectOptions } from "../../src/collect/claude.ts";
-import { beginClaudeAttribution, finishClaudeAttribution, inspectClaudeAttribution } from "../../src/practice/claude-attribution.ts";
 import { finishOrigin, readOrigins, registerOrigin } from "../../src/practice/origin.ts";
 import { cacheKeyFor, storeCached } from "../../src/state/cache.ts";
 import * as linesModule from "../../src/adapters/common/lines.ts";
@@ -64,18 +63,94 @@ describe("collectClaude", () => {
     expect(continued.practice).toEqual({ excluded: 1, uncertain: true });
   });
 
-  it("전역 스킬 사용 변화를 평소 사용량으로 돌리지 않는다", async () => {
+  it("진행 중인 실전 세션은 빼기만 하고 귀속 불명으로 두지 않는다", async () => {
     const stateDir = join(root, "state");
     const examId = "2026-11-11T00-00-00-000Z-abcdef";
-    const usage = (lastUsedAt: number) => JSON.stringify({ skillUsage: { fixture: { lastUsedAt } } });
-    await writeFile(join(root, ".claude.json"), usage(1));
-    expect((await inspectClaudeAttribution(stateDir)).uncertain).toBe(false);
-    await beginClaudeAttribution(stateDir, examId, {}, root);
-    expect((await inspectClaudeAttribution(stateDir)).uncertain).toBe(true);
-    await writeFile(join(root, ".claude.json"), usage(2));
-    await finishClaudeAttribution(stateDir, examId, {}, root);
-    expect((await inspectClaudeAttribution(stateDir)).uncertain).toBe(true);
+    await session("practice", "running", sampleLines("trial"));
+    await session("ordinary", "ordinary", sampleLines("ordinary"));
+    await registerOrigin(stateDir, examId, { item: "ledger", workspace: join(root, "fixture"), marker: "aq-exam-run", registeredAt: new Date(FILE_TIME - 60_000).toISOString() }, "claude-code", "running");
+    const result = await collectClaude({ ...options(), practice: await readOrigins(stateDir) });
+    expect(result.summaries.map(value => value.sessionId)).toEqual(["ordinary"]);
+    expect(result.practice).toEqual({ excluded: 1, uncertain: false });
   });
+
+  it("이름이 다른 사본도 문항 폴더나 첫 안내 표식으로 가르고 읽은 양에 넣지 않는다", async () => {
+    const stateDir = join(root, "state");
+    const examId = "2026-11-11T00-00-00-000Z-abcdef";
+    const workspace = join(root, "문항 폴더");
+    const registeredAt = FILE_TIME - 60 * 60_000;
+    await registerOrigin(stateDir, examId, { item: "ledger", workspace, marker: "aq-exam-token", registeredAt: new Date(registeredAt).toISOString() }, "claude-code", "original-id");
+    const noCwd = (line: string): string => {
+      const value = JSON.parse(line) as Record<string, unknown>;
+      delete value.cwd;
+      return JSON.stringify(value);
+    };
+    await session("renamed", "copied", [
+      user({ at: "2026-11-11T01:00:00Z", content: "과제", origin: "human", extra: { cwd: join(workspace, "src") } }),
+      assistant({ id: "copy-1", at: "2026-11-11T01:00:05Z", usage: { input: 1, output: 2 }, cwd: join(workspace, "src") }),
+    ]);
+    await session("marked", "marked", [
+      user({ at: "2026-11-11T01:00:00Z", content: [{ type: "text", text: "표식 aq-exam-token 과제" }], origin: "human" }),
+      noCwd(assistant({ id: "marked-1", at: "2026-11-11T01:00:05Z", usage: { input: 1, output: 2 } })),
+    ]);
+    // 표식이 도구 결과에만 있으면 사람 입력이 아니라 시험으로 보지 않는다
+    await session("quoted", "quoted", [
+      user({ at: "2026-11-11T01:00:00Z", content: [{ type: "tool_result", tool_use_id: "t1", content: "aq-exam-token" }] }),
+      noCwd(assistant({ id: "quoted-1", at: "2026-11-11T01:00:05Z", usage: { input: 1, output: 2 } })),
+    ]);
+    // 같은 폴더여도 등록하기 한참 전에 바뀐 기록은 시험이 아니다
+    await session("earlier", "earlier", [assistant({ id: "earlier-1", at: "2026-11-11T01:00:05Z", usage: { input: 1, output: 2 }, cwd: workspace })], registeredAt - 10 * 60_000);
+    await session("ordinary", "ordinary", sampleLines("ordinary"));
+    const practice = await readOrigins(stateDir);
+    const result = await collectClaude({ ...options(), practice });
+    expect(result.summaries.map(value => value.sessionId).sort()).toEqual(["earlier", "ordinary", "quoted"]);
+    expect(result.practice).toEqual({ excluded: 2, uncertain: false });
+    const plain = await collectClaude(options());
+    expect(plain.summaries).toHaveLength(5);
+    expect(result.read.files).toBe(plain.read.files - 2);
+    expect(result.read.listedBytes).toBeLessThan(plain.read.listedBytes);
+    expect(result.read.bytes).toBeLessThan(plain.read.bytes);
+    // 캐시에서 꺼낸 요약도 같게 가른다
+    const cacheDir = join(root, "cache");
+    await collectClaude({ ...options({ cacheDir }), practice });
+    const cached = await collectClaude({ ...options({ cacheDir }), practice });
+    expect(cached.read.fromCache).toBe(3);
+    expect(cached.summaries.map(value => value.sessionId).sort()).toEqual(["earlier", "ordinary", "quoted"]);
+    expect(cached.practice).toEqual({ excluded: 2, uncertain: false });
+  });
+
+  it("종료 지문이 없는 시험 기록과 하위 세션은 끝난 시각 뒤에 바뀌었을 때만 귀속 불명이다", async () => {
+    const stateDir = join(root, "state");
+    const examId = "2026-11-11T00-00-00-000Z-abcdef";
+    const ended = FILE_TIME;
+    const main = await session("practice", "finished", sampleLines("trial"), ended - 5_000);
+    const subDir = join(root, ".claude", "projects", "practice", "finished", "subagents");
+    await mkdir(subDir, { recursive: true });
+    const sub = join(subDir, "agent-1.jsonl");
+    await writeFile(sub, sampleLines("sub").join("\n") + "\n");
+    const touch = (path: string, at: number) => utimes(path, at / 1000, at / 1000);
+    await touch(sub, ended - 5_000);
+    await registerOrigin(stateDir, examId, { item: "ledger", workspace: join(root, "fixture"), marker: "aq-exam-fin", registeredAt: new Date(ended - 60 * 60_000).toISOString() }, "claude-code", "finished");
+    await finishOrigin(stateDir, examId, "ledger", new Date(ended).toISOString());
+    const practice = await readOrigins(stateDir);
+    expect((await collectClaude({ ...options(), practice })).practice).toEqual({ excluded: 2, uncertain: false });
+    await touch(sub, ended + 60_000);
+    expect((await collectClaude({ ...options(), practice })).practice).toEqual({ excluded: 2, uncertain: true });
+    await touch(sub, ended - 5_000);
+    await touch(main, ended + 60_000);
+    expect((await collectClaude({ ...options(), practice })).practice).toEqual({ excluded: 2, uncertain: true });
+  });
+
+  it("구간보다 오래된 시험 기록은 오래된 파일 수에 세지 않는다", async () => {
+    const old = NOW - 40 * 24 * 60 * 60_000;
+    await session("practice", "old-exam", sampleLines("old"), old);
+    await session("ordinary", "old-plain", sampleLines("plain"), old);
+    const home = claudeHome({}, root);
+    const bound = NOW - 35 * 24 * 60 * 60_000;
+    expect((await listClaudeFiles(home, bound)).olderThanWindow).toBe(2);
+    expect((await listClaudeFiles(home, bound, (id) => id === "old-exam")).olderThanWindow).toBe(1);
+  });
+
   it("캐시를 켜고 끈 결과가 글자 하나 다르지 않다", async () => {
     await session("p-b", "s2", sampleLines("b"));
     await session("p-a", "s1", sampleLines("a"));

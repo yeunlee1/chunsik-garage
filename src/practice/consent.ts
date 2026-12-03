@@ -187,6 +187,8 @@ export async function runStartStep(options: {
   planId: string;
   /** 다른 도구보다 먼저 동의만 받아 대기열에 둔다 */
   approveOnly?: boolean;
+  /** 확인창을 띄우지 않는다(감독자가 접수의 다음 도구를 이을 때). 저장된 승인이 지금 지문과 맞지 않으면 consent_required다 */
+  noDialog?: boolean;
   /** 지금 조건으로 다시 계산한 지문. 창을 띄우기 전과 승인 뒤에 각각 다시 본다 */
   currentFingerprint: () => Promise<string>;
   dialog: Dialog;
@@ -207,6 +209,7 @@ export async function runStartStep(options: {
   if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "consent_required" };
   const alreadyApproved = plan.approvals.start !== null && plan.approvals.start.fingerprint === plan.fingerprint;
   if (!alreadyApproved) {
+    if (options.noDialog) return { status: "consent_required" };
     const answer = await options.dialog(dialogRequest("start", plan, options.lang, options.notes));
     if (answer !== "yes") return { status: answer === "no" ? "declined" : "pending" };
     // 창이 열린 동안 조건이 바뀌었으면 승인하지 않는다

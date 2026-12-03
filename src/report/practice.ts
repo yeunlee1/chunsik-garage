@@ -1,20 +1,32 @@
 // 2교시 도구별 점수와 상태를 한 로컬 화면에 표시한다
+import { createHash } from "node:crypto";
 import { esc } from "./html.ts";
 import { practiceToolName, type PracticeLang, type PracticeTool } from "../practice/types.ts";
 import type { ItemView } from "../practice/result.ts";
 
 export interface PracticeReportRow {
   tool: PracticeTool;
+  examId: string | null;
+  /** 상태 코드(정해 둔 것만, 모르면 other) */
   phase: string;
+  /** 사유 코드(정해 둔 것만, 모르면 other) */
   reason: string | null;
   total: number | null;
   measured: number | null;
   of: number | null;
   expiry: { detailUntil: string; summaryUntil: string } | null;
   usage: { inputTokens: number; outputTokens: number } | null;
+  /** 사용량을 잰 문항 수와 띄운 문항 수. 띄운 문항보다 적으면 사용량 합계는 일부다 */
+  usageItems: { observed: number; launched: number } | null;
   items: ItemView[];
-  progress: { phase: string }[];
+  /** 처리한 문항과 예정 문항(회차 수 × 3). 회차가 없으면 null */
+  progress: { done: number; total: number } | null;
+  /** 응시 프로그램의 종료를 확인하지 못한 문항 수 */
+  exitUnconfirmed: number;
+  /** 이 행을 이어 가는 다음 명령(사람이 부른다). 없으면 null */
+  next: string | null;
 }
+
 const states: Record<string, [string, string]> = {
   planned: ["정책 확인 대기", "Waiting for policy check"],
   checked: ["응시 동의 대기", "Waiting for exam approval"],
@@ -38,15 +50,53 @@ const states: Record<string, [string, string]> = {
   policy_unverified: ["Claude Code의 실행 조건 확인이 필요합니다.", "Claude Code exam conditions must be verified."],
   claude_not_found: ["Claude Code 실행 파일을 찾을 수 없습니다.", "Claude Code could not be found."],
   codex_not_found: ["Codex 실행 파일을 찾을 수 없습니다.", "Codex could not be found."],
-  waiting_for_cleanup: ["앞 응시의 종료 확인이 필요합니다.", "Waiting for the earlier exam process to stop."],
+  os_not_supported_yet: ["이 운영체제는 아직 지원하지 않습니다.", "This operating system is not supported yet."],
+  windows_version_not_supported: ["이 Windows 버전은 지원하지 않습니다.", "This Windows version is not supported."],
+  config_unreadable: ["설정 파일을 읽을 수 없습니다.", "Could not read the settings file."],
+  config_unparsable: ["설정 파일을 해석할 수 없습니다.", "Could not parse the settings file."],
+  waiting_for_cleanup: ["앞 응시 종료 확인 대기", "Waiting for the earlier exam to stop"],
+  writer_exit_unconfirmed: ["앞 도구의 응시 프로그램은 끝났습니다. 이 프로그램이 띄운 다른 프로그램은 아직 돌고 있을 수 있습니다.", "The earlier tool's exam program stopped. Programs it started may still be running."],
+  earlier_writer_running: ["앞 도구의 응시 프로그램이 끝났는지 확인하지 못했습니다. 끝난 것이 확인되면 이어 갈 수 있습니다.", "Could not confirm that the earlier tool's exam program stopped. You can continue once it is confirmed."],
+  other_exam_running: ["다른 회차가 끝나기를 기다립니다.", "Waiting for another exam to finish."],
+  storage_busy: ["상태 저장소가 잠겨 있습니다.", "The state store is busy."],
+  state_unknown: ["다른 회차의 상태를 알 수 없어 기다립니다.", "Waiting because another exam's state is unknown."],
+  launch_failed: ["감독 프로그램을 띄우지 못했습니다.", "Could not start the exam supervisor."],
+  error: ["처리 중 오류가 났습니다.", "An error occurred."],
   stale: ["조건이 바뀌었습니다. 새 계획이 필요합니다.", "Conditions changed. Create a new plan."],
+  superseded: ["새 계획으로 바뀌었습니다.", "Replaced by a newer plan."],
+  policy_required: ["정책 확인이 먼저 필요합니다.", "The policy check is required first."],
+  not_approved: ["응시 동의가 필요합니다.", "Exam approval is required."],
   consent_required: ["응시 조건을 다시 승인해야 합니다.", "Exam conditions need approval again."],
   cost_cap_unenforceable: ["지정한 비용 상한을 집행할 수 없습니다.", "The cost limit cannot be enforced."],
+  cost_cap_unknown: ["비용 상한을 집행할 수 있는지 알 수 없습니다.", "Whether the cost limit can be enforced is unknown."],
+  conditions_changed: ["조건이 바뀌어 멈췄습니다.", "Stopped because conditions changed."],
+  broken: ["기록이 깨져 이어 갈 수 없습니다.", "A record is damaged."],
+  interrupted: ["중간에 끊겼습니다.", "Interrupted."],
+  record_missing: ["기록을 찾을 수 없습니다.", "A record is missing."],
+  superseded_before_start: ["시작 전에 새 계획으로 바뀌었습니다.", "Replaced by a newer plan before starting."],
+  writer_running: ["응시 프로그램이 끝났는지 확인하지 못했습니다.", "Could not confirm that the exam program stopped."],
+  writer_remains: ["응시 프로그램이 끝났는지 확인하지 못했습니다.", "Could not confirm that the exam program stopped."],
+  storage_error: ["상태를 저장하지 못했습니다.", "Could not save the state."],
+  failed: ["확인하지 못했습니다.", "The check failed."],
+  app_server_exit: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
+  request_rejected: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
+  config_shape: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
+  requirements_shape: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
+  other: ["확인할 수 없는 상태입니다.", "Unrecognized state."],
 };
+
+/** 성적표·결과 JSON에 싣는 상태·사유 코드. 정해 둔 것만 그대로 두고 나머지(깨진 기록의 원문 같은 것)는 other로 바꾼다 */
+export function reportCode(code: string): string;
+export function reportCode(code: string | null): string | null;
+export function reportCode(code: string | null): string | null {
+  if (code === null) return null;
+  return Object.prototype.hasOwnProperty.call(states, code) ? code : "other";
+}
+
 const style = `
 :root{color-scheme:light;--paper:#fcfcfb;--ink:#242a36;--muted:#535d6e;--line:#d6dbe3;--blue:#235e9d;--orange:#a65306}
 *{box-sizing:border-box}
-body{margin:0;background:#f1f2f4;color:var(--ink);font:1rem/1.6 system-ui,"Malgun Gothic",sans-serif}
+body{margin:0;background:#f1f2f4;color:var(--ink);font:1rem/1.6 system-ui,"Malgun Gothic",sans-serif;word-break:keep-all}
 main{max-width:1000px;margin:auto;padding:clamp(24px,5vw,64px) clamp(16px,4vw,40px)}
 header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:24px}
 h1{font-size:clamp(1.85rem,5vw,3rem);letter-spacing:-.055em;line-height:1.18;margin:4px 0}
@@ -59,10 +109,14 @@ h2{font-size:1.15rem;margin:0 0 12px}
 .metric{font-size:clamp(2.5rem,8vw,4rem);font-weight:730;line-height:1.18;font-variant-numeric:tabular-nums}
 .metric small{font-size:1.1rem;color:var(--muted);font-weight:500}
 .metric.state{font-size:clamp(1.35rem,4vw,2.15rem)}
+code{font:.9rem/1.5 ui-monospace,Consolas,monospace;background:#e9ecf1;border-radius:4px;padding:2px 6px;color:var(--ink)}
+code.cmd{display:block;width:fit-content;max-width:100%;margin-top:4px;padding:4px 10px}
+code .arg{display:inline-block;max-width:100%}
 details{margin-top:18px;border-top:1px solid var(--line)}
 summary{min-height:44px;padding:10px 2px;cursor:pointer;font-weight:600}
 ul{padding:0;list-style:none;margin:0}
 li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 14px;border-top:1px solid var(--line);padding:7px 0}
+li strong{font-variant-numeric:tabular-nums}
 :focus-visible{outline:2px solid var(--blue);outline-offset:4px}
 `;
 const screen = `
@@ -82,33 +136,50 @@ window.addEventListener('pageshow', showCurrent);
 document.addEventListener('visibilitychange', showCurrent);
 setInterval(showCurrent, 1000);
 `;
+const SCRIPT_HASH = createHash("sha256").update(screen, "utf8").digest("base64");
+const CSP = `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${SCRIPT_HASH}'; base-uri 'none'; form-action 'none'`;
+
+const ACTIVE = ["reserved", "running", "grading", "cancelling"];
+
+/**
+ * 명령을 이름표 아래 한 상자로, 인자마다 한 칸으로 그린다. 좁은 화면에서도 인자가 붙임표(--confirm 같은 것)에서 갈라지지 않고, 칸보다 긴 인자(좁은 화면의 접수 번호)만 안에서 줄을 바꾼다.
+ * 복사하면 한 줄이다
+ */
+const command = (text: string): string => '<code class="cmd">' + text.split(" ").map(part => '<span class="arg">' + esc(part) + "</span>").join(" ") + "</code>";
 
 export function practiceReportHtml({ id, asOf, lang, rows }: { id: string; asOf: string; lang: PracticeLang; rows: PracticeReportRow[] }): string {
   const ko = lang === "ko";
   const title = ko ? "2교시 실전 성적표" : "Practical exam results";
-  const phrase = (code: string) => (states[code] ?? states.unmeasured!)[ko ? 0 : 1];
+  const phrase = (code: string) => (states[reportCode(code)] ?? states.other!)[ko ? 0 : 1];
+  const number = (value: number) => value.toLocaleString(lang);
   const cards = rows.map(row => {
     const detail = row.expiry === null ? 0 : Date.parse(row.expiry.detailUntil);
     const summary = row.expiry === null ? 0 : Date.parse(row.expiry.summaryUntil);
     const score = row.total === null ? esc(phrase(row.phase)) : String(row.total) + "<small> / 100</small>";
     const count = row.measured === null ? "" : (ko ? "측정 문항 " : "Items measured ") + row.measured + "/" + row.of;
-    const completed = row.progress.filter(item => !["registered", "delivered", "pending"].includes(item.phase)).length;
-    const progress = ["reserved", "running", "grading", "cancelling"].includes(row.phase) && row.progress.length > 0
-      ? (ko ? "처리한 문항 " : "Items processed ") + completed + "/" + row.progress.length : "";
+    const progress = ACTIVE.includes(row.phase) && row.progress !== null
+      ? (ko ? "처리한 문항 " : "Items processed ") + row.progress.done + "/" + row.progress.total : "";
     const reason = row.reason === null ? "" : "<p>" + esc(phrase(row.reason)) + "</p>";
-    const items = row.items.map(item => "<li><span>" + esc(item.title) + "</span><strong>" + esc(item.status) + "</strong></li>").join("");
+    const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "응시 프로그램 종료 미확인 " + row.exitUnconfirmed + "문항" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
+    // 앞 도구가 띄운 다른 프로그램이 남았을 수 있는 대기에서 보이는 명령은 그 위험을 받아들이고 잇는 명령이다
+    const anyway = row.reason === "writer_exit_unconfirmed";
+    const next = row.next === null ? "" : "<p>" + (ko ? (anyway ? "그래도 이어 가기 " : "이어 가기 ") : anyway ? "Continue anyway with " : "Continue with ") + command(row.next) + "</p>";
+    const items = row.items.map(item => "<li><span>" + esc(item.title) + "</span><strong>" +
+      (item.total === null ? esc(item.status) : esc(String(item.total)) + " / " + item.max.total) + "</strong></li>").join("");
+    const partial = row.usageItems !== null && row.usageItems.observed < row.usageItems.launched
+      ? (ko ? " · 일부 문항만 측정(" : " · Partial (") + row.usageItems.observed + "/" + row.usageItems.launched + (ko ? "문항)" : " items)") : "";
     const usage = row.usage === null ? (ko ? "사용량 미측정" : "Usage not measured") :
-      (ko ? "입력 " : "Input ") + row.usage.inputTokens.toLocaleString(lang) + (ko ? " · 출력 " : " · Output ") + row.usage.outputTokens.toLocaleString(lang);
+      (ko ? "입력 " : "Input ") + number(row.usage.inputTokens) + (ko ? " · 출력 " : " · Output ") + number(row.usage.outputTokens) + partial;
     return '<section class="' + row.tool + '" data-expiry="' + (detail || 0) + '" data-summary="' + (summary || 0) + '"><h2>' +
-      practiceToolName(row.tool) + '</h2><div data-content></div><template data-detail><div class="metric' + (row.total === null ? ' state' : '') + '">' +
-      score + '</div>' + (count ? '<p>' + esc(count) + '</p>' : '') + (progress ? '<p>' + esc(progress) + '</p>' : '') + reason +
+      esc(practiceToolName(row.tool)) + '</h2><div data-content></div><template data-detail><div class="metric' + (row.total === null ? ' state' : '') + '">' +
+      score + '</div>' + (count ? '<p>' + esc(count) + '</p>' : '') + (progress ? '<p>' + esc(progress) + '</p>' : '') + reason + exit + next +
       (items ? '<details><summary>' + (ko ? "문항별 결과" : "Item results") + '</summary><ul>' + items + '</ul><p>' + esc(usage) + '</p></details>' : '') +
-      '</template><template data-expired><p>' + phrase("expired") + '</p></template><template data-missing><p>' + phrase("missing") + '</p></template></section>';
+      '</template><template data-expired><p>' + esc(phrase("expired")) + '</p></template><template data-missing><p>' + esc(phrase("missing")) + '</p></template></section>';
   });
   return '<!doctype html><html lang="' + lang + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-    '<meta http-equiv="Content-Security-Policy" content="default-src \x27none\x27; style-src \x27unsafe-inline\x27; script-src \x27unsafe-inline\x27">' +
+    '<meta http-equiv="Content-Security-Policy" content="' + CSP + '">' +
     '<title>' + title + '</title><style>' + style + '</style></head><body><main><header><div><p class="brand">' + (ko ? '춘식이 정비소' : 'Chunsik Garage') +
     '</p><h1>' + title + '</h1><p>' + (ko ? '갱신 ' : 'Updated ') + '<time datetime="' + esc(asOf) + '">' + esc(new Date(asOf).toLocaleString(lang)) +
     '</time></p></div><a href="">' + (ko ? '새로고침' : 'Refresh') + '</a></header><div class="cards">' + cards.join("") +
-    '</div><noscript><p><code>practice result ' + esc(id) + '</code></p></noscript></main><script>' + screen + '</script></body></html>';
+    '</div><noscript><p>' + command('practice result ' + id) + '</p></noscript></main><script>' + screen + '</script></body></html>';
 }

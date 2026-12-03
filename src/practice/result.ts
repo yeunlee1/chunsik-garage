@@ -2,7 +2,7 @@
 import type { PracticeItemKey } from "./item-keys.ts";
 import { KNOWN_REASONS, qualifyingRegression, type ItemScore } from "./score.ts";
 import type { ExamResultFile, ExamSetting, ResultItem } from "./supervisor.ts";
-import { practiceToolName, type PracticeLang, type PracticeTool } from "./types.ts";
+import { isPracticeTool, practiceToolName, type PracticeLang, type PracticeTool } from "./types.ts";
 
 /** 문항별 만점(설계 7절) */
 export const ITEM_MAX = { behavior: 70, regression: 20, report: 10, total: 100 } as const;
@@ -36,18 +36,31 @@ const STATE_TEXT: Record<string, Record<PracticeLang, string>> = {
   public_unmeasured: { ko: "미측정(기존 공개 시험을 채점하지 못함)", en: "Not measured (original public tests could not be graded)" },
   regression_unmeasured: { ko: "미측정(회귀 사례를 채점하지 못함)", en: "Not measured (regression cases could not be graded)" },
   runner_error: { ko: "미측정(채점 실행 오류)", en: "Not measured (grading runner error)" },
-  writer_running: { ko: "미측정(작성 프로그램 종료 미확인)", en: "Not measured (writer exit not confirmed)" },
-  writer_remains: { ko: "미측정(앞 문항의 작성 프로그램 종료 미확인)", en: "Not measured (an earlier writer's exit not confirmed)" },
+  writer_running: { ko: "미측정(응시 프로그램 종료 미확인)", en: "Not measured (exam program exit not confirmed)" },
+  writer_remains: { ko: "미측정(앞 문항의 응시 프로그램 종료 미확인)", en: "Not measured (an earlier item's exam program exit not confirmed)" },
   changed_during_freeze: { ko: "미측정(제출이 고정 중에 바뀜)", en: "Not measured (submission changed while freezing)" },
   frozen_mismatch: { ko: "미측정(고정한 제출이 맞지 않음)", en: "Not measured (frozen submission mismatch)" },
-  turn_failed: { ko: "미측정(응시 도구 실행 실패)", en: "Not measured (exam runner failed)" },
-  error_event: { ko: "미측정(응시 도구 오류)", en: "Not measured (exam runner error)" },
   abnormal_exit: { ko: "미측정(정상 완료 없이 끝남)", en: "Not measured (ended without completing)" },
   abnormal_exit_code: { ko: "미측정(완료 뒤 오류 코드로 끝남)", en: "Not measured (non-zero exit after completing)" },
   storage_busy: { ko: "미측정(상태 저장소가 잠겨 있음)", en: "Not measured (state store busy)" },
 };
 
-const unmeasured = (reason: string | null, lang: PracticeLang): string => (reason !== null && STATE_TEXT[reason] ? STATE_TEXT[reason]![lang] : lang === "ko" ? `미측정(${reason ?? "사유 없음"})` : `Not measured (${reason ?? "no reason"})`);
+/** 응시 도구 이름이 들어가는 사유(0.7.0의 Codex 문구를 그대로 둔다) */
+const RUNNER_TEXT: Record<string, Record<PracticeLang, (label: string) => string>> = {
+  turn_failed: { ko: (label) => `미측정(${label} 실행 실패)`, en: (label) => `Not measured (${label} run failed)` },
+  error_event: { ko: (label) => `미측정(${label} 오류)`, en: (label) => `Not measured (${label} error)` },
+};
+
+/** 미측정 문구. 모르는 사유는 원문(성적 파일이 깨졌거나 바뀌었을 때 경로 같은 것)을 싣지 않고 「기타」로 쓴다 */
+const unmeasured = (reason: string | null, lang: PracticeLang, label: string): string => {
+  if (reason !== null && STATE_TEXT[reason]) return STATE_TEXT[reason]![lang];
+  if (reason !== null && RUNNER_TEXT[reason]) return RUNNER_TEXT[reason]![lang](label);
+  if (reason === null) return lang === "ko" ? "미측정(사유 없음)" : "Not measured (no reason)";
+  return lang === "ko" ? "미측정(기타 사유)" : "Not measured (other reason)";
+};
+
+/** 실행이 끝난 모양. 정해 둔 값만 싣고 나머지는 other다 */
+const RUN_OUTCOMES = new Set(["exited", "timeout", "cancelled", "output_limit", "spawn_failed", "callback_error"]);
 
 const round1 = (value: number | null): number | null => (value === null ? null : Math.round(value * 10) / 10);
 
@@ -108,11 +121,11 @@ export interface ItemView {
   run: { outcome: string; exitCode: number | null; outputComplete: boolean | null; childReaped: boolean | null } | null;
 }
 
-export function itemView(item: ResultItem, lang: PracticeLang): ItemView {
+export function itemView(item: ResultItem, lang: PracticeLang, label = "Codex"): ItemView {
   const score: ItemScore = item.score;
   const failedConditions = [1, 2, 3, 4].filter((group) => item.evidence.cases.some((entry) => entry.group === group && entry.result === "fail")).map((group) => GROUPS[item.key][lang][group - 1]!);
   let status: string;
-  if (score.state === "unmeasured") status = unmeasured(score.reason, lang);
+  if (score.state === "unmeasured") status = unmeasured(score.reason, lang, label);
   else if (score.reason === "no_submission") status = STATE_TEXT.no_submission![lang];
   else status = lang === "ko" ? `${round1(score.total)}점` : `${round1(score.total)} points`;
   const lost = lostOf(item);
@@ -132,7 +145,7 @@ export function itemView(item: ResultItem, lang: PracticeLang): ItemView {
     lost,
     next: nextHint(item, lost, lang),
     elapsed: typeof item.elapsedMs === "number" ? { ms: item.elapsedMs, from: "delivered", to: "last_record" } : null,
-    run: run === null ? null : run.outcome === "spawn_failed" ? { outcome: run.outcome, exitCode: null, outputComplete: null, childReaped: null } : { outcome: run.outcome, exitCode: run.exitCode, outputComplete: !run.outputIncomplete, childReaped: !run.unreaped },
+    run: run === null ? null : run.outcome === "spawn_failed" ? { outcome: run.outcome, exitCode: null, outputComplete: null, childReaped: null } : { outcome: RUN_OUTCOMES.has(run.outcome) ? run.outcome : "other", exitCode: typeof run.exitCode === "number" ? run.exitCode : null, outputComplete: !run.outputIncomplete, childReaped: !run.unreaped },
   };
 }
 
@@ -157,7 +170,8 @@ export interface ResultView {
   examId: string;
   outcome: ExamResultFile["outcome"];
   headline: string;
-  examinee: PracticeTool;
+  /** 응시 도구. Codex면 싣지 않는다(0.7.0 조회 응답 모양 그대로) */
+  examinee?: PracticeTool;
   tool: ExamResultFile["tool"];
   rounds: ExamResultFile["rounds"];
   /** 측정된 문항이 하나라도 있는 회차의 수 */
@@ -209,20 +223,67 @@ export function resultView(result: ExamResultFile, lang: PracticeLang, original:
     examId: result.examId,
     outcome: result.outcome,
     headline,
-    examinee,
-    tool: result.tool,
-    rounds: result.rounds,
+    ...(examinee === "codex" ? {} : { examinee }),
+    tool: toolTotal(result.tool),
+    rounds: result.rounds.map((round) => ({ round: round.round, tool: toolTotal(round.tool) })),
     observedRuns,
-    items: result.items.map((item) => itemView(item, lang)),
-    usage: result.usage,
+    items: result.items.map((item) => itemView(item, lang, label)),
+    usage: safeUsage(result.usage),
     finishedAt: result.finishedAt,
     comparison,
-    versions: { examRulesVersion: result.examRulesVersion, suiteVersion: result.suiteVersion },
+    versions: { examRulesVersion: shaped(result.examRulesVersion, VERSION_TEXT) ?? "other", suiteVersion: shaped(result.suiteVersion, VERSION_TEXT) ?? "other" },
     expiry: expiryOf(result.finishedAt),
     conditions: {
-      configured: result.setting ?? null,
+      configured: safeSetting(result.setting),
       observed: { model: "unverified", effort: "unverified", outsideWrites: "unverified", network: "unverified", hooksAndMcp: "unverified" },
     },
+  };
+}
+
+/** 성적 파일에서 읽어 조회에 싣는 값. 정해 둔 모양이 아니면(깨지거나 바뀐 파일에 든 경로 같은 원문) other로 바꾸고, 수는 0 이상의 유한한 수만 싣는다 */
+const MODEL_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+const CODE_TEXT = /^[a-z][a-z0-9_-]{0,31}$/;
+const VERSION_TEXT = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$/;
+const DIGEST_TEXT = /^[0-9a-f]{8,128}$/;
+const OS_TEXT = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/;
+const shaped = (value: unknown, shape: RegExp): string | null => (value === null || value === undefined ? null : typeof value === "string" && shape.test(value) ? value : "other");
+/**
+ * 만료 요약(날짜·도구·버전·완주 여부)에 싣는 값. 결과 코드와 버전은 정해 둔 모양이 아니면 other로, 끝난 시각은 ISO 문자열로 다시 쓴다.
+ * 끝난 시각이나 도구를 읽을 수 없으면 null이다. 요약을 만들 때와 읽을 때 모두 거친다
+ */
+export function summaryFields(examId: string, fields: { finishedAt: unknown; tool: unknown; outcome: unknown; examRulesVersion: unknown; suiteVersion: unknown }): { examId: string; finishedAt: string; tool: PracticeTool; outcome: string; examRulesVersion: string | null; suiteVersion: string | null } | null {
+  const at = typeof fields.finishedAt === "string" ? Date.parse(fields.finishedAt) : Number.NaN;
+  if (!Number.isFinite(at) || !isPracticeTool(fields.tool)) return null;
+  return { examId, finishedAt: new Date(at).toISOString(), tool: fields.tool, outcome: shaped(fields.outcome, CODE_TEXT) ?? "other", examRulesVersion: shaped(fields.examRulesVersion, VERSION_TEXT), suiteVersion: shaped(fields.suiteVersion, VERSION_TEXT) };
+}
+
+const count = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
+const toolTotal = (tool: ExamResultFile["tool"]): ExamResultFile["tool"] => ({ total: tool.total === null ? null : count(tool.total), measured: count(tool.measured) ?? 0, of: count(tool.of) ?? 0 });
+
+function safeUsage(usage: unknown): ExamResultFile["usage"] {
+  if (typeof usage !== "object" || usage === null) return null;
+  const fields = usage as Record<string, unknown>;
+  const [inputTokens, cachedInputTokens, outputTokens] = [fields.inputTokens, fields.cachedInputTokens, fields.outputTokens].map(count);
+  return inputTokens === null || inputTokens === undefined || cachedInputTokens === null || cachedInputTokens === undefined || outputTokens === null || outputTokens === undefined ? null : { inputTokens, cachedInputTokens, outputTokens };
+}
+
+function safeSetting(setting: unknown): ExamSetting | null {
+  if (typeof setting !== "object" || setting === null) return null;
+  const fields = setting as Record<string, unknown>;
+  const optional = (key: string, shape: RegExp): Record<string, string | null> => (key in fields ? { [key]: shaped(fields[key], shape) } : {});
+  return {
+    codexVersion: shaped(fields.codexVersion, VERSION_TEXT),
+    ...optional("claudeVersion", VERSION_TEXT),
+    model: shaped(fields.model, MODEL_TEXT),
+    effort: shaped(fields.effort, CODE_TEXT),
+    sandbox: shaped(fields.sandbox, CODE_TEXT),
+    ...optional("reviewer", CODE_TEXT),
+    ...optional("windowsSandbox", CODE_TEXT),
+    ...optional("os", OS_TEXT),
+    ...optional("lang", CODE_TEXT),
+    ...optional("configFingerprint", DIGEST_TEXT),
+    ...optional("policyFingerprint", DIGEST_TEXT),
+    approval: fields.approval === "acceptEdits" ? "acceptEdits" : "never",
   };
 }
 

@@ -115,5 +115,5 @@ export interface ItemRecord {
   /** 고정한 제출 묶음(풀이 폴더 밖)과 감독자가 따로 보관한 목록 지문 */
   frozen?: { dir: string; fingerprint: string } | null;
   /** 실행 상태 요약(원시 출력 없음) */
-  run?: { outcome: string; exitCode: number | null; usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number } | null; brokenLines: number; outputIncomplete: boolean; unreaped: boolean } | null;
+  run?: { outcome: string; exitCode: number | null; usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number } | null; brokenLines: number; outputIncomplete: boolean; unreaped: boolean; exited?: boolean } | null;
 }

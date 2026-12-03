@@ -237,19 +237,27 @@ The checkup can also count the user's web chats from the data export file the us
 
 ## 13. Practical exam (pilot)
 
-The practical exam lets Codex on Windows 11 solve three small Node.js tasks on its own in fresh sessions and gives a separate score out of 100. It runs real Codex sessions with the user's own settings and uses the user's quota, so start it only when the user asks for it. Only making a plan runs without asking; every other practical exam command asks the user for permission, and the settings check and the exam each open a dialog box on the user's screen that only the user can approve.
+The practical exam lets Claude Code and Codex on Windows 11 each solve three small Node.js tasks on their own in fresh sessions and gives each tool a separate score out of 100. It runs real sessions with the user's own settings and uses the user's quota, so start it only when the user asks for it. Only making a plan runs without asking; every other practical exam command asks the user for permission, and the settings check and the exam each open a dialog box on the user's screen that only the user can approve. A Claude Code exam does not run yet: the plan and the report show it as unsupported until its exam run is checked on a real PC.
 
-1. Make a plan. This contacts nothing: it reads the local Codex settings, saves the plan on this PC, and removes expired practical exam data under the retention rule. If the user asked for a cost limit, use the second command with the currency and amount the user gave (for example KRW:5000):
+1. Make a plan. This contacts nothing: it reads the local settings, saves the plan on this PC, and removes expired practical exam data under the retention rule. Without `--tools`, it recommends the tools with observed ordinary use in the last 30 days:
 
    ```bash
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --lang <lang>
    ```
 
+   If `choose_tools` is returned, ask which tool or both. When the user names the tools, put `claude-code`, `codex`, or `claude-code,codex` in place of `<tools>`. Never infer that installing a tool is the same as using it:
+
    ```bash
-   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --max-cost <currency>:<amount> --lang <lang>
+   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --tools <tools> --lang <lang>
    ```
 
-   For a retest of an earlier exam the user names, run this instead. A retest runs the three tasks twice more. If the user also asked for a cost limit, use the second command:
+   If the user asked for a cost limit, use one tool and the currency and amount the user gave (for example KRW:5000). A cost limit works only for a plan with one tool:
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --tools <tools> --max-cost <currency>:<amount> --lang <lang>
+   ```
+
+   For a retest of an earlier exam the user names, run this instead; it uses the tool of that exam. A retest runs the three tasks twice more. If the user also asked for a cost limit, use the second command:
 
    ```bash
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --retest-of <exam ID> --lang <lang>
@@ -259,7 +267,7 @@ The practical exam lets Codex on Windows 11 solve three small Node.js tasks on i
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --retest-of <exam ID> --max-cost <currency>:<amount> --lang <lang>
    ```
 
-   Relay what will run (the sessions and the minutes in the load), the settings found, the notes of what was not checked, and the cost cap. Say the usage is not known before it runs. Codex cannot enforce a cost limit, so a plan with one will not start; to change or drop the limit, make a new plan, and both approvals start over. If the status is `unsupported`, say why in one line and stop.
+   Relay what will run for each tool (the sessions and the minutes in the load), the settings found, the notes of what was not checked, and the cost cap. Say the usage is not known before it runs. Neither tool can enforce a cost limit, so a plan with one will not start; to change or drop the limit, make a new plan, and both approvals start over. If the status is `unsupported`, say why in one line and stop. If the output has a `groupId`, follow "One report for the tools you use" below. Otherwise it has a `planId` for one Codex exam; continue with step 2.
 2. Settings check. Show the user the consent text of the plan in full and ask whether to run the check. Only if the user says yes, run the command below. The program opens a dialog box; tell the user to answer it there. Never approve it for the user and never run this command without the user's yes:
 
    ```bash
@@ -285,17 +293,49 @@ The practical exam lets Codex on Windows 11 solve three small Node.js tasks on i
    ```
 
    ```bash
-   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice result <exam ID> --lang <lang>
+   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice result <exam ID> --open --lang <lang>
    ```
 
-   Relay the status text as it is. For cancel, `requested` means no new task will start and the running task is being stopped where the program can; `finished` means the exam had already finished or started grading; `busy` means try again in a moment. For the result, relay the headline, then for each task its title, status, the points for behavior, regression, and report out of their maximums, and the next step. If there is a comparison, relay its runs by date, and the median, lowest, and highest only when the output gives them. Say the score is kept until the date in the expiry. `expired` means only the date, tool, and whether it finished remain. Never compute, round, or change a number.
-5. The practical score is separate from the AQ. Never add it to the AQ, the history, or the badge, and never compare the two as one score.
+   Relay the status text as it is. For cancel, `requested` means no new task will start and the running task is being stopped where the program can; `finished` means the exam had already finished or started grading; `busy` means try again in a moment. The result command also opens the local report; if the browser could not open, give the report path. If the output says `report_unwritten` and gives no report path, the report file could not be updated this time; relay the result from the output and say the same command can try to open the report again. For the result, relay the headline, then for each task its title, status, the points for behavior, regression, and report out of their maximums, and the next step. If there is a comparison, relay its runs by date, and the median, lowest, and highest only when the output gives them. Say the score is kept until the date in the expiry. `expired` means only the date, tool, and whether it finished remain. Never compute, round, or change a number.
+5. The practical score is separate from the AQ. Never add it to the AQ, the history, or the badge, never compare the two as one score, and never add the scores of two tools together.
 6. Never run `practice public` or `practice supervise` yourself. They are for the exam program and the model taking the exam.
 
 ### One report for the tools you use
 
-For a new exam without a cost limit, first run the same local plan command with `--tools auto`. It recommends the tools with observed ordinary use. If `choose_tools` is returned, ask which tool or both and pass `--tools claude-code`, `--tools codex`, or `--tools claude-code,codex`. Never infer that installing a tool is the same as using it.
+When the plan returns a `groupId`, show the settings, load, and any unsupported reason for each tool. Use the returned group ID in place of `<group ID>` in every command below.
 
-When the plan returns a `groupId`, show the settings, load, and any unsupported reason for each tool. Ask for permission before checking settings. When granted, run `practice policy --group <group ID> --confirm --lang <lang>` with the same script, and have the user answer each tool's dialog directly. Before `practice start --group <group ID> --confirm --lang <lang>`, explain the exam conditions and ask the user to start. Each tool needs its own approval. Reuse the returned group ID. A tool that the user declines or that the program cannot support may stay on the report without stopping the other. The tool runs sequentially after approval.
+- Settings check. Show each tool's consent text and ask for permission. Only if the user says yes, run the command below and have the user answer each tool's dialog box directly:
 
-Use `practice result <group ID> --open --lang <lang>` with the same script to open one local report. Relay each tool's score or status. If the browser could not open, give the report path. The result command reads saved data and never starts or resumes an exam. Use `practice status <group ID> --lang <lang>` for progress. Cancel one tool only when the user requests it with `practice cancel <group ID> --tool <tool> --lang <lang>`. If the user asks to cancel both, use `--all`. When the old command returns only a `planId` or `examId`, follow the single-tool path above.
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice policy --group <group ID> --confirm --lang <lang>
+   ```
+
+- Start. Explain the exam conditions of each tool and ask the user to start. Each tool needs its own approval in its own dialog box. Only if the user says yes:
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice start --group <group ID> --confirm --lang <lang>
+   ```
+
+   The approved tools run one after the other in the background. A tool that the user declines or that the program cannot support stays on the report without stopping the other. `busy` means the same exam is already showing a dialog box; wait and try again.
+- Progress and result. The result command opens one local report with every tool; relay each tool's score or status, and if the browser could not open, give the report path. If the output says `report_unwritten` and gives no report path, the report file could not be updated this time; relay the result from the output and say the same command can try to open the report again. Both commands read saved data and never start or resume an exam:
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice status <group ID> --lang <lang>
+   ```
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice result <group ID> --open --lang <lang>
+   ```
+
+   If the output lists `next` commands, a tool is waiting, for example for another exam to finish, for the earlier tool's program to stop, or for a new approval. Tell the user what each tool is waiting for, and run a listed command only when the user asks to continue; it may open a dialog box again. When the earlier tool's exam program stopped but programs it started may still be running, that tool's listed command ends with `--accept-leftovers`, and the start command without it never starts the next tool. Tell the user those programs may still be running, and run that command only if the user still wants to continue. Never add `--accept-leftovers` to any other command.
+- Cancel. Cancel one tool only when the user asks, with `claude-code` or `codex` in place of `<tool>`. If the user asks to cancel both, use the second command:
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice cancel <group ID> --tool <tool> --lang <lang>
+   ```
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice cancel <group ID> --all --lang <lang>
+   ```
+
+When an older command returns only a `planId` or `examId`, follow the single-tool steps above.

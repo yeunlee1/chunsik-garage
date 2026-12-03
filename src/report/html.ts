@@ -477,14 +477,15 @@ function clientData(view: ReportView): ClientData {
 }
 
 /** 결과 화면 HTML 한 파일 */
-export function reportHtml(view: ReportView, art: ReportArt, practiceGroupId: string | null = null): string {
+/** practiceHref: 2교시 성적표로 가는 인코딩된 상대 주소(없으면 링크를 두지 않는다) */
+export function reportHtml(view: ReportView, art: ReportArt, practiceHref: string | null = null): string {
   const lang = view.lang;
   const hash = createHash("sha256").update(REPORT_SCRIPT, "utf8").digest("base64");
   const csp = `default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'`;
   const title = copy("pageTitle", { date: view.today });
   const client = clientData(view);
   const data = JSON.stringify(client).replace(/</g, "\\u003c");
-  const practicalLink = practiceGroupId !== null ? `<p><a href="../practice/groups/${encodeURIComponent(practiceGroupId)}/report.html" data-tr data-en-text="Practical exam results" data-ko-text="2교시 실전 성적표">${lang === "ko" ? "2교시 실전 성적표" : "Practical exam results"}</a></p>` : "";
+  const practicalLink = practiceHref !== null ? `<p><a href="${esc(practiceHref)}" data-tr data-en-text="Practical exam results" data-ko-text="2교시 실전 성적표">${lang === "ko" ? "2교시 실전 성적표" : "Practical exam results"}</a></p>` : "";
   return `<!doctype html>
 <html lang="${lang}" data-ui="${lang}">
 <head>

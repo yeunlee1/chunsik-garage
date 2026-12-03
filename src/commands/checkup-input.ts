@@ -10,8 +10,9 @@ import { makeWindows } from "../adapters/common/dates.ts";
 import type { ToolCoverage } from "../adapters/types.ts";
 import { collectClaude, unreadableCount, type ClaudeCollectResult, type ClaudeReadStats, type EvalClock } from "../collect/claude.ts";
 import { codexUnreadableCount, collectCodex, type CodexCollectResult, type CodexReadStats } from "../collect/codex.ts";
-import { inspectClaudeAttribution } from "../practice/claude-attribution.ts";
-import { codexExclusion, readOrigins } from "../practice/origin.ts";
+import { codexExclusion, readOrigins, type OriginIndex } from "../practice/origin.ts";
+import { BUDGETS } from "../practice/process.ts";
+import type { PracticeTool } from "../practice/types.ts";
 import { collectGemini, type GeminiCollectResult } from "../collect/gemini.ts";
 import { collectWeb, type WebCollectResult } from "../collect/web.ts";
 import { WEB_COVERAGE, WEB_OBSERVATION } from "../adapters/web/observation.ts";
@@ -57,10 +58,11 @@ export interface CheckupInput {
   /** 평가 결과에 싣는 수집 결과(도구마다). 캐시를 쓴 파일 수처럼 실행마다 다른 것은 뺐다 */
   tools: CollectedTool[];
   /**
-   * 2교시 시험 기록 가르기. unknown이면 시험과 일반 사용이 섞였거나(문항이 끝난 뒤 바뀐 시험 스레드) 출처 등록부를 읽지 못해
-   * 관측·AQ에 시험이 섞였을 수 있으므로 저장하지 않는다
+   * 2교시 시험 기록 가르기. unknown이면 시험과 일반 사용이 섞였거나(문항이 끝난 뒤 바뀐 시험 기록) 출처 등록부를 읽지 못했거나
+   * 수집하는 동안 새 문항이 등록돼 관측·AQ에 시험이 섞였을 수 있으므로 저장하지 않는다.
+   * claudeUncertain은 Claude 시험 기록이 끝난 뒤 바뀐 것, registeredDuring은 수집하는 동안 새로 등록된 문항의 도구다
    */
-  practice: { attribution: "clean" | "unknown"; excludedRecords: number; mixedSessions: number; brokenOrigins: number; claudeUncertain?: boolean };
+  practice: { attribution: "clean" | "unknown"; excludedRecords: number; mixedSessions: number; brokenOrigins: number; claudeUncertain?: boolean; registeredDuring?: PracticeTool[]; claudeUsageTouched?: boolean };
 }
 
 const CLAUDE_AI_PREFIX = "claude.ai ";
@@ -97,9 +99,42 @@ function codexSharedRead(read: CodexReadStats): Omit<ClaudeReadStats, "fromCache
   };
 }
 
+/** 수집 전에 읽은 등록부와 달라진 문항(새로 등록됐거나, 같은 문항의 세션·폴더·끝 기록이 바뀌었다)의 도구. 그 문항의 기록은 시험으로 가려지지 않고 섞였을 수 있다 */
+function registeredDuring(before: OriginIndex | null, after: OriginIndex | null): PracticeTool[] {
+  if (before === null || after === null) return [];
+  const keyOf = (examId: string, item: string, round: number | undefined): string => JSON.stringify([examId, item, round ?? 1]);
+  const known = new Map(before.records.flatMap((record) => record.entries.map((entry) => [keyOf(record.examId, entry.item, entry.round), JSON.stringify(entry)] as const)));
+  const tools = new Set<PracticeTool>();
+  for (const record of after.records) for (const entry of record.entries) if (known.get(keyOf(record.examId, entry.item, entry.round)) !== JSON.stringify(entry)) tools.add(record.tool);
+  return [...tools].sort();
+}
+
+/** 마지막 사용 시각을 판정에 쓰는 기간(30일)보다 하루 넉넉하게 본다 */
+const RECENT_USAGE_MS = 31 * 86_400_000;
+/** 응시 프로그램이 끝날 무렵 전역 집계를 쓰는 지연을 넉넉하게 본다 */
+const USAGE_MARGIN_MS = 60_000;
+
+/**
+ * Claude 전역 집계(~/.claude.json)의 스킬·플러그인 마지막 사용 시각이 최근 30일 안이고 Claude 시험 문항이 돈 구간(등록부터 끝까지, 끝을 모르면 회차 상한까지)에 들면,
+ * 그 시각은 시험이 바꿨을 수 있다. 시험 전 값을 알 근거가 없으므로 그 판정·E5·정비 후보와 AQ를 확정하지 않는다(설계 4·5)
+ */
+function usageTouchedByExam(facts: ClaudeSetupFacts, origins: OriginIndex | null, nowMs: number): boolean {
+  const spans = (origins?.records ?? [])
+    .filter((record) => record.tool === "claude-code")
+    .flatMap((record) => record.entries)
+    .map((entry) => {
+      const from = Date.parse(entry.registeredAt);
+      const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
+      return { from, to: (Number.isFinite(ended) ? ended : from + BUDGETS.toolTotalMs) + USAGE_MARGIN_MS };
+    })
+    .filter((span) => Number.isFinite(span.from));
+  if (spans.length === 0) return false;
+  const times = [...facts.skills, ...facts.plugins].map((fact) => fact.usageLastUsedMs);
+  return times.some((at) => at !== null && at >= nowMs - RECENT_USAGE_MS && spans.some((span) => at >= span.from - USAGE_MARGIN_MS && at <= span.to));
+}
+
 export async function gatherCheckupInput(options: CheckupInputOptions): Promise<CheckupInput> {
   const collectOptions = { env: options.env, homedir: options.homedir, clock: options.clock, cacheDir: options.cacheDir, rescan: options.rescan };
-  const claudeBefore = options.stateDir === undefined ? null : await inspectClaudeAttribution(options.stateDir);
   const origins = options.stateDir === undefined ? null : await readOrigins(options.stateDir);
   const claude = await collectClaude(origins === null ? collectOptions : { ...collectOptions, practice: origins });
   const exclude = origins === null || origins.records.length === 0 ? undefined : codexExclusion(origins);
@@ -208,16 +243,20 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
       return { tool: item.tool, detected: item.detected, visibleFrom: item.visibleFrom, overlappingSessions: 0, read, observation: { skills: WEB_OBSERVATION, mcp: WEB_OBSERVATION }, web: item.state };
     }),
   ];
-  const claudeAfter = options.stateDir === undefined ? null : await inspectClaudeAttribution(options.stateDir);
-  const claudeUncertain = claude.practice?.uncertain === true || claudeBefore?.uncertain === true ||
-    claudeAfter?.uncertain === true || claudeBefore?.generation !== claudeAfter?.generation;
-  const brokenOrigins = origins?.broken.length ?? 0;
+  // 수집이 끝난 뒤 등록부를 다시 읽는다. 그 사이 새 문항이 등록됐으면 그 기록을 가르지 못했을 수 있다(점검하는 동안 감독자가 다음 문항을 띄운 경우)
+  const originsAfter = options.stateDir === undefined ? null : await readOrigins(options.stateDir);
+  const during = registeredDuring(origins, originsAfter);
+  const claudeUncertain = claude.practice?.uncertain === true;
+  const usageTouched = usageTouchedByExam(claudeFacts, originsAfter ?? origins, options.clock.nowMs);
+  const brokenOrigins = Math.max(origins?.broken.length ?? 0, originsAfter?.broken.length ?? 0);
   const practice = {
-    attribution: brokenOrigins > 0 || codex.practice.mixedSessions > 0 || claudeUncertain ? ("unknown" as const) : ("clean" as const),
+    attribution: brokenOrigins > 0 || codex.practice.mixedSessions > 0 || claudeUncertain || during.length > 0 || usageTouched ? ("unknown" as const) : ("clean" as const),
     excludedRecords: codex.practice.excludedRecords + (claude.practice?.excluded ?? 0),
     mixedSessions: codex.practice.mixedSessions,
     brokenOrigins,
     ...(claudeUncertain ? { claudeUncertain: true } : {}),
+    ...(during.length > 0 ? { registeredDuring: during } : {}),
+    ...(usageTouched ? { claudeUsageTouched: true } : {}),
   };
   return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools, practice };
 }

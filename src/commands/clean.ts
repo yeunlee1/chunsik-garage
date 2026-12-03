@@ -1,4 +1,5 @@
 // aq clean [--all]. 캐시와 오래된 결과를 지우고, --all이면 이력·상태·알림 표식·정비 작업 기록까지 지운다. 상태 폴더 밖과 링크의 대상은 건드리지 않는다(설계 7.4, 19.2)
+import { prepareGroupReport } from "./practice.ts";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
@@ -74,7 +75,8 @@ async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, l
   if (spec.name === "practice" && !info.isSymbolicLink()) {
     if (level === "clean") {
       // 보관 기한이 지난 것만 지운다
-      const pruned = await prunePractice(dir, nowMs);
+      // 만료된 행이 있는 접수 성적표는 지우지 않고 그 행을 뺀 화면으로 다시 쓴다(다른 도구의 성적은 살아 있다)
+      const pruned = await prunePractice(dir, nowMs, { prepareReport: (groupId) => prepareGroupReport(dir, nowMs, groupId) });
       report.practice = { status: pruned.status };
       const size = await treeSize(path);
       report.kept.push({ name: spec.name, files: size.files, bytes: size.bytes });

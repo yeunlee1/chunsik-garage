@@ -352,7 +352,7 @@ async function runBadge(options) {
 }
 
 // src/commands/checkup.ts
-import { join as join47 } from "node:path";
+import { basename as basename12, join as join46 } from "node:path";
 
 // src/adapters/common/dates.ts
 var SCORE_WINDOW_DAYS = 30;
@@ -391,7 +391,7 @@ function shiftDate(date, days) {
 }
 function makeWindows(nowMs, timeZone) {
   const today = localDateOf(nowMs, timeZone);
-  const span2 = (count2) => Array.from({ length: count2 }, (_, i) => shiftDate(today, i - (count2 - 1)));
+  const span2 = (count3) => Array.from({ length: count3 }, (_, i) => shiftDate(today, i - (count3 - 1)));
   const collectDates = span2(COLLECT_WINDOW_DAYS);
   const [y, m, d] = collectDates[0].split("-").map(Number);
   return {
@@ -958,11 +958,11 @@ function f1(totals2, coverage) {
   let highEffort = 0;
   let unknownLevel = 0;
   const levels = new Set(EFFORT_LEVELS);
-  for (const [level, count2] of Object.entries(totals2.efforts)) {
-    if (!levels.has(level)) unknownLevel += count2;
+  for (const [level, count3] of Object.entries(totals2.efforts)) {
+    if (!levels.has(level)) unknownLevel += count3;
     else {
-      knownEffort += count2;
-      if (HIGH_EFFORT.has(level)) highEffort += count2;
+      knownEffort += count3;
+      if (HIGH_EFFORT.has(level)) highEffort += count3;
     }
   }
   const evidence = { highEffort, knownEffort, unknownEffort: totals2.unknownEffort, unknownLevel };
@@ -1111,12 +1111,12 @@ function s1(tools2) {
   return countGate(true, known4, 1, evidence) ?? scored(withInstructions / known4, evidence);
 }
 function s2(safeguards) {
-  const readable2 = safeguards.filter((safeguard) => safeguard.permissionChecks !== null);
-  const unreadTools = safeguards.length - readable2.length;
-  if (readable2.length === 0 && unreadTools > 0) return unmeasured("unreadable", { guarded: null, tools: 0, unreadTools });
-  const guarded = readable2.filter((safeguard) => safeguard.guardHook === true || safeguard.permissionChecks === true).length;
-  const evidence = { guarded, tools: readable2.length, unreadTools };
-  return countGate(true, readable2.length, 1, evidence) ?? scored(guarded / readable2.length, evidence);
+  const readable = safeguards.filter((safeguard) => safeguard.permissionChecks !== null);
+  const unreadTools = safeguards.length - readable.length;
+  if (readable.length === 0 && unreadTools > 0) return unmeasured("unreadable", { guarded: null, tools: 0, unreadTools });
+  const guarded = readable.filter((safeguard) => safeguard.guardHook === true || safeguard.permissionChecks === true).length;
+  const evidence = { guarded, tools: readable.length, unreadTools };
+  return countGate(true, readable.length, 1, evidence) ?? scored(guarded / readable.length, evidence);
 }
 var PROBLEM_COUNTERS = { danglingLink: "danglingLinks", noFrontmatter: "noFrontmatter", unparsable: "unparsable" };
 function countedProblems(tools2) {
@@ -1547,7 +1547,7 @@ function toolTotals(summaries, windows, shellTools) {
       }
       totals2.interruptedTurns += cell.interruptedTurns;
       totals2.lengthStops += cell.lengthStops;
-      for (const [name, count2] of Object.entries(cell.efforts)) efforts.set(name, (efforts.get(name) ?? 0) + count2);
+      for (const [name, count3] of Object.entries(cell.efforts)) efforts.set(name, (efforts.get(name) ?? 0) + count3);
       totals2.unknownEffort += cell.unknownEffort;
       for (const counts of Object.values(cell.hooks)) {
         totals2.hookRuns += counts.runs;
@@ -2637,8 +2637,8 @@ function unjudgedNotes(servers, lang) {
   const lines2 = [copy2.intro];
   for (const tool of [...new Set(servers.map((server) => server.tool))].sort()) {
     for (const why of WHY_ORDER) {
-      const count2 = servers.filter((server) => server.tool === tool && server.why === why).length;
-      if (count2 > 0) lines2.push(fill(copy2.line, { tool: TOOL_NAMES[tool][lang], why: copy2.why[why], count: count2 }));
+      const count3 = servers.filter((server) => server.tool === tool && server.why === why).length;
+      if (count3 > 0) lines2.push(fill(copy2.line, { tool: TOOL_NAMES[tool][lang], why: copy2.why[why], count: count3 }));
     }
   }
   if (servers.some((server) => server.scope === "claude-ai")) lines2.push(copy2.deny);
@@ -3114,7 +3114,7 @@ function hintSetup(tool, input) {
 }
 function toolHints(tool, setup) {
   const hints = [];
-  const mentioned = Object.entries(setup.globalMentions).filter(([, count2]) => count2 >= MENTION_HINT_MIN).map(([normRoot, count2]) => ({ root: setup.rootOf.get(normRoot) ?? normRoot, mentions: count2 })).sort((a, b) => byText9(a.root, b.root));
+  const mentioned = Object.entries(setup.globalMentions).filter(([, count3]) => count3 >= MENTION_HINT_MIN).map(([normRoot, count3]) => ({ root: setup.rootOf.get(normRoot) ?? normRoot, mentions: count3 })).sort((a, b) => byText9(a.root, b.root));
   if (mentioned.length > 0) hints.push({ kind: "global_mentions_project", tool, projects: mentioned });
   const global = new Set(setup.globalInstructions.lineHashes);
   const seen = /* @__PURE__ */ new Map();
@@ -3326,7 +3326,7 @@ function codexRecordNotices(tool, codex) {
   if (codex.skippedFiles.length > 0) notices2.push({ kind: "record_skipped", tool, files: [...codex.skippedFiles].sort(byText10) });
   if (codex.partialFiles.length > 0) notices2.push({ kind: "record_partial", tool, files: [...codex.partialFiles].sort(byText10) });
   if (codex.unverifiedInheritance > 0) notices2.push({ kind: "unverified_inheritance", tool, sessions: codex.unverifiedInheritance });
-  const fallbacks = Object.entries(codex.idFallbacks).filter(([, count2]) => count2 > 0).sort((a, b) => byText10(a[0], b[0])).map(([why, count2]) => ({ why, count: count2 }));
+  const fallbacks = Object.entries(codex.idFallbacks).filter(([, count3]) => count3 > 0).sort((a, b) => byText10(a[0], b[0])).map(([why, count3]) => ({ why, count: count3 }));
   if (fallbacks.length > 0) notices2.push({ kind: "id_fallbacks", tool, counts: fallbacks });
   if (codex.parentRecordMissing > 0) notices2.push({ kind: "parent_record_missing", tool, sessions: codex.parentRecordMissing });
   if (codex.mergedSessions > 0) notices2.push({ kind: "merged_sessions", tool, sessions: codex.mergedSessions });
@@ -3373,20 +3373,20 @@ function recordNotices(input, evaluation, collected) {
     }
     if (total > 0 && weak / total > WEAK_REQUEST_SHARE) notices2.push({ kind: "weak_human_requests", tool: id, weak, total });
     const counts = /* @__PURE__ */ new Map();
-    const add = (what, count2) => {
-      if (count2 > 0) counts.set(what, (counts.get(what) ?? 0) + count2);
+    const add = (what, count3) => {
+      if (count3 > 0) counts.set(what, (counts.get(what) ?? 0) + count3);
     };
     for (const summary of tool.summaries) {
       if (summary.codex?.unknownThreadSource != null) add(`thread_source:${summary.codex.unknownThreadSource}`, 1);
-      for (const [kind, count2] of Object.entries(summary.codex?.unknownItemTypes ?? {})) add(`item:${kind}`, count2);
-      for (const [kind, count2] of Object.entries(summary.notes.unknownHookKinds)) add(`hook:${kind}`, count2);
-      if (tool.setup === null) for (const [kind, count2] of Object.entries(summary.missing.unconfirmedTypes)) add(`content:${kind}`, count2);
+      for (const [kind, count3] of Object.entries(summary.codex?.unknownItemTypes ?? {})) add(`item:${kind}`, count3);
+      for (const [kind, count3] of Object.entries(summary.notes.unknownHookKinds)) add(`hook:${kind}`, count3);
+      if (tool.setup === null) for (const [kind, count3] of Object.entries(summary.missing.unconfirmedTypes)) add(`content:${kind}`, count3);
       for (const day3 of Object.values(summary.days)) {
-        for (const [kind, count2] of Object.entries(day3.unknownDenialKinds)) add(`denial:${kind}`, count2);
+        for (const [kind, count3] of Object.entries(day3.unknownDenialKinds)) add(`denial:${kind}`, count3);
         add("compaction", day3.unknownCompactions);
       }
     }
-    if (counts.size > 0) notices2.push({ kind: "unclassified", tool: id, counts: [...counts].sort((a, b) => byText10(a[0], b[0])).map(([what, count2]) => ({ what, count: count2 })) });
+    if (counts.size > 0) notices2.push({ kind: "unclassified", tool: id, counts: [...counts].sort((a, b) => byText10(a[0], b[0])).map(([what, count3]) => ({ what, count: count3 })) });
     const orphans = tool.summaries.filter((summary) => summary.kind === "sub" && summary.parentSessionId === null).length;
     if (orphans > 0) notices2.push({ kind: "orphan_subsessions", tool: id, sessions: orphans });
   }
@@ -3535,7 +3535,7 @@ function failedMcpServers(evaluation) {
   return evaluation.tools.filter((tool) => tool.scored).flatMap((tool) => {
     const sessions = /* @__PURE__ */ new Map();
     for (const session of tool.totals.mainSessions) for (const name of session.mcpFailedServers) sessions.set(name, (sessions.get(name) ?? 0) + 1);
-    return [...sessions].map(([name, count2]) => ({ tool: tool.tool, name, sessions: count2 }));
+    return [...sessions].map(([name, count3]) => ({ tool: tool.tool, name, sessions: count3 }));
   }).sort((a, b) => b.sessions - a.sessions || byText11(a.tool, b.tool) || byText11(a.name, b.name));
 }
 function credentialPlaces(input) {
@@ -3732,18 +3732,4353 @@ function checkupSummary(result, reportPath) {
   };
 }
 
-// src/practice/group.ts
-import { lstat as lstat5, mkdir as mkdir7, readFile as readFile6, readdir as readdir7 } from "node:fs/promises";
-import { join as join11 } from "node:path";
+// src/report/assets.ts
+import { readFile as readFile2 } from "node:fs/promises";
+import { basename, dirname, join as join3 } from "node:path";
+var ART_FILES = {
+  "scene-1": "scene-1.webp",
+  "scene-2": "scene-2.webp",
+  "scene-3": "scene-3.webp",
+  "scene-4": "scene-4.webp",
+  "scene-5": "scene-5.webp",
+  "scene-few-records": "scene-few-records.webp",
+  "scene-unreadable": "scene-unreadable.webp",
+  face: "face.webp",
+  "sticker-good": "sticker-good.webp",
+  "sticker-fix": "sticker-fix.webp",
+  "sticker-done": "sticker-done.webp"
+};
+function sceneFor(tier, unreadable) {
+  if (tier !== null) return `scene-${tier}`;
+  return unreadable ? "scene-unreadable" : "scene-few-records";
+}
+function stickerFor(repairs) {
+  return repairs > 0 ? "sticker-fix" : "sticker-done";
+}
+function assetsDirOf(entryFile) {
+  if (basename(entryFile) !== "aq.mjs" || basename(dirname(entryFile)) !== "scripts") return null;
+  return join3(dirname(dirname(entryFile)), "assets");
+}
+async function dataUri(dir, name) {
+  if (dir === null) return null;
+  try {
+    return `data:image/webp;base64,${(await readFile2(join3(dir, ART_FILES[name]))).toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+async function loadArt(dir, pick) {
+  const [scene, face, good, fix] = await Promise.all([
+    dataUri(dir, sceneFor(pick.tier, pick.unreadable)),
+    dataUri(dir, "face"),
+    dataUri(dir, "sticker-good"),
+    dataUri(dir, stickerFor(pick.repairs))
+  ]);
+  return { scene, face, good, fix };
+}
 
-// src/tune/work.ts
-import { chmod, mkdir as mkdir3, open as open2, readdir as readdir3, readFile as readFile4, rename as rename2, rm as rm2, unlink } from "node:fs/promises";
+// src/report/html.ts
+import { createHash } from "node:crypto";
+
+// src/core/copy/lang.ts
+var LANGS = ["en", "ko"];
+function supportedLang(tag) {
+  if (typeof tag !== "string") return null;
+  const primary = tag.trim().toLowerCase().split(/[-_.@]/)[0];
+  return LANGS.find((lang) => lang === primary) ?? null;
+}
+function pickLang(flag2, osLocale) {
+  return supportedLang(flag2) ?? supportedLang(osLocale) ?? "en";
+}
+
+// src/report/copy.ts
+var REPORT_COPY = {
+  brand: { en: "Chunsik's Garage", ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C" },
+  title: { en: "AQ Inspection Sheet", ko: "AQ \uC810\uAC80 \uBA85\uC138\uC11C" },
+  pageTitle: { en: "AQ Inspection Sheet \xB7 {date}", ko: "AQ \uC810\uAC80 \uBA85\uC138\uC11C \xB7 {date}" },
+  langGroup: { en: "Language", ko: "\uD654\uBA74 \uC5B8\uC5B4" },
+  date: { en: "Date", ko: "\uC810\uAC80\uC77C" },
+  tools: { en: "Tools", ko: "\uB300\uC0C1" },
+  period: { en: "Score window", ko: "\uC810\uC218 \uAD6C\uAC04" },
+  round: { en: "Check-up", ko: "\uD68C\uCC28" },
+  roundValue: { en: "#{n}", ko: "{n}\uD68C" },
+  notSaved: { en: "Not saved", ko: "\uC800\uC7A5 \uC548 \uD568" },
+  noTools: { en: "None found", ko: "\uCC3E\uC9C0 \uBABB\uD568" },
+  scoreAria: { en: "Overall score", ko: "\uC885\uD569 \uC810\uC218" },
+  aqLabel: { en: "AQ SCORE", ko: "AQ \uC9C0\uC218" },
+  grade: { en: "GRADE", ko: "\uB4F1\uAE09" },
+  gradeAria: { en: "Grade {g}", ko: "\uB4F1\uAE09 {g}" },
+  noScore: { en: "No score", ko: "\uC810\uC218 \uC5C6\uC74C" },
+  axisCounts: { en: "Good {g} \xB7 Fix {f}", ko: "\uC798\uD568 {g} \xB7 \uC815\uBE44 {f}" },
+  axisAria: { en: "{axis} {v} out of 100", ko: "{axis} {v}\uC810, 100\uC810 \uB9CC\uC810" },
+  axisNone: { en: "{axis} not measured", ko: "{axis} \uC7B4 \uC218 \uC5C6\uC74C" },
+  axesTable: { en: "Scores on the four axes", ko: "\uB124 \uAE30\uC900\uC758 \uC810\uC218" },
+  thAxis: { en: "Axis", ko: "\uAE30\uC900" },
+  thScore: { en: "Score", ko: "\uC810\uC218" },
+  thGood: { en: "Good", ko: "\uC798\uD568" },
+  thFix: { en: "Fix", ko: "\uC815\uBE44" },
+  unmeasured: { en: "Not measured", ko: "\uC7B4 \uC218 \uC5C6\uC74C" },
+  verdict: { en: "Verdict", ko: "\uC9C4\uB2E8" },
+  best: { en: "Best at", ko: "\uAC00\uC7A5 \uC798\uD558\uB294 \uAC83" },
+  fixFirst: { en: "Fix first", ko: "\uBA3C\uC800 \uACE0\uCE60 \uAC83" },
+  nextGrade: { en: "Next grade", ko: "\uB2E4\uC74C \uB4F1\uAE09\uAE4C\uC9C0" },
+  spotSettings: { en: "Settings", ko: "\uC124\uC815" },
+  spotDefaultCopy: { en: "copy in the default location", ko: "\uAE30\uBCF8 \uC704\uCE58\uC758 \uC0AC\uBCF8" },
+  spotEnv: { en: "env", ko: "env" },
+  spotHeaders: { en: "header", ko: "\uBA38\uB9AC\uB9D0" },
+  spotField: { en: "field", ko: "\uCE78" },
+  spotArgs: { en: "argument", ko: "\uC778\uC790" },
+  spotUrl: { en: "address", ko: "\uC8FC\uC18C" },
+  colGood: { en: "What you do well", ko: "\uC798\uD558\uACE0 \uC788\uB294 \uAC83" },
+  colFix: { en: "What to tune up", ko: "\uC815\uBE44\uD560 \uAC83" },
+  how: { en: "How it was measured", ko: "\uC5B4\uB5BB\uAC8C \uC7C0\uB098" },
+  clean: { en: "Clean up", ko: "\uC815\uB9AC\uD558\uAE30" },
+  copied: { en: "Copied. Paste it into Claude Code or Codex.", ko: "\uBCF5\uC0AC\uD588\uC2B5\uB2C8\uB2E4. Claude Code\uB098 Codex\uC5D0 \uBD99\uC5EC \uB123\uC73C\uC138\uC694." },
+  copyFail: { en: "Copying was blocked. Copy the text below and paste it into Claude Code or Codex.", ko: "\uBCF5\uC0AC\uAC00 \uB9C9\uD614\uC2B5\uB2C8\uB2E4. \uC544\uB798 \uAE00\uC744 \uC9C1\uC811 \uBCF5\uC0AC\uD574 Claude Code\uB098 Codex\uC5D0 \uBD99\uC5EC \uB123\uC73C\uC138\uC694." },
+  copyLabel: { en: "Text to paste", ko: "\uBD99\uC5EC \uB123\uC744 \uB9D0" },
+  phrase: { en: "Chunsik's Garage tune-up: {name}", ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \uC815\uBE44: {name}" },
+  targets: { en: "To clean up", ko: "\uC815\uB9AC\uD560 \uAC83" },
+  places: { en: "Where", ko: "\uACE0\uCE60 \uACF3" },
+  missingProjects: { en: "Projects without instructions", ko: "\uC9C0\uCE68\uC774 \uC5C6\uB294 \uD504\uB85C\uC81D\uD2B8" },
+  failedServers: { en: "Servers that failed to connect", ko: "\uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD55C \uC11C\uBC84" },
+  nextTitle: { en: "How to reach grade {grade}", ko: "{grade}\uB4F1\uAE09\uC73C\uB85C \uAC00\uB294 \uC14B\uD305 \uBC29\uBC95" },
+  kept: { en: "Kept as you chose", ko: "\uADF8\uB300\uB85C \uB450\uAE30\uB85C \uD568" },
+  nextLead: { en: "{need} {need:point|points} to grade {grade}. Fix these from the top; each line shows the AQ once everything up to it is fixed.", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uC704\uC5D0\uC11C\uBD80\uD130 \uCC28\uB840\uB85C \uACE0\uCE58\uBA74 \uC904\uB9C8\uB2E4 \uC801\uD78C AQ\uAC00 \uB429\uB2C8\uB2E4." },
+  nextShort: { en: "These alone reach {last}.", ko: "\uC774\uAC83\uB9CC\uC73C\uB85C\uB294 {last}\uC810\uC785\uB2C8\uB2E4." },
+  nextStageLead: { en: "{need} {need:point|points} to grade {grade}. It needs setup stage {stage} first (ceiling {ceiling}).", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uBA3C\uC800 \uC14B\uD305 {stage}\uB2E8\uACC4(\uCC9C\uC7A5 {ceiling}\uC810)\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4." },
+  nextStageLeadTop: { en: "{need} {need:point|points} to grade {grade}. It needs setup stage 4 first (no ceiling).", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uBA3C\uC800 \uC14B\uD305 4\uB2E8\uACC4(\uCC9C\uC7A5 \uC5C6\uC74C)\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4." },
+  nextStageTitle: { en: "Setup stage {stage}", ko: "\uC14B\uD305 {stage}\uB2E8\uACC4 \uC870\uAC74" },
+  nextStageMet: { en: "Your average already reaches the grade once the stage is met.", ko: "\uB2E8\uACC4\uB9CC \uCC44\uC6B0\uBA74 \uC9C0\uAE08 \uD3C9\uADE0\uC73C\uB85C \uB2FF\uC2B5\uB2C8\uB2E4." },
+  nextStageShort: { en: "Your average is {mean}, so the stage alone does not reach the grade.", ko: "\uB124 \uAE30\uC900 \uD3C9\uADE0\uC774 {mean}\uC810\uC774\uB77C \uB2E8\uACC4\uB9CC \uCC44\uC6CC\uC11C\uB294 \uB2FF\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4." },
+  stageLabel: { en: "Setup stage", ko: "\uC14B\uD305 \uB2E8\uACC4" },
+  stageLine: { en: "Stage {stage} of 4 \xB7 ceiling {ceiling}", ko: "{stage}\uB2E8\uACC4(4\uB2E8\uACC4 \uC911) \xB7 \uCC9C\uC7A5 {ceiling}\uC810" },
+  stageTop: { en: "Stage 4 of 4 \xB7 no ceiling", ko: "4\uB2E8\uACC4(4\uB2E8\uACC4 \uC911) \xB7 \uCC9C\uC7A5 \uC5C6\uC74C" },
+  stageCapped: { en: "average {mean} held at the ceiling", ko: "\uD3C9\uADE0 {mean}\uC810\uC774 \uCC9C\uC7A5\uC5D0 \uAC78\uB9BC" },
+  nextNow: { en: "Now {now} \u2192 aim for {target}", ko: "\uC9C0\uAE08 {now} \u2192 \uBAA9\uD45C {target}" },
+  nextNowTool: { en: "{tool}: now {now} \u2192 aim for {target}", ko: "{tool} \uC9C0\uAE08 {now} \u2192 \uBAA9\uD45C {target}" },
+  nextBelow: { en: "The score starts to rise below {start}.", ko: "{start}\uBCF4\uB2E4 \uC904\uC5EC\uC57C \uC810\uC218\uAC00 \uC624\uB974\uAE30 \uC2DC\uC791\uD569\uB2C8\uB2E4." },
+  nextAbove: { en: "The score starts to rise above {start}.", ko: "{start}\uBCF4\uB2E4 \uB298\uB824\uC57C \uC810\uC218\uAC00 \uC624\uB974\uAE30 \uC2DC\uC791\uD569\uB2C8\uB2E4." },
+  nextAfter: { en: "AQ {aq} once fixed up to here", ko: "\uC5EC\uAE30\uAE4C\uC9C0 \uACE0\uCE58\uBA74 AQ {aq}" },
+  howTitle: { en: "How the score works", ko: "\uC810\uC218 \uB9E4\uAE30\uB294 \uBC95" },
+  howAq: { en: "AQ is the average of the four dimension scores (Setup, Efficiency, Fit, Intensity), rounded, and it cannot go above the ceiling of your setup stage. A dimension that could not be measured is left out.", ko: "AQ\uB294 \uB124 \uAE30\uC900(\uC14B\uD305, \uD6A8\uC728, \uC0C1\uD669 \uC801\uD569, \uAC15\uB3C4) \uC810\uC218\uC758 \uD3C9\uADE0\uC744 \uBC18\uC62C\uB9BC\uD55C \uAC12\uC774\uACE0, \uC14B\uD305 \uB2E8\uACC4\uC758 \uCC9C\uC7A5\uC744 \uB118\uC9C0 \uBABB\uD569\uB2C8\uB2E4. \uC7AC\uC9C0 \uBABB\uD55C \uAE30\uC900\uC740 \uBE7C\uACE0 \uD3C9\uADE0\uD569\uB2C8\uB2E4." },
+  howAxis: { en: "Efficiency and Intensity are the weighted average of their rule scores. Setup and Fit multiply the average of what you did (earning rules) by the average of having no problems (hygiene rules), so doing nothing scores 0 even without problems. Each is put on a scale of 100 and rounded. A rule that could not be measured is left out.", ko: "\uD6A8\uC728\uACFC \uAC15\uB3C4\uB294 \uADDC\uCE59 \uC810\uC218\uB97C \uBB34\uAC8C\uB85C \uD3C9\uADE0\uD55C \uAC12\uC785\uB2C8\uB2E4. \uC14B\uD305\uACFC \uC0C1\uD669 \uC801\uD569\uC740 \uD55C \uAC83(\uB4DD\uC810 \uADDC\uCE59)\uC758 \uD3C9\uADE0\uC5D0 \uBB38\uC81C\uAC00 \uC5C6\uB294 \uC815\uB3C4(\uC704\uC0DD \uADDC\uCE59)\uC758 \uD3C9\uADE0\uC744 \uACF1\uD55C \uAC12\uC774\uB77C, \uC544\uBB34\uAC83\uB3C4 \uD558\uC9C0 \uC54A\uC73C\uBA74 \uBB38\uC81C\uAC00 \uC5C6\uC5B4\uB3C4 0\uC785\uB2C8\uB2E4. 100\uC810 \uB9CC\uC810\uC73C\uB85C \uBC14\uAFB8\uACE0 \uBC18\uC62C\uB9BC\uD569\uB2C8\uB2E4. \uC7AC\uC9C0 \uBABB\uD55C \uADDC\uCE59\uC740 \uBE8D\uB2C8\uB2E4." },
+  howStages: { en: "Setup stages and ceilings", ko: "\uC14B\uD305 \uB2E8\uACC4\uC640 \uCC9C\uC7A5" },
+  thStage: { en: "Stage", ko: "\uB2E8\uACC4" },
+  thStageNeed: { en: "What it takes (all confirmed in your records and settings)", ko: "\uC870\uAC74(\uAE30\uB85D\uACFC \uC14B\uD305\uC73C\uB85C \uD655\uC778\uB41C \uAC83\uB9CC)" },
+  thCeiling: { en: "Ceiling", ko: "\uCC9C\uC7A5" },
+  stage0: { en: "No setup", ko: "\uC544\uBB34 \uC14B\uD305 \uC5C6\uC74C" },
+  stage1: { en: "Instructions, or a tool you set up (hook, skill, MCP server) used on 2 or more days", ko: "\uC9C0\uCE68, \uB610\uB294 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC500" },
+  stage2: { en: "Instructions and a tool you set up used on 2 or more days", ko: "\uC9C0\uCE68\uACFC \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC500" },
+  stage3: { en: "Stage 2, plus gate efficiency 70 or more, CLI use on 12 or more days, and CLI intensity 60 or more", ko: "2\uB2E8\uACC4\uC5D0 \uB354\uD574 \uAD00\uBB38 \uD6A8\uC728 70 \uC774\uC0C1, CLI\uB97C \uC4F4 \uB0A0 12\uC77C \uC774\uC0C1, CLI \uAC15\uB3C4 60 \uC774\uC0C1" },
+  stage4: { en: "Stage 3, plus global and project instructions, your tools used on 12 or more days, a safeguard in every tool, and all four dimensions measured", ko: "3\uB2E8\uACC4\uC5D0 \uB354\uD574 \uC804\uC5ED\xB7\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 12\uC77C \uC774\uC0C1, \uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804\uC7A5\uCE58, \uB124 \uAE30\uC900\uC744 \uBAA8\uB450 \uC7BC" },
+  noCeiling: { en: "None", ko: "\uC5C6\uC74C" },
+  howRule: { en: "A rule scores 0 at its zero mark and 1 at its full mark, in proportion in between. A rule measured per tool is scored for each tool, then averaged by the number of responses.", ko: "\uADDC\uCE59 \uC810\uC218\uB294 \uC7B0 \uAC12\uC774 0\uC810 \uAE30\uC900\uC774\uBA74 0, \uB9CC\uC810 \uAE30\uC900\uC774\uBA74 1\uC774\uACE0, \uADF8 \uC0AC\uC774\uB294 \uAC70\uB9AC\uC5D0 \uBE44\uB840\uD569\uB2C8\uB2E4. \uB3C4\uAD6C\uB9C8\uB2E4 \uC7AC\uB294 \uADDC\uCE59\uC740 \uB3C4\uAD6C\uB9C8\uB2E4 \uC810\uC218\uB97C \uB0B8 \uB4A4 \uC751\uB2F5 \uC218\uB85C \uD3C9\uADE0\uD569\uB2C8\uB2E4." },
+  howRounded: { en: "Measured values on this page are rounded for display; rule scores use the unrounded values.", ko: "\uD654\uBA74\uC758 \uC7B0 \uAC12\uC740 \uBC18\uC62C\uB9BC\uD574 \uBCF4\uC774\uACE0, \uADDC\uCE59 \uC810\uC218\uB294 \uBC18\uC62C\uB9BC\uD558\uAE30 \uC804 \uAC12\uC73C\uB85C \uACC4\uC0B0\uD569\uB2C8\uB2E4." },
+  howGrades: { en: "Grades are S 90 or higher, A 80 to 89, B 65 to 79, C 50 to 64, and D 49 or lower.", ko: "\uB4F1\uAE09\uC740 S 90 \uC774\uC0C1, A 80~89, B 65~79, C 50~64, D 49 \uC774\uD558\uC785\uB2C8\uB2E4." },
+  howWithheld: { en: "No AQ is given when the last {days} days have fewer than {requests} requests from you or fewer than {active} days of use.", ko: "\uCD5C\uADFC {days}\uC77C \uB3D9\uC548 \uC0AC\uB78C \uC694\uCCAD\uC774 {requests}\uAC1C\uBCF4\uB2E4 \uC801\uAC70\uB098 \uC4F4 \uB0A0\uC774 {active}\uC77C\uBCF4\uB2E4 \uC801\uC73C\uBA74 AQ\uB97C \uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4." },
+  howTable: { en: "Weights and marks of the {n} rules", ko: "\uADDC\uCE59 {n}\uAC1C\uC758 \uBB34\uAC8C\uC640 \uAE30\uC900" },
+  thRule: { en: "Rule", ko: "\uADDC\uCE59" },
+  thWeight: { en: "Weight", ko: "\uBB34\uAC8C" },
+  thZero: { en: "Zero mark", ko: "0\uC810 \uAE30\uC900" },
+  thFull: { en: "Full mark", ko: "\uB9CC\uC810 \uAE30\uC900" },
+  failedSessions: { en: "{n} {n:session|sessions}", ko: "\uC138\uC158 {n}\uAC1C" },
+  overlapProject: { en: "Project with the most overlap", ko: "\uAC00\uC7A5 \uB9CE\uC774 \uACB9\uCE58\uB294 \uD504\uB85C\uC81D\uD2B8" },
+  serversOut: { en: "{n} {n:server|servers} left out of the judgment", ko: "\uD310\uC815\uC5D0\uC11C \uBE80 \uC11C\uBC84 {n}\uAC1C" },
+  judgeFrom: { en: "If nothing else changes, it can be judged from the check-up {n} {n:day|days} from now.", ko: "\uB2E4\uB978 \uC870\uAC74\uC774 \uAC19\uC73C\uBA74 {n}\uC77C \uB4A4\uC758 \uC810\uAC80\uBD80\uD130 \uD310\uC815\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4." },
+  judgeUnknown: { en: "The day judging can start could not be worked out.", ko: "\uD310\uC815\uC744 \uC2DC\uC791\uD560 \uB0A0\uC744 \uC815\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4." },
+  judgeChange: { en: "The day moves if the server is called or its definition changes in the meantime.", ko: "\uADF8 \uC0AC\uC774\uC5D0 \uBD80\uB974\uAC70\uB098 \uC815\uC758\uAC00 \uBC14\uB00C\uBA74 \uB0A0\uC774 \uB2EC\uB77C\uC9D1\uB2C8\uB2E4." },
+  judgeNotSaved: { en: "This check-up was not saved, so for servers seen for the first time the day may move later.", ko: "\uC774\uBC88 \uC810\uAC80\uC740 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC544, \uC774\uBC88\uC5D0 \uCC98\uC74C \uBCF8 \uC11C\uBC84\uB294 \uB0A0\uC774 \uB4A4\uB85C \uBC00\uB9B4 \uC218 \uC788\uC2B5\uB2C8\uB2E4." },
+  blockWith: { en: "Setting to block it", ko: "\uB9C9\uC744 \uB54C \uC4F8 \uC124\uC815" },
+  blockNote: { en: 'This is the display name set by claude.ai. It can change, and a name that clashes gets " (N)" added.', ko: '\uC774 \uC774\uB984\uC740 claude.ai\uAC00 \uC815\uD558\uB294 \uD45C\uC2DC \uC774\uB984\uC774\uB77C \uBC14\uB014 \uC218 \uC788\uACE0, \uC774\uB984\uC774 \uACB9\uCE58\uBA74 \uB4A4\uC5D0 " (N)"\uC774 \uBD99\uC2B5\uB2C8\uB2E4.' },
+  avgList: { en: "Doing okay", ko: "\uBCF4\uD1B5" },
+  unmList: { en: "Not measured", ko: "\uC7B4 \uC218 \uC5C6\uC74C" },
+  none: { en: "None", ko: "\uC5C6\uC74C" },
+  use: { en: "Mileage", ko: "\uC0AC\uC6A9 \uAE30\uB85D" },
+  kMain: { en: "Main sessions", ko: "\uC8FC \uC138\uC158" },
+  kDays: { en: "Active days", ko: "\uC0AC\uC6A9\uD55C \uB0A0" },
+  kOut: { en: "Output tokens", ko: "\uCD9C\uB825 \uD1A0\uD070" },
+  kCache: { en: "Cache hits", ko: "\uCE90\uC2DC \uC801\uC911" },
+  hist: { en: "Checkup history", ko: "\uC810\uAC80 \uC774\uB825" },
+  histDelta: { en: "{d} since the last checkup", ko: "\uC9C0\uB09C \uC810\uAC80\uBCF4\uB2E4 {d}" },
+  histList: { en: "AQ of recent checkups: {list}.", ko: "\uCD5C\uADFC \uC810\uAC80\uC758 AQ\uB294 {list}\uC785\uB2C8\uB2E4." },
+  histPoint: { en: "{aq} (rules {v})", ko: "{aq}(\uADDC\uCE59 {v})" },
+  histNewRules: { en: "Scoring rules changed since the last checkup, so the two are not compared", ko: "\uC9C0\uB09C \uC810\uAC80\uACFC \uADDC\uCE59 \uBC84\uC804\uC774 \uB2EC\uB77C \uACAC\uC8FC\uC9C0 \uC54A\uC74C" },
+  cal: { en: "Replies per day", ko: "\uB0A0\uC9DC\uBCC4 \uC751\uB2F5 \uC218" },
+  calAria: { en: "Replies per day from {from} to {to}. {u} {u:day|days} used, {n} not used, {x} with no records kept. Busiest day: {max} {max:reply|replies}.", ko: "{from}\uBD80\uD130 {to}\uAE4C\uC9C0 \uB0A0\uC9DC\uBCC4 \uC751\uB2F5 \uC218. \uC4F4 \uB0A0 {u}\uC77C, \uC548 \uC4F4 \uB0A0 {n}\uC77C, \uAE30\uB85D\uC774 \uB0A8\uC544 \uC788\uC9C0 \uC54A\uC740 \uB0A0 {x}\uC77C, \uAC00\uC7A5 \uB9CE\uC740 \uB0A0 {max}\uAC1C" },
+  toolsTable: { en: "Main sessions and output tokens by tool", ko: "\uB3C4\uAD6C\uBCC4 \uC8FC \uC138\uC158\uACFC \uCD9C\uB825 \uD1A0\uD070" },
+  thTool: { en: "Tool", ko: "\uB3C4\uAD6C" },
+  less: { en: "Less", ko: "\uC801\uC74C" },
+  more: { en: "More", ko: "\uB9CE\uC74C" },
+  lgUnused: { en: "Not used", ko: "\uC548 \uC4F4 \uB0A0" },
+  lgUnseen: { en: "No records kept", ko: "\uAE30\uB85D\uC774 \uB0A8\uC544 \uC788\uC9C0 \uC54A\uC740 \uB0A0" },
+  asTable: { en: "Show tables", ko: "\uD45C\uB85C \uBCF4\uAE30" },
+  asChart: { en: "Show charts", ko: "\uADF8\uB9BC\uC73C\uB85C \uBCF4\uAE30" },
+  thDate: { en: "Date", ko: "\uB0A0\uC9DC" },
+  thReplies: { en: "Replies", ko: "\uC751\uB2F5 \uC218" },
+  thState: { en: "State", ko: "\uC0C1\uD0DC" },
+  stUsed: { en: "Used", ko: "\uC4F4 \uB0A0" },
+  byTool: { en: "By tool", ko: "\uB3C4\uAD6C\uBCC4" },
+  shell: { en: "Shell commands that ended with a non-zero code: {v} \xB7 not scored", ko: "\uC178 \uBA85\uB839\uC774 0\uC774 \uC544\uB2CC \uAC12\uC73C\uB85C \uB05D\uB09C \uBAAB {v} \xB7 \uC810\uC218\uC5D0 \uB123\uC9C0 \uC54A\uC74C" },
+  notices: { en: "Notices", ko: "\uC54C\uB9BC" },
+  partialRead: { en: "Only part of the {tool} records could be read. {share} of them could not be read.", ko: "{tool} \uAE30\uB85D\uC744 \uC77C\uBD80\uB9CC \uC77D\uC5C8\uC2B5\uB2C8\uB2E4. \uC77D\uC9C0 \uBABB\uD55C \uBE44\uC728\uC740 {share}\uC785\uB2C8\uB2E4." },
+  partialReadAtLeast: { en: "Only part of the {tool} records could be read. At least {share} of them could not be read.", ko: "{tool} \uAE30\uB85D\uC744 \uC77C\uBD80\uB9CC \uC77D\uC5C8\uC2B5\uB2C8\uB2E4. \uC77D\uC9C0 \uBABB\uD55C \uBE44\uC728\uC740 \uC801\uC5B4\uB3C4 {share}\uC785\uB2C8\uB2E4." },
+  partialReadUnknown: { en: "Only part of the {tool} records could be read. How much could not be read is unknown.", ko: "{tool} \uAE30\uB85D\uC744 \uC77C\uBD80\uB9CC \uC77D\uC5C8\uC2B5\uB2C8\uB2E4. \uC5BC\uB9C8\uB098 \uC77D\uC9C0 \uBABB\uD588\uB294\uC9C0\uB294 \uC54C \uC218 \uC5C6\uC2B5\uB2C8\uB2E4." },
+  footCalc: { en: "Computed on this PC.", ko: "\uC774 PC\uC5D0\uC11C \uACC4\uC0B0\uD588\uC2B5\uB2C8\uB2E4." },
+  footPromise: {
+    en: "The program and the report page make no network requests, except the practical exam steps you approve in its dialog boxes, which ask or run your usual Codex. What the program prints goes to the AI in your current session. For a checkup, that is the scores, the counts, the paths of the report and result files, and the names of what to fix, such as MCP servers that failed to connect and where API keys are written. For a tune-up, it is also the names of what to tune up, the paths of the settings files, and the keys and values it proposes to change. The values of API keys, your conversations, and the text of your instructions are not sent. If you ask for a deep checkup, the AI reads only the instruction files you pick.",
+    ko: "\uD504\uB85C\uADF8\uB7A8\uACFC \uACB0\uACFC \uD654\uBA74\uC740 \uB124\uD2B8\uC6CC\uD06C\uB85C \uC694\uCCAD\uC744 \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC2E4\uC804 \uC2DC\uD5D8\uB9CC \uD655\uC778\uCC3D\uC5D0\uC11C \uC2B9\uC778\uD55C \uB2E8\uACC4\uB9C8\uB2E4 \uD3C9\uC18C Codex\uC5D0 \uBB3B\uAC70\uB098 Codex\uB97C \uC2E4\uD589\uD569\uB2C8\uB2E4. \uD504\uB85C\uADF8\uB7A8\uC774 \uB0B4\uB193\uB294 \uAE00\uC740 \uC9C0\uAE08 \uC4F0\uB294 AI \uB300\uD654\uB85C \uC804\uD574\uC9D1\uB2C8\uB2E4. \uC810\uAC80\uC774\uBA74 \uC810\uC218\uC640 \uC9D1\uACC4, \uACB0\uACFC \uD654\uBA74\uACFC \uACB0\uACFC \uD30C\uC77C\uC758 \uACBD\uB85C, \uACE0\uCE60 \uB300\uC0C1\uC758 \uC774\uB984(\uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD55C \uC11C\uBC84, API \uD0A4\uAC00 \uC801\uD78C \uC790\uB9AC \uAC19\uC740 \uAC83)\uC785\uB2C8\uB2E4. \uC815\uBE44\uBA74 \uC815\uBE44\uD560 \uAC83\uC758 \uC774\uB984, \uC124\uC815 \uD30C\uC77C\uC758 \uACBD\uB85C, \uBC14\uAFC0 \uD56D\uBAA9\uACFC \uADF8 \uAC12\uB3C4 \uC804\uD574\uC9D1\uB2C8\uB2E4. API \uD0A4\uC758 \uAC12\uACFC \uB300\uD654 \uB0B4\uC6A9, \uC9C0\uCE68\uC758 \uAE00\uC740 \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC815\uBC00 \uC810\uAC80\uC744 \uC2DC\uD0A4\uBA74 \uACE0\uB978 \uC9C0\uCE68 \uD30C\uC77C\uB9CC AI\uAC00 \uC77D\uC2B5\uB2C8\uB2E4."
+  },
+  footNames: { en: "This file contains the names of your skills and project folders. Anyone you send the file to can see them. To share your result, use the card.", ko: "\uC774 \uD30C\uC77C\uC5D0\uB294 \uC2A4\uD0AC\uACFC \uD504\uB85C\uC81D\uD2B8 \uD3F4\uB354\uC758 \uC774\uB984\uC774 \uB4E4\uC5B4 \uC788\uC2B5\uB2C8\uB2E4. \uD30C\uC77C\uC9F8 \uBCF4\uB0B4\uBA74 \uADF8 \uC774\uB984\uB3C4 \uBCF4\uC785\uB2C8\uB2E4. \uACB0\uACFC\uB97C \uB098\uB20C \uB54C\uB294 \uCE74\uB4DC\uB97C \uC4F0\uC138\uC694." },
+  cardBtn: { en: "Save as card", ko: "\uCE74\uB4DC\uB85C \uC800\uC7A5" },
+  cardTitle: { en: "Share card", ko: "\uACF5\uC720 \uCE74\uB4DC" },
+  download: { en: "Download", ko: "\uB0B4\uB824\uBC1B\uAE30" },
+  close: { en: "Close", ko: "\uB2EB\uAE30" },
+  cardNote: { en: "If the download is blocked, right-click the image, or press and hold it on a phone, to save it.", ko: "\uB0B4\uB824\uBC1B\uAE30\uAC00 \uB9C9\uD788\uBA74 \uADF8\uB9BC\uC744 \uC624\uB978\uCABD \uB2E8\uCD94\uB85C \uB204\uB974\uAC70\uB098, \uD734\uB300\uD3F0\uC5D0\uC11C\uB294 \uAE38\uAC8C \uB20C\uB7EC \uC800\uC7A5\uD558\uC138\uC694." },
+  cardFail: { en: "The card could not be drawn in this browser.", ko: "\uC774 \uBE0C\uB77C\uC6B0\uC800\uC5D0\uC11C \uCE74\uB4DC\uB97C \uADF8\uB9AC\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4." },
+  cardAlt: { en: "Share card: AQ {aq}, grade {grade}, {name}, with the four axis scores", ko: "\uACF5\uC720 \uCE74\uB4DC. AQ {aq}, {grade}\uB4F1\uAE09 {name}, \uB124 \uAE30\uC900 \uC810\uC218" },
+  cardRepo: { en: "github.com/yeunlee1/chunsik-garage", ko: "github.com/yeunlee1/chunsik-garage" }
+};
+var WEEKDAYS = { en: ["M", "T", "W", "T", "F", "S", "S"], ko: ["\uC6D4", "\uD654", "\uC218", "\uBAA9", "\uAE08", "\uD1A0", "\uC77C"] };
+var STATUS_COPY = {
+  critical: { en: "Serious", ko: "\uC2EC\uAC01" },
+  caution: { en: "Caution", ko: "\uC8FC\uC758" },
+  info: { en: "Note", ko: "\uCC38\uACE0" },
+  good: { en: "Good", ko: "\uC591\uD638" },
+  average: { en: "Okay", ko: "\uBCF4\uD1B5" },
+  unmeasured: { en: "Not measured", ko: "\uC7B4 \uC218 \uC5C6\uC74C" }
+};
+var PROBLEM_KIND_COPY = {
+  unparsable: { en: "unparsable settings file", ko: "\uD480\uB9AC\uC9C0 \uC54A\uB294 \uC124\uC815 \uD30C\uC77C" },
+  noFrontmatter: { en: "skill without a header", ko: "\uBA38\uB9AC\uB9D0\uC774 \uC5C6\uB294 \uC2A4\uD0AC" },
+  danglingLink: { en: "link that points nowhere", ko: "\uAC00\uB9AC\uD0A4\uB294 \uACF3\uC774 \uC5C6\uB294 \uB9C1\uD06C" }
+};
+var SCENE_ALT = {
+  "scene-1": { en: "An angry Chunsik slashes a messy sheet with a pipe wrench like lightning while Chunsam looks on, startled", ko: "\uD654\uB09C \uCD98\uC2DD\uC774\uAC00 \uD30C\uC774\uD504\uB80C\uCE58\uB85C \uC5C9\uB9DD\uC778 \uBA85\uC138\uC11C\uB97C \uBC88\uAC1C\uCC98\uB7FC \uBCA0\uACE0, \uCD98\uC0BC\uC774\uAC00 \uB4A4\uC5D0\uC11C \uB180\uB77C\uB294 \uADF8\uB9BC" },
+  "scene-2": { en: "Chunsik glares at a crumpled sheet while Chunsam waits with a toolbox", ko: "\uCD98\uC2DD\uC774\uAC00 \uAD6C\uACA8\uC9C4 \uBA85\uC138\uC11C\uB97C \uB178\uB824\uBCF4\uACE0, \uCD98\uC0BC\uC774\uAC00 \uACF5\uAD6C\uD568\uC744 \uB4E4\uACE0 \uAE30\uB2E4\uB9AC\uB294 \uADF8\uB9BC" },
+  "scene-3": { en: "Chunsik fixes a car while Chunsam hands over a screwdriver", ko: "\uCD98\uC2DD\uC774\uAC00 \uC190\uB2D8 \uCC28\uB97C \uACE0\uCE58\uACE0, \uCD98\uC0BC\uC774\uAC00 \uB4DC\uB77C\uC774\uBC84\uB97C \uAC74\uB124\uB294 \uADF8\uB9BC" },
+  "scene-4": { en: "Chunsik stamps a clean sheet while Chunsam gives a thumbs-up", ko: "\uCD98\uC2DD\uC774\uAC00 \uAE68\uB057\uD55C \uBA85\uC138\uC11C\uC5D0 \uD569\uACA9 \uB3C4\uC7A5\uC744 \uCC0D\uACE0, \uCD98\uC0BC\uC774\uAC00 \uC5C4\uC9C0\uB97C \uB4E0 \uADF8\uB9BC" },
+  "scene-5": { en: "Chunsik and Chunsam jump and toss sheets into the air", ko: "\uCD98\uC2DD\uC774\uC640 \uCD98\uC0BC\uC774\uAC00 \uB6F0\uC5B4\uC624\uB974\uBA70 \uBA85\uC138\uC11C\uB97C \uD558\uB298\uB85C \uB358\uC9C0\uB294 \uADF8\uB9BC" },
+  "scene-few-records": { en: "Chunsam holds a checklist with only a couple of lines while Chunsik sits on a toolbox watching an hourglass", ko: "\uCD98\uC0BC\uC774\uAC00 \uC904\uC774 \uB450\uC5B4 \uAC1C\uBFD0\uC778 \uC810\uAC80\uD45C\uB97C \uB4E4\uACE0, \uCD98\uC2DD\uC774\uAC00 \uACF5\uAD6C\uD568\uC5D0 \uC549\uC544 \uBAA8\uB798\uC2DC\uACC4\uB97C \uBCF4\uB294 \uADF8\uB9BC" },
+  "scene-unreadable": { en: "Chunsik cannot open a folder with a lock on it while Chunsam peers at it through a magnifying glass", ko: "\uCD98\uC2DD\uC774\uAC00 \uC790\uBB3C\uC1E0\uAC00 \uADF8\uB824\uC9C4 \uC11C\uB958\uCCA0\uC744 \uC5F4\uC9C0 \uBABB\uD574 \uBA38\uC4F1\uD558\uACE0, \uCD98\uC0BC\uC774\uAC00 \uB3CB\uBCF4\uAE30\uB85C \uB4E4\uC5EC\uB2E4\uBCF4\uB294 \uADF8\uB9BC" }
+};
+
+// src/report/format.ts
+function percent(share2) {
+  return `${oneDecimal(share2 * 100)}%`;
+}
+function shortTokens(value, lang) {
+  if (lang === "ko") {
+    if (value < 1e4) return groupDigits(value);
+    const man = roundHalfUp(value / 1e4);
+    if (man < 1e4) return `${groupDigits(man)}\uB9CC`;
+    const eok = Math.floor(man / 1e4);
+    const rest = man % 1e4;
+    return `${groupDigits(eok)}\uC5B5${rest ? ` ${groupDigits(rest)}\uB9CC` : ""}`;
+  }
+  if (value < 1e3) return groupDigits(value);
+  const units = [
+    [1e3, "K"],
+    [1e6, "M"],
+    [1e9, "B"]
+  ];
+  let index = value >= 1e9 ? 2 : value >= 1e6 ? 1 : 0;
+  let tenths = roundHalfUp(value / units[index][0] * 10);
+  if (tenths >= 1e4 && index < units.length - 1) {
+    index += 1;
+    tenths = roundHalfUp(value / units[index][0] * 10);
+  }
+  return `${groupDigits(Math.floor(tenths / 10))}${tenths % 10 ? `.${tenths % 10}` : ""}${units[index][1]}`;
+}
+
+// src/report/script.ts
+var SCRIPT_IDS = {
+  /** 스크립트에 넘기는 자료(JSON) */
+  data: "aq-data",
+  /** 눈에 보이는 알림(화면 읽기 프로그램에는 숨긴다) */
+  toast: "toast",
+  /** 화면 읽기 프로그램에 알리는 자리 */
+  live: "live",
+  /** 공유 카드 창과 그 안의 그림, 내려받기, 그리지 못했다는 글, 닫기 */
+  dialog: "card-dlg",
+  cardImage: "card-img",
+  cardLink: "card-dl",
+  cardFail: "card-fail",
+  cardClose: "card-close",
+  /** 카드에 다시 그리는 화면의 장면과 얼굴 그림 */
+  scene: "art-scene",
+  face: "art-face"
+};
+var SWAP_TARGETS = ["text", "value", "aria-label", "alt", "title"];
+var ID = SCRIPT_IDS;
+var REPORT_SCRIPT = String.raw`(() => {
+"use strict";
+const root = document.documentElement;
+const dataNode = document.getElementById("${ID.data}");
+const data = dataNode ? JSON.parse(dataNode.textContent || "{}") : {};
+const ui = data.ui || {};
+const card = data.card || null;
+const SWAP = ${JSON.stringify(SWAP_TARGETS)};
+const FONT = 'system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif';
+const MONO = 'ui-monospace,"Cascadia Mono",Consolas,monospace';
+const lang = () => (root.getAttribute("data-ui") === "en" ? "en" : "ko");
+const pick = (texts) => (texts ? texts[lang()] || "" : "");
+
+/* 알림. 눈에 보이는 알림과 화면 읽기 프로그램용 자리를 따로 둔다 */
+const toast = document.getElementById("${ID.toast}");
+const live = document.getElementById("${ID.live}");
+let toastTimer = 0;
+let liveTimer = 0;
+const hideToast = () => {
+  clearTimeout(toastTimer);
+  if (toast) toast.style.display = "none";
+};
+const announce = (message) => {
+  if (live) {
+    clearTimeout(liveTimer);
+    live.textContent = "";
+    liveTimer = setTimeout(() => { live.textContent = message; }, 60);
+  }
+  if (toast) {
+    clearTimeout(toastTimer);
+    toast.textContent = message;
+    toast.style.display = "block";
+    toastTimer = setTimeout(hideToast, 2600);
+  }
+};
+
+/* 언어 바꾸기. 다시 그리지 않으므로 펼친 항목과 초점이 그대로다. 떠 있는 알림과 말풍선은 지난 언어의 글이라 닫는다 */
+const setLang = (next) => {
+  if (next !== "en" && next !== "ko") return;
+  hideToast();
+  clearTimeout(liveTimer);
+  if (live) live.textContent = "";
+  document.querySelectorAll(".tip").forEach((tip) => { tip.style.display = "none"; });
+  root.setAttribute("data-ui", next);
+  root.setAttribute("lang", next);
+  document.querySelectorAll("[data-set-lang]").forEach((button) => button.setAttribute("aria-pressed", String(button.getAttribute("data-set-lang") === next)));
+  const prefix = "data-" + next + "-";
+  document.querySelectorAll("[data-tr]").forEach((el) => {
+    Array.from(el.attributes).forEach((attr) => {
+      if (!attr.name.startsWith(prefix)) return;
+      const target = attr.name.slice(prefix.length);
+      if (!SWAP.includes(target)) return;
+      if (target === "text") el.textContent = attr.value;
+      else if (target === "value") el.value = attr.value;
+      else el.setAttribute(target, attr.value);
+    });
+  });
+};
+
+/* 두 언어의 글을 담은 요소 */
+const both = (texts, tag) => {
+  const holder = document.createElement(tag);
+  ["en", "ko"].forEach((code) => {
+    const span = document.createElement("span");
+    span.setAttribute("lang", code);
+    span.setAttribute("data-l", code);
+    span.textContent = texts ? texts[code] || "" : "";
+    holder.appendChild(span);
+  });
+  return holder;
+};
+
+/* 붙여 넣을 말 복사. 막히면 글상자에 골라 놓고 보인다(설계 13.2). 단추 하나에 글상자는 하나다 */
+let boxCount = 0;
+const removeCopyBox = (button) => {
+  const old = button.nextElementSibling;
+  if (old && old.classList.contains("copybox")) old.remove();
+};
+const showCopyBox = (button, phrases) => {
+  hideToast();
+  /* 앞선 복사 요청이 늦게 거절돼도 글상자가 겹치지 않게 넣기 직전에 다시 지운다 */
+  removeCopyBox(button);
+  const box = document.createElement("div");
+  box.className = "copybox";
+  const note = both(ui.copyFail, "p");
+  boxCount += 1;
+  note.id = "copy-note-" + boxCount;
+  const area = document.createElement("textarea");
+  area.readOnly = true;
+  area.rows = 2;
+  area.setAttribute("data-tr", "");
+  ["en", "ko"].forEach((code) => {
+    area.setAttribute("data-" + code + "-value", phrases[code]);
+    area.setAttribute("data-" + code + "-aria-label", ui.copyLabel ? ui.copyLabel[code] || "" : "");
+  });
+  area.value = phrases[lang()];
+  area.setAttribute("aria-label", pick(ui.copyLabel));
+  area.setAttribute("aria-describedby", note.id);
+  box.appendChild(note);
+  box.appendChild(area);
+  button.insertAdjacentElement("afterend", box);
+  area.focus();
+  area.select();
+};
+const copy = (button) => {
+  const phrases = { en: button.getAttribute("data-phrase-en") || "", ko: button.getAttribute("data-phrase-ko") || "" };
+  removeCopyBox(button);
+  const clip = navigator.clipboard;
+  if (!clip || !window.isSecureContext) {
+    showCopyBox(button, phrases);
+    return;
+  }
+  clip.writeText(phrases[lang()]).then(() => announce(pick(ui.copied)), () => showCopyBox(button, phrases));
+};
+
+/* 표로 보기와 그림으로 보기 */
+const toggleTable = (button) => {
+  const section = button.closest(".use");
+  if (section) section.classList.toggle("as-table");
+};
+
+/* 달력의 말풍선(마우스). 키보드와 화면 읽기 프로그램은 표로 보기를 쓴다 */
+const isCell = (node) => node instanceof Element && node.closest("[data-tip-en]") !== null;
+document.addEventListener("mouseover", (event) => {
+  if (!isCell(event.target)) return;
+  const cell = event.target.closest("[data-tip-en]");
+  const wrap = cell.closest(".heatwrap");
+  const tip = wrap ? wrap.querySelector(".tip") : null;
+  if (!tip) return;
+  const box = cell.getBoundingClientRect();
+  const frame = wrap.getBoundingClientRect();
+  tip.textContent = cell.getAttribute("data-tip-" + lang()) || "";
+  tip.style.left = box.left - frame.left + box.width / 2 + "px";
+  tip.style.top = box.top - frame.top + "px";
+  tip.style.display = "block";
+});
+document.addEventListener("mouseout", (event) => {
+  if (!isCell(event.target) || isCell(event.relatedTarget)) return;
+  const wrap = event.target.closest(".heatwrap");
+  const tip = wrap ? wrap.querySelector(".tip") : null;
+  if (tip) tip.style.display = "none";
+});
+
+/* 공유 카드 1(명세서 꼴). 브라우저 안에서 1200x630 PNG를 그린다(설계 14) */
+const dialog = document.getElementById("${ID.dialog}");
+let opener = null;
+const imageFrom = (id) => new Promise((resolve) => {
+  const source = document.getElementById(id);
+  const src = source ? source.getAttribute("src") : null;
+  if (!src) {
+    resolve(null);
+    return;
+  }
+  const image = new Image();
+  image.onload = () => resolve(image);
+  image.onerror = () => resolve(null);
+  image.src = src;
+});
+const roundRect = (g, x, y, w, h, r) => {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+};
+const drawCard = async () => {
+  const [scene, face] = await Promise.all([imageFrom("${ID.scene}"), imageFrom("${ID.face}")]);
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200;
+  canvas.height = 630;
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error("canvas");
+  const ink = "#0b0b0b";
+  const ink2 = "#52514e";
+  const navy = "#2e3566";
+  g.fillStyle = "#fcfcfb";
+  g.fillRect(0, 0, 1200, 630);
+  g.fillStyle = "#3ab4aa";
+  g.fillRect(0, 0, 1200, 12);
+  g.save();
+  g.beginPath();
+  g.arc(82, 62, 22, 0, Math.PI * 2);
+  g.clip();
+  if (face) g.drawImage(face, 60, 40, 44, 44);
+  else {
+    g.fillStyle = "#f3f2ee";
+    g.fillRect(60, 40, 44, 44);
+  }
+  g.restore();
+  g.textAlign = "left";
+  g.fillStyle = ink2;
+  g.font = "800 20px " + FONT;
+  g.fillText(pick(card.brand), 118, 62, 560);
+  g.fillStyle = ink;
+  g.font = "800 26px " + FONT;
+  g.fillText(pick(card.title), 118, 90, 560);
+  g.save();
+  roundRect(g, 60, 130, 400, 400, 28);
+  g.clip();
+  if (scene) g.drawImage(scene, 60, 130, 400, 400);
+  else {
+    g.fillStyle = "#f3f2ee";
+    g.fillRect(60, 130, 400, 400);
+  }
+  g.restore();
+  g.fillStyle = ink;
+  g.font = "800 210px " + FONT;
+  g.fillText(String(card.aq), 500, 330, 400);
+  g.fillStyle = ink2;
+  g.font = "700 20px " + FONT;
+  g.fillText(pick(card.aqLabel), 508, 366, 400);
+  g.save();
+  g.translate(1010, 220);
+  g.rotate((-13 * Math.PI) / 180);
+  g.strokeStyle = navy;
+  g.fillStyle = "rgba(252,252,251,.8)";
+  g.lineWidth = 4;
+  g.beginPath();
+  g.arc(0, 0, 78, 0, Math.PI * 2);
+  g.fill();
+  g.stroke();
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.arc(0, 0, 70, 0, Math.PI * 2);
+  g.stroke();
+  g.fillStyle = navy;
+  g.textAlign = "center";
+  g.font = "800 70px " + FONT;
+  g.fillText(card.grade, 0, 22, 120);
+  g.font = "800 12px " + FONT;
+  g.fillText(pick(card.gradeLabel), 0, 48, 110);
+  g.restore();
+  g.textAlign = "left";
+  g.fillStyle = ink;
+  g.font = "800 34px " + FONT;
+  g.fillText(pick(card.nick), 508, 412, 632);
+  card.axes.forEach((axis, index) => {
+    const y = 456 + index * 34;
+    g.textAlign = "left";
+    g.fillStyle = ink;
+    g.font = "700 22px " + FONT;
+    g.fillText(pick(axis.name), 508, y + 9, 140);
+    g.fillStyle = "#cde2fb";
+    roundRect(g, 658, y - 4, 340, 14, 7);
+    g.fill();
+    if (axis.score !== null && axis.score > 0) {
+      g.fillStyle = "#2a78d6";
+      roundRect(g, 658, y - 4, Math.max(14, (340 * axis.score) / 100), 14, 7);
+      g.fill();
+    }
+    g.textAlign = "right";
+    g.fillStyle = ink;
+    g.font = "700 24px " + MONO;
+    g.fillText(axis.score === null ? "—" : String(axis.score), 1058, y + 10);
+  });
+  g.fillStyle = ink2;
+  g.font = "700 20px " + MONO;
+  g.textAlign = "left";
+  g.fillText(card.today, 60, 600);
+  g.textAlign = "right";
+  g.fillText(pick(card.repo), 1140, 600);
+  return canvas;
+};
+const openCard = (button) => {
+  if (!card || !dialog) return;
+  const image = document.getElementById("${ID.cardImage}");
+  const link = document.getElementById("${ID.cardLink}");
+  const fail = document.getElementById("${ID.cardFail}");
+  if (!image || !link || !fail) return;
+  opener = button;
+  image.hidden = true;
+  link.hidden = true;
+  fail.hidden = true;
+  dialog.showModal();
+  drawCard()
+    .then((canvas) => {
+      const url = canvas.toDataURL("image/png");
+      image.src = url;
+      image.alt = pick(card.alt);
+      image.hidden = false;
+      link.href = url;
+      link.download = card.file;
+      link.hidden = false;
+    })
+    .catch(() => {
+      fail.hidden = false;
+    });
+};
+if (dialog) {
+  const close = document.getElementById("${ID.cardClose}");
+  if (close) close.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    if (opener) opener.focus();
+  });
+}
+
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const langButton = target.closest("[data-set-lang]");
+  if (langButton) {
+    setLang(langButton.getAttribute("data-set-lang"));
+    return;
+  }
+  const action = target.closest("[data-act]");
+  if (!action) return;
+  const kind = action.getAttribute("data-act");
+  if (kind === "copy") copy(action);
+  else if (kind === "table") toggleTable(action);
+  else if (kind === "card") openCard(action);
+});
+})();`;
+
+// src/report/style.ts
+var REPORT_CSS = `
+:root{--font:system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace;--paper:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--mute:#898781;--hair:#e1e0d9;--wash:#f3f2ee;--track:#cde2fb;--fill:#2a78d6;--stamp:#2e3566;--up:#006300;--teal:#3ab4aa;--navy:#2e3566}
+*{box-sizing:border-box}
+html[data-ui="en"] [data-l="ko"],html[data-ui="ko"] [data-l="en"]{display:none!important}
+[hidden]{display:none!important}
+html{scroll-padding-top:12px}
+body{margin:0;font-family:var(--font);font-size:16px;line-height:1.5;background:#dedcd5;color:var(--ink);word-break:keep-all;overflow-wrap:anywhere}
+button{font:inherit;cursor:pointer;color:inherit}
+a{color:inherit}
+button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visible,textarea:focus-visible{outline:3px solid #2a78d6;outline-offset:2px;border-radius:4px}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:min(560px,calc(100% - 32px));padding:10px 16px;border-radius:8px;background:#0b0b0b;color:#fff;font-size:14px;display:none;z-index:40}
+.sheet{max-width:1240px;margin:32px auto 80px;background:var(--paper);padding:40px 52px 30px;position:relative;box-shadow:0 1px 0 rgba(11,11,11,.05),0 18px 44px rgba(11,11,11,.12)}
+.sheet::before{content:"";position:absolute;inset:0 0 auto 0;height:10px;background:var(--teal)}
+.sheet::after{content:"";position:absolute;left:0;right:0;bottom:-11px;height:12px;background:radial-gradient(circle at 12px -1px,var(--paper) 11px,transparent 12px) repeat-x;background-size:24px 12px}
+.hd{display:grid;grid-template-columns:1fr auto;gap:16px 24px;align-items:end;padding-bottom:18px;border-bottom:2px solid var(--ink)}
+.brandrow{display:flex;align-items:center;gap:10px}
+.brandrow img,.brandrow .noart{width:32px;height:32px;border-radius:50%;display:block;flex:none}
+.brandrow .noart{background:var(--wash);border:1px solid var(--hair)}
+.brand{font-weight:800;letter-spacing:.14em;font-size:12px;text-transform:uppercase;color:var(--ink2)}
+.title{font-size:32px;font-weight:800;letter-spacing:-.02em;margin:2px 0 0;line-height:1.15}
+.hdr{display:grid;gap:10px;justify-items:end}
+.langsw{display:inline-flex;border:1px solid var(--ink);border-radius:8px}
+.langsw button{min-height:44px;min-width:44px;padding:0 14px;border:0;border-radius:0;background:var(--paper);font-size:14px;color:var(--ink2)}
+.langsw button:first-child{border-radius:7px 0 0 7px}
+.langsw button:last-child{border-radius:0 7px 7px 0}
+.langsw button+button{border-left:1px solid var(--ink)}
+.langsw button[aria-pressed="true"]{background:var(--ink);color:#fff;font-weight:700}
+.langsw button:focus-visible{position:relative;z-index:1}
+.info{display:grid;grid-auto-flow:column;gap:0;margin:0;border:1px solid var(--ink);border-radius:2px}
+.info div{padding:7px 16px;border-left:1px solid var(--ink)}
+.info div:first-child{border-left:0}
+.info dt{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink2)}
+.info dd{margin:0;font-family:var(--mono);font-size:13px;font-weight:700;white-space:nowrap}
+.info dd.tx{font-family:var(--font)}
+.hero{display:grid;grid-template-columns:264px 330px 1fr;gap:26px 40px;align-items:center;padding:28px 0 26px}
+.scene{margin:0}
+.scene .pic{width:264px;height:264px;border-radius:20px;overflow:hidden}
+.scene img{width:100%;height:100%;object-fit:cover;display:block}
+.scene .ph{width:100%;height:100%;display:grid;place-items:center;text-align:center;padding:20px;border:2px dashed var(--mute);border-radius:20px;background:repeating-linear-gradient(135deg,#f3f2ee 0 10px,#ecebe5 10px 20px);color:var(--ink2);font-size:14px;font-weight:700}
+.scene figcaption{margin-top:8px;font-size:13px;font-weight:700;color:var(--ink2);text-align:center;line-height:1.4}
+.scene figcaption.why{text-align:left;font-weight:400;width:0;min-width:100%}
+.score{position:relative;height:170px}
+.score .n{font-size:176px;line-height:.86;font-weight:800;letter-spacing:-.06em}
+.score .n.none{color:var(--ink2);font-size:52px;letter-spacing:-.02em;line-height:1.1;padding-top:44px}
+.score .lb{position:absolute;left:4px;bottom:-6px;font-size:12px;font-weight:700;letter-spacing:.14em;color:var(--ink2)}
+.stamp{position:absolute;right:0;top:-2px;width:124px;height:124px;border-radius:50%;border:3px solid var(--stamp);color:var(--stamp);display:grid;place-items:center;text-align:center;transform:rotate(-13deg);font-weight:800;background:rgba(252,252,251,.72)}
+.stamp::before{content:"";position:absolute;inset:6px;border:1px solid var(--stamp);border-radius:50%}
+.stamp b{display:block;font-size:58px;line-height:1}
+.stamp em{font-style:normal;font-size:10px;letter-spacing:.2em}
+.axes{display:grid;gap:12px}
+.ax{display:grid;grid-template-columns:112px 1fr 64px;gap:16px;align-items:center}
+.ax .nm{font-size:15px;font-weight:700;line-height:1.25}
+.ax .tr{height:12px;border-radius:6px;background:var(--track);position:relative;overflow:hidden}
+.ax .tr.none{background:repeating-linear-gradient(135deg,#ecebe5 0 6px,#f6f5f1 6px 12px)}
+.ax .tr i{position:absolute;inset:0 auto 0 0;border-radius:0 4px 4px 0;background:var(--fill)}
+.ax .v{font-family:var(--mono);font-size:20px;font-weight:700;text-align:right}
+.ax .v.none{font-size:12px;font-family:var(--font);color:var(--ink2);line-height:1.2;overflow-wrap:normal}
+.ax .ct{display:block;font-size:12px;font-weight:400;color:var(--ink2);white-space:nowrap}
+.ax .ct b{color:var(--ink)}
+.verdict{grid-column:1/-1;display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:32px;align-items:start;border-top:1px dashed var(--mute);padding-top:20px}
+.verdict h2{margin:0 0 4px;font-size:12px;letter-spacing:.14em;color:var(--ink2);font-weight:700}
+.verdict p{margin:0;font-size:17px;line-height:1.5;font-weight:700;letter-spacing:-.01em}
+.verdict .pt{display:grid;grid-template-columns:20px 1fr;gap:8px;align-items:start;font-size:14px;line-height:1.45}
+.verdict .pt b{display:block;font-size:12px;letter-spacing:.04em;color:var(--ink2);font-weight:700}
+.verdict .pt svg{margin-top:2px}
+.verdict .pt .nx{display:block;margin-top:6px;color:var(--ink2);font-size:13px}.nw{white-space:nowrap}
+h2{font-size:14px;letter-spacing:.06em;text-transform:uppercase;margin:0;color:var(--ink);font-weight:800}
+h2 .no{font-family:var(--mono);color:var(--ink2);margin-right:10px;font-weight:700}
+h2 .cnt{font-family:var(--mono);margin-left:10px;color:var(--ink2);font-weight:700}
+.cols{display:grid;grid-template-columns:1fr 1fr;border-top:1px dashed var(--mute)}
+.col{padding:22px 0 8px;min-width:0}
+.col:first-child{padding-right:36px;border-right:1px dashed var(--mute)}
+.col:last-child{padding-left:36px}
+.col>h2{display:flex;align-items:center;padding-bottom:6px;min-height:62px}
+.stk{width:56px;height:56px;border-radius:50%;flex:none;margin-left:auto;display:block;object-fit:cover}
+.it{display:grid;grid-template-columns:108px minmax(0,1fr);gap:18px;padding:16px 0;border-top:1px solid var(--hair);scroll-margin-top:16px}
+.col>.it:first-of-type,.lists .it:first-of-type{border-top:0}
+.fig{font-family:var(--mono);font-weight:700;font-size:30px;line-height:1.1;letter-spacing:-.03em;overflow-wrap:normal}
+.good .fig{color:var(--up)}
+.fig small{display:block;font-family:var(--font);font-size:12px;font-weight:700;letter-spacing:.01em;color:var(--ink2);margin-top:3px;line-height:1.3}
+.fig .u{display:block;font-family:var(--font);font-size:13px;font-weight:700;letter-spacing:0;color:var(--ink);margin-top:2px}
+.fig.lg{font-size:26px}
+.fig.nv{font-family:var(--font);font-size:16px;letter-spacing:0;line-height:1.3;color:var(--ink)}
+.sev{display:inline-flex;align-items:flex-start;gap:6px;font-size:12px;font-weight:700;line-height:18px;margin-top:8px}
+.sev svg{flex:none}
+.it h3{margin:0;font-size:17px;line-height:1.35;letter-spacing:-.01em}
+.it .top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;align-items:baseline}
+.it .top h3{flex:1 1 12em;min-width:0}
+.it .top .tags{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;justify-content:flex-end}
+.it p{margin:4px 0 0;font-size:14px;color:var(--ink2)}
+.it p.fix{color:var(--ink)}
+.tag{font-size:12px;font-weight:700;white-space:nowrap;color:var(--ink2)}
+.tag.up{font-family:var(--mono);color:var(--up)}.tag.kept{color:var(--ink2);border:1px solid var(--hair);border-radius:10px;padding:0 7px;font-weight:600}
+.chips{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px;font-size:12px}
+.chips li{font-family:var(--mono);padding:2px 8px;border:1px solid var(--hair);border-radius:12px;background:#fff}
+.chips li.k{font-family:var(--font);font-weight:700;color:var(--ink2);border:0;background:none;padding:2px 0}
+.chips li small{font-family:var(--font);color:var(--ink2);margin-left:4px}
+details{margin-top:2px}
+summary{font-size:13px;color:var(--ink2);cursor:pointer;width:max-content;max-width:100%;min-height:44px;padding:12px 0;line-height:20px}
+.how p{font-size:13px;background:var(--wash);border-radius:4px;padding:8px 10px;margin-top:4px;color:var(--ink)}
+.how p.ln{font-size:12.5px;font-variant-numeric:tabular-nums}
+.act{margin-top:10px;min-height:44px;padding:0 14px;border-radius:6px;border:1px solid var(--ink);background:var(--paper);font-size:14px;font-weight:700}
+.copybox{margin-top:8px;display:grid;gap:4px;font-size:13px;color:var(--ink)}
+.copybox textarea{font-family:var(--mono);font-size:13px;padding:8px;border:1px solid var(--ink);border-radius:4px;resize:vertical;min-height:44px;width:100%}
+.names{margin:4px 0 0;padding:0;list-style:none;display:grid;gap:6px}
+.names li{font-size:12px;color:var(--ink)}
+.names li>b{display:block;font-weight:700;color:var(--ink2);margin-bottom:2px}
+.names code{font-family:var(--mono);font-size:12px;background:#fff;border:1px solid var(--hair);border-radius:10px;padding:1px 7px;margin:0 4px 2px 0;display:inline-block}
+.names small{font-size:12px;color:var(--ink2);margin:0 8px 2px -2px}
+.names .when{display:block;margin:2px 0 4px;color:var(--ink2)}
+.names pre{margin:4px 0;padding:6px 8px;background:#fff;border:1px solid var(--hair);border-radius:4px;font-family:var(--mono);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.lists{border-top:1px dashed var(--mute);padding:6px 0 10px;display:grid;grid-template-columns:1fr 1fr;gap:0 36px}
+.lists>details{margin:0;padding:12px 0;min-width:0}
+.lists>details>summary{font-size:14px;font-weight:800;color:var(--ink);letter-spacing:.04em}
+.lists>details>summary .cnt{font-family:var(--mono);color:var(--ink2)}
+.empty{font-size:14px;color:var(--ink2);margin:6px 0 0}
+.use{border-top:1px dashed var(--mute);padding:22px 0 20px}
+.usehd{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.use.as-table .chart,.use:not(.as-table) .table,.use.as-table .when-chart,.use:not(.as-table) .when-table{display:none}
+.grid2{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:48px;margin-top:22px;align-items:start}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px;border:1px solid var(--hair);border-radius:4px}
+.kpi{padding:14px 18px;border-left:1px solid var(--hair)}
+.kpi:first-child{border-left:0}
+.kpi b{display:block;font-size:30px;letter-spacing:-.03em;line-height:1.15;white-space:nowrap}
+.kpi>span{font-size:12px;color:var(--ink2)}
+.sub{font-size:12px;font-weight:700;color:var(--ink2);margin:0 0 8px}
+.mini-btn{min-height:44px;padding:0 10px;border:1px solid var(--hair);border-radius:6px;background:#fff;font-size:12px;font-weight:700;color:var(--ink)}
+.heat{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.heat>span{aspect-ratio:1;border-radius:3px}
+.heat .wd{aspect-ratio:auto;font-size:11px;color:var(--ink2);text-align:center}
+.heat .pad{visibility:hidden}
+.heat .unused,.legend .unused{background:#fff;box-shadow:inset 0 0 0 1px var(--hair)}
+.heat .unseen,.legend .unseen{background:repeating-linear-gradient(135deg,#d9d7cf 0 2px,#fff 2px 5px)}
+.heatwrap{position:relative}
+.tip{position:absolute;z-index:5;pointer-events:none;padding:4px 8px;border-radius:6px;font-size:12px;white-space:nowrap;background:#0b0b0b;color:#fff;transform:translate(-50%,-130%);display:none}
+.legend{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:12px;margin-top:8px;color:var(--ink2)}
+.legend .ramp{display:inline-flex;gap:3px;align-items:center}
+.legend i{width:11px;height:11px;border-radius:3px;display:inline-block}
+.legend .k{display:inline-flex;gap:5px;align-items:center}
+table.tv{border-collapse:collapse;font-size:12px;width:100%}
+table.tv th,table.tv td{border-bottom:1px solid var(--hair);padding:4px 6px;text-align:left}
+table.tv td.n{font-family:var(--mono);text-align:right}
+.tvwrap{max-height:280px;overflow:auto;border:1px solid var(--hair);border-radius:4px}
+.tools{display:grid;gap:14px}
+.tools .t{display:grid;grid-template-columns:1fr auto;font-size:14px;gap:4px 12px}
+.tools .t>b{font-family:var(--mono)}
+.splitbar{grid-column:1/-1;display:flex;gap:2px;height:8px;border-radius:4px;overflow:hidden;background:var(--track)}
+.splitbar i{display:block;height:100%}
+/* \uB3C4\uAD6C \uC774\uB984\uD45C\uB294 \uB760\uC758 \uCC28\uB840\uB300\uB85C \uD55C \uC904\uC5D0 \uB450\uACE0, \uC881\uC73C\uBA74 \uB2E4\uC74C \uC904\uB85C \uB118\uAE34\uB2E4(\uB3C4\uAD6C\uAC00 \uC14B\uC774\uC5B4\uB3C4 \uC77D\uB294 \uCC28\uB840\uAC00 \uB760\uC640 \uAC19\uB2E4) */
+.tools .lg{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 16px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.tools small{font-size:12px;color:var(--ink2)}
+.shell{margin:16px 0 0;font-size:13px;color:var(--ink2)}
+.hist{margin:20px 0 0}.histsvg{display:block;width:100%;max-width:420px;height:auto;color:var(--fill)}.histsvg polyline{fill:none;stroke:currentColor;stroke-width:2}.histsvg circle{fill:currentColor}.histd{margin:4px 0 0;font-size:13px;color:var(--ink2)}
+.partial{display:grid;grid-template-columns:20px 1fr;gap:8px;align-items:start;margin:18px 0 0;padding:10px 14px;border:1px solid #fab219;border-radius:6px;background:#fff7e0}
+.partial svg{margin-top:2px}
+.partial p{margin:0;font-size:14px;color:var(--ink)}
+.partial p+p{margin-top:4px}
+.next{border-top:1px dashed var(--mute);padding:22px 0 14px}.next .lead{margin:6px 0 0;font-size:14px;color:var(--ink2)}.next .need{margin:12px 0 0;padding:12px 14px;border:1px solid var(--hair);border-left:4px solid var(--teal);background:var(--wash)}.next .need b{font-size:15px}.next .need ul{margin:6px 0 0;padding:0 0 0 18px;font-size:14px;line-height:1.5}.next .need p{margin:6px 0 0;font-size:14px;color:var(--ink2)}.stagewrap{margin-top:12px;max-height:none}table.stages caption{text-align:left;font-size:13px;font-weight:700;color:var(--ink2);padding:0 0 6px}table.stages td{white-space:normal}.steps{margin:10px 0 0;padding:0;list-style:none;counter-reset:step}.step{counter-increment:step;position:relative;padding:12px 0 12px 36px;border-top:1px solid var(--hair)}.step:first-child{border-top:0}.step::before{content:counter(step);position:absolute;left:0;top:13px;width:24px;height:24px;border-radius:50%;background:var(--teal);color:#fff;font:700 12px/24px var(--mono);text-align:center}.step .sh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;align-items:baseline}.step .sh b{font-size:16px;line-height:1.35;letter-spacing:-.01em;flex:1 1 12em;min-width:0}.step .aq{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--up);white-space:nowrap}.step p{margin:4px 0 0;font-size:14px;color:var(--ink2)}.step p.fix{color:var(--ink)}.step .now{font-variant-numeric:tabular-nums}.how-score{border-top:1px dashed var(--mute);padding:22px 0 18px}.rulesum{margin:10px 0 0;padding:0 0 0 18px;display:grid;gap:4px;font-size:14px;color:var(--ink);line-height:1.5}.ruletable{margin-top:12px}.ruletable>summary{font-size:13px;font-weight:700;color:var(--ink2);cursor:pointer}.ruletable .tvwrap{max-height:none;margin-top:8px}table.rules tr.grp th{background:var(--wash);font-weight:800;color:var(--ink)}table.tv th.n{text-align:right;white-space:nowrap}table.rules td{white-space:nowrap}table.rules th[scope=row]{min-width:9em}.notices{border-top:1px dashed var(--mute);padding:18px 0 16px}
+.notices ul{margin:10px 0 0;padding:0;list-style:none;display:grid;gap:8px}
+.notices li{display:grid;grid-template-columns:20px 1fr;gap:8px;font-size:14px;color:var(--ink)}
+.notices .spots{grid-column:2;margin:2px 0 0;gap:2px}
+.notices .spots li{display:block;font-size:13px;color:var(--ink2);overflow-wrap:anywhere}
+.ft{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px 24px;border-top:2px solid var(--ink);padding-top:16px;font-size:13px;color:var(--ink2)}
+.ft .lock{display:grid;grid-template-columns:16px 1fr;gap:8px;align-items:start}
+.ft .lock svg{margin-top:2px}
+.ft .names-note{grid-column:1/-1;margin:0;font-size:13px;color:var(--ink)}
+.share{min-height:44px;padding:0 20px;border-radius:6px;border:0;background:var(--ink);color:#fff;font-size:14px;font-weight:700}
+dialog.card{width:min(1040px,calc(100% - 24px));max-height:calc(100% - 24px);border:0;border-radius:10px;padding:20px;background:var(--paper)}
+dialog.card::backdrop{background:rgba(11,11,11,.55)}
+dialog.card h2{font-size:16px;text-transform:none;letter-spacing:0;margin:0 0 12px}
+.cardimg{display:block;width:100%;height:auto;border:1px solid var(--hair);border-radius:6px;background:#fff}
+.cardft{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:12px;font-size:13px;color:var(--ink2)}
+.cardft .btns{display:flex;gap:8px}
+.cardft a,.cardft button{min-height:44px;display:inline-flex;align-items:center;padding:0 16px;border-radius:6px;font-size:14px;font-weight:700;text-decoration:none}
+.cardft a{background:var(--ink);color:#fff}
+.cardft button{border:1px solid var(--ink);background:var(--paper)}
+@media (max-width:1100px){
+.sheet{padding:32px 28px 24px}
+.hero{grid-template-columns:208px 300px 1fr;gap:22px 28px}
+.scene .pic{width:208px;height:208px}
+.score{height:146px}.score .n{font-size:150px}
+.stamp{width:104px;height:104px}.stamp b{font-size:48px}
+.verdict{gap:22px}
+.grid2{gap:32px}
+}
+@media (max-width:920px){
+.hero{grid-template-columns:208px 1fr}.axes{grid-column:1/-1}.score{max-width:300px}
+.kpis{grid-template-columns:1fr 1fr}.kpi:nth-child(odd){border-left:0}.kpi:nth-child(n+3){border-top:1px solid var(--hair)}
+.grid2{grid-template-columns:1fr}
+}
+@media (max-width:760px){
+.scene{justify-self:center}.verdict{grid-template-columns:1fr;gap:14px}
+.sheet{margin:0 0 40px;padding:28px 18px 22px}
+.hd{grid-template-columns:1fr}.hdr{justify-items:start}
+.info{grid-auto-flow:row;grid-template-columns:1fr 1fr}.info div:nth-child(odd){border-left:0}.info div:nth-child(n+3){border-top:1px solid var(--ink)}
+.info dd.tl{white-space:normal}.info dd.tl .nm{white-space:nowrap}
+.title{font-size:26px}
+.hero{grid-template-columns:1fr}.score{height:150px;max-width:330px}.score .n{font-size:150px}
+.ax{grid-template-columns:100px 1fr 60px;gap:12px}
+.kpi b{font-size:24px}
+.cols,.lists{grid-template-columns:1fr}.col:first-child{padding-right:0;border-right:0;border-bottom:1px dashed var(--mute)}.col:last-child{padding-left:0}
+.it{grid-template-columns:84px minmax(0,1fr);gap:12px}.fig{font-size:24px}.fig.lg{font-size:21px}
+.it .top{flex-direction:column;gap:2px}.it .top h3{flex:none}.it .top .tags{justify-content:flex-start}
+.ft{grid-template-columns:1fr}.share{width:100%}
+}
+@media (prefers-reduced-motion:no-preference){.ax .tr i{transition:width .5s ease-out}}
+`;
+
+// src/report/html.ts
+var RAMP = ["#cde2fb", "#86b6ef", "#3987e5", "#184f95"];
+var TOOL_COLORS = { "claude-code": "#2a78d6", codex: "#c8660a", gemini: "#199e70", "web-chatgpt": "#e87ba4", "web-claude": "#4a3aa7" };
+var REPO = "chunsik-garage";
+function esc(value) {
+  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+var textsOf2 = (make2) => ({ en: make2("en"), ko: make2("ko") });
+var copy = (key, values) => textsOf2((lang) => values === void 0 ? REPORT_COPY[key][lang] : fill(REPORT_COPY[key][lang], values));
+var pairHtml = (html) => LANGS.map((lang) => `<span lang="${lang}" data-l="${lang}">${html[lang]}</span>`).join("");
+var both = (texts) => pairHtml(textsOf2((lang) => esc(texts[lang])));
+var perLang = (make2) => LANGS.map((lang) => make2(lang).replace(/^<([a-z0-9]+)/, `<$1 lang="${lang}" data-l="${lang}"`)).join("");
+var swap = (lang, attrs) => ` data-tr${Object.entries(attrs).map(([name, texts]) => ` ${name}="${esc(texts[lang])}" data-en-${name}="${esc(texts.en)}" data-ko-${name}="${esc(texts.ko)}"`).join("")}`;
+var keepArrows = (html) => html.replace(/\(→ (\d+)\)/g, '<span class="nw">(\u2192 $1)</span>');
+var fillHtml = (template, values) => fill(esc(template), values);
+var dayNumber = (date) => {
+  const [year, month, day3] = date.split("-").map(Number);
+  return Date.UTC(year, month - 1, day3) / 864e5;
+};
+var ICONS = {
+  critical: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1.5 17 16H1z" fill="#ec835a"/><rect x="8.1" y="6.2" width="1.8" height="5" fill="#0b0b0b"/><rect x="8.1" y="12.4" width="1.8" height="1.8" fill="#0b0b0b"/></svg>',
+  caution: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1.5 17 16H1z" fill="#fab219"/><rect x="8.1" y="6.2" width="1.8" height="5" fill="#0b0b0b"/><rect x="8.1" y="12.4" width="1.8" height="1.8" fill="#0b0b0b"/></svg>',
+  info: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#898781"/><rect x="8.1" y="7.6" width="1.8" height="5.4" fill="#fff"/><rect x="8.1" y="4.6" width="1.8" height="1.8" fill="#fff"/></svg>',
+  good: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#0ca30c"/><path d="M5 9.2 8 12l5-6" stroke="#fff" stroke-width="2" fill="none"/></svg>',
+  average: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="#898781" stroke-width="2"/><rect x="5" y="8.1" width="8" height="1.8" fill="#898781"/></svg>',
+  unmeasured: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="#898781" stroke-width="2" stroke-dasharray="3 2.2"/><rect x="8.1" y="12.2" width="1.8" height="1.8" fill="#52514e"/><path d="M6.6 6.8a2.4 2.4 0 1 1 3.4 2.2c-.7.3-1 .8-1 1.6" stroke="#52514e" stroke-width="1.8" fill="none"/></svg>'
+};
+var LOCK = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="7" width="11" height="7.5" rx="1.5" fill="#52514e"/><path d="M5 7V5a3 3 0 0 1 6 0v2" stroke="#52514e" stroke-width="1.8" fill="none"/></svg>';
+function statusOf(finding) {
+  if (finding.category === "strength") return "good";
+  if (finding.category === "average") return "average";
+  if (finding.category === "unmeasured") return "unmeasured";
+  return finding.severity === "critical" ? "critical" : finding.severity === "caution" ? "caution" : "info";
+}
+function chips(lang, label, items) {
+  if (items.length === 0) return "";
+  return `<ul class="chips"${swap(lang, { "aria-label": label })}><li class="k" aria-hidden="true">${both(label)}</li>${items.join("")}</ul>`;
+}
+function figure(finding) {
+  return perLang((lang) => {
+    const text = finding.text[lang];
+    if (text.value === null) return `<div class="fig nv">${esc(REPORT_COPY.unmeasured[lang])}<small>${esc(text.reason ?? "")}</small></div>`;
+    const unit = text.unit === null ? "" : text.unit === "%" ? "%" : `<span class="u">${esc(text.unit)}</span>`;
+    const long = `${text.value}${text.unit === "%" ? "%" : ""}`.length >= 6 ? " lg" : "";
+    return `<div class="fig${long}">${esc(text.value)}${unit}<small>${esc(text.name)}</small></div>`;
+  });
+}
+function serverLine(server) {
+  const project = server.projectName === null ? "" : `<small>${esc(server.projectName)}</small>`;
+  if (server.why !== "not_established") return `<code>${esc(server.name)}</code>${project}`;
+  const day3 = server.daysUntil !== null && server.daysUntil >= 1 ? copy("judgeFrom", { n: server.daysUntil }) : copy("judgeUnknown");
+  return `<span class="srv"><code>${esc(server.name)}</code>${project}<span class="when">${both(day3)}</span></span>`;
+}
+function serversBlock(finding, view) {
+  if (finding.ruleId !== "E6" || view.servers.length === 0) return "";
+  const notes = perLang((lang) => `<div>${finding.text[lang].notes.map((line) => `<p>${esc(line)}</p>`).join("")}</div>`);
+  const order = Object.keys(UNJUDGED_COPY.en.why);
+  const groups = order.map((why) => ({ why, servers: view.servers.filter((server) => server.why === why) })).filter((group) => group.servers.length > 0);
+  const items = groups.map((group) => {
+    const watch = group.why === "not_established" ? `<span class="when">${both(copy("judgeChange"))}</span>${view.saved ? "" : `<span class="when">${both(copy("judgeNotSaved"))}</span>`}` : "";
+    return `<li><b>${both(textsOf2((lang) => UNJUDGED_COPY[lang].why[group.why]))}</b>${group.servers.map(serverLine).join("")}${watch}</li>`;
+  }).join("");
+  const connectors = view.servers.filter((server) => server.scope === "claude-ai");
+  const deny = connectors.length === 0 ? "" : `<li><b>${both(copy("blockWith"))}</b><pre>${esc(`[
+${connectors.map((server) => `  { "serverName": ${JSON.stringify(server.name)} }`).join(",\n")}
+]`)}</pre><span class="when">${both(copy("blockNote"))}</span></li>`;
+  return `<details class="how"><summary>${both(copy("serversOut", { n: view.servers.length }))}</summary>${notes}<ul class="names">${items}${deny}</ul></details>`;
+}
+function ruleChips(finding, view, lang, withTargets) {
+  const targets = withTargets ? chips(lang, REPORT_COPY.targets, finding.targets.map((name) => `<li>${esc(name)}</li>`)) : "";
+  const places = finding.ruleId === "S3" ? chips(lang, REPORT_COPY.places, view.setupProblems.map((problem) => `<li>${esc(problem.place)}<small>${both(PROBLEM_KIND_COPY[problem.kind])}</small></li>`)) : "";
+  const failed = finding.ruleId === "S5" ? chips(lang, REPORT_COPY.failedServers, view.failedServers.map((server) => `<li>${esc(server.name)}<small>${both(copy("failedSessions", { n: server.sessions }))}</small></li>`)) : "";
+  const missing = finding.ruleId === "F3" ? chips(lang, REPORT_COPY.missingProjects, view.missingInstructions.map((name) => `<li>${esc(name)}</li>`)) : "";
+  const overlap = finding.ruleId === "F4" && view.worstOverlap !== null ? chips(lang, REPORT_COPY.overlapProject, [`<li>${esc(view.worstOverlap)}</li>`]) : "";
+  return `${targets}${places}${failed}${missing}${overlap}`;
+}
+function nextPath(view, lang) {
+  const plan = view.nextPlan;
+  if (view.score.aq === null || plan === null) return "";
+  const last = plan.steps.at(-1);
+  const lead = textsOf2(
+    (l) => plan.stage !== null ? fill((plan.stage.stage === 4 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling }) : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === void 0 ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`)
+  );
+  const need = plan.stage === null ? "" : `<div class="need"><b>${both(copy("nextStageTitle", { stage: plan.stage.stage }))}</b><ul>${plan.stage.conditions.map((condition) => `<li>${both(condition)}</li>`).join("")}</ul>${plan.steps.length === 0 ? `<p>${both(plan.reaches ? REPORT_COPY.nextStageMet : copy("nextStageShort", { mean: plan.mean }))}</p>` : ""}</div>`;
+  const steps = plan.steps.map((step) => {
+    const finding = view.findings.find((candidate) => candidate.ruleId === step.ruleId);
+    if (finding === void 0) return "";
+    const spec = ruleSpec(step.ruleId);
+    const nowLine = (l, now, value, score, tool) => {
+      const target = ruleValueText(step.ruleId, spec.fullAt, l);
+      const line = tool === null ? fill(REPORT_COPY.nextNow[l], { now, target }) : fill(REPORT_COPY.nextNowTool[l], { tool: TOOL_NAMES[tool][l], now, target });
+      if (settleScore(score) !== 0 || !beyondZeroMark(step.ruleId, value)) return line;
+      return `${line} \xB7 ${fill((spec.zeroAt > spec.fullAt ? REPORT_COPY.nextBelow : REPORT_COPY.nextAbove)[l], { start: ruleValueText(step.ruleId, spec.zeroAt, l) })}`;
+    };
+    const short = finding.tools.length >= 2 ? finding.tools.filter((tool) => settleScore(tool.score) < 1) : [];
+    const lines2 = short.length > 0 ? short.map((tool) => textsOf2((l) => nowLine(l, ruleValueText(step.ruleId, tool.value, l), tool.value, tool.score, tool.tool))) : finding.value === null || finding.score === null || finding.text.en.value === null ? [] : [textsOf2((l) => nowLine(l, joinValue(finding.text[l].value, finding.text[l].unit, l), finding.value, finding.score, null))];
+    const fix = finding.text.en.prescription !== null ? `<p class="fix">\u2192 ${both(textsOf2((l) => finding.text[l].prescription ?? ""))}</p>` : "";
+    return `<li class="step"><div class="sh"><b>${both(textsOf2((l) => finding.text[l].title))}</b><span class="aq">${both(copy("nextAfter", { aq: step.aq }))}</span></div>${lines2.map((line) => `<p class="now">${both(line)}</p>`).join("")}${fix}${ruleChips(finding, view, lang, true)}</li>`;
+  }).join("");
+  const list = steps === "" ? "" : `<ol class="steps">${steps}</ol>`;
+  return `<section class="next" aria-labelledby="h-next"><h2 id="h-next">${both(copy("nextTitle", { grade: plan.grade }))}</h2><p class="lead">${both(lead)}</p>${need}${list}</section>`;
+}
+function howScore() {
+  const lines2 = [REPORT_COPY.howAq, REPORT_COPY.howAxis, REPORT_COPY.howRule, REPORT_COPY.howRounded, REPORT_COPY.howGrades, copy("howWithheld", { days: SCORE_WINDOW_DAYS, requests: MIN_REQUESTS_FOR_AQ, active: MIN_DAYS_FOR_AQ })];
+  const mark = (ruleId, value) => both(textsOf2((l) => ruleValueText(ruleId, value, l)));
+  const rows = AXES.map(
+    (axis) => `<tr class="grp"><th colspan="4" scope="colgroup">${both(AXIS_NAMES[axis])}</th></tr>` + RULES.filter((spec) => spec.axis === axis).map((spec) => `<tr class="rule"><th scope="row">${both(textsOf2((l) => RULE_COPY[spec.id][l].name))}</th><td class="n">${spec.weight}</td><td>${mark(spec.id, spec.zeroAt)}</td><td>${mark(spec.id, spec.fullAt)}</td></tr>`).join("")
+  ).join("");
+  const table = `<table class="tv rules"><thead><tr><th scope="col">${both(REPORT_COPY.thRule)}</th><th scope="col" class="n">${both(REPORT_COPY.thWeight)}</th><th scope="col">${both(REPORT_COPY.thZero)}</th><th scope="col">${both(REPORT_COPY.thFull)}</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const stageRows = [0, 1, 2, 3, 4].map((stage) => `<tr><th scope="row" class="n">${stage}</th><td>${both(REPORT_COPY[`stage${stage}`])}</td><td class="n">${stage === 4 ? both(REPORT_COPY.noCeiling) : CEILINGS[stage]}</td></tr>`).join("");
+  const stages = `<table class="tv stages"><caption>${both(REPORT_COPY.howStages)}</caption><thead><tr><th scope="col" class="n">${both(REPORT_COPY.thStage)}</th><th scope="col">${both(REPORT_COPY.thStageNeed)}</th><th scope="col" class="n">${both(REPORT_COPY.thCeiling)}</th></tr></thead><tbody>${stageRows}</tbody></table>`;
+  return `<section class="how-score" aria-labelledby="h-how"><h2 id="h-how"><span class="no">04</span>${both(REPORT_COPY.howTitle)}</h2><ul class="rulesum">${lines2.map((line) => `<li>${both(line)}</li>`).join("")}</ul><div class="tvwrap stagewrap">${stages}</div><details class="ruletable"><summary>${both(copy("howTable", { n: RULES.length }))}</summary><div class="tvwrap">${table}</div></details></section>`;
+}
+function item(finding, view, lang) {
+  const status = statusOf(finding);
+  const repair = finding.category === "repair";
+  const gain = repair && view.score.aq !== null && finding.gain !== null ? finding.gain : null;
+  const tag = gain === null ? `<span class="tag">${both(AXIS_NAMES[finding.axis])}</span>` : `<span class="tag up">${both(textsOf2((l) => fill(SUMMARY_COPY[l].gain, { axis: AXIS_NAMES[finding.axis][l], gain })))}</span>`;
+  const kept = view.ignored.includes(finding.ruleId) ? `<span class="tag kept">${both(REPORT_COPY.kept)}</span>` : "";
+  const description2 = finding.text.en.description || finding.text.ko.description ? `<p>${both(textsOf2((l) => finding.text[l].description))}</p>` : "";
+  const prescription = finding.category !== "strength" && finding.text.en.prescription !== null ? `<p class="fix">\u2192 ${both(textsOf2((l) => finding.text[l].prescription ?? ""))}</p>` : "";
+  const named2 = ruleChips(finding, view, lang, repair);
+  const phrase = textsOf2((l) => fill(REPORT_COPY.phrase[l], { name: finding.text[l].name }));
+  const button = repair && finding.targets.length > 0 ? `<button type="button" class="act" data-act="copy" data-phrase-en="${esc(phrase.en)}" data-phrase-ko="${esc(phrase.ko)}">${both(REPORT_COPY.clean)}</button>` : "";
+  const how = finding.text.en.method.length + finding.text.ko.method.length === 0 ? "" : `<details class="how"><summary>${both(REPORT_COPY.how)}</summary>${perLang((l) => `<div>${finding.text[l].method.map((line, index) => `<p${index > 0 ? ' class="ln"' : ""}>${esc(line)}</p>`).join("")}</div>`)}</details>`;
+  return `<div class="it" id="it-${finding.ruleId}"><div>${figure(finding)}<span class="sev">${ICONS[status]}${both(STATUS_COPY[status])}</span></div><div><div class="top"><h3>${both(textsOf2((l) => finding.text[l].title))}</h3><span class="tags">${kept}${tag}</span></div>${description2}${prescription}${named2}${button}${how}${serversBlock(finding, view)}</div></div>`;
+}
+function header(view, art, lang) {
+  const face = art.face === null ? '<span class="noart" aria-hidden="true"></span>' : `<img id="${SCRIPT_IDS.face}" src="${esc(art.face)}" alt="" width="32" height="32">`;
+  const tools2 = view.tools.length === 0 ? `<dd class="tx">${both(REPORT_COPY.noTools)}</dd>` : view.tools.length > 2 ? `<dd class="tl">${pairHtml(textsOf2((l) => view.tools.map((tool) => `<span class="nm">${esc(TOOL_NAMES[tool][l])}</span>`).join(" \xB7 ")))}</dd>` : `<dd>${both(textsOf2((l) => view.tools.map((tool) => TOOL_NAMES[tool][l]).join(" \xB7 ")))}</dd>`;
+  const round = !view.saved ? `<dd class="tx">${both(REPORT_COPY.notSaved)}</dd>` : `<dd>${view.round === null ? "\u2014" : both(copy("roundValue", { n: view.round }))}</dd>`;
+  const langButton = (code, label) => `<button type="button" data-set-lang="${code}" aria-pressed="${code === lang}" lang="${code}">${label}</button>`;
+  return `<header class="hd"><div><div class="brandrow">${face}<div class="brand">${both(REPORT_COPY.brand)}</div></div><h1 class="title" id="h-title">${both(REPORT_COPY.title)}</h1></div><div class="hdr"><div class="langsw" role="group"${swap(lang, { "aria-label": REPORT_COPY.langGroup })}>${langButton("en", "English")}${langButton("ko", "\uD55C\uAD6D\uC5B4")}</div><dl class="info"><div><dt>${both(REPORT_COPY.date)}</dt><dd>${esc(view.today)}</dd></div><div><dt>${both(REPORT_COPY.tools)}</dt>${tools2}</div><div><dt>${both(REPORT_COPY.period)}</dt><dd>${esc(view.window.from.slice(5))} ~ ${esc(view.window.to.slice(5))}</dd></div><div><dt>${both(REPORT_COPY.round)}</dt>${round}</div></dl></div></header>`;
+}
+function hero(view, art, lang) {
+  const scored2 = view.score.aq !== null;
+  const alt = SCENE_ALT[sceneFor(view.score.tier, view.unreadable)];
+  const picture = art.scene === null ? `<div class="ph" role="img"${swap(lang, { "aria-label": alt })}>${both(alt)}</div>` : `<img id="${SCRIPT_IDS.scene}" src="${esc(art.scene)}" width="264" height="264"${swap(lang, { alt })}>`;
+  const caption = scored2 ? `<figcaption>${both(textsOf2((l) => view.text[l].grade ?? ""))}</figcaption>` : view.withheldText === null ? "" : `<figcaption class="why">${both(view.withheldText)}</figcaption>`;
+  const score = scored2 ? `<div class="score"><div class="n">${view.score.aq}</div><div class="lb">${both(REPORT_COPY.aqLabel)}</div><div class="stamp" role="img"${swap(lang, { "aria-label": copy("gradeAria", { g: view.score.grade }) })}><div><b>${esc(view.score.grade ?? "")}</b><em>${both(REPORT_COPY.grade)}</em></div></div></div>` : `<div class="score"><div class="n none">${both(REPORT_COPY.noScore)}</div><div class="lb">${both(REPORT_COPY.aqLabel)}</div></div>`;
+  const axes = view.axes.map((axis) => {
+    const name = AXIS_NAMES[axis.axis];
+    const counts = pairHtml(textsOf2((l) => fillHtml(REPORT_COPY.axisCounts[l], { g: `<b>${groupDigits(axis.strengths)}</b>`, f: `<b>${groupDigits(axis.repairs)}</b>` })));
+    if (axis.score === null) return `<div class="ax"><span class="nm">${both(name)}<span class="ct">${counts}</span></span><span class="tr none" role="img"${swap(lang, { "aria-label": textsOf2((l) => fill(REPORT_COPY.axisNone[l], { axis: name[l] })) })}></span><span class="v none">${both(REPORT_COPY.unmeasured)}</span></div>`;
+    return `<div class="ax"><span class="nm">${both(name)}<span class="ct">${counts}</span></span><span class="tr" role="img"${swap(lang, { "aria-label": textsOf2((l) => fill(REPORT_COPY.axisAria[l], { axis: name[l], v: axis.score })) })}><i style="width:${axis.score}%"></i></span><span class="v">${axis.score}</span></div>`;
+  }).join("");
+  const rows = view.axes.map((axis) => `<tr><th scope="row">${both(AXIS_NAMES[axis.axis])}</th><td>${axis.score === null ? both(REPORT_COPY.unmeasured) : axis.score}</td><td>${axis.strengths}</td><td>${axis.repairs}</td></tr>`).join("");
+  const table = `<table class="sr"><caption>${both(REPORT_COPY.axesTable)}</caption><thead><tr><th scope="col">${both(REPORT_COPY.thAxis)}</th><th scope="col">${both(REPORT_COPY.thScore)}</th><th scope="col">${both(REPORT_COPY.thGood)}</th><th scope="col">${both(REPORT_COPY.thFix)}</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const best = view.findings.find((finding) => finding.category === "strength") ?? null;
+  const first = scored2 ? view.findings.find((finding) => finding.category === "repair" && !view.ignored.includes(finding.ruleId)) ?? null : null;
+  const bestLine = best === null ? "<div></div>" : `<div class="pt">${ICONS.good}<span><b>${both(REPORT_COPY.best)}</b>${both(
+    textsOf2((l) => {
+      const text = best.text[l];
+      const value = text.value === null ? REPORT_COPY.unmeasured[l] : text.unit === null ? text.value : joinValue(text.value, text.unit, l);
+      return `${text.title} \xB7 ${fill(SUMMARY_COPY[l].best, { name: text.name, value })}`;
+    })
+  )}</span></div>`;
+  const next = scored2 && view.nextGrade !== null ? `<span class="nx">${pairHtml(textsOf2((l) => keepArrows(esc(view.nextGrade[l]))))}</span>` : "";
+  const fixLine = first === null ? next === "" ? "" : `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.nextGrade)}</b>${next}</span></div>` : `<div class="pt">${ICONS[statusOf(first)]}<span><b>${both(REPORT_COPY.fixFirst)}</b>${both(
+    textsOf2((l) => `${first.text[l].title} \xB7 ${fixDetail({ ruleId: first.ruleId, axis: first.axis, gain: first.gain, measured: first.measured, candidates: first.targets.length, unmeasuredTools: first.unmeasuredTools, value: first.value, score: first.score, tools: first.tools }, l)}`)
+  )}${next}</span></div>`;
+  const stage = view.score.stage;
+  const stageLine = scored2 && stage !== null && view.score.ceiling !== null ? `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.stageLabel)}</b>${both(
+    textsOf2((l) => {
+      const line = stage === 4 ? REPORT_COPY.stageTop[l] : fill(REPORT_COPY.stageLine[l], { stage, ceiling: view.score.ceiling });
+      return view.score.mean !== null && view.score.aq !== null && view.score.mean > view.score.aq ? `${line} \xB7 ${fill(REPORT_COPY.stageCapped[l], { mean: view.score.mean })}` : line;
+    })
+  )}</span></div>` : "";
+  return `<section class="hero"${swap(lang, { "aria-label": REPORT_COPY.scoreAria })}><figure class="scene"><div class="pic">${picture}</div>${caption}</figure>${score}<div class="axes">${axes}${table}</div><div class="verdict"><div><h2>${both(REPORT_COPY.verdict)}</h2><p>${both(textsOf2((l) => view.text[l].diagnosis))}</p></div>${stageLine}${bestLine}${fixLine}</div></section>`;
+}
+function columns(view, art, lang) {
+  const strengths = view.findings.filter((finding) => finding.category === "strength");
+  const repairs = view.findings.filter((finding) => finding.category === "repair");
+  const sticker = (src) => src === null ? "" : `<img class="stk" src="${esc(src)}" alt="" width="56" height="56">`;
+  const good = strengths.length > 0 ? strengths.map((finding) => item(finding, view, lang)).join("") : `<p class="empty">${both(textsOf2((l) => view.text[l].noStrengths ?? ""))}</p>`;
+  const fix = repairs.length > 0 ? repairs.map((finding) => item(finding, view, lang)).join("") : `<p class="empty">${both(textsOf2((l) => view.text[l].noRepairs ?? ""))}</p>`;
+  return `<div class="cols"><section class="col good" aria-labelledby="h-good"><h2 id="h-good"><span class="no">01</span>${both(REPORT_COPY.colGood)}<span class="cnt">${strengths.length}</span>${sticker(art.good)}</h2>${good}</section><section class="col" aria-labelledby="h-fix"><h2 id="h-fix"><span class="no">02</span>${both(REPORT_COPY.colFix)}<span class="cnt">${repairs.length}</span>${sticker(art.fix)}</h2>${fix}</section></div>`;
+}
+function lists(view, lang) {
+  const block = (key, category) => {
+    const found = view.findings.filter((finding) => finding.category === category);
+    const body = found.length > 0 ? found.map((finding) => item(finding, view, lang)).join("") : `<p class="empty">${both(REPORT_COPY.none)}</p>`;
+    return `<details><summary>${both(REPORT_COPY[key])} <span class="cnt">${found.length}</span></summary>${body}</details>`;
+  };
+  return `<div class="lists">${block("avgList", "average")}${block("unmList", "unmeasured")}</div>`;
+}
+var stateWord = (state) => state === "used" ? REPORT_COPY.stUsed : state === "unused" ? REPORT_COPY.lgUnused : REPORT_COPY.lgUnseen;
+var tip = (date, texts) => ` data-tip-en="${esc(`${date} \xB7 ${texts.en}`)}" data-tip-ko="${esc(`${date} \xB7 ${texts.ko}`)}"`;
+function calendar(view, lang) {
+  const cells = view.usage.calendar;
+  if (cells.length === 0) return { chart: `<p class="empty">${both(REPORT_COPY.none)}</p>`, table: `<p class="empty">${both(REPORT_COPY.none)}</p>` };
+  const used = cells.filter((cell) => cell.state === "used");
+  const busiest = used.length > 0 ? Math.max(...used.map((cell) => cell.responses)) : 0;
+  const scale = Math.max(1, busiest);
+  const aria = copy("calAria", { from: cells[0].date, to: cells.at(-1).date, u: used.length, n: cells.filter((cell) => cell.state === "unused").length, x: cells.filter((cell) => cell.state === "unseen").length, max: busiest });
+  const pad = (new Date(dayNumber(cells[0].date) * 864e5).getUTCDay() + 6) % 7;
+  const heads = WEEKDAYS.en.map((_, index) => `<span class="wd" aria-hidden="true">${both({ en: WEEKDAYS.en[index], ko: WEEKDAYS.ko[index] })}</span>`).join("");
+  const days = cells.map((cell) => {
+    if (cell.state === "unseen") return `<span class="unseen"${tip(cell.date, REPORT_COPY.lgUnseen)}></span>`;
+    if (cell.state === "unused" || cell.responses === 0) return `<span class="unused"${tip(cell.date, REPORT_COPY.lgUnused)}></span>`;
+    const level = Math.max(0, Math.min(3, Math.floor(cell.responses / scale * 4 - 1e-9)));
+    const count3 = groupDigits(cell.responses);
+    return `<span style="background:${RAMP[level]}"${tip(cell.date, { en: count3, ko: count3 })}></span>`;
+  }).join("");
+  const legend = `<div class="legend"><span class="k">${both(REPORT_COPY.less)}<span class="ramp">${RAMP.map((color) => `<i style="background:${color}"></i>`).join("")}</span>${both(REPORT_COPY.more)}</span><span class="k"><i class="unused"></i>${both(REPORT_COPY.lgUnused)}</span><span class="k"><i class="unseen"></i>${both(REPORT_COPY.lgUnseen)}</span></div>`;
+  const chart = `<div class="heatwrap"><div class="heat" role="img"${swap(lang, { "aria-label": aria })}>${heads}${'<span class="pad" aria-hidden="true"></span>'.repeat(pad)}${days}</div><div class="tip" aria-hidden="true"></div></div>${legend}`;
+  const rows = cells.map((cell) => `<tr><td>${cell.date}</td><td class="n">${cell.state === "unseen" ? "\u2014" : groupDigits(cell.responses)}</td><td>${both(stateWord(cell.state))}</td></tr>`).join("");
+  const table = `<table class="tv"><caption class="sr">${both(aria)}</caption><thead><tr><th scope="col">${both(REPORT_COPY.thDate)}</th><th scope="col">${both(REPORT_COPY.thReplies)}</th><th scope="col">${both(REPORT_COPY.thState)}</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return { chart, table };
+}
+function tools(view) {
+  const list = view.usage.byTool;
+  if (list.length === 0) return { chart: `<p class="empty">${both(REPORT_COPY.noTools)}</p>`, table: `<p class="empty">${both(REPORT_COPY.noTools)}</p>` };
+  const width = (part, total) => Math.round(part / (total || 1) * 1e4) / 100;
+  const row = (label, pick, format) => {
+    const shown2 = list.filter((tool) => pick(tool) !== null);
+    const value = (tool) => pick(tool) ?? 0;
+    const total = shown2.reduce((sum2, tool) => sum2 + value(tool), 0);
+    if (shown2.length === 0) return "";
+    return perLang(
+      (lang) => `<div class="t"><span>${esc(label[lang])}</span><b>${esc(format(total, lang))}</b><div class="splitbar" role="img" aria-label="${esc(shown2.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${format(value(tool), lang)}`).join(", "))}">${shown2.map((tool) => `<i style="width:${width(value(tool), total)}%;background:${TOOL_COLORS[tool.tool]}"></i>`).join("")}</div><div class="lg">${shown2.map((tool) => `<small><i class="sw" style="background:${TOOL_COLORS[tool.tool]}"></i>${esc(TOOL_NAMES[tool.tool][lang])} ${esc(format(value(tool), lang))}</small>`).join("")}</div></div>`
+    );
+  };
+  const chart = `<div class="tools">${row(REPORT_COPY.kMain, (tool) => tool.mainSessions, (count3) => groupDigits(count3))}${row(REPORT_COPY.kOut, (tool) => tool.outputTokens, shortTokens)}</div>`;
+  const rows = list.map((tool) => `<tr><th scope="row">${both(TOOL_NAMES[tool.tool])}</th><td class="n">${groupDigits(tool.mainSessions)}</td><td class="n">${tool.outputTokens === null ? "\u2014" : groupDigits(tool.outputTokens)}</td></tr>`).join("");
+  const table = `<table class="tv"><caption class="sr">${both(REPORT_COPY.toolsTable)}</caption><thead><tr><th scope="col">${both(REPORT_COPY.thTool)}</th><th scope="col">${both(REPORT_COPY.kMain)}</th><th scope="col">${both(REPORT_COPY.kOut)}</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return { chart, table };
+}
+function historyChart(view) {
+  let segment = -1;
+  let previous = null;
+  const points = [];
+  for (const entry of view.history) {
+    if (entry.rulesVersion !== previous) segment++;
+    previous = entry.rulesVersion;
+    if (entry.aq !== null) points.push({ aq: Math.max(0, Math.min(100, entry.aq)), rulesVersion: entry.rulesVersion, segment });
+  }
+  if (points.length < 2) return "";
+  const [width, height, pad] = [320, 80, 6];
+  const x = (index) => (pad + index * (width - 2 * pad) / (points.length - 1)).toFixed(1);
+  const y = (aq) => (height - pad - aq / 100 * (height - 2 * pad)).toFixed(1);
+  const lines2 = [...new Set(points.map((point) => point.segment))].map((id) => points.flatMap((point, index) => point.segment === id ? [`${x(index)},${y(point.aq)}`] : [])).filter((coords) => coords.length >= 2).map((coords) => `<polyline points="${coords.join(" ")}"/>`).join("");
+  const dots = points.map((point, index) => `<circle cx="${x(index)}" cy="${y(point.aq)}" r="2.5"/>`).join("");
+  const [before, last] = [points[points.length - 2], points[points.length - 1]];
+  const latestScored = view.history.at(-1)?.aq !== null;
+  const delta = before.segment === last.segment ? last.aq - before.aq : null;
+  const d = delta === null ? "" : delta > 0 ? `+${delta}` : String(delta);
+  const deltaLine = !latestScored ? "" : delta === null ? `<p class="histd">${both(REPORT_COPY.histNewRules)}</p>` : `<p class="histd">${both(copy("histDelta", { d }))}</p>`;
+  const many = new Set(points.map((point) => point.rulesVersion)).size > 1;
+  const list = points.map((point) => many ? fill(REPORT_COPY.histPoint.ko, { aq: point.aq, v: point.rulesVersion }) : String(point.aq)).join(", ");
+  const listEn = points.map((point) => many ? fill(REPORT_COPY.histPoint.en, { aq: point.aq, v: point.rulesVersion }) : String(point.aq)).join(", ");
+  return `<div class="hist"><p class="sub">${both(REPORT_COPY.hist)}</p><svg class="histsvg" viewBox="0 0 ${width} ${height}" aria-hidden="true">${lines2}${dots}</svg>${deltaLine}<p class="sr">${both({ en: fill(REPORT_COPY.histList.en, { list: listEn }), ko: fill(REPORT_COPY.histList.ko, { list }) })}</p></div>`;
+}
+function usage(view, lang) {
+  const days = dayNumber(view.window.to) - dayNumber(view.window.from) + 1;
+  const kpi = (value, label) => `<div class="kpi"><b>${value}</b><span>${both(label)}</span></div>`;
+  const kpis = [
+    kpi(groupDigits(view.usage.mainSessions), REPORT_COPY.kMain),
+    kpi(`${view.usage.activeDays}/${days}`, REPORT_COPY.kDays),
+    kpi(view.usage.outputTokens === null ? "\u2014" : both(textsOf2((l) => shortTokens(view.usage.outputTokens, l))), REPORT_COPY.kOut),
+    kpi(view.usage.cacheHit === null ? "\u2014" : percent(view.usage.cacheHit), REPORT_COPY.kCache)
+  ].join("");
+  const cal = calendar(view, lang);
+  const byTool = tools(view);
+  const shell = view.usage.shellNonZero === null ? "" : `<p class="shell">${both(copy("shell", { v: percent(view.usage.shellNonZero) }))}</p>`;
+  return `<section class="use" aria-labelledby="h-use"><div class="usehd"><h2 id="h-use"><span class="no">03</span>${both(REPORT_COPY.use)}</h2><button type="button" class="mini-btn" data-act="table"><span class="when-chart">${both(REPORT_COPY.asTable)}</span><span class="when-table">${both(REPORT_COPY.asChart)}</span></button></div><div class="kpis">${kpis}</div><div class="grid2"><div><p class="sub">${both(REPORT_COPY.cal)}</p><div class="chart">${cal.chart}</div><div class="table tvwrap">${cal.table}</div></div><div><p class="sub">${both(REPORT_COPY.byTool)}</p><div class="chart">${byTool.chart}</div><div class="table tvwrap">${byTool.table}</div></div></div>${shell}${historyChart(view)}</section>`;
+}
+function partialBand(view) {
+  if (view.partialReads.length === 0) return "";
+  const lines2 = view.partialReads.map((read) => {
+    const key = read.share === null ? "partialReadUnknown" : read.lowerBound ? "partialReadAtLeast" : "partialRead";
+    return `<p>${both(textsOf2((l) => fill(REPORT_COPY[key][l], { tool: TOOL_NAMES[read.tool][l], share: read.share === null ? null : percent(read.share) })))}</p>`;
+  });
+  return `<div class="partial" role="note">${ICONS.caution}<div>${lines2.join("")}</div></div>`;
+}
+var SPOT_FIELDS = { env: REPORT_COPY.spotEnv, headers: REPORT_COPY.spotHeaders, field: REPORT_COPY.spotField, args: REPORT_COPY.spotArgs, url: REPORT_COPY.spotUrl };
+var spotLabel = (place, lang) => `${place.server ?? REPORT_COPY.spotSettings[lang]}${place.projectName === null ? "" : ` (${place.projectName})`} \xB7 ${SPOT_FIELDS[place.field][lang]} ${place.key}${place.copy === "default" ? ` \xB7 ${REPORT_COPY.spotDefaultCopy[lang]}` : ""}`;
+function notices(view) {
+  if (view.notices.length === 0) return "";
+  const spots = (notice) => {
+    if (notice.kind !== "credentials_in_config") return "";
+    const places = view.credentialPlaces.filter((place) => place.tool === notice.tool);
+    return places.length === 0 ? "" : `<ul class="spots">${places.map((place) => `<li>${both(textsOf2((l) => spotLabel(place, l)))}</li>`).join("")}</ul>`;
+  };
+  return `<section class="notices" aria-labelledby="h-notice"><h2 id="h-notice">${both(REPORT_COPY.notices)}</h2><ul>${view.notices.map((notice) => `<li>${ICONS.info}<span>${both(notice.text)}</span>${spots(notice)}</li>`).join("")}</ul></section>`;
+}
+function footer(hasCard) {
+  const share2 = hasCard ? `<button type="button" class="share" data-act="card" aria-haspopup="dialog">${both(REPORT_COPY.cardBtn)}</button>` : "<span></span>";
+  return `<footer class="ft"><span class="lock">${LOCK}<span>${both(textsOf2((l) => `${REPORT_COPY.footCalc[l]} ${REPORT_COPY.footPromise[l]}`))}</span></span>${share2}<p class="names-note">${both(REPORT_COPY.footNames)}</p></footer>`;
+}
+function cardDialog(hasCard) {
+  if (!hasCard) return "";
+  return `<dialog class="card" id="${SCRIPT_IDS.dialog}" aria-labelledby="card-title"><h2 id="card-title">${both(REPORT_COPY.cardTitle)}</h2><img class="cardimg" id="${SCRIPT_IDS.cardImage}" alt="" width="1200" height="630" hidden><p class="empty" id="${SCRIPT_IDS.cardFail}" hidden>${both(REPORT_COPY.cardFail)}</p><div class="cardft"><span>${both(REPORT_COPY.cardNote)}</span><div class="btns"><a id="${SCRIPT_IDS.cardLink}" href="#" hidden>${both(REPORT_COPY.download)}</a><button type="button" id="${SCRIPT_IDS.cardClose}">${both(REPORT_COPY.close)}</button></div></div></dialog>`;
+}
+function clientData(view) {
+  const aq = view.score.aq;
+  const grade = view.score.grade;
+  return {
+    ui: { copied: REPORT_COPY.copied, copyFail: REPORT_COPY.copyFail, copyLabel: REPORT_COPY.copyLabel },
+    card: aq === null || grade === null ? null : {
+      aq,
+      grade,
+      today: view.today,
+      file: `${REPO}-aq-${view.today}.png`,
+      brand: textsOf2((l) => REPORT_COPY.brand[l].toUpperCase()),
+      title: REPORT_COPY.title,
+      aqLabel: REPORT_COPY.aqLabel,
+      gradeLabel: REPORT_COPY.grade,
+      nick: textsOf2((l) => view.text[l].grade ?? ""),
+      repo: REPORT_COPY.cardRepo,
+      alt: textsOf2((l) => fill(REPORT_COPY.cardAlt[l], { aq, grade, name: view.text[l].grade ?? "" })),
+      axes: view.axes.map((axis) => ({ name: AXIS_NAMES[axis.axis], score: axis.score }))
+    }
+  };
+}
+function reportHtml(view, art, practiceHref = null) {
+  const lang = view.lang;
+  const hash = createHash("sha256").update(REPORT_SCRIPT, "utf8").digest("base64");
+  const csp = `default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'`;
+  const title = copy("pageTitle", { date: view.today });
+  const client = clientData(view);
+  const data = JSON.stringify(client).replace(/</g, "\\u003c");
+  const practicalLink = practiceHref !== null ? `<p><a href="${esc(practiceHref)}" data-tr data-en-text="Practical exam results" data-ko-text="2\uAD50\uC2DC \uC2E4\uC804 \uC131\uC801\uD45C">${lang === "ko" ? "2\uAD50\uC2DC \uC2E4\uC804 \uC131\uC801\uD45C" : "Practical exam results"}</a></p>` : "";
+  return `<!doctype html>
+<html lang="${lang}" data-ui="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<title data-tr data-en-text="${esc(title.en)}" data-ko-text="${esc(title.ko)}">${esc(title[lang])}</title>
+<style>${REPORT_CSS}</style>
+</head>
+<body>
+<div class="sr" id="${SCRIPT_IDS.live}" role="status" aria-live="polite"></div>
+<main><article class="sheet" aria-labelledby="h-title">${header(view, art, lang)}${partialBand(view)}${hero(view, art, lang)}${practicalLink}${nextPath(view, lang)}${columns(view, art, lang)}${lists(view, lang)}${usage(view, lang)}${howScore()}${notices(view)}${footer(client.card !== null)}</article></main>
+${cardDialog(client.card !== null)}
+<div class="toast" id="${SCRIPT_IDS.toast}" aria-hidden="true"></div>
+<script type="application/json" id="${SCRIPT_IDS.data}">${data}</script>
+<script>${REPORT_SCRIPT}</script>
+</body>
+</html>
+`;
+}
+
+// src/report/view.ts
+function reportView(result, run2) {
+  const targetsOf2 = (finding) => finding.candidates.map((id) => result.candidates.find((candidate) => candidate.id === id)?.target ?? id);
+  const withheld = result.score.aq === null ? result.notices.find((notice) => notice.kind === "score_withheld")?.text ?? null : null;
+  return {
+    lang: result.lang,
+    today: result.window.today,
+    window: { from: result.window.score.from, to: result.window.score.to },
+    tools: result.tools.filter((tool) => tool.detected).map((tool) => tool.tool),
+    saved: run2.saved,
+    round: run2.saved ? run2.round : null,
+    history: run2.saved ? [...run2.history ?? []] : [],
+    score: { aq: result.score.aq, grade: result.score.grade, tier: result.score.tier, withheld: [...result.score.withheld], mean: result.score.mean ?? null, stage: result.score.stage ?? null, ceiling: result.score.ceiling ?? null },
+    withheldText: withheld,
+    // 건너뛴 압축 파일도 읽지 못한 기록이다(설계 「5단계 계획 전 결정」 2번, 「5단계 4부 계획 전 결정」 2번)
+    unreadable: result.notices.some((notice) => notice.kind === "record_unreadable" || notice.kind === "record_skipped"),
+    text: result.text,
+    axes: result.axes,
+    findings: result.findings.map((finding) => ({
+      ruleId: finding.ruleId,
+      axis: finding.axis,
+      category: finding.category,
+      severity: finding.severity,
+      measured: finding.status === "scored",
+      gain: finding.gain,
+      value: finding.value,
+      score: finding.score,
+      tools: finding.tools.flatMap((value) => value.status === "scored" ? [{ tool: value.tool, value: value.value, score: value.score }] : []),
+      targets: targetsOf2(finding),
+      unmeasuredTools: finding.tools.filter((value) => value.status === "unmeasured" && value.candidates.length > 0).map((value) => value.tool),
+      text: finding.text
+    })),
+    usage: result.usage,
+    notices: result.notices.filter((notice) => !(notice.kind === "score_withheld" && result.score.aq === null)).map((notice) => ({ kind: notice.kind, tool: "tool" in notice ? notice.tool : null, text: notice.text })),
+    credentialPlaces: result.details.credentialPlaces,
+    failedServers: result.details.failedMcpServers.map((server) => ({ ...server })),
+    servers: result.details.unjudgedServers.map((server) => ({
+      tool: server.tool,
+      name: server.name,
+      scope: server.scope,
+      projectName: server.projectName,
+      why: server.why,
+      daysUntil: server.judgeFrom === null ? null : daysBefore(server.judgeFrom, result.window.today)
+    })),
+    setupProblems: result.details.setupProblems,
+    missingInstructions: result.details.missingInstructions.map((project) => project.name),
+    worstOverlap: result.details.worstOverlap?.name ?? null,
+    nextGrade: result.nextGrade?.text ?? null,
+    ignored: [...result.ignored],
+    nextPlan: result.nextGrade === null ? null : {
+      grade: result.nextGrade.grade,
+      need: result.nextGrade.need,
+      reaches: result.nextGrade.reaches,
+      mean: result.nextGrade.mean,
+      steps: result.nextGrade.steps.map((step) => ({ ruleId: step.ruleId, aq: step.aq })),
+      stage: result.nextGrade.stage === null ? null : { stage: result.nextGrade.stage.stage, ceiling: result.nextGrade.stage.ceiling, conditions: result.nextGrade.stage.conditions.map((condition) => ({ en: stageConditionText(condition, "en"), ko: stageConditionText(condition, "ko") })) }
+    },
+    partialReads: result.coverage.filter((coverage) => coverage.partial).map((coverage) => ({ tool: coverage.tool, share: coverage.unreadableShare, lowerBound: coverage.lowerBound }))
+  };
+}
+
+// src/state/cache.ts
+import { createHash as createHash3 } from "node:crypto";
+import { lstat as lstat2, mkdir as mkdir3, open as open2, readdir as readdir3, readFile as readFile3, realpath as realpath2, rename as rename2, writeFile as writeFile2 } from "node:fs/promises";
 import { join as join6 } from "node:path";
 
+// src/adapters/claude/locate.ts
+import { readdir, stat } from "node:fs/promises";
+import { join as join4, resolve } from "node:path";
+function claudeHome(env, homedir2) {
+  const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
+  return fromEnv ? resolve(fromEnv) : join4(homedir2, ".claude");
+}
+function normalizePath(path, platform = process.platform) {
+  const absolute = resolve(path).replace(/\\/g, "/");
+  return platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+var isMissing = (error) => error?.code === "ENOENT";
+async function listClaudeFiles(home, minMtimeMs, isExam2) {
+  const projects = join4(home, "projects");
+  const files = [];
+  const unreadableDirs = [];
+  const unreadableFiles = [];
+  let olderThanWindow = 0;
+  let projectEntries;
+  try {
+    projectEntries = await readdir(projects, { withFileTypes: true });
+  } catch (error) {
+    if (isMissing(error)) return { projectsFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [] };
+    return { projectsFound: true, files: [], olderThanWindow: 0, unreadableDirs: [projects], unreadableFiles: [] };
+  }
+  const consider = async (path, sessionId, kind, parentSessionId) => {
+    try {
+      const info = await stat(path);
+      if (minMtimeMs !== null && info.mtimeMs < minMtimeMs) {
+        if (isExam2?.(parentSessionId ?? sessionId) !== true) olderThanWindow++;
+        return;
+      }
+      files.push({ path, normPath: normalizePath(path), size: info.size, mtimeMs: info.mtimeMs, sessionId, kind, parentSessionId });
+    } catch {
+      unreadableFiles.push(path);
+    }
+  };
+  for (const project of projectEntries) {
+    if (!project.isDirectory()) continue;
+    const projectDir = join4(projects, project.name);
+    let entries;
+    try {
+      entries = await readdir(projectDir, { withFileTypes: true });
+    } catch {
+      unreadableDirs.push(projectDir);
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+        await consider(join4(projectDir, entry.name), entry.name.slice(0, -".jsonl".length), "main", null);
+        continue;
+      }
+      if (!entry.isDirectory()) continue;
+      const subDir = join4(projectDir, entry.name, "subagents");
+      let subs;
+      try {
+        subs = await readdir(subDir, { withFileTypes: true });
+      } catch (error) {
+        if (!isMissing(error)) unreadableDirs.push(subDir);
+        continue;
+      }
+      for (const sub of subs) {
+        if (sub.isFile() && sub.name.endsWith(".jsonl")) {
+          await consider(join4(subDir, sub.name), sub.name.slice(0, -".jsonl".length), "sub", entry.name);
+        }
+      }
+    }
+  }
+  files.sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
+  unreadableDirs.sort();
+  unreadableFiles.sort();
+  return { projectsFound: true, files, olderThanWindow, unreadableDirs, unreadableFiles };
+}
+
+// src/adapters/codex/fingerprints.ts
+import { createHash as createHash2 } from "node:crypto";
+var KINDS = ["itemIds", "callIds", "totals", "responseIds"];
+var PRINT = /^[0-9a-f]{16}$/;
+var DIGEST = /^[0-9a-f]{64}$/;
+var isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+function toLists(prints) {
+  return { itemIds: [...prints.itemIds].sort(), callIds: [...prints.callIds].sort(), totals: [...prints.totals].sort(), responseIds: [...prints.responseIds].sort() };
+}
+function fromLists(value) {
+  if (!isObject(value)) return null;
+  const out = {};
+  for (const kind of KINDS) {
+    const list = value[kind];
+    if (!Array.isArray(list) || !list.every((print) => typeof print === "string" && PRINT.test(print))) return null;
+    out[kind] = new Set(list);
+  }
+  return { itemIds: out.itemIds, callIds: out.callIds, totals: out.totals, responseIds: out.responseIds };
+}
+function unionOf(list) {
+  const merge = (kind) => new Set(list.flatMap((prints) => [...prints[kind]]));
+  return { itemIds: merge("itemIds"), callIds: merge("callIds"), totals: merge("totals"), responseIds: merge("responseIds") };
+}
+function sharedDigest(own, inherited) {
+  const hash = createHash2("sha256");
+  for (const kind of KINDS) {
+    const shared = inherited === null ? [] : [...own[kind]].filter((print) => inherited[kind].has(print)).sort();
+    hash.update(`${kind}:${shared.join(",")};`);
+  }
+  return hash.digest("hex");
+}
+function reviveCodexExtra(value) {
+  if (!isObject(value) || typeof value.sharedDigest !== "string" || !DIGEST.test(value.sharedDigest)) return null;
+  const prints = fromLists(value.fingerprints);
+  return prints === null ? null : { fingerprints: toLists(prints), sharedDigest: value.sharedDigest };
+}
+
+// src/adapters/common/canonical.ts
+function nameRecord() {
+  return /* @__PURE__ */ Object.create(null);
+}
+function sortedRecord(record) {
+  const out = nameRecord();
+  for (const key of Object.keys(record).sort()) out[key] = record[key];
+  return out;
+}
+
+// src/adapters/types.ts
+function emptyToolCounts() {
+  return { calls: 0, results: 0, errors: 0, deniedByUser: 0, deniedByPermission: 0, deniedByHook: 0, interrupted: 0, unknownDenial: 0 };
+}
+function emptySkillSignalCounts() {
+  return { tool: 0, attribution: 0, slash: 0, injected: 0 };
+}
+function emptyHookCounts() {
+  return { runs: 0, failures: 0, unclassifiedBlocks: 0 };
+}
+function emptyDay() {
+  return {
+    humanRequests: 0,
+    weakHumanRequests: 0,
+    nonHumanInputs: nameRecord(),
+    permissionModes: nameRecord(),
+    responses: 0,
+    tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, thinking: 0 },
+    models: nameRecord(),
+    efforts: nameRecord(),
+    unknownEffort: 0,
+    tools: nameRecord(),
+    unknownDenialKinds: nameRecord(),
+    autoCompactions: 0,
+    unknownCompactions: 0,
+    lengthStops: 0,
+    interruptedTurns: 0,
+    subagentCalls: 0,
+    mcpConnectionFailure: false,
+    mcpFailedServers: nameRecord(),
+    skillSignals: nameRecord(),
+    mcpCalls: nameRecord(),
+    mcpAttributions: nameRecord(),
+    hooks: nameRecord(),
+    hookCommands: nameRecord(),
+    skillReads: nameRecord(),
+    loadedSkills: [],
+    loadedMcpServers: [],
+    reloadedSkills: [],
+    reloadedMcpServers: []
+  };
+}
+function canonicalDay(day3) {
+  return {
+    ...day3,
+    nonHumanInputs: sortedRecord(day3.nonHumanInputs),
+    permissionModes: sortedRecord(day3.permissionModes),
+    models: sortedRecord(day3.models),
+    efforts: sortedRecord(day3.efforts),
+    tools: sortedRecord(day3.tools),
+    unknownDenialKinds: sortedRecord(day3.unknownDenialKinds),
+    mcpFailedServers: sortedRecord(day3.mcpFailedServers),
+    skillSignals: sortedRecord(day3.skillSignals),
+    mcpCalls: sortedRecord(day3.mcpCalls),
+    mcpAttributions: sortedRecord(day3.mcpAttributions),
+    hooks: sortedRecord(day3.hooks),
+    hookCommands: sortedRecord(day3.hookCommands),
+    skillReads: sortedRecord(day3.skillReads)
+  };
+}
+var DAY_SHAPE = {
+  humanRequests: "number",
+  weakHumanRequests: "number",
+  nonHumanInputs: "numbers",
+  permissionModes: "numbers",
+  responses: "number",
+  tokens: "tokens",
+  models: "numbers",
+  efforts: "numbers",
+  unknownEffort: "number",
+  tools: "tools",
+  unknownDenialKinds: "numbers",
+  autoCompactions: "number",
+  unknownCompactions: "number",
+  lengthStops: "number",
+  interruptedTurns: "number",
+  subagentCalls: "number",
+  mcpConnectionFailure: "boolean",
+  mcpFailedServers: "numbers",
+  skillSignals: "skills",
+  mcpCalls: "numbers",
+  mcpAttributions: "numbers",
+  hooks: "hooks",
+  hookCommands: "numbers",
+  skillReads: "numbers",
+  loadedSkills: "names",
+  loadedMcpServers: "names",
+  reloadedSkills: "names",
+  reloadedMcpServers: "names"
+};
+var DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+function addDayInto(into, from) {
+  const target = into;
+  const source = from;
+  const addNumbers2 = (a, b) => {
+    for (const [key, value] of Object.entries(b)) a[key] = (Object.hasOwn(a, key) ? a[key] : 0) + value;
+  };
+  for (const key of Object.keys(DAY_SHAPE)) {
+    const a = target[key];
+    const b = source[key];
+    switch (DAY_SHAPE[key]) {
+      case "number":
+        target[key] = a + b;
+        break;
+      case "boolean":
+        target[key] = a || b;
+        break;
+      case "names":
+        target[key] = [.../* @__PURE__ */ new Set([...a, ...b])].sort();
+        break;
+      case "numbers":
+      case "tokens":
+        addNumbers2(a, b);
+        break;
+      case "tools":
+      case "skills":
+      case "hooks": {
+        const outer = a;
+        for (const [name, counts] of Object.entries(b)) {
+          if (Object.hasOwn(outer, name)) addNumbers2(outer[name], counts);
+          else outer[name] = { ...counts };
+        }
+        break;
+      }
+    }
+  }
+}
+var isObject2 = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+var isNumber = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+var isNullableString = (v) => v === null || typeof v === "string";
+function fixed(v, fields) {
+  if (!isObject2(v)) return null;
+  const out = {};
+  for (const field of fields) {
+    const x = v[field];
+    if (!isNumber(x)) return null;
+    out[field] = x;
+  }
+  return out;
+}
+function named(v, each) {
+  if (!isObject2(v)) return null;
+  const out = nameRecord();
+  for (const key of Object.keys(v).sort()) {
+    const x = each(v[key]);
+    if (x === null) return null;
+    out[key] = x;
+  }
+  return out;
+}
+function names(v) {
+  return Array.isArray(v) && v.every((x) => typeof x === "string") ? [...v] : null;
+}
+function reviveValue(v, shape) {
+  switch (shape) {
+    case "number":
+      return isNumber(v) ? v : null;
+    case "boolean":
+      return typeof v === "boolean" ? v : null;
+    case "names":
+      return names(v);
+    case "numbers":
+      return named(v, (x) => isNumber(x) ? x : null);
+    case "tokens":
+      return fixed(v, Object.keys(emptyDay().tokens));
+    case "tools":
+      return named(v, (x) => fixed(x, Object.keys(emptyToolCounts())));
+    case "skills":
+      return named(v, (x) => fixed(x, Object.keys(emptySkillSignalCounts())));
+    case "hooks":
+      return named(v, (x) => fixed(x, Object.keys(emptyHookCounts())));
+  }
+}
+function reviveDay(v) {
+  if (!isObject2(v)) return null;
+  const out = {};
+  for (const key of Object.keys(emptyDay())) {
+    const value = reviveValue(v[key], DAY_SHAPE[key]);
+    if (value === null) return null;
+    out[key] = value;
+  }
+  return out;
+}
+var TOOL_IDS = /* @__PURE__ */ new Set(["claude-code", "codex", "gemini", "web-chatgpt", "web-claude"]);
+var ID_FALLBACKS = /* @__PURE__ */ new Set(["first-line-unreadable", "first-line-not-meta", "meta-without-id", "no-lines"]);
+function reviveCodex(v) {
+  if (!isObject2(v) || typeof v.recordId !== "string" || !isNullableString(v.unknownThreadSource) || typeof v.baselineMissing !== "boolean") return null;
+  if (v.idFallback !== null && !ID_FALLBACKS.has(v.idFallback)) return null;
+  const unknownItemTypes = named(v.unknownItemTypes, (x) => isNumber(x) ? x : null);
+  const skipped = fixed(v.inheritedSkipped, ["items", "totals", "responses"]);
+  if (unknownItemTypes === null || skipped === null) return null;
+  return {
+    recordId: v.recordId,
+    unknownThreadSource: v.unknownThreadSource,
+    idFallback: v.idFallback,
+    unknownItemTypes,
+    inheritedSkipped: { items: skipped.items, totals: skipped.totals, responses: skipped.responses },
+    baselineMissing: v.baselineMissing
+  };
+}
+function reviveSummary(value) {
+  if (!isObject2(value)) return null;
+  const v = value;
+  if (!TOOL_IDS.has(v.tool) || typeof v.sessionId !== "string" || v.kind !== "main" && v.kind !== "sub") return null;
+  if (!isNullableString(v.parentSessionId) || !isNullableString(v.cwd) || !isNullableString(v.version)) return null;
+  if (!isNullableString(v.firstDate) || v.firstDate !== null && !DATE_KEY.test(v.firstDate)) return null;
+  if (!isObject2(v.days)) return null;
+  const days = {};
+  for (const date of Object.keys(v.days).sort()) {
+    const day3 = DATE_KEY.test(date) ? reviveDay(v.days[date]) : null;
+    if (day3 === null) return null;
+    days[date] = day3;
+  }
+  const instructionChars = v.instructionChars === null ? null : fixed(v.instructionChars, ["ascii", "other"]);
+  if (v.instructionChars !== null && instructionChars === null) return null;
+  const missing = fixed(v.missing, ["lines", "brokenLines", "tailFragments", "tooLongLines"]);
+  const unconfirmedTypes = isObject2(v.missing) ? named(v.missing.unconfirmedTypes, (x) => isNumber(x) ? x : null) : null;
+  const notes = fixed(v.notes, ["syntheticResponses", "responsesWithoutId", "undatedLines"]);
+  const unknownHookKinds = isObject2(v.notes) ? named(v.notes.unknownHookKinds, (x) => isNumber(x) ? x : null) : null;
+  const hashes = names(v.firstResponseIdHashes);
+  const initialSkills = v.initialSkills === null ? null : names(v.initialSkills);
+  const initialMcpServers = v.initialMcpServers === null ? null : names(v.initialMcpServers);
+  if (missing === null || unconfirmedTypes === null || notes === null || unknownHookKinds === null || hashes === null) return null;
+  if (v.initialSkills !== null && initialSkills === null || v.initialMcpServers !== null && initialMcpServers === null) return null;
+  const codex = v.tool === "codex" ? reviveCodex(v.codex) : void 0;
+  if (codex === null || v.tool !== "codex" && v.codex !== void 0) return null;
+  return {
+    tool: v.tool,
+    sessionId: v.sessionId,
+    kind: v.kind,
+    parentSessionId: v.parentSessionId,
+    cwd: v.cwd,
+    version: v.version,
+    firstDate: v.firstDate,
+    days,
+    instructionChars: instructionChars === null ? null : { ascii: instructionChars.ascii, other: instructionChars.other },
+    initialSkills,
+    initialMcpServers,
+    missing: {
+      lines: missing.lines,
+      brokenLines: missing.brokenLines,
+      tailFragments: missing.tailFragments,
+      tooLongLines: missing.tooLongLines,
+      ...isObject2(v.missing) && isNumber(v.missing.tooLongSkillLines) ? { tooLongSkillLines: v.missing.tooLongSkillLines } : {},
+      ...isObject2(v.missing) && isNumber(v.missing.tooLongMcpLines) ? { tooLongMcpLines: v.missing.tooLongMcpLines } : {},
+      unconfirmedTypes
+    },
+    firstResponseIdHashes: hashes,
+    notes: {
+      syntheticResponses: notes.syntheticResponses,
+      responsesWithoutId: notes.responsesWithoutId,
+      undatedLines: notes.undatedLines,
+      unknownHookKinds
+    },
+    ...codex === void 0 ? {} : { codex }
+  };
+}
+
+// src/state/folder.ts
+import { lstat, readdir as readdir2, realpath, rmdir, unlink } from "node:fs/promises";
+import { basename as basename2, dirname as dirname2, join as join5, relative } from "node:path";
+var STATE_DIR_NAME = ".chunsik-garage";
+function stateDir(homedir2) {
+  return join5(homedir2, STATE_DIR_NAME);
+}
+var STATE_ENTRIES = [
+  { name: "cache", kind: "dir", removedBy: "clean" },
+  { name: "reports", kind: "dir", removedBy: "clean" },
+  { name: "history.jsonl", kind: "file", removedBy: "all" },
+  { name: "state.json", kind: "file", removedBy: "all" },
+  { name: "notified", kind: "dir", removedBy: "all" },
+  { name: "tune", kind: "dir", removedBy: "all" },
+  // AQ 배지 그림(0.2.0). 가장 최근 것 하나만 둔다
+  { name: "badge.svg", kind: "file", removedBy: "all" },
+  // 가져온 웹 채팅 내보내기 파일의 자리(0.5.0). 내보내기 파일 자체는 복사하지 않는다
+  { name: "web-exports.json", kind: "file", removedBy: "all" },
+  // 2교시 실전 시험(0.7.0). 일반 정리는 보관 기한이 지난 것만, 전체 정리는 진행 중 회차가 없을 때 제외 색인까지 지운다
+  { name: "practice", kind: "dir", removedBy: "all" }
+];
+var isMissing2 = (error) => error?.code === "ENOENT";
+async function treeSize(path) {
+  const total = { files: 0, bytes: 0, links: 0 };
+  const walk = async (current) => {
+    let info;
+    try {
+      info = await lstat(current);
+    } catch (error) {
+      if (isMissing2(error)) return;
+      throw error;
+    }
+    if (info.isSymbolicLink()) {
+      total.links++;
+      return;
+    }
+    if (info.isDirectory()) {
+      for (const name of (await readdir2(current)).sort()) await walk(join5(current, name));
+      return;
+    }
+    total.files++;
+    total.bytes += info.size;
+  };
+  await walk(path);
+  return total;
+}
+async function removeLink(path) {
+  try {
+    await unlink(path);
+  } catch (error) {
+    const code = error.code;
+    if (code === "EPERM" || code === "EISDIR") {
+      await rmdir(path);
+      return;
+    }
+    throw error;
+  }
+}
+async function expectedRealDir(dir) {
+  return normalizePath(join5(await realpath(dirname2(dir)), basename2(dir)));
+}
+var outside = (path) => Object.assign(new Error(`outside of the state folder: ${path}`), { code: "EOUTSIDE" });
+async function assertInside(path, boundary, allowEqual) {
+  const real = normalizePath(await realpath(path));
+  if (real === boundary ? allowEqual : real.startsWith(`${boundary}/`)) return;
+  throw outside(path);
+}
+async function removeFiles(paths, root, boundary) {
+  const report = { removed: 0, linked: 0 };
+  for (const path of paths) {
+    let info;
+    try {
+      info = await lstat(path);
+    } catch (error) {
+      if (isMissing2(error)) continue;
+      throw error;
+    }
+    if (!info.isFile()) continue;
+    const parent = dirname2(path);
+    await assertInside(parent, boundary, true);
+    if (normalizePath(await realpath(parent)) !== normalizePath(join5(boundary, relative(root, parent)))) {
+      report.linked++;
+      continue;
+    }
+    await unlink(path);
+    report.removed++;
+  }
+  return report;
+}
+async function removeTree(path, boundary) {
+  const removed = { files: 0, bytes: 0, links: 0 };
+  const walk = async (current) => {
+    let info;
+    try {
+      info = await lstat(current);
+    } catch (error) {
+      if (isMissing2(error)) return;
+      throw error;
+    }
+    if (info.isSymbolicLink()) {
+      await assertInside(dirname2(current), boundary, true);
+      await removeLink(current);
+      removed.links++;
+      return;
+    }
+    if (info.isDirectory()) {
+      await assertInside(current, boundary, false);
+      for (const name of await readdir2(current)) await walk(join5(current, name));
+      await assertInside(current, boundary, false);
+      await rmdir(current);
+      return;
+    }
+    await assertInside(dirname2(current), boundary, true);
+    await unlink(current);
+    removed.files++;
+    removed.bytes += info.size;
+  };
+  await walk(path);
+  return removed;
+}
+
+// src/state/cache.ts
+var CACHE_FORMAT_VERSION = 1;
+var EDGE_BYTES = 4096;
+var sha256 = (data) => createHash3("sha256").update(data).digest("hex");
+async function cacheKeyFor(file, parser, timeZone) {
+  const handle = await open2(file.path, "r");
+  try {
+    const length = Math.min(EDGE_BYTES, file.size);
+    const head = Buffer.alloc(length);
+    const tail = Buffer.alloc(length);
+    const fill2 = async (buffer, position) => {
+      for (let offset = 0; offset < buffer.length; ) {
+        const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset);
+        if (bytesRead === 0) return false;
+        offset += bytesRead;
+      }
+      return true;
+    };
+    if (!await fill2(head, 0) || !await fill2(tail, file.size - length)) return null;
+    const after = await handle.stat();
+    if (after.size !== file.size || after.mtimeMs !== file.mtimeMs) return null;
+    return {
+      normPath: file.normPath,
+      size: file.size,
+      mtimeMs: file.mtimeMs,
+      head: sha256(head),
+      tail: sha256(tail),
+      cacheFormat: CACHE_FORMAT_VERSION,
+      parser,
+      timeZone
+    };
+  } finally {
+    await handle.close();
+  }
+}
+function sameKey(a, b) {
+  return a.normPath === b.normPath && a.size === b.size && a.mtimeMs === b.mtimeMs && a.head === b.head && a.tail === b.tail && a.cacheFormat === b.cacheFormat && a.parser === b.parser && a.timeZone === b.timeZone;
+}
+async function keyStillMatches(path, key) {
+  const now = await cacheKeyFor({ path, normPath: key.normPath, size: key.size, mtimeMs: key.mtimeMs }, key.parser, key.timeZone);
+  return now !== null && sameKey(now, key);
+}
+function entryPath(dir, normPath) {
+  return join6(dir, `${sha256(normPath).slice(0, 32)}.json`);
+}
+async function loadCached(dir, key) {
+  try {
+    const entry = JSON.parse(await readFile3(entryPath(dir, key.normPath), "utf8"));
+    if (entry.key === void 0 || typeof entry.bytesRead !== "number" || !Number.isSafeInteger(entry.bytesRead) || entry.bytesRead < 0 || entry.bytesRead > key.size || !sameKey(entry.key, key)) return null;
+    const summary = reviveSummary(entry.summary);
+    if (summary === null) return null;
+    if (summary.tool !== "codex") return entry.codex === void 0 ? { key: entry.key, summary, bytesRead: entry.bytesRead } : null;
+    const codex = reviveCodexExtra(entry.codex);
+    return codex === null ? null : { key: entry.key, summary, bytesRead: entry.bytesRead, codex };
+  } catch {
+    return null;
+  }
+}
+async function storeCached(dir, entry) {
+  await mkdir3(dir, { recursive: true });
+  const target = entryPath(dir, entry.key.normPath);
+  const temporary = `${target}.${process.pid}.tmp`;
+  await writeFile2(temporary, JSON.stringify(entry));
+  await rename2(temporary, target);
+}
+var ENTRY_NAME = /^[0-9a-f]{32}\.json$/;
+async function readCacheEntry(path) {
+  let text;
+  try {
+    text = await readFile3(path, "utf8");
+  } catch {
+    return { status: "unreadable" };
+  }
+  let normPath;
+  try {
+    normPath = JSON.parse(text)?.key?.normPath;
+  } catch {
+    return { status: "broken" };
+  }
+  return typeof normPath === "string" && normPath !== "" ? { status: "ok", normPath } : { status: "broken" };
+}
+async function isStaleCacheEntry(path) {
+  const entry = await readCacheEntry(path);
+  if (entry.status === "unreadable") return false;
+  if (entry.status === "broken") return true;
+  try {
+    await lstat2(entry.normPath);
+    return false;
+  } catch (error) {
+    return error.code === "ENOENT";
+  }
+}
+async function staleCacheEntries(stateDir2) {
+  let dirInfo;
+  try {
+    dirInfo = await lstat2(stateDir2);
+  } catch (error) {
+    if (error.code === "ENOENT") return { skipped: null, boundary: null, paths: [] };
+    throw error;
+  }
+  const boundary = await expectedRealDir(stateDir2);
+  if (dirInfo.isSymbolicLink() || normalizePath(await realpath2(stateDir2)) !== boundary) return { skipped: "state", boundary: null, paths: [] };
+  const cacheDir = join6(stateDir2, "cache");
+  let info;
+  try {
+    info = await lstat2(cacheDir);
+  } catch (error) {
+    if (error.code === "ENOENT") return { skipped: null, boundary, paths: [] };
+    throw error;
+  }
+  if (info.isSymbolicLink()) return { skipped: "cache", boundary: null, paths: [] };
+  if (!info.isDirectory()) return { skipped: null, boundary, paths: [] };
+  const paths = [];
+  for (const tool of (await readdir3(cacheDir)).sort()) {
+    const toolDir = join6(cacheDir, tool);
+    if (!(await lstat2(toolDir)).isDirectory()) continue;
+    for (const name of (await readdir3(toolDir)).sort()) {
+      if (!ENTRY_NAME.test(name)) continue;
+      const path = join6(toolDir, name);
+      if (!(await lstat2(path)).isFile()) continue;
+      if (await isStaleCacheEntry(path)) paths.push(path);
+    }
+  }
+  return { skipped: null, boundary, paths };
+}
+async function pruneCache(stateDir2) {
+  const stale = await staleCacheEntries(stateDir2);
+  if (stale.boundary === null || stale.paths.length === 0) return { removed: 0, skipped: stale.skipped };
+  const result = await removeFiles(stale.paths, stateDir2, stale.boundary);
+  return { removed: result.removed, skipped: result.linked > 0 ? "cache" : null };
+}
+
+// src/scan/identity.ts
+import { join as join7 } from "node:path";
+
+// src/state/observations.ts
+function installKey(parts) {
+  return JSON.stringify(parts);
+}
+function updateInstalls(previous, currentKeys, today, keepUnseen = () => false) {
+  const before = new Map((previous ?? []).map((record) => [record.key, record]));
+  const firstCheckup = previous === null;
+  const current = new Set(currentKeys);
+  const records = [...current].map((key) => before.get(key) ?? { key, firstSeen: today, appeared: !firstCheckup });
+  for (const record of previous ?? []) {
+    if (!current.has(record.key) && keepUnseen(record.key)) records.push(record);
+  }
+  return records.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+}
+
+// src/scan/identity.ts
+var skillKey = (skill, tool) => installKey(["skill", tool, skill.scope, skill.projectRoot ?? "", skill.name, skill.realPath ?? normalizePath(skill.path)]);
+var mcpKey = (server, tool) => server.definitionHash === null ? null : installKey(["mcp", tool, server.scope, server.projectRoot ?? "", server.pluginId ?? "", server.name, server.definitionHash]);
+function skillInstallKey(skill) {
+  return skillKey(skill, "claude-code");
+}
+function mcpInstallKey(server) {
+  return mcpKey(server, "claude-code");
+}
+function codexSkillInstallKey(skill) {
+  return skillKey(skill, "codex");
+}
+function codexMcpInstallKey(server) {
+  return mcpKey(server, "codex");
+}
+function installKeysOf(facts) {
+  const keys = facts.skills.map(skillInstallKey);
+  for (const server of facts.mcpServers) {
+    const key = mcpInstallKey(server);
+    if (key !== null) keys.push(key);
+  }
+  return [...new Set(keys)].sort();
+}
+var unread3 = (status) => status === "unparsable" || status === "unreadable";
+var inside = (path, base) => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
+function unseenInUnreadablePlace(facts) {
+  const unreadableDirs = facts.unreadableDirs.map((dir) => normalizePath(dir));
+  const linkedRoots = facts.plugins.flatMap((plugin) => {
+    const shown2 = normalizePath(plugin.installPath);
+    return plugin.installRealPath === null || plugin.installRealPath === shown2 ? [] : [{ shown: shown2, real: plugin.installRealPath }];
+  });
+  const unreadablePluginDirs = unreadableDirs.flatMap((dir) => [dir, ...linkedRoots.filter((root) => inside(dir, root.shown)).map((root) => `${root.real}${dir.slice(root.shown.length)}`)]);
+  const userSkillsDir = normalizePath(join7(facts.home, "skills"));
+  const scanned2 = new Map(facts.projects.filter((project) => project.exists && !project.excluded).map((project) => [project.normRoot, project]));
+  const claudeJsonUnread = unread3(facts.claudeJson);
+  const pluginsFileUnread = unread3(facts.pluginsFile);
+  const unknownPluginRoots = facts.plugins.filter((plugin) => plugin.exists && !plugin.compositionKnown).map((plugin) => plugin.installRealPath ?? normalizePath(plugin.installPath));
+  const mcpUnreadPlugins = new Set(facts.plugins.filter((plugin) => plugin.exists && plugin.mcpUnreadable).map((plugin) => plugin.id));
+  return (key) => {
+    let parsed;
+    try {
+      parsed = JSON.parse(key);
+    } catch {
+      return false;
+    }
+    if (!Array.isArray(parsed) || !parsed.every((part) => typeof part === "string") || parsed[1] !== "claude-code") return false;
+    const scope = parsed[2] ?? "";
+    const projectRoot = parsed[3] ?? "";
+    if (parsed[0] === "skill" && parsed.length === 6) {
+      const realPath = parsed[5] ?? "";
+      if (scope === "user") return unreadableDirs.includes(userSkillsDir);
+      if (scope === "project") {
+        const project = scanned2.get(projectRoot);
+        return project !== void 0 && unreadableDirs.includes(normalizePath(join7(project.root, ".claude", "skills")));
+      }
+      if (scope === "plugin") return pluginsFileUnread || unknownPluginRoots.some((root) => inside(realPath, root)) || unreadablePluginDirs.some((dir) => inside(realPath, dir));
+      return false;
+    }
+    if (parsed[0] === "mcp" && parsed.length === 7) {
+      if (scope === "user") return claudeJsonUnread;
+      if (scope === "local") return scanned2.has(projectRoot) && claudeJsonUnread;
+      if (scope === "project") return unread3(scanned2.get(projectRoot)?.mcpJsonStatus);
+      if (scope === "plugin") return pluginsFileUnread || mcpUnreadPlugins.has(parsed[4] ?? "");
+      return false;
+    }
+    return false;
+  };
+}
+function codexInstallKeysOf(facts) {
+  const keys = facts.skills.map((skill) => skill.installKey);
+  for (const server of facts.mcpServers) if (server.installKey !== null) keys.push(server.installKey);
+  return [...new Set(keys)].sort();
+}
+function codexUnseenInUnreadablePlace(facts) {
+  const configUnread = unread3(facts.config);
+  const scanned2 = new Map(facts.projects.filter((project) => project.scanned).map((project) => [project.normRoot, project]));
+  const unknownPlugins = new Set(facts.plugins.filter((plugin) => !plugin.compositionKnown || plugin.mcpUnreadable).map((plugin) => plugin.id));
+  const pluginSkillsUnseen = configUnread || facts.plugins.some((plugin) => plugin.configured && !plugin.compositionKnown) || facts.unreadableSkillPlaces.plugins.length > 0;
+  return (key) => {
+    let parsed;
+    try {
+      parsed = JSON.parse(key);
+    } catch {
+      return false;
+    }
+    if (!Array.isArray(parsed) || !parsed.every((part) => typeof part === "string") || parsed[1] !== "codex") return false;
+    const scope = parsed[2] ?? "";
+    const projectRoot = parsed[3] ?? "";
+    if (parsed[0] === "skill" && parsed.length === 6) {
+      if (scope === "user") return facts.unreadableSkillPlaces.user;
+      if (scope === "project") return scanned2.has(projectRoot) && facts.unreadableSkillPlaces.projects.includes(projectRoot);
+      if (scope === "plugin") return pluginSkillsUnseen;
+      return false;
+    }
+    if (parsed[0] === "mcp" && parsed.length === 7) {
+      if (scope === "project" && !scanned2.has(projectRoot)) return false;
+      if (configUnread) return scope === "user" || scope === "project" || scope === "plugin";
+      if (scope === "project") return unread3(scanned2.get(projectRoot)?.configStatus);
+      if (scope === "plugin") return unknownPlugins.has(parsed[4] ?? "");
+      return false;
+    }
+    return false;
+  };
+}
+
+// src/state/state.ts
+import { randomBytes } from "node:crypto";
+import { mkdir as mkdir4, readFile as readFile4, rename as rename3, rm as rm2, writeFile as writeFile3 } from "node:fs/promises";
+import { join as join8 } from "node:path";
+var STATE_SCHEMA = 1;
+var STATE_FILE = "state.json";
+var DATE = /^\d{4}-\d{2}-\d{2}$/;
+var SALT = /^[0-9a-f]{64}$/;
+function newState() {
+  return { schema: STATE_SCHEMA, salt: randomBytes(32).toString("hex"), lastCheckupAt: null, installs: null, notify: null };
+}
+function reviveRecord(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const v = value;
+  if (typeof v.key !== "string" || typeof v.firstSeen !== "string" || !DATE.test(v.firstSeen) || typeof v.appeared !== "boolean") return null;
+  return { key: v.key, firstSeen: v.firstSeen, appeared: v.appeared };
+}
+function reviveNotify(value) {
+  if (value === void 0 || value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) return void 0;
+  const v = value;
+  if (typeof v.on !== "boolean" || v.lang !== "en" && v.lang !== "ko") return void 0;
+  if (v.names !== null && (!Array.isArray(v.names) || !v.names.every((name) => typeof name === "string"))) return void 0;
+  return { on: v.on, lang: v.lang, names: v.names === null ? null : [...v.names].sort() };
+}
+var RULE_ORDER = new Map(RULES.map((spec, index) => [spec.id, index]));
+function reviveIgnoredRules(value) {
+  if (!Array.isArray(value)) return [];
+  const known4 = value.filter((id) => typeof id === "string" && RULE_ORDER.has(id));
+  return [...new Set(known4)].sort((a, b) => RULE_ORDER.get(a) - RULE_ORDER.get(b));
+}
+function reviveState(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const v = value;
+  if (v.schema !== STATE_SCHEMA || typeof v.salt !== "string" || !SALT.test(v.salt)) return null;
+  if (v.lastCheckupAt !== null && (typeof v.lastCheckupAt !== "string" || !Number.isFinite(Date.parse(v.lastCheckupAt)))) return null;
+  let installs = null;
+  if (v.installs !== null) {
+    if (!Array.isArray(v.installs)) return null;
+    installs = [];
+    for (const item2 of v.installs) {
+      const record = reviveRecord(item2);
+      if (record === null) return null;
+      installs.push(record);
+    }
+    installs.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+  }
+  const notify = reviveNotify(v.notify);
+  if (notify === void 0) return null;
+  const ignoredRules = reviveIgnoredRules(v.ignoredRules);
+  return { schema: STATE_SCHEMA, salt: v.salt, lastCheckupAt: v.lastCheckupAt, installs, notify, ...ignoredRules.length > 0 ? { ignoredRules } : {} };
+}
+async function loadState(dir) {
+  let text;
+  try {
+    text = await readFile4(join8(dir, STATE_FILE), "utf8");
+  } catch (error) {
+    const code = error.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { status: "missing" };
+    return { status: "broken" };
+  }
+  try {
+    const state = reviveState(JSON.parse(text));
+    return state === null ? { status: "broken" } : { status: "ok", state };
+  } catch {
+    return { status: "broken" };
+  }
+}
+async function saveState(dir, state) {
+  await mkdir4(dir, { recursive: true });
+  const target = join8(dir, STATE_FILE);
+  const temporary = `${target}.${process.pid}.tmp`;
+  try {
+    await writeFile3(temporary, `${JSON.stringify(state, null, 2)}
+`);
+    await rename3(temporary, target);
+  } catch (error) {
+    await rm2(temporary, { force: true }).catch(() => void 0);
+    throw error;
+  }
+}
+
+// src/state/next-state.ts
+async function openState(stateDir2) {
+  const loaded = await loadState(stateDir2);
+  if (loaded.status === "ok") return { state: loaded.state, fresh: false, broken: false };
+  return { state: newState(), fresh: loaded.status === "missing", broken: loaded.status === "broken" };
+}
+function toolOfKey(key) {
+  try {
+    const parts = JSON.parse(key);
+    return Array.isArray(parts) && typeof parts[1] === "string" ? parts[1] : null;
+  } catch {
+    return null;
+  }
+}
+function nextState(state, facts, today, startedAt) {
+  const claudeUnseen = unseenInUnreadablePlace(facts.claude);
+  const codexUnseen = codexUnseenInUnreadablePlace(facts.codex);
+  const keys = [...installKeysOf(facts.claude), ...codexInstallKeysOf(facts.codex)];
+  const keepUnseen = (key) => toolOfKey(key) === "codex" ? codexUnseen(key) : claudeUnseen(key);
+  return { ...state, lastCheckupAt: startedAt, installs: updateInstalls(state.installs, keys, today, keepUnseen) };
+}
+
+// src/state/reports.ts
+import { lstat as lstat3, mkdir as mkdir5, readdir as readdir4, realpath as realpath3, rename as rename4, rm as rm3, writeFile as writeFile4 } from "node:fs/promises";
+import { join as join9 } from "node:path";
+var REPORTS_DIR = "reports";
+var KEEP_REPORTS = 20;
+var TEMP_PREFIX = "chunsik-garage-result-";
+var TEMP_REPORT_PREFIX = "chunsik-garage-report-";
+var STAMPED = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)\.(json|html)$/;
+function resultStamp(nowMs) {
+  return new Date(nowMs).toISOString().replace(/[:.]/g, "-");
+}
+async function writeText(path, text) {
+  const temporary = `${path}.${process.pid}.tmp`;
+  try {
+    await writeFile4(temporary, text);
+    await rename4(temporary, path);
+  } catch (error) {
+    await rm3(temporary, { force: true }).catch(() => void 0);
+    throw error;
+  }
+}
+async function writeJson(path, value) {
+  await writeText(path, `${JSON.stringify(value, null, 2)}
+`);
+}
+async function writeResult(stateDir2, stamp, result) {
+  const reports = join9(stateDir2, REPORTS_DIR);
+  await mkdir5(reports, { recursive: true });
+  const path = join9(reports, `${stamp}.json`);
+  await writeJson(path, result);
+  return path;
+}
+async function writeTempResult(tmpdir9, stamp, result) {
+  const path = join9(tmpdir9, `${TEMP_PREFIX}${stamp}.json`);
+  await writeJson(path, result);
+  return path;
+}
+async function writeReport(stateDir2, stamp, html) {
+  const reports = join9(stateDir2, REPORTS_DIR);
+  await mkdir5(reports, { recursive: true });
+  const path = join9(reports, `${stamp}.html`);
+  await writeText(path, html);
+  return path;
+}
+async function writeTempReport(tmpdir9, stamp, html) {
+  const path = join9(tmpdir9, `${TEMP_REPORT_PREFIX}${stamp}.html`);
+  await writeText(path, html);
+  return path;
+}
+async function staleReports(stateDir2, keep = KEEP_REPORTS, keepStamp = null) {
+  let dirInfo;
+  try {
+    dirInfo = await lstat3(stateDir2);
+  } catch (error) {
+    if (error.code === "ENOENT") return { skipped: null, boundary: null, paths: [] };
+    throw error;
+  }
+  const boundary = await expectedRealDir(stateDir2);
+  if (dirInfo.isSymbolicLink() || normalizePath(await realpath3(stateDir2)) !== boundary) return { skipped: "state", boundary: null, paths: [] };
+  const reports = join9(stateDir2, REPORTS_DIR);
+  let info;
+  try {
+    info = await lstat3(reports);
+  } catch (error) {
+    if (error.code === "ENOENT") return { skipped: null, boundary, paths: [] };
+    throw error;
+  }
+  if (info.isSymbolicLink()) return { skipped: "reports", boundary: null, paths: [] };
+  if (!info.isDirectory()) return { skipped: null, boundary, paths: [] };
+  const files = [];
+  for (const name of await readdir4(reports)) {
+    const match = STAMPED.exec(name);
+    if (match === null) continue;
+    if ((await lstat3(join9(reports, name))).isFile()) files.push({ name, stamp: match[1] });
+  }
+  const stamps = new Set(files.map((file) => file.stamp));
+  const others = [...stamps].filter((stamp) => stamp !== keepStamp).sort().reverse();
+  const kept = new Set(keepStamp !== null && stamps.has(keepStamp) ? [keepStamp, ...others.slice(0, Math.max(keep - 1, 0))] : others.slice(0, keep));
+  const paths = files.filter((file) => !kept.has(file.stamp)).map((file) => join9(reports, file.name)).sort();
+  return { skipped: null, boundary, paths };
+}
+async function pruneReports(stateDir2, keep = KEEP_REPORTS, keepStamp = null) {
+  const stale = await staleReports(stateDir2, keep, keepStamp);
+  if (stale.boundary === null || stale.paths.length === 0) return { removed: 0, skipped: stale.skipped };
+  const result = await removeFiles(stale.paths, stateDir2, stale.boundary);
+  return { removed: result.removed, skipped: result.linked > 0 ? "reports" : null };
+}
+
+// src/state/web-exports.ts
+import { mkdir as mkdir6, readFile as readFile5, rename as rename5, rm as rm4, writeFile as writeFile5 } from "node:fs/promises";
+import { join as join10 } from "node:path";
+
+// src/adapters/web/observation.ts
+var WEB_TOOLS = ["web-chatgpt", "web-claude"];
+var WEB_COVERAGE = {
+  responsesAndTokens: "unsupported",
+  humanRequests: "measured",
+  toolCalls: "unsupported",
+  toolErrors: "unsupported",
+  shellExitCodes: "unsupported",
+  deniedAndLengthStops: "unsupported",
+  interruptedTurns: "unsupported",
+  autoCompaction: "unsupported",
+  effort: "unsupported",
+  loadedNames: "unsupported",
+  skillUsage: "unsupported",
+  mcpCalls: "unsupported",
+  mcpFailuresAndHooks: "unsupported",
+  instructionSize: "unsupported",
+  subagents: "unsupported"
+};
+var WEB_OBSERVATION = { complete: false, reasons: ["not-recorded"] };
+
+// src/state/web-exports.ts
+var WEB_EXPORTS_FILE = "web-exports.json";
+var WEB_EXPORTS_SCHEMA = 1;
+var isTool = (value) => WEB_TOOLS.includes(value);
+async function readWebExports(stateDir2) {
+  let text;
+  try {
+    text = await readFile5(join10(stateDir2, WEB_EXPORTS_FILE), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return { status: "missing", entries: [] };
+    return { status: "broken", entries: [] };
+  }
+  try {
+    const value = JSON.parse(text);
+    if (value === null || typeof value !== "object" || value.schema !== WEB_EXPORTS_SCHEMA || !Array.isArray(value.exports)) return { status: "broken", entries: [] };
+    const entries = [];
+    for (const item2 of value.exports) {
+      const entry = item2;
+      if (entry === null || typeof entry !== "object" || !isTool(entry.tool) || typeof entry.path !== "string" || entry.path === "" || typeof entry.addedAt !== "string") return { status: "broken", entries: [] };
+      if (entries.some((other) => other.tool === entry.tool)) return { status: "broken", entries: [] };
+      entries.push({ tool: entry.tool, path: entry.path, addedAt: entry.addedAt });
+    }
+    entries.sort((a, b) => a.tool < b.tool ? -1 : 1);
+    return { status: "ok", entries };
+  } catch {
+    return { status: "broken", entries: [] };
+  }
+}
+async function writeWebExports(stateDir2, entries) {
+  const path = join10(stateDir2, WEB_EXPORTS_FILE);
+  if (entries.length === 0) {
+    await rm4(path, { force: true });
+    return;
+  }
+  await mkdir6(stateDir2, { recursive: true });
+  const sorted = [...entries].sort((a, b) => a.tool < b.tool ? -1 : 1);
+  const temporary = `${path}.${process.pid}.tmp`;
+  await writeFile5(temporary, `${JSON.stringify({ schema: WEB_EXPORTS_SCHEMA, exports: sorted }, null, 2)}
+`);
+  await rename5(temporary, path);
+}
+function withExport(entries, entry) {
+  return [...entries.filter((other) => other.tool !== entry.tool), entry];
+}
+
+// src/hook/notify.ts
+import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { join as join11 } from "node:path";
+var isMissing3 = (error) => {
+  const code = error?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+function readObject(path) {
+  try {
+    const value = JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, ""));
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+  } catch (error) {
+    return isMissing3(error) ? null : void 0;
+  }
+}
+var keysOf = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? Object.keys(value) : [];
+function notifyNames(env, homedir2) {
+  const configDir = env.CLAUDE_CONFIG_DIR || join11(homedir2, ".claude");
+  const names2 = /* @__PURE__ */ new Set();
+  let complete = true;
+  try {
+    for (const entry of readdirSync(join11(configDir, "skills"), { withFileTypes: true })) if (entry.isDirectory() || entry.isSymbolicLink()) names2.add(`skill:${entry.name}`);
+  } catch (error) {
+    if (!isMissing3(error)) complete = false;
+  }
+  const settings = readObject(join11(configDir, "settings.json"));
+  if (settings === void 0) complete = false;
+  for (const id of keysOf(settings?.enabledPlugins)) names2.add(`plugin:${id}`);
+  const global = readObject(env.CLAUDE_CONFIG_DIR ? join11(env.CLAUDE_CONFIG_DIR, ".claude.json") : join11(homedir2, ".claude.json"));
+  if (global === void 0) complete = false;
+  for (const name of keysOf(global?.mcpServers)) names2.add(`mcp:${name}`);
+  return { names: [...names2].sort(), complete };
+}
+function nextNames(previous, current) {
+  return current.complete || previous === null ? current.names : [.../* @__PURE__ */ new Set([...previous, ...current.names])].sort();
+}
+
+// src/version.ts
+var PROGRAM_VERSION = "0.7.0";
+
+// src/adapters/claude/observation.ts
+var CLAUDE_COVERAGE = {
+  responsesAndTokens: "measured",
+  humanRequests: "measured",
+  toolCalls: "measured",
+  toolErrors: "measured",
+  shellExitCodes: "measured",
+  deniedAndLengthStops: "measured",
+  interruptedTurns: "measured",
+  autoCompaction: "measured",
+  effort: "measured",
+  loadedNames: "measured",
+  skillUsage: "measured",
+  mcpCalls: "measured",
+  mcpFailuresAndHooks: "measured",
+  instructionSize: "measured",
+  subagents: "measured"
+};
+var SKILL_NON_SIGNAL_TYPES = /* @__PURE__ */ new Set([
+  "system",
+  "api-request",
+  "api-request-blob",
+  "mode",
+  "permission-mode",
+  "ai-title",
+  "session-owner",
+  "pr-link",
+  "last-prompt",
+  "cost-state"
+]);
+var MCP_NON_SIGNAL_TYPES = /* @__PURE__ */ new Set([...SKILL_NON_SIGNAL_TYPES, "user", "attachment"]);
+var REASON_ORDER = ["unreadable-files", "too-long-lines", "unconfirmed-pieces"];
+function mostlyBroken(summary) {
+  return summary.missing.brokenLines * 2 > summary.missing.lines;
+}
+function observeRecords(summaries, unreadableCount2, harmless, longLines = (summary) => summary.missing.tooLongLines) {
+  const found = /* @__PURE__ */ new Set();
+  if (unreadableCount2 > 0) found.add("unreadable-files");
+  for (const summary of summaries) {
+    if (longLines(summary) > 0) found.add("too-long-lines");
+    for (const [type, count3] of Object.entries(summary.missing.unconfirmedTypes)) {
+      if (count3 > 0 && !harmless.has(type)) found.add("unconfirmed-pieces");
+    }
+  }
+  const reasons = REASON_ORDER.filter((reason) => found.has(reason));
+  return { complete: reasons.length === 0, reasons };
+}
+function claudeObservation(summaries, unreadableCount2, metric) {
+  const longLines = (summary) => (metric === "skill" ? summary.missing.tooLongSkillLines : summary.missing.tooLongMcpLines) ?? summary.missing.tooLongLines;
+  return observeRecords(summaries, unreadableCount2, metric === "skill" ? SKILL_NON_SIGNAL_TYPES : MCP_NON_SIGNAL_TYPES, longLines);
+}
+var marker = (name, text) => ({ name, bytes: Buffer.from(text, "utf8") });
+var CLAUDE_USAGE_MARKERS = [
+  marker("skill", '"Skill"'),
+  marker("skill", "<command-name>"),
+  marker("skill", '"attributionSkill"'),
+  marker("skill", '"invoked_skills"'),
+  marker("mcp", '"mcp__'),
+  marker("mcp", '"attributionMcpServer"'),
+  // 도구 결과 줄. MCP 호출은 결과 줄로 세므로, 결과를 기다리는 동안 버린 결과 줄은 MCP 관측의 빈틈이다(짝 8차)
+  marker("result", '"tool_result"')
+];
+
+// src/adapters/common/hook-fingerprint.ts
+import { createHash as createHash4 } from "node:crypto";
+var NO_HOOK_COMMAND = "-";
+function hookFingerprint(command2) {
+  if (typeof command2 !== "string") return null;
+  const text = command2.trim();
+  if (text === "") return null;
+  return createHash4("sha256").update(text).digest("hex").slice(0, 16);
+}
+
+// src/adapters/common/hash.ts
+var OFFSET2 = 0xcbf29ce484222325n;
+var PRIME2 = 0x100000001b3n;
+var MASK2 = 0xffffffffffffffffn;
+var encoder = new TextEncoder();
+function fnv1a64(text) {
+  let hash = OFFSET2;
+  for (const byte of encoder.encode(text)) {
+    hash ^= BigInt(byte);
+    hash = hash * PRIME2 & MASK2;
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+// src/adapters/common/outer-type.ts
+var SIMPLE_ESCAPES = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "	" };
+var LITERAL = /^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/;
+function outerTypeOf(text) {
+  const n = text.length;
+  let i = 0;
+  const skipWhitespace = () => {
+    while (i < n) {
+      const code = text.charCodeAt(i);
+      if (code === 32 || code === 9 || code === 10 || code === 13) i++;
+      else break;
+    }
+  };
+  const readString = (keep) => {
+    i++;
+    let out = "";
+    while (i < n) {
+      const ch = text[i];
+      if (ch === '"') {
+        i++;
+        return out;
+      }
+      if (ch === "\\") {
+        if (i + 1 >= n) return null;
+        const escape = text[i + 1];
+        if (escape === "u") {
+          const hex = text.slice(i + 2, i + 6);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) return null;
+          if (keep) out += String.fromCharCode(Number.parseInt(hex, 16));
+          i += 6;
+          continue;
+        }
+        const simple = SIMPLE_ESCAPES[escape];
+        if (simple === void 0) return null;
+        if (keep) out += simple;
+        i += 2;
+        continue;
+      }
+      if (keep) out += ch;
+      i++;
+    }
+    return null;
+  };
+  const skipValue = () => {
+    skipWhitespace();
+    if (i >= n) return false;
+    const ch = text[i];
+    if (ch === '"') return readString(false) !== null;
+    if (ch === "{" || ch === "[") {
+      let depth = 0;
+      while (i < n) {
+        const c = text[i];
+        if (c === '"') {
+          if (readString(false) === null) return false;
+          continue;
+        }
+        if (c === "{" || c === "[") depth++;
+        else if (c === "}" || c === "]") {
+          depth--;
+          if (depth === 0) {
+            i++;
+            return true;
+          }
+        }
+        i++;
+      }
+      return false;
+    }
+    const literal = LITERAL.exec(text.slice(i, i + 400));
+    if (literal === null) return false;
+    i += literal[0].length;
+    skipWhitespace();
+    return i < n;
+  };
+  skipWhitespace();
+  if (text[i] !== "{") return null;
+  i++;
+  for (; ; ) {
+    skipWhitespace();
+    if (i >= n || text[i] !== '"') return null;
+    const key = readString(true);
+    if (key === null) return null;
+    skipWhitespace();
+    if (text[i] !== ":") return null;
+    i++;
+    skipWhitespace();
+    if (key === "type") return text[i] === '"' ? readString(true) : null;
+    if (!skipValue()) return null;
+    skipWhitespace();
+    if (text[i] === ",") {
+      i++;
+      continue;
+    }
+    return null;
+  }
+}
+
+// src/adapters/claude/classify.ts
+var INTERRUPT_PREFIX = "[Request interrupted by user";
+var COMMAND = /^(?:<command-message>[\s\S]*?<\/command-message>\s*)?<command-name>\/?([^<]*)<\/command-name>/;
+var TAG = /^<([A-Za-z][\w-]*)>/;
+var isObject3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+function userText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (isObject3(block) && block.type === "text") return typeof block.text === "string" ? block.text : "";
+    }
+  }
+  return "";
+}
+function hasToolResult(content) {
+  return Array.isArray(content) && content.some((block) => isObject3(block) && block.type === "tool_result");
+}
+var toolInserted = (line) => line.isMeta === true || line.isCompactSummary === true || line.isVisibleInTranscriptOnly === true;
+function commandNameOf(text) {
+  const command2 = COMMAND.exec(text.trimStart());
+  return command2 === null ? null : command2[1].trim();
+}
+function classifyOwnUser(line) {
+  const message = isObject3(line.message) ? line.message : {};
+  if (hasToolResult(message.content)) return { kind: "tool-result" };
+  if (toolInserted(line)) return { kind: "skip", reason: "meta" };
+  if (isObject3(line.origin)) {
+    const kind = line.origin.kind;
+    if (kind === "human") return { kind: "human", weak: false };
+    return { kind: "skip", reason: `origin:${typeof kind === "string" ? kind : "?"}` };
+  }
+  if (line.turnOrigin === "sdk" || line.turnOrigin === "scheduled") return { kind: "skip", reason: `turn:${line.turnOrigin}` };
+  const text = userText(message.content).trimStart();
+  const command2 = commandNameOf(text);
+  if (command2 !== null) return { kind: "command", name: command2 };
+  const tag = TAG.exec(text);
+  if (tag !== null) return { kind: "skip", reason: `tag:${tag[1]}` };
+  if (text.startsWith(INTERRUPT_PREFIX)) return { kind: "skip", reason: "interrupt" };
+  return { kind: "human", weak: true };
+}
+function classifyUser(line, isSubSession) {
+  if (isSubSession || line.isSidechain === true) return { kind: "skip", reason: "subagent-input" };
+  return classifyOwnUser(line);
+}
+function isInterruptMarker(line) {
+  const verdict = classifyOwnUser(line);
+  return verdict.kind === "skip" && verdict.reason === "interrupt";
+}
+function slashCommandOf(line) {
+  const message = isObject3(line.message) ? line.message : {};
+  if (hasToolResult(message.content) || toolInserted(line)) return null;
+  return commandNameOf(userText(message.content));
+}
+function denialOf(line) {
+  const kind = line.toolDenialKind;
+  const decision = isObject3(line.permissionDecision) ? line.permissionDecision : null;
+  const rejected = decision !== null && decision.decision === "reject";
+  if (kind === "user-rejected") return { kind: "user", raw: null };
+  if (rejected && decision.source === "hook") return { kind: "hook", raw: null };
+  if (kind === "interrupted") return { kind: "interrupted", raw: null };
+  if (kind === "permission-rule" || rejected) return { kind: "permission", raw: null };
+  if (typeof kind === "string" && kind !== "") return { kind: "unknown", raw: kind };
+  return null;
+}
+
+// src/adapters/claude/responses.ts
+var DATE2 = 0;
+var MODEL = 1;
+var EFFORT = 2;
+var SKILL = 3;
+var SERVER = 4;
+var NAME_WIDTH = 5;
+var USAGE_WIDTH = 5;
+var NONE = -1;
+var SYNTHETIC = 1;
+var HAS_USAGE = 2;
+var LENGTH_STOP = 4;
+var FIRST_CAPACITY = 1024;
+var ResponseTable = class {
+  rows = /* @__PURE__ */ new Map();
+  names = [];
+  nameIds = /* @__PURE__ */ new Map();
+  capacity = FIRST_CAPACITY;
+  nameCells = new Int32Array(NAME_WIDTH * FIRST_CAPACITY);
+  flagCells = new Uint8Array(FIRST_CAPACITY);
+  usageCells = new Float64Array(USAGE_WIDTH * FIRST_CAPACITY);
+  get size() {
+    return this.rows.size;
+  }
+  /** 응답 ID의 줄 번호. 처음 보는 ID면 줄을 더하고 isNew를 참으로 돌려준다. */
+  row(id, date, synthetic) {
+    const known4 = this.rows.get(id);
+    if (known4 !== void 0) return { row: known4, isNew: false };
+    const row = this.rows.size;
+    if (row === this.capacity) this.grow();
+    const base = row * NAME_WIDTH;
+    this.nameCells[base + DATE2] = this.nameId(date);
+    this.nameCells.fill(NONE, base + MODEL, base + NAME_WIDTH);
+    this.flagCells[row] = synthetic ? SYNTHETIC : 0;
+    this.usageCells.fill(0, row * USAGE_WIDTH, (row + 1) * USAGE_WIDTH);
+    this.rows.set(id, row);
+    return { row, isNew: true };
+  }
+  grow() {
+    const capacity = Math.ceil(this.capacity * 1.5);
+    const names2 = new Int32Array(NAME_WIDTH * capacity);
+    names2.set(this.nameCells);
+    this.nameCells = names2;
+    const flags = new Uint8Array(capacity);
+    flags.set(this.flagCells);
+    this.flagCells = flags;
+    const usage2 = new Float64Array(USAGE_WIDTH * capacity);
+    usage2.set(this.usageCells);
+    this.usageCells = usage2;
+    this.capacity = capacity;
+  }
+  isSynthetic(row) {
+    return (this.flagCells[row] & SYNTHETIC) !== 0;
+  }
+  /** 아직 값이 없을 때만 채운다(모델·강도는 처음 값을 쓴다). */
+  fillFirst(row, column, value) {
+    const at = row * NAME_WIDTH + (column === "model" ? MODEL : EFFORT);
+    if (value !== null && this.nameCells[at] === NONE) this.nameCells[at] = this.nameId(value);
+  }
+  /** 마지막 값으로 바꾼다(귀속). */
+  setLast(row, column, value) {
+    if (value !== null) this.nameCells[row * NAME_WIDTH + (column === "skill" ? SKILL : SERVER)] = this.nameId(value);
+  }
+  setUsage(row, usage2) {
+    const base = row * USAGE_WIDTH;
+    this.usageCells[base] = usage2.input;
+    this.usageCells[base + 1] = usage2.cacheRead;
+    this.usageCells[base + 2] = usage2.cacheWrite;
+    this.usageCells[base + 3] = usage2.output;
+    this.usageCells[base + 4] = usage2.thinking;
+    this.flagCells[row] = this.flagCells[row] | HAS_USAGE;
+  }
+  /** 마지막으로 적힌 끊긴 까닭이 길이 제한인지 적는다. */
+  setStop(row, stop) {
+    const flags = this.flagCells[row];
+    this.flagCells[row] = stop === "max_tokens" ? flags | LENGTH_STOP : flags & ~LENGTH_STOP;
+  }
+  /** 들어온 차례로 응답을 하나씩 돌려준다. */
+  *fold() {
+    for (let row = 0; row < this.rows.size; row++) {
+      const names2 = row * NAME_WIDTH;
+      const usage2 = row * USAGE_WIDTH;
+      const flags = this.flagCells[row];
+      yield {
+        date: this.name(this.nameCells[names2 + DATE2]),
+        synthetic: (flags & SYNTHETIC) !== 0,
+        model: this.name(this.nameCells[names2 + MODEL]),
+        effort: this.name(this.nameCells[names2 + EFFORT]),
+        lengthStop: (flags & LENGTH_STOP) !== 0,
+        usage: (flags & HAS_USAGE) === 0 ? null : {
+          input: this.usageCells[usage2],
+          cacheRead: this.usageCells[usage2 + 1],
+          cacheWrite: this.usageCells[usage2 + 2],
+          output: this.usageCells[usage2 + 3],
+          thinking: this.usageCells[usage2 + 4]
+        },
+        skill: this.name(this.nameCells[names2 + SKILL]),
+        mcpServer: this.name(this.nameCells[names2 + SERVER])
+      };
+    }
+  }
+  nameId(value) {
+    if (value === null) return NONE;
+    let id = this.nameIds.get(value);
+    if (id === void 0) {
+      id = this.names.length;
+      this.names.push(value);
+      this.nameIds.set(value, id);
+    }
+    return id;
+  }
+  name(id) {
+    return id === NONE ? null : this.names[id];
+  }
+};
+
+// src/adapters/claude/parser.ts
+var CLAUDE_PARSER_VERSION = 6;
+var COUNTED_TYPES = /* @__PURE__ */ new Set(["assistant", "user", "attachment", "system"]);
+var FIRST_RESPONSE_IDS = 20;
+var SHELL_TOOLS = /* @__PURE__ */ new Set(["Bash", "PowerShell"]);
+var SUBAGENT_TOOLS = /* @__PURE__ */ new Set(["Agent", "Task"]);
+var UNKNOWN_TOOL = "?";
+function toolKey(name) {
+  if (!name.startsWith("mcp__")) return name;
+  const parts = name.split("__");
+  return `mcp__${parts[1] !== void 0 && parts[1] !== "" ? parts[1] : UNKNOWN_TOOL}`;
+}
+var KNOWN_HOOK_ATTACHMENTS = /* @__PURE__ */ new Set([
+  "hook_success",
+  "hook_non_blocking_error",
+  "hook_blocking_error",
+  "hook_additional_context"
+]);
+var strings = (value) => Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+var HOOK_FAILURE_MARKERS = ["blocking because onFailure is", "blocking because Git Bash wasn't found"];
+function hasFailureMarker(blockingError) {
+  const text = typeof blockingError === "string" ? blockingError : str(obj(blockingError)?.blockingError) ?? "";
+  return HOOK_FAILURE_MARKERS.some((marker2) => text.includes(marker2));
+}
+var num = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
+var str = (value) => typeof value === "string" && value !== "" ? value : null;
+var obj = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+var bump = (record, key, by = 1) => {
+  record[key] = (Object.hasOwn(record, key) ? record[key] : 0) + by;
+};
+function parseObject(text) {
+  try {
+    return obj(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+var ClaudeSessionParser = class {
+  constructor(ctx) {
+    this.ctx = ctx;
+  }
+  ctx;
+  days = /* @__PURE__ */ new Map();
+  responses = new ResponseTable();
+  firstIds = [];
+  lastDate = null;
+  firstDate = null;
+  version = null;
+  cwd = null;
+  lines = 0;
+  brokenLines = 0;
+  tailFragments = 0;
+  tooLongLines = 0;
+  tooLongSkillLines = 0;
+  tooLongMcpLines = 0;
+  unconfirmedTypes = nameRecord();
+  responsesWithoutId = 0;
+  undatedLines = 0;
+  unknownHookKinds = nameRecord();
+  toolNames = /* @__PURE__ */ new Map();
+  /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 거절이 아닌 결과를 받은 것만 부른 것으로 센다(짝 7·8차) */
+  pendingMcp = /* @__PURE__ */ new Map();
+  pendingCommand = null;
+  slashCommands = [];
+  lastUserWasUserRejection = false;
+  loadedSkills = /* @__PURE__ */ new Set();
+  everLoadedSkills = /* @__PURE__ */ new Set();
+  droppedSkills = /* @__PURE__ */ new Set();
+  loadedMcp = /* @__PURE__ */ new Set();
+  droppedMcp = /* @__PURE__ */ new Set();
+  dayLoaded = /* @__PURE__ */ new Map();
+  loadedMarkDate = null;
+  loadedDirty = false;
+  instructionChars = null;
+  initialSkills = null;
+  initialMcp = null;
+  /** 줄바꿈으로 끝난 줄 하나를 받는다. 빈 줄(공백만 있는 줄)은 세지 않는다. 모든 줄을 JSON으로 풀어 보고, 숫자는 세는 종류의 줄에서만 센다. */
+  line(text) {
+    if (text.trim() === "") return;
+    this.lines++;
+    const parsed = parseObject(text);
+    if (parsed === null) this.missing(text, "broken");
+    else this.accept(parsed);
+  }
+  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 사용 흔적의 표지다(0.3.0). 결과를 기다리는 MCP 호출이 있을 때 도구 결과 줄을 버렸으면 그 호출이 서버에 닿았는지 모른다(짝 8차) */
+  tooLong(found) {
+    this.lines++;
+    this.tooLongLines++;
+    if (found?.has("skill")) this.tooLongSkillLines++;
+    if (found?.has("mcp") || found?.has("result") === true && this.pendingMcp.size > 0) this.tooLongMcpLines++;
+  }
+  /** 끝 조각을 정리하고 요약을 낸다. 한 번만 부른다. */
+  finish(tail, inProgress) {
+    if (tail !== null && tail.trim() !== "") {
+      this.lines++;
+      const parsed = parseObject(tail);
+      if (parsed !== null) this.accept(parsed);
+      else this.missing(tail, inProgress ? "tail" : "broken");
+    }
+    const syntheticResponses = this.foldResponses();
+    this.pendingMcp.clear();
+    for (const command2 of this.slashCommands) {
+      if (this.everLoadedSkills.has(command2.name)) this.skillSignal(this.day(command2.date), command2.name).slash++;
+    }
+    for (const [date, loaded] of this.dayLoaded) {
+      const day3 = this.day(date);
+      day3.loadedSkills = [...loaded.skills].sort();
+      day3.loadedMcpServers = [...loaded.mcp].sort();
+      day3.reloadedSkills = [...loaded.reloadedSkills].sort();
+      day3.reloadedMcpServers = [...loaded.reloadedMcp].sort();
+    }
+    const days = {};
+    for (const date of [...this.days.keys()].sort()) days[date] = canonicalDay(this.days.get(date));
+    return {
+      tool: "claude-code",
+      sessionId: this.ctx.sessionId,
+      kind: this.ctx.kind,
+      parentSessionId: this.ctx.parentSessionId,
+      cwd: this.cwd,
+      version: this.version,
+      firstDate: this.firstDate,
+      days,
+      instructionChars: this.instructionChars,
+      initialSkills: this.initialSkills,
+      initialMcpServers: this.initialMcp,
+      missing: {
+        lines: this.lines,
+        brokenLines: this.brokenLines,
+        tailFragments: this.tailFragments,
+        tooLongLines: this.tooLongLines,
+        tooLongSkillLines: this.tooLongSkillLines,
+        tooLongMcpLines: this.tooLongMcpLines,
+        unconfirmedTypes: sortedRecord(this.unconfirmedTypes)
+      },
+      firstResponseIdHashes: this.firstIds.map(fnv1a64),
+      notes: {
+        syntheticResponses,
+        responsesWithoutId: this.responsesWithoutId,
+        undatedLines: this.undatedLines,
+        unknownHookKinds: sortedRecord(this.unknownHookKinds)
+      }
+    };
+  }
+  /** 응답마다 마지막 사용량을 날짜 칸에 더한다. 합성 응답의 수를 돌려준다. */
+  foldResponses() {
+    let synthetic = 0;
+    for (const response of this.responses.fold()) {
+      if (response.synthetic) {
+        synthetic++;
+        continue;
+      }
+      if (response.date === null) continue;
+      const day3 = this.day(response.date);
+      day3.responses++;
+      if (response.usage !== null) {
+        day3.tokens.input += response.usage.input;
+        day3.tokens.cacheRead += response.usage.cacheRead;
+        day3.tokens.cacheWrite += response.usage.cacheWrite;
+        day3.tokens.output += response.usage.output;
+        day3.tokens.thinking += response.usage.thinking;
+      }
+      if (response.model !== null) bump(day3.models, response.model);
+      if (response.effort !== null) bump(day3.efforts, response.effort);
+      else day3.unknownEffort++;
+      if (response.lengthStop) day3.lengthStops++;
+      if (response.skill !== null) this.skillSignal(day3, response.skill).attribution++;
+      if (response.mcpServer !== null) bump(day3.mcpAttributions, response.mcpServer);
+    }
+    return synthetic;
+  }
+  missing(text, kind) {
+    if (kind === "broken") this.brokenLines++;
+    else this.tailFragments++;
+    bump(this.unconfirmedTypes, outerTypeOf(text) ?? "?");
+  }
+  /** 풀린 줄 하나. 종류와 상관없이 그 줄의 시각을 앞 줄의 날짜와 가장 이른 날짜에 쓰고, 세는 종류면 해석한다. */
+  accept(line) {
+    const own = localDateOfIso(line.timestamp, this.ctx.timeZone);
+    if (own !== null) {
+      this.lastDate = own;
+      if (this.firstDate === null || own < this.firstDate) this.firstDate = own;
+    }
+    if (typeof line.type === "string" && COUNTED_TYPES.has(line.type)) this.handle(line, this.dateOf(own));
+  }
+  /** 세는 줄의 날짜. 시각이 없으면 앞 줄(종류와 상관없이)의 날짜를 쓰고, 앞 줄도 없으면 날짜 없는 줄로 센다. */
+  dateOf(own) {
+    if (own !== null) return own;
+    if (this.lastDate === null) this.undatedLines++;
+    return this.lastDate;
+  }
+  day(date) {
+    let day3 = this.days.get(date);
+    if (day3 === void 0) {
+      day3 = emptyDay();
+      this.days.set(date, day3);
+    }
+    return day3;
+  }
+  skillSignal(day3, name) {
+    let counts = day3.skillSignals[name];
+    if (counts === void 0) {
+      counts = emptySkillSignalCounts();
+      day3.skillSignals[name] = counts;
+    }
+    return counts;
+  }
+  handle(line, date) {
+    if (this.cwd === null) this.cwd = str(line.cwd);
+    if (line.type === "assistant") {
+      if (this.initialMcp === null) this.initialMcp = [...this.loadedMcp].sort();
+      this.onAssistant(line, date);
+    } else if (line.type === "user") this.onUser(line, date);
+    else if (line.type === "attachment") this.onAttachment(line, date);
+    else if (line.type === "system") this.onSystem(line, date);
+    this.markLoaded(date);
+  }
+  onAssistant(line, date) {
+    this.lastUserWasUserRejection = false;
+    const version = str(line.version);
+    if (version !== null) this.version = maxVersion([this.version, version]);
+    const message = obj(line.message) ?? {};
+    const id = str(message.id);
+    if (id === null) {
+      this.responsesWithoutId++;
+    } else {
+      const { row, isNew } = this.responses.row(id, date, message.model === "<synthetic>");
+      if (isNew && !this.responses.isSynthetic(row)) {
+        if (this.firstIds.length < FIRST_RESPONSE_IDS) this.firstIds.push(id);
+        this.resolvePending(true);
+      }
+      this.responses.fillFirst(row, "model", str(message.model));
+      this.responses.fillFirst(row, "effort", str(line.effort));
+      const usage2 = obj(message.usage);
+      if (usage2 !== null) {
+        this.responses.setUsage(row, {
+          input: num(usage2.input_tokens),
+          cacheRead: num(usage2.cache_read_input_tokens),
+          cacheWrite: num(usage2.cache_creation_input_tokens),
+          output: num(usage2.output_tokens),
+          thinking: num(obj(usage2.output_tokens_details)?.thinking_tokens)
+        });
+      }
+      const stop = str(message.stop_reason);
+      if (stop !== null) this.responses.setStop(row, stop);
+      this.responses.setLast(row, "skill", str(line.attributionSkill));
+      this.responses.setLast(row, "mcpServer", str(line.attributionMcpServer));
+    }
+    if (date === null || !Array.isArray(message.content)) return;
+    for (const raw of message.content) {
+      const block = obj(raw);
+      if (block === null || block.type !== "tool_use") continue;
+      const blockId = str(block.id);
+      if (blockId === null || this.toolNames.has(blockId)) continue;
+      const name = str(block.name) ?? UNKNOWN_TOOL;
+      const key = toolKey(name);
+      this.toolNames.set(blockId, key);
+      const day3 = this.day(date);
+      this.tool(day3, key).calls++;
+      if (key.startsWith("mcp__")) this.pendingMcp.set(blockId, { date, server: key.slice("mcp__".length) });
+      if (SUBAGENT_TOOLS.has(name)) day3.subagentCalls++;
+      if (name === "Skill") {
+        const skill = str(obj(block.input)?.skill);
+        if (skill !== null) this.skillSignal(day3, skill).tool++;
+      }
+    }
+  }
+  /**
+   * user 줄. 사람 요청은 판별표로 가르고(하위 세션은 세지 않는다), 도구 결과·거절·끊은 표지·슬래시 명령은
+   * 판별표와 따로 본다. 하위 세션의 도구 결과, 끊은 표지, 슬래시 명령도 센다(설계 9.2, 9.5).
+   */
+  onUser(line, date) {
+    const verdict = classifyUser(line, this.ctx.kind === "sub");
+    const denial = denialOf(line);
+    const afterUserRejection = this.lastUserWasUserRejection;
+    this.lastUserWasUserRejection = denial !== null && denial.kind === "user";
+    if (date === null) return;
+    const day3 = this.day(date);
+    this.toolResults(line, day3, denial);
+    if (isInterruptMarker(line) && !afterUserRejection) day3.interruptedTurns++;
+    const slash = slashCommandOf(line);
+    if (slash !== null) this.slashCommands.push({ name: slash, date });
+    switch (verdict.kind) {
+      case "human":
+        this.resolvePending(false);
+        day3.humanRequests++;
+        if (verdict.weak) day3.weakHumanRequests++;
+        this.countMode(day3, line);
+        break;
+      case "command":
+        this.resolvePending(false);
+        this.pendingCommand = { date, mode: str(line.permissionMode) };
+        break;
+      case "skip":
+        bump(day3.nonHumanInputs, verdict.reason);
+        break;
+      case "tool-result":
+        break;
+    }
+  }
+  /** 도구 결과를 센다. 거절 표시가 붙은 줄은 한 건으로, 첫 결과의 도구에 종류별로 적는다. 결과도 거절 표시도 없으면 아무것도 세지 않는다. */
+  toolResults(line, day3, denial) {
+    const message = obj(line.message) ?? {};
+    const results = [];
+    if (Array.isArray(message.content)) {
+      for (const raw of message.content) {
+        const block = obj(raw);
+        if (block !== null && block.type === "tool_result") results.push(block);
+      }
+    }
+    const settle = (block, ran) => {
+      const id = block === void 0 ? null : str(block.tool_use_id);
+      const pending = id === null ? void 0 : this.pendingMcp.get(id);
+      if (pending === void 0) return;
+      this.pendingMcp.delete(id);
+      if (ran) bump(this.day(pending.date).mcpCalls, pending.server);
+    };
+    if (denial !== null) {
+      settle(results[0], false);
+      for (const block of results.slice(1)) settle(block, true);
+      const first = results[0];
+      const counts = this.tool(day3, first === void 0 ? UNKNOWN_TOOL : this.toolNameOf(first));
+      if (denial.kind === "user") counts.deniedByUser++;
+      else if (denial.kind === "hook") counts.deniedByHook++;
+      else if (denial.kind === "permission") counts.deniedByPermission++;
+      else if (denial.kind === "interrupted") counts.interrupted++;
+      else {
+        counts.unknownDenial++;
+        bump(day3.unknownDenialKinds, denial.raw ?? UNKNOWN_TOOL);
+      }
+      return;
+    }
+    for (const block of results) {
+      settle(block, true);
+      const counts = this.tool(day3, this.toolNameOf(block));
+      counts.results++;
+      if (block.is_error === true) counts.errors++;
+    }
+  }
+  toolNameOf(block) {
+    const id = str(block.tool_use_id);
+    return (id === null ? void 0 : this.toolNames.get(id)) ?? UNKNOWN_TOOL;
+  }
+  tool(day3, name) {
+    let counts = day3.tools[name];
+    if (counts === void 0) {
+      counts = emptyToolCounts();
+      day3.tools[name] = counts;
+    }
+    return counts;
+  }
+  countMode(day3, line) {
+    const mode = str(line.permissionMode);
+    if (mode !== null) bump(day3.permissionModes, mode);
+  }
+  /** 기다리는 명령을 정리한다. 응답이 뒤따랐으면 명령의 날짜에 사람 요청으로 센다. */
+  resolvePending(responded) {
+    if (this.pendingCommand === null) return;
+    if (responded) {
+      const day3 = this.day(this.pendingCommand.date);
+      day3.humanRequests++;
+      if (this.pendingCommand.mode !== null) bump(day3.permissionModes, this.pendingCommand.mode);
+    }
+    this.pendingCommand = null;
+  }
+  onAttachment(line, date) {
+    const body = obj(line.attachment);
+    const type = body === null ? null : str(body.type);
+    if (body === null || type === null) return;
+    if (type === "skill_listing") {
+      const names2 = strings(body.names);
+      if (body.isInitial === true) {
+        const next = new Set(names2);
+        if (this.initialSkills === null) this.initialSkills = [...next].sort();
+        for (const name of this.loadedSkills) if (!next.has(name)) this.droppedSkills.add(name);
+        this.loadedSkills = next;
+      } else {
+        for (const name of names2) this.loadedSkills.add(name);
+      }
+      for (const name of names2) {
+        this.everLoadedSkills.add(name);
+        if (this.droppedSkills.delete(name) && date !== null) this.loadedOn(date).reloadedSkills.add(name);
+      }
+      this.loadedDirty = true;
+      return;
+    }
+    if (type === "mcp_instructions_delta") {
+      for (const name of strings(body.removedNames)) {
+        this.loadedMcp.delete(name);
+        this.droppedMcp.add(name);
+      }
+      for (const name of strings(body.addedNames)) {
+        this.loadedMcp.add(name);
+        if (this.droppedMcp.delete(name) && date !== null) this.loadedOn(date).reloadedMcp.add(name);
+      }
+      this.loadedDirty = true;
+      return;
+    }
+    if (type === "instructions") {
+      if (this.instructionChars !== null || !Array.isArray(body.files)) return;
+      let ascii = 0;
+      let other = 0;
+      for (const file of body.files) {
+        const content = obj(file)?.content;
+        if (typeof content !== "string") continue;
+        for (const ch of content) {
+          if (ch.codePointAt(0) < 128) ascii++;
+          else other++;
+        }
+      }
+      this.instructionChars = { ascii, other };
+      return;
+    }
+    if (date === null) return;
+    const day3 = this.day(date);
+    if (type === "invoked_skills") {
+      for (const skill of Array.isArray(body.skills) ? body.skills : []) {
+        const name = str(obj(skill)?.name);
+        if (name !== null) this.skillSignal(day3, name).injected++;
+      }
+      return;
+    }
+    if (type === "deferred_tools_delta") {
+      if (Array.isArray(body.failedMcpServers) && body.failedMcpServers.length > 0) {
+        day3.mcpConnectionFailure = true;
+        for (const item2 of body.failedMcpServers) {
+          const name = typeof item2 === "string" ? item2 : str(obj(item2)?.name);
+          if (name !== null && name !== "") bump(day3.mcpFailedServers, name);
+        }
+      }
+      return;
+    }
+    if (type === "hook_success" || type === "hook_non_blocking_error") {
+      const counts = this.hook(day3, str(body.hookEvent) ?? UNKNOWN_TOOL);
+      counts.runs++;
+      if (type === "hook_non_blocking_error") counts.failures++;
+      bump(day3.hookCommands, hookFingerprint(body.command) ?? NO_HOOK_COMMAND);
+      return;
+    }
+    if (type === "hook_blocking_error") {
+      const counts = this.hook(day3, str(body.hookEvent) ?? UNKNOWN_TOOL);
+      if (hasFailureMarker(body.blockingError)) {
+        counts.runs++;
+        counts.failures++;
+        bump(day3.hookCommands, hookFingerprint(body.command ?? obj(body.blockingError)?.command) ?? NO_HOOK_COMMAND);
+      } else {
+        counts.unclassifiedBlocks++;
+      }
+      return;
+    }
+    if (type.startsWith("hook_") && !KNOWN_HOOK_ATTACHMENTS.has(type)) bump(this.unknownHookKinds, type);
+  }
+  onSystem(line, date) {
+    if (line.subtype !== "compact_boundary" || date === null) return;
+    const trigger = obj(line.compactMetadata)?.trigger;
+    if (trigger === "auto") this.day(date).autoCompactions++;
+    else if (trigger !== "manual") this.day(date).unknownCompactions++;
+  }
+  loadedOn(date) {
+    let loaded = this.dayLoaded.get(date);
+    if (loaded === void 0) {
+      loaded = { skills: /* @__PURE__ */ new Set(), mcp: /* @__PURE__ */ new Set(), reloadedSkills: /* @__PURE__ */ new Set(), reloadedMcp: /* @__PURE__ */ new Set() };
+      this.dayLoaded.set(date, loaded);
+    }
+    return loaded;
+  }
+  /** 그 날짜 칸에 지금 실려 있는 스킬과 MCP 서버의 이름을 더한다. 날짜나 실린 것이 바뀔 때만 계산한다. */
+  markLoaded(date) {
+    if (date === null || date === this.loadedMarkDate && !this.loadedDirty) return;
+    const loaded = this.loadedOn(date);
+    for (const name of this.loadedSkills) loaded.skills.add(name);
+    for (const name of this.loadedMcp) loaded.mcp.add(name);
+    this.loadedMarkDate = date;
+    this.loadedDirty = false;
+  }
+  hook(day3, event) {
+    let counts = day3.hooks[event];
+    if (counts === void 0) {
+      counts = emptyHookCounts();
+      day3.hooks[event] = counts;
+    }
+    return counts;
+  }
+};
+
+// src/adapters/codex/observation.ts
+var CODEX_COVERAGE = {
+  responsesAndTokens: "measured",
+  humanRequests: "proxy",
+  toolCalls: "proxy",
+  toolErrors: "measured",
+  shellExitCodes: "measured",
+  deniedAndLengthStops: "unsupported",
+  interruptedTurns: "measured",
+  autoCompaction: "proxy",
+  effort: "measured",
+  loadedNames: "unsupported",
+  skillUsage: "unsupported",
+  mcpCalls: "measured",
+  mcpFailuresAndHooks: "unsupported",
+  instructionSize: "measured",
+  subagents: "unsupported"
+};
+var CODEX_MCP_NON_SIGNAL_TYPES = /* @__PURE__ */ new Set(["session_meta", "turn_context", "token_usage_record", "world_state", "compacted"]);
+function codexMcpObservation(summaries, unreadableCount2) {
+  return observeRecords(summaries, unreadableCount2, CODEX_MCP_NON_SIGNAL_TYPES, (summary) => summary.missing.tooLongMcpLines ?? summary.missing.tooLongLines);
+}
+var CODEX_USAGE_MARKERS = [
+  { name: "mcp", bytes: Buffer.from('"McpToolCall"', "utf8") },
+  { name: "mcp", bytes: Buffer.from('"mcp__', "utf8") },
+  // 도구 출력 줄. 스킬 파일 읽기는 출력의 머리말로 확인하므로, 읽기를 기다리는 동안 버린 출력은 확인하지 못한 것이다(짝 7차)
+  { name: "output", bytes: Buffer.from('"function_call_output"', "utf8") },
+  { name: "output", bytes: Buffer.from('"custom_tool_call_output"', "utf8") }
+];
+
+// src/scan/skills.ts
+import { createHash as createHash5 } from "node:crypto";
+import { lstat as lstat5, readdir as readdir6, readFile as readFile7, realpath as realpath5 } from "node:fs/promises";
+import { basename as basename3, join as join12, relative as relative2 } from "node:path";
+
+// src/scan/fs.ts
+import { lstat as lstat4, readdir as readdir5, readFile as readFile6, realpath as realpath4, stat as stat2 } from "node:fs/promises";
+var isMissing4 = (error) => {
+  const code = error?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+var stripBom = (text) => text.charCodeAt(0) === 65279 ? text.slice(1) : text;
+async function readText(path) {
+  try {
+    return { status: "ok", text: stripBom(await readFile6(path, "utf8")) };
+  } catch (error) {
+    return isMissing4(error) ? { status: "missing" } : { status: "unreadable" };
+  }
+}
+async function readJson(path) {
+  const text = await readText(path);
+  if (text.status !== "ok") return text;
+  try {
+    return { status: "ok", value: JSON.parse(text.text) };
+  } catch {
+    return { status: "unparsable" };
+  }
+}
+async function listDir(path) {
+  try {
+    return { status: "ok", names: (await readdir5(path)).sort() };
+  } catch (error) {
+    return isMissing4(error) ? { status: "missing" } : { status: "unreadable" };
+  }
+}
+function createdMsOf(info) {
+  const ms = info.birthtimeMs;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+var MISSING = { exists: false, isLink: false, isDir: false, isFile: false, createdMs: null, targetCreatedMs: null, dangling: false, realPath: null };
+async function entryInfo(path) {
+  let own;
+  try {
+    own = await lstat4(path);
+  } catch {
+    return MISSING;
+  }
+  const isLink = own.isSymbolicLink();
+  let target = own;
+  if (isLink) {
+    try {
+      target = await stat2(path);
+    } catch {
+      target = null;
+    }
+  }
+  let real = null;
+  try {
+    real = normalizePath(await realpath4(path));
+  } catch {
+    real = null;
+  }
+  return {
+    exists: true,
+    isLink,
+    isDir: target?.isDirectory() ?? false,
+    isFile: target?.isFile() ?? false,
+    createdMs: createdMsOf(own),
+    targetCreatedMs: isLink && target !== null ? createdMsOf(target) : null,
+    dangling: isLink && target === null,
+    realPath: real
+  };
+}
+
+// src/scan/skills.ts
+var CONTENT_HASH_MAX_BYTES = 32 * 1024 * 1024;
+var SIMPLE_ESCAPES2 = {
+  "0": "\0",
+  a: "\x07",
+  b: "\b",
+  t: "	",
+  "	": "	",
+  n: "\n",
+  v: "\v",
+  f: "\f",
+  r: "\r",
+  e: "\x1B",
+  " ": " ",
+  '"': '"',
+  "/": "/",
+  "\\": "\\",
+  N: "\x85",
+  _: "\xA0",
+  L: "\u2028",
+  P: "\u2029"
+};
+var HEX_ESCAPES = { x: 2, u: 4, U: 8 };
+function readScalar(raw) {
+  const s = raw.trim();
+  if (s === "" || s.startsWith("#")) return "";
+  const rest = (from) => {
+    const tail = s.slice(from).trim();
+    return tail === "" || tail.startsWith("#");
+  };
+  if (s[0] === '"') {
+    let out = "";
+    for (let i = 1; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "\\") {
+        const next = s[i + 1];
+        if (next === void 0) return null;
+        if (Object.hasOwn(SIMPLE_ESCAPES2, next)) {
+          out += SIMPLE_ESCAPES2[next];
+          i++;
+          continue;
+        }
+        if (!Object.hasOwn(HEX_ESCAPES, next)) return null;
+        const width = HEX_ESCAPES[next];
+        const hex = s.slice(i + 2, i + 2 + width);
+        if (!/^[0-9A-Fa-f]+$/.test(hex)) return null;
+        const code = Number.parseInt(hex, 16);
+        if (code > 1114111) return null;
+        out += String.fromCodePoint(code);
+        i += 1 + width;
+        continue;
+      }
+      if (ch === '"') return rest(i + 1) ? out : null;
+      out += ch;
+    }
+    return null;
+  }
+  if (s[0] === "'") {
+    let out = "";
+    for (let i = 1; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "'") {
+        if (s[i + 1] === "'") {
+          out += "'";
+          i++;
+          continue;
+        }
+        return rest(i + 1) ? out : null;
+      }
+      out += ch;
+    }
+    return null;
+  }
+  if ("|>[{&*!".includes(s[0])) return null;
+  const comment = s.search(/\s#/);
+  return (comment === -1 ? s : s.slice(0, comment)).trim();
+}
+var YAML_TRUE = /* @__PURE__ */ new Set(["true", "True", "TRUE"]);
+var YAML_FALSE = /* @__PURE__ */ new Set(["false", "False", "FALSE"]);
+function parseFrontmatter(text) {
+  const lines2 = text.split("\n").map((line) => line.replace(/\r$/, ""));
+  const none = { present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [] };
+  if (lines2[0]?.trim() !== "---") return none;
+  const end = lines2.findIndex((line, index) => index > 0 && line.trim() === "---");
+  if (end === -1) return none;
+  const fields = /* @__PURE__ */ Object.create(null);
+  const unreadable = [];
+  const mark = (key) => {
+    if (!unreadable.includes(key)) unreadable.push(key);
+  };
+  if (lines2[end] !== lines2[end].trimStart()) mark("name");
+  let previous = null;
+  let nameSeen = false;
+  for (const line of lines2.slice(1, end)) {
+    if (line.trim() === "") continue;
+    if (/^\s/.test(line)) {
+      if (line.trimStart().startsWith("#")) continue;
+      if (previous === null) mark("name");
+      if (previous === "name") {
+        mark("name");
+        delete fields.name;
+      }
+      continue;
+    }
+    if (line.startsWith("#")) continue;
+    const match = /^([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(line);
+    if (match === null) {
+      mark("name");
+      previous = null;
+      continue;
+    }
+    previous = match[1];
+    if (previous === "name") {
+      if (nameSeen) {
+        mark("name");
+        delete fields.name;
+        continue;
+      }
+      nameSeen = true;
+    }
+    const value = readScalar(match[2] ?? "");
+    if (value === null) mark(match[1]);
+    else fields[match[1]] = value;
+  }
+  return { present: true, fields, unreadable };
+}
+async function contentHash(dir, maxBytes = CONTENT_HASH_MAX_BYTES) {
+  let base;
+  try {
+    base = await realpath5(dir);
+  } catch {
+    return null;
+  }
+  const entries = [];
+  let total = 0;
+  const walk = async (current) => {
+    let names2;
+    try {
+      names2 = (await readdir6(current)).sort();
+    } catch {
+      return false;
+    }
+    for (const name of names2) {
+      const path = join12(current, name);
+      let info;
+      try {
+        info = await lstat5(path);
+      } catch {
+        return false;
+      }
+      if (info.isSymbolicLink()) return false;
+      if (info.isDirectory()) {
+        if (!await walk(path)) return false;
+        continue;
+      }
+      if (!info.isFile()) return false;
+      total += info.size;
+      if (total > maxBytes) return false;
+      let data;
+      try {
+        data = await readFile7(path);
+      } catch {
+        return false;
+      }
+      const rel = relative2(base, path).replace(/\\/g, "/");
+      entries.push(`${rel}\0${createHash5("sha256").update(data).digest("hex")}`);
+    }
+    return true;
+  };
+  if (!await walk(base)) return null;
+  return createHash5("sha256").update(entries.sort().join("\n")).digest("hex");
+}
+async function readSkillFolder(path, dirName) {
+  const info = await entryInfo(path);
+  if (!info.isDir) return null;
+  const skillMd = await readText(join12(path, "SKILL.md"));
+  if (skillMd.status === "missing") return null;
+  const front = skillMd.status === "ok" ? parseFrontmatter(skillMd.text) : { present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [] };
+  const name = front.fields.name;
+  return {
+    dirName,
+    path,
+    realPath: info.realPath,
+    isLink: info.isLink,
+    createdMs: info.createdMs,
+    targetCreatedMs: info.targetCreatedMs,
+    readable: skillMd.status === "ok",
+    hasFrontmatter: front.present,
+    declaredName: name !== void 0 && name !== "" ? name : null,
+    nameUnreadable: front.unreadable.includes("name"),
+    // 읽지 못한 값은 기본값(모델이 부를 수 있음, 사람이 부를 수 있음)으로 둔다
+    disableModelInvocation: YAML_TRUE.has(front.fields["disable-model-invocation"] ?? ""),
+    userInvocable: !YAML_FALSE.has(front.fields["user-invocable"] ?? ""),
+    contentHash: await contentHash(path)
+  };
+}
+async function scanSkillRoot(dir, options = {}) {
+  const out = { skills: [], danglingLinks: [], unreadableDirs: [], pluginDirs: [] };
+  const listing = await listDir(dir);
+  if (listing.status === "unreadable") out.unreadableDirs.push(dir);
+  if (listing.status !== "ok") return out;
+  for (const name of listing.names) {
+    const path = join12(dir, name);
+    const info = await entryInfo(path);
+    if (info.dangling) {
+      out.danglingLinks.push(path);
+      continue;
+    }
+    if (options.pluginDirs === true && info.isDir && (await entryInfo(join12(path, ".claude-plugin", "plugin.json"))).isFile) {
+      out.pluginDirs.push(path);
+      continue;
+    }
+    const skill = await readSkillFolder(path, name);
+    if (skill !== null) out.skills.push(skill);
+  }
+  return out;
+}
+async function scanSkillPath(path) {
+  if ((await entryInfo(join12(path, "SKILL.md"))).isFile) {
+    const single = await readSkillFolder(path, basename3(path));
+    return { skills: single === null ? [] : [single], danglingLinks: [], unreadableDirs: [], pluginDirs: [] };
+  }
+  return scanSkillRoot(path);
+}
+
+// src/adapters/codex/parser.ts
+var EXEC_TOOLS = /* @__PURE__ */ new Map([
+  ["CommandExecution", { name: "shell", status: true }],
+  ["FileChange", { name: "file_change", status: true }],
+  ["McpToolCall", { name: "mcp", status: true }],
+  ["ImageView", { name: "image_view", status: false }],
+  ["Extension", { name: "extension", status: false }],
+  ["WebSearch", { name: "web_search", status: false }],
+  // 0.3.0. Codex 0.166.0~0.169.0의 TurnItem(공개 소스 codex-rs/protocol/src/items.rs)에서 도구 호출인 나머지 넷. 상태의 값을 기록으로 확인하지 못해 호출만 센다(다른 PC 피드백 8번)
+  ["DynamicToolCall", { name: "dynamic_tool", status: false }],
+  ["CollabAgentToolCall", { name: "collab_agent", status: false }],
+  ["ImageGeneration", { name: "image_generation", status: false }],
+  ["FunctionCallOutput", { name: "function", status: false }]
+]);
+var CODEX_SHELL_TOOLS = ["shell"];
+var NON_TOOL_ITEMS = /* @__PURE__ */ new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
+var CALL_TYPES = /* @__PURE__ */ new Set(["function_call", "custom_tool_call", "web_search_call"]);
+var SKILL_MD = /SKILL\.md(?![^\s"'`;|&)<>,\]}])/gi;
+var PATH_STOP = /[\s"'`(=,;|&<>]/;
+var COMMAND_BREAK = /;|&&|\|\||\||\n|&/g;
+var READ_VERB = /(?:^|[\s"'(`=.])(?:cat|type|gc|get-content|sed|head|tail|less|more|nl|bat|awk|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile)(?=[\s"'`()]|$)/i;
+function unescapeCode(text) {
+  return text.replace(/\\(.)/gs, (_, next) => next === "n" ? "\n" : next === "t" ? "	" : next === "r" ? "\r" : next);
+}
+var EXEC_CALLS = /* @__PURE__ */ new Set(["exec", "shell", "exec_command", "local_shell", "unified_exec"]);
+function commandTextOf(raw) {
+  let args;
+  try {
+    args = JSON.parse(raw);
+  } catch {
+    return unescapeCode(raw);
+  }
+  const textOf = (value) => typeof value === "string" ? value : Array.isArray(value) ? value.filter((part) => typeof part === "string").join(" ") : null;
+  if (typeof args !== "object" || args === null || Array.isArray(args)) return textOf(args) ?? "";
+  const record = args;
+  return ["cmd", "command", "input"].flatMap((key) => textOf(record[key]) ?? []).join("\n");
+}
+function skillFilePlaces(command2) {
+  if (!/skill\.md/i.test(command2)) return [];
+  const places = /* @__PURE__ */ new Set();
+  for (const match of command2.matchAll(SKILL_MD)) {
+    const at = match.index;
+    let from = at;
+    while (from > 0 && !PATH_STOP.test(command2[from - 1])) from--;
+    const token = command2.slice(from, at);
+    if (!/[\\/]$/.test(token)) continue;
+    const parts = token.split(/[\\/]+/).filter((part) => part !== "");
+    if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) continue;
+    let start = 0;
+    for (const brk of command2.slice(0, from).matchAll(COMMAND_BREAK)) start = brk.index + brk[0].length;
+    if (!READ_VERB.test(command2.slice(start, from))) continue;
+    places.add(parts.slice(-3).join("/").toLowerCase());
+  }
+  return [...places];
+}
+function outputTextOf(output) {
+  if (typeof output === "string") {
+    if (output.startsWith("{")) {
+      try {
+        const inner = obj2(JSON.parse(output))?.output;
+        if (typeof inner === "string") return inner;
+      } catch {
+      }
+    }
+    return output;
+  }
+  if (Array.isArray(output)) return output.map((part) => {
+    const text = obj2(part)?.text;
+    return typeof text === "string" ? text : "";
+  }).join("\n");
+  const content = obj2(output)?.content;
+  return typeof content === "string" ? content : "";
+}
+var skillNameForm2 = (name) => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+function skillHeaderNames(text) {
+  const lines2 = text.split(/\r?\n/).map((line) => line.replace(/^\s*L?\d+(?:[:|]\s?|\t)/, "").replace(/\s+$/, ""));
+  const names2 = /* @__PURE__ */ new Set();
+  let fence = false;
+  for (let index = 0; index < lines2.length; index++) {
+    const line = lines2[index];
+    if (/^(?:```|~~~)/.test(line.trimStart())) {
+      fence = !fence;
+      continue;
+    }
+    if (fence || line !== "---") continue;
+    const header2 = parseFrontmatter(lines2.slice(index).join("\n"));
+    if (!header2.present) continue;
+    const name = header2.unreadable.includes("name") ? void 0 : header2.fields.name;
+    const described = Object.hasOwn(header2.fields, "description") || header2.unreadable.includes("description");
+    if (name !== void 0 && described) {
+      const form = skillNameForm2(name);
+      if (form !== "") names2.add(form);
+    }
+    const close = lines2.findIndex((other, at) => at > index && other.trim() === "---");
+    if (close > index) index = close;
+  }
+  return [...names2].sort();
+}
+var skillReadKeyText = (place, name) => `${place}|${name}`;
+var CODEX_PARSER_VERSION = 7;
+var SUB_THREAD_SOURCES = /* @__PURE__ */ new Set(["subagent", "guardian_review", "memory_consolidation"]);
+var obj2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+var num2 = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
+var str2 = (value) => typeof value === "string" && value !== "" ? value : null;
+function parseObject2(text) {
+  try {
+    return obj2(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+function usageOf(value) {
+  const raw = obj2(value);
+  if (raw === null) return null;
+  return { input: num2(raw.input_tokens), cacheRead: num2(raw.cached_input_tokens), cacheWrite: num2(raw.cache_write_input_tokens), output: num2(raw.output_tokens), thinking: num2(raw.reasoning_output_tokens) };
+}
+var KEYS = ["input", "cacheRead", "cacheWrite", "output", "thinking"];
+function compareUsage(current, previous) {
+  if (KEYS.some((key) => current[key] < previous[key])) return "smaller";
+  return KEYS.every((key) => current[key] === previous[key]) ? "equal" : "greater";
+}
+var totalPrint = (total) => fnv1a64(KEYS.map((key) => total[key]).join("|"));
+function normalizeVersion(value) {
+  const text = str2(value);
+  const match = text === null ? null : /^(\d+\.\d+\.\d+)(?:[-+].*)?$/.exec(text.trim());
+  return match === null ? null : match[1];
+}
+var CodexSessionParser = class {
+  constructor(ctx) {
+    this.ctx = ctx;
+  }
+  ctx;
+  days = /* @__PURE__ */ new Map();
+  firstDate = null;
+  /** 시각이 있는 마지막 줄(종류와 상관없이)의 날짜 */
+  lastDate = null;
+  sessionId = null;
+  kind = "main";
+  parentSessionId = null;
+  cwd = null;
+  version = null;
+  unknownThreadSource = null;
+  /** 빈 줄이 아닌 첫 물리적 줄을 받았는지, 그 줄이 session_meta라서 그 줄로 정체를 정하는 중인지, 세션 ID를 기록 파일의 식별자로 대신 쓴 까닭(「5단계 계획 전 결정」 7번) */
+  firstLineSeen = false;
+  identityPending = false;
+  idFallback = null;
+  lines = 0;
+  brokenLines = 0;
+  tailFragments = 0;
+  tooLongLines = 0;
+  tooLongMcpLines = 0;
+  /** 스킬 파일 읽기의 출력을 기다리는 동안 상한을 넘어 버린 출력 줄의 수와, 그때 기다리던 호출. 그 호출이 끝내 출력을 받지 못하면 버린 줄이 그 출력이었을 수 있다(짝 7·8차) */
+  droppedOutputs = 0;
+  waitingAtDrop = /* @__PURE__ */ new Set();
+  undatedLines = 0;
+  /** 깨진 줄과 끝 조각의 맨 바깥 종류(온전히 읽히지 않으면 ?)별 수. MCP 호출의 관측이 빠짐없는지 가른다(설계 9.8) */
+  unconfirmedTypes = nameRecord();
+  /** 새 구간에 들어섰는지(token_usage_record를 한 번이라도 봤는지) */
+  inNew = false;
+  /** 옛 구간에서 마지막으로 본 누적값. 새 구간의 첫 기록과 견준다 */
+  lastOldTotal = null;
+  seenResponses = /* @__PURE__ */ new Set();
+  /** 지금 창(앞 턴이 끝난 뒤부터 이 턴이 끝날 때까지)의 turn_context의 모델과 추론 강도, 그 창에서 문맥을 봤는지, 문맥보다 앞에 와서 아직 문맥을 붙이지 못한 응답의 칸 */
+  model = null;
+  effort = null;
+  contextSeen = false;
+  pendingCells = [];
+  /** 지금 묶음(턴, 또는 턴 밖)에서 날짜마다 센 호출 층과 실행 층의 도구 수. 날짜를 몰라 세지 못한 줄은 넣지 않는다 */
+  groupCalls = /* @__PURE__ */ new Map();
+  groupExec = /* @__PURE__ */ new Map();
+  /** 스킬 파일을 읽는 것으로 보이는 실행 호출(call_id → 그 날짜와 자리). 출력에 스킬 머리말이 나와야 센다(짝 6차). 자리 글은 메모리에만 있고 요약에는 지문만 남는다 */
+  pendingSkillReads = /* @__PURE__ */ new Map();
+  unknownItemTypes = nameRecord();
+  instructionChars = null;
+  /** 자기 기록의 지문(이어받아 뺀 것도 넣는다. 손자 세션이 같은 앞부분을 다시 이어받을 수 있다) */
+  myItemIds = /* @__PURE__ */ new Set();
+  myCallIds = /* @__PURE__ */ new Set();
+  myTotals = /* @__PURE__ */ new Set();
+  myResponseIds = /* @__PURE__ */ new Set();
+  inheritedSkipped = { items: 0, totals: 0, responses: 0 };
+  /**
+   * 이어받아 뺀 강한 것(도구와 사람 요청의 항목, 호출, 누적값, 응답)의 마지막 줄 자리와, 뺄 지문을 받고 처음 센 옛 구간 누적값의 줄 자리. 뒤의 것이 앞의 것보다 앞이면
+   * 복사된 앞부분 안에서 뺄 지문에 없는 누적값을 센 것이라 기준을 찾지 못한 기록이다(「5단계 계획 전 결정」 7번)
+   */
+  lastInheritedLine = -1;
+  firstCountedOldLine = -1;
+  tool(cell, name) {
+    let counts = cell.tools[name];
+    if (!counts) {
+      counts = emptyToolCounts();
+      cell.tools[name] = counts;
+    }
+    return counts;
+  }
+  /**
+   * 묶음을 닫는다. 호출 층이 실행 층보다 많으면 그 차이를 이름 모름의 호출로 더한다(설계 9.6). 차이는 날짜 차례로, 그날 호출 층이 실행 층보다 많은 만큼까지
+   * 그날에 나눈다. 날짜를 몰라 세지 못한 줄은 어느 층에도 넣지 않았다(「5단계 1부 계획에서 보완」)
+   */
+  closeGroup() {
+    const sum2 = (counts) => [...counts.values()].reduce((total, n) => total + n, 0);
+    let extra = sum2(this.groupCalls) - sum2(this.groupExec);
+    for (const date of [...this.groupCalls.keys()].sort()) {
+      if (extra <= 0) break;
+      const give = Math.min(extra, this.groupCalls.get(date) - (this.groupExec.get(date) ?? 0));
+      if (give <= 0) continue;
+      this.tool(this.day(date), UNKNOWN_TOOL).calls += give;
+      extra -= give;
+    }
+    this.groupCalls.clear();
+    this.groupExec.clear();
+  }
+  /** 문맥의 창을 닫는다. 창에서 문맥을 보지 못한 응답은 모델을 모르고 추론 강도를 모르는 것으로 센다(설계 9.6 「그 턴의 응답들에 적용」) */
+  closeContext() {
+    for (const cell of this.pendingCells.splice(0)) cell.unknownEffort++;
+    this.model = null;
+    this.effort = null;
+    this.contextSeen = false;
+  }
+  /** 응답 하나의 칸에 지금 창의 모델과 추론 강도를 붙인다 */
+  attribute(cell) {
+    if (this.model !== null) cell.models[this.model] = (Object.hasOwn(cell.models, this.model) ? cell.models[this.model] : 0) + 1;
+    if (this.effort !== null) cell.efforts[this.effort] = (Object.hasOwn(cell.efforts, this.effort) ? cell.efforts[this.effort] : 0) + 1;
+    else cell.unknownEffort++;
+  }
+  /** 줄바꿈으로 끝난 줄 하나를 받는다. 빈 줄(공백만 있는 줄)은 세지 않는다 */
+  line(text) {
+    if (text.trim() === "") return;
+    this.lines++;
+    const parsed = parseObject2(text);
+    this.firstLine(parsed);
+    if (parsed === null) this.missing(text, "broken");
+    else this.accept(parsed);
+  }
+  /** 풀리지 않는 줄이나 끝 조각 하나. 맨 바깥 종류를 센다(1단계와 같다) */
+  missing(text, kind) {
+    if (kind === "broken") this.brokenLines++;
+    else this.tailFragments++;
+    const type = outerTypeOf(text) ?? "?";
+    this.unconfirmedTypes[type] = (Object.hasOwn(this.unconfirmedTypes, type) ? this.unconfirmedTypes[type] : 0) + 1;
+  }
+  /** 빈 줄이 아닌 첫 물리적 줄 하나만 본다. 풀리지 않거나 너무 길면 첫 줄을 읽지 못한 것이고, 풀렸는데 session_meta가 아니면 정체를 모르는 것이다. 그 뒤의 session_meta로 정체를 정하지 않는다(「5단계 계획 전 결정」 7번) */
+  firstLine(parsed) {
+    if (this.firstLineSeen) return;
+    this.firstLineSeen = true;
+    if (parsed === null) this.idFallback = "first-line-unreadable";
+    else if (parsed.type !== "session_meta") this.idFallback = "first-line-not-meta";
+    else this.identityPending = true;
+  }
+  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 MCP 호출(0.3.0)과 도구 출력(짝 7차)의 표지다 */
+  tooLong(found) {
+    this.lines++;
+    this.tooLongLines++;
+    if (found?.has("mcp")) this.tooLongMcpLines++;
+    if (found?.has("output") && this.pendingSkillReads.size > 0) {
+      this.droppedOutputs++;
+      for (const callId of this.pendingSkillReads.keys()) this.waitingAtDrop.add(callId);
+    }
+    this.firstLine(null);
+  }
+  day(date) {
+    let cell = this.days.get(date);
+    if (!cell) {
+      cell = emptyDay();
+      this.days.set(date, cell);
+    }
+    return cell;
+  }
+  /** 세는 줄의 날짜. 시각이 없으면 앞 줄(종류와 상관없이)의 날짜를 쓰고, 앞 줄도 없으면 날짜 없는 줄로 센다(1단계와 같다). 세는 줄마다 한 번만 부른다 */
+  dateOf() {
+    if (this.lastDate === null) this.undatedLines++;
+    return this.lastDate;
+  }
+  /** 풀린 줄 하나. 종류와 상관없이 그 줄의 시각을 앞 줄의 날짜와 가장 이른 날짜에 쓰고, 종류에 따라 해석한다 */
+  accept(row) {
+    const own = localDateOfIso(row.timestamp, this.ctx.timeZone);
+    if (own !== null) {
+      this.lastDate = own;
+      if (this.firstDate === null || own < this.firstDate) this.firstDate = own;
+    }
+    const payload = obj2(row.payload) ?? {};
+    if (row.type === "session_meta") {
+      this.meta(payload, this.identityPending);
+      this.identityPending = false;
+      return;
+    }
+    if (row.type === "event_msg" && payload.type === "token_count") {
+      if (!this.inNew) this.oldCount(usageOf(obj2(payload.info)?.total_token_usage));
+      return;
+    }
+    if (row.type === "token_usage_record") return this.newRecord(payload);
+    if (row.type === "turn_context") {
+      this.model = str2(payload.model);
+      this.effort = str2(payload.effort);
+      if (!this.contextSeen) {
+        this.contextSeen = true;
+        for (const cell of this.pendingCells.splice(0)) this.attribute(cell);
+      }
+      return;
+    }
+    if (row.type === "event_msg" && (payload.type === "task_started" || payload.type === "task_complete" || payload.type === "turn_aborted")) {
+      this.closeGroup();
+      if (payload.type !== "task_started") this.closeContext();
+      if (payload.type === "turn_aborted") {
+        const date = this.dateOf();
+        if (date !== null) this.day(date).interruptedTurns++;
+      }
+      return;
+    }
+    if (row.type === "response_item" && typeof payload.type === "string" && CALL_TYPES.has(payload.type)) {
+      const callId = str2(payload.call_id);
+      if (callId !== null) {
+        const print = fnv1a64(callId);
+        this.myCallIds.add(print);
+        if (this.ctx.inherited?.callIds.has(print)) {
+          this.lastInheritedLine = this.lines;
+          return;
+        }
+      }
+      const date = this.dateOf();
+      if (date !== null) {
+        this.groupCalls.set(date, (this.groupCalls.get(date) ?? 0) + 1);
+        const callName = str2(payload.name);
+        const text = callName !== null && EXEC_CALLS.has(callName) ? typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null : null;
+        const places = text === null ? [] : skillFilePlaces(commandTextOf(text));
+        if (places.length > 0 && callId !== null) this.pendingSkillReads.set(callId, { date, places });
+      }
+      return;
+    }
+    if (row.type === "response_item" && (payload.type === "function_call_output" || payload.type === "custom_tool_call_output")) {
+      const callId = str2(payload.call_id);
+      if (callId !== null) this.waitingAtDrop.delete(callId);
+      const pending = callId === null ? void 0 : this.pendingSkillReads.get(callId);
+      if (pending === void 0) return;
+      this.pendingSkillReads.delete(callId);
+      const names2 = skillHeaderNames(outputTextOf(payload.output));
+      const reads = this.day(pending.date).skillReads;
+      for (const place of pending.places) {
+        for (const name of names2) {
+          const key = fnv1a64(skillReadKeyText(place, name));
+          reads[key] = (Object.hasOwn(reads, key) ? reads[key] : 0) + 1;
+        }
+      }
+      return;
+    }
+    if (row.type === "event_msg" && payload.type === "item_completed") return this.item(obj2(payload.item));
+    if (row.type === "compacted") {
+      const date = this.dateOf();
+      if (date !== null) this.day(date).autoCompactions++;
+      return;
+    }
+    if (row.type === "world_state" && this.instructionChars === null) {
+      const text = obj2(obj2(obj2(payload.state)?.agents_md))?.text;
+      if (typeof text === "string") {
+        let ascii = 0;
+        let other = 0;
+        for (const char of text) {
+          if (char.codePointAt(0) < 128) ascii++;
+          else other++;
+        }
+        this.instructionChars = { ascii, other };
+      }
+    }
+  }
+  /** 실행 층의 사건 하나. 도구면 이름별로 세고, 사람 요청이면 세고, 도구가 아닌 종류는 넘기며, 모르는 종류는 따로 센다 */
+  item(item2) {
+    if (item2 === null) return;
+    const type = str2(item2.type);
+    if (type === null) return;
+    const itemId = str2(item2.id);
+    if (itemId !== null) {
+      const print = fnv1a64(itemId);
+      this.myItemIds.add(print);
+      if (this.ctx.inherited?.itemIds.has(print)) {
+        this.inheritedSkipped.items++;
+        if (type === "UserMessage" || EXEC_TOOLS.has(type)) this.lastInheritedLine = this.lines;
+        return;
+      }
+    }
+    if (type === "UserMessage") {
+      const date2 = this.dateOf();
+      if (date2 !== null) this.day(date2).humanRequests++;
+      return;
+    }
+    if (NON_TOOL_ITEMS.has(type)) return;
+    const kind = EXEC_TOOLS.get(type);
+    if (kind === void 0) {
+      this.unknownItemTypes[type] = (Object.hasOwn(this.unknownItemTypes, type) ? this.unknownItemTypes[type] : 0) + 1;
+      return;
+    }
+    const date = this.dateOf();
+    if (date === null) return;
+    this.groupExec.set(date, (this.groupExec.get(date) ?? 0) + 1);
+    const cell = this.day(date);
+    const server = type === "McpToolCall" ? str2(item2.server) : null;
+    const name = type === "McpToolCall" ? `mcp__${server ?? UNKNOWN_TOOL}` : kind.name;
+    const counts = this.tool(cell, name);
+    counts.calls++;
+    if (type === "McpToolCall" && server !== null) cell.mcpCalls[server] = (Object.hasOwn(cell.mcpCalls, server) ? cell.mcpCalls[server] : 0) + 1;
+    if (!kind.status) return;
+    counts.results++;
+    const failed = type === "CommandExecution" ? typeof item2.exit_code === "number" && item2.exit_code !== 0 : item2.status === "failed";
+    if (failed) counts.errors++;
+  }
+  /** session_meta 하나. 버전은 모든 session_meta에서 가장 높은 것을 남기고(설계 9.3), 정체(세션 ID, 작업 폴더, 주·하위, 부모)는 첫 줄의 것에서만 정한다 */
+  meta(payload, first) {
+    this.version = maxVersion([this.version, normalizeVersion(payload.cli_version)]);
+    if (!first) return;
+    this.sessionId = str2(payload.id);
+    if (this.sessionId === null) this.idFallback = "meta-without-id";
+    this.cwd = str2(payload.cwd);
+    const source = payload.thread_source;
+    if (source === "user") this.kind = "main";
+    else if (typeof source === "string" && SUB_THREAD_SOURCES.has(source)) {
+      this.kind = "sub";
+      this.parentSessionId = str2(payload.parent_thread_id);
+    } else {
+      this.kind = "main";
+      this.unknownThreadSource = typeof source === "string" ? source : "(\uC5C6\uC74C)";
+    }
+  }
+  /** 응답 하나를 그 날의 칸에 더한다. 날짜를 얻지 못하면 세지 않는다(날짜 없는 줄로는 dateOf가 센다) */
+  count(add) {
+    const date = this.dateOf();
+    if (date === null) return;
+    const cell = this.day(date);
+    cell.responses++;
+    for (const key of KEYS) cell.tokens[key] += add[key];
+    if (this.contextSeen) this.attribute(cell);
+    else this.pendingCells.push(cell);
+  }
+  oldCount(total) {
+    if (total === null) return;
+    const previous = this.lastOldTotal;
+    this.lastOldTotal = total;
+    const print = totalPrint(total);
+    this.myTotals.add(print);
+    if (this.ctx.inherited?.totals.has(print)) {
+      this.inheritedSkipped.totals++;
+      this.lastInheritedLine = this.lines;
+      return;
+    }
+    if (this.ctx.inherited && this.firstCountedOldLine < 0 && (previous === null || compareUsage(total, previous) !== "equal")) this.firstCountedOldLine = this.lines;
+    if (previous === null) return this.count(total);
+    const relation = compareUsage(total, previous);
+    if (relation === "equal") return;
+    if (relation === "smaller") return this.count(total);
+    const diff = { ...total };
+    for (const key of KEYS) diff[key] = total[key] - previous[key];
+    this.count(diff);
+  }
+  newRecord(payload) {
+    const responseId = str2(payload.response_id);
+    const use = usageOf(payload.usage);
+    const first = !this.inNew;
+    this.inNew = true;
+    if (responseId !== null) {
+      if (this.seenResponses.has(responseId)) return;
+      this.seenResponses.add(responseId);
+      const print = fnv1a64(responseId);
+      this.myResponseIds.add(print);
+      if (this.ctx.inherited?.responseIds.has(print)) {
+        this.inheritedSkipped.responses++;
+        this.lastInheritedLine = this.lines;
+        return;
+      }
+    }
+    if (use === null) return;
+    if (first && this.lastOldTotal !== null) {
+      const thread = usageOf(payload.thread_token_usage);
+      if (thread !== null && compareUsage(thread, this.lastOldTotal) === "equal") return;
+    }
+    this.count(use);
+  }
+  /** 자기 기록의 지문. finish 뒤에 부른다 */
+  fingerprints() {
+    return { itemIds: this.myItemIds, callIds: this.myCallIds, totals: this.myTotals, responseIds: this.myResponseIds };
+  }
+  /** 파일 끝의 줄바꿈 없는 조각을 받고 요약을 낸다. 조각이 풀리면 받아들이고, 안 풀리면 쓰는 중일 때만 끝 조각이고 아니면 깨진 줄이다(1단계와 같다) */
+  finish(tail, inProgress) {
+    if (tail !== null && tail.trim() !== "") {
+      this.lines++;
+      const parsed = parseObject2(tail);
+      this.firstLine(parsed);
+      if (parsed !== null) this.accept(parsed);
+      else this.missing(tail, inProgress ? "tail" : "broken");
+    }
+    this.closeGroup();
+    this.closeContext();
+    if (!this.firstLineSeen) this.idFallback = "no-lines";
+    const days = {};
+    for (const date of [...this.days.keys()].sort()) days[date] = canonicalDay(this.days.get(date));
+    return {
+      tool: "codex",
+      sessionId: this.sessionId ?? this.ctx.recordId,
+      kind: this.kind,
+      parentSessionId: this.kind === "sub" ? this.parentSessionId : null,
+      cwd: this.cwd,
+      version: this.version,
+      firstDate: this.firstDate,
+      days,
+      instructionChars: this.instructionChars,
+      initialSkills: null,
+      initialMcpServers: null,
+      missing: { lines: this.lines, brokenLines: this.brokenLines, tailFragments: this.tailFragments, tooLongLines: this.tooLongLines, tooLongSkillLines: this.waitingAtDrop.size > 0 ? this.droppedOutputs : 0, tooLongMcpLines: this.tooLongMcpLines, unconfirmedTypes: sortedRecord(this.unconfirmedTypes) },
+      firstResponseIdHashes: [],
+      notes: { syntheticResponses: 0, responsesWithoutId: 0, undatedLines: this.undatedLines, unknownHookKinds: nameRecord() },
+      codex: { recordId: this.ctx.recordId, unknownThreadSource: this.unknownThreadSource, idFallback: this.idFallback, unknownItemTypes: sortedRecord(this.unknownItemTypes), inheritedSkipped: { ...this.inheritedSkipped }, baselineMissing: this.firstCountedOldLine >= 0 && this.firstCountedOldLine < this.lastInheritedLine }
+    };
+  }
+};
+
+// src/adapters/gemini/observation.ts
+var GEMINI_COVERAGE = {
+  responsesAndTokens: "measured",
+  humanRequests: "proxy",
+  toolCalls: "measured",
+  toolErrors: "measured",
+  shellExitCodes: "proxy",
+  deniedAndLengthStops: "unsupported",
+  interruptedTurns: "unsupported",
+  autoCompaction: "unsupported",
+  effort: "unsupported",
+  loadedNames: "unsupported",
+  skillUsage: "unsupported",
+  mcpCalls: "measured",
+  mcpFailuresAndHooks: "unsupported",
+  instructionSize: "unsupported",
+  subagents: "measured"
+};
+var GEMINI_MCP_NON_SIGNAL_TYPES = /* @__PURE__ */ new Set(["user", "info", "error", "warning"]);
+function geminiMcpObservation(summaries, unreadableCount2) {
+  return observeRecords(summaries, unreadableCount2, GEMINI_MCP_NON_SIGNAL_TYPES, (summary) => summary.missing.tooLongMcpLines ?? summary.missing.tooLongLines);
+}
+var GEMINI_USAGE_MARKERS = [
+  { name: "mcp", bytes: Buffer.from('"mcp_', "utf8") },
+  { name: "skill", bytes: Buffer.from('"activate_skill"', "utf8") }
+];
+
+// src/adapters/gemini/parser.ts
+var GEMINI_PARSER_VERSION = 4;
+var GEMINI_SHELL_TOOLS = ["run_shell_command"];
+var SUBAGENT_TOOLS2 = /* @__PURE__ */ new Set(["invoke_agent"]);
+var SKILL_TOOL = "activate_skill";
+var MCP_PREFIX = "mcp_";
+var MESSAGE_TYPES = /* @__PURE__ */ new Set(["user", "gemini", "info", "error", "warning"]);
+var FIRST_RESPONSE_IDS2 = 20;
+var UNKNOWN_TOOL2 = "?";
+var num3 = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
+var str3 = (value) => typeof value === "string" && value !== "" ? value : null;
+var obj3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+var bump2 = (record, key, by = 1) => {
+  record[key] = (Object.hasOwn(record, key) ? record[key] : 0) + by;
+};
+function parseObject3(text) {
+  try {
+    return obj3(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+function geminiMcpServerKey(toolName) {
+  if (!toolName.startsWith(MCP_PREFIX)) return null;
+  const rest = toolName.slice(MCP_PREFIX.length);
+  const cut = rest.indexOf("_");
+  const server = cut === -1 ? rest : rest.slice(0, cut);
+  return server === "" ? null : server;
+}
+function geminiMcpServerCandidates(toolName) {
+  if (!toolName.startsWith(MCP_PREFIX)) return [];
+  const parts = toolName.slice(MCP_PREFIX.length).split("_");
+  if (parts.length === 1) return parts[0] === "" ? [] : [parts[0]];
+  const out = [];
+  for (let end = 1; end < parts.length; end++) {
+    const server = parts.slice(0, end).join("_");
+    if (server !== "") out.push(server);
+  }
+  return out;
+}
+var NOT_HUMAN_HEADS = ["/", "?", "<session_context>", "<hook_context>", "<state_snapshot>"];
+var humanText = (text) => {
+  const trimmed = text.trim();
+  return trimmed.length > 0 && !NOT_HUMAN_HEADS.some((head) => trimmed.startsWith(head));
+};
+function isHumanContent(content) {
+  if (typeof content === "string") return humanText(content);
+  const parts = Array.isArray(content) ? content : [content];
+  return parts.some((part) => {
+    if (typeof part === "string") return humanText(part);
+    const piece = obj3(part);
+    return piece !== null && typeof piece.text === "string" && piece.thought !== true && humanText(piece.text);
+  });
+}
+var EXIT_CODE = /\nExit Code: (-?\d+)(?:\n(?:Signal|Background PIDs|Process Group PGID): [^\n]*)*\s*$/;
+var UNTRUSTED = /^<untrusted_context(?: [^>]*)?>\n([\s\S]*)\n<\/untrusted_context>\s*$/;
+var unwrapped = (text) => UNTRUSTED.exec(text)?.[1] ?? text;
+var POLICY_DENIAL = "Tool execution denied by policy";
+function responseTexts(result) {
+  const parts = Array.isArray(result) ? result : [result];
+  const texts = [];
+  for (const part of parts) {
+    const response = obj3(obj3(obj3(part)?.functionResponse)?.response);
+    if (response === null) continue;
+    for (const value of Object.values(response)) if (typeof value === "string") texts.push(value);
+  }
+  return texts;
+}
+var GeminiSessionParser = class {
+  constructor(ctx) {
+    this.ctx = ctx;
+  }
+  ctx;
+  days = /* @__PURE__ */ new Map();
+  /** 메시지 ID → 마지막 줄. 같은 ID가 다시 적히면 뒤의 줄이 이긴다(소스 chatRecordingService의 pushMessage). Map은 처음 나온 차례를 지킨다 */
+  messages = /* @__PURE__ */ new Map();
+  toolIds = /* @__PURE__ */ new Set();
+  /** 메시지 ID → 처음 나온 차례 */
+  firstSeen = /* @__PURE__ */ new Map();
+  /** 이력 동기화가 새 ID로 다시 적은 user 메시지(압축 요약, 남겨 둔 대화의 사본). 사람 요청으로 세지 않는다 */
+  copies = /* @__PURE__ */ new Set();
+  firstIds = [];
+  unconfirmedTypes = nameRecord();
+  metaSessionId = null;
+  firstDate = null;
+  lines = 0;
+  brokenLines = 0;
+  tailFragments = 0;
+  tooLongLines = 0;
+  tooLongSkillLines = 0;
+  tooLongMcpLines = 0;
+  undatedLines = 0;
+  withoutId = 0;
+  /** 줄바꿈으로 끝난 줄 하나. 빈 줄은 세지 않는다 */
+  line(text) {
+    if (text.trim() === "") return;
+    this.lines++;
+    const parsed = parseObject3(text);
+    if (parsed === null) this.missing(text, "broken");
+    else this.accept(parsed);
+  }
+  /** 옛 꼴(.json) 파일 하나. 세션 정보와 메시지 목록이 든 JSON 한 덩어리다. 풀리지 않으면 깨진 줄 하나로 센다 */
+  legacy(text) {
+    const parsed = parseObject3(text);
+    if (parsed === null) {
+      this.lines++;
+      this.missing(text, "broken");
+      return;
+    }
+    const { messages, ...meta } = parsed;
+    this.lines++;
+    this.accept(meta);
+    if (!Array.isArray(messages)) return;
+    for (const message of messages) {
+      this.lines++;
+      const record = obj3(message);
+      if (record === null) {
+        this.brokenLines++;
+        bump2(this.unconfirmedTypes, "?");
+      } else this.accept(record);
+    }
+  }
+  /** 상한을 넘은 줄 하나. found는 줄의 바이트에서 찾은 사용 흔적의 표지다 */
+  tooLong(found) {
+    this.lines++;
+    this.tooLongLines++;
+    if (found?.has("skill")) this.tooLongSkillLines++;
+    if (found?.has("mcp")) this.tooLongMcpLines++;
+  }
+  /** 끝 조각을 정리하고 요약을 낸다. 한 번만 부른다 */
+  finish(tail, inProgress) {
+    if (tail !== null && tail.trim() !== "") {
+      this.lines++;
+      const parsed = parseObject3(tail);
+      if (parsed !== null) this.accept(parsed);
+      else this.missing(tail, inProgress ? "tail" : "broken");
+    }
+    for (const [id, record] of this.messages) this.count(id, record);
+    const days = {};
+    for (const date of [...this.days.keys()].sort()) days[date] = canonicalDay(this.days.get(date));
+    return {
+      tool: "gemini",
+      sessionId: this.metaSessionId ?? this.ctx.sessionId,
+      kind: this.ctx.kind,
+      parentSessionId: this.ctx.parentSessionId,
+      cwd: this.ctx.cwd,
+      // 제미나이 CLI는 세션 기록에 자기 버전을 적지 않는다
+      version: null,
+      firstDate: this.firstDate,
+      days,
+      instructionChars: null,
+      initialSkills: null,
+      initialMcpServers: null,
+      missing: {
+        lines: this.lines,
+        brokenLines: this.brokenLines,
+        tailFragments: this.tailFragments,
+        tooLongLines: this.tooLongLines,
+        tooLongSkillLines: this.tooLongSkillLines,
+        tooLongMcpLines: this.tooLongMcpLines,
+        unconfirmedTypes: sortedRecord(this.unconfirmedTypes)
+      },
+      firstResponseIdHashes: this.firstIds.map(fnv1a64),
+      notes: { syntheticResponses: 0, responsesWithoutId: this.withoutId, undatedLines: this.undatedLines, unknownHookKinds: nameRecord() }
+    };
+  }
+  missing(text, kind) {
+    if (kind === "broken") this.brokenLines++;
+    else this.tailFragments++;
+    bump2(this.unconfirmedTypes, outerTypeOf(text) ?? "?");
+  }
+  /** 고침 줄의 도구 결과를 이미 읽은 메시지에 얹는다(셸의 종료 코드가 결과로 나중에 붙을 수 있다). 내용 고침, 지우기, 차례 바꾸기는 세는 것을 바꾸지 않아 보지 않는다 */
+  patch(patch) {
+    const single = (update2) => {
+      const target = this.messages.get(str3(update2.id) ?? "");
+      if (target === void 0 || !Array.isArray(update2.toolCalls) || !Array.isArray(target.toolCalls)) return;
+      for (const raw of update2.toolCalls) {
+        const change = obj3(raw);
+        const callId = str3(change?.id);
+        if (change === null || callId === null || !Object.hasOwn(change, "result")) continue;
+        for (const call of target.toolCalls) {
+          const shaped2 = obj3(call);
+          if (shaped2 !== null && shaped2.id === callId) shaped2.result = change.result;
+        }
+      }
+    };
+    single(patch);
+    if (Array.isArray(patch.updates)) {
+      for (const update2 of patch.updates) if (obj3(update2) !== null) single(obj3(update2));
+    }
+    if (Array.isArray(patch.removeIds)) this.markCopies(new Set(patch.removeIds.filter((id) => typeof id === "string")));
+  }
+  /**
+   * 이력을 새 ID로 다시 적으면(압축 뒤의 요약·확인과 남긴 대화, 압축이 실패한 뒤의 잘라내기) 제미나이는 다시 적은 메시지를 한 번에 붙이고 옛 메시지를 지우는 고침 줄(removeIds)을 붙인다.
+   * 다시 적은 gemini 메시지에는 모델 이름도 토큰도 없다. 지운 메시지 가운데 마지막 것보다 뒤에 처음 나온 메시지가 그 구간이고, 구간의 user 메시지 가운데
+   * 다음 user 메시지 전까지 실제 응답(모델 이름이나 토큰이 있는 gemini)이 따르지 않는 것을 사본으로 본다. 실제 응답이 따르는 요청은 압축이 아닌 이력 고침 뒤에 남은 새 요청이라 센다.
+   * 구간 안에서 응답을 받지 못하고 끝난 진짜 새 요청은 사본과 가를 정보가 기록에 없어 사본으로 본다(사람 요청은 대신 보는 값이다)
+   * (소스 geminiChat.ts의 생성자·initialize·setHistory, chatRecordingService.ts의 updateMessagesFromHistory, context/chatCompressionService.ts, 짝 검토 4차 필수 1)
+   */
+  markCopies(removed) {
+    let last = -1;
+    for (const id of removed) last = Math.max(last, this.firstSeen.get(id) ?? -1);
+    if (last < 0) return;
+    const window = [...this.messages.keys()].filter((id) => !removed.has(id) && this.firstSeen.get(id) > last);
+    const answer = (record) => record.type === "gemini" && (str3(record.model) !== null || obj3(record.tokens) !== null);
+    for (let index = 0; index < window.length; index++) {
+      if (this.messages.get(window[index]).type !== "user") continue;
+      let answered = false;
+      for (let next = index + 1; next < window.length && !answered; next++) {
+        const after = this.messages.get(window[next]);
+        if (after.type === "user") break;
+        answered = answer(after);
+      }
+      if (!answered) this.copies.add(window[index]);
+    }
+  }
+  /** 풀린 줄 하나. 되감기 줄은 세지 않는다(되감은 메시지도 사용량이 든 것이라 센다). 고침 줄은 도구 결과만 얹고, 설정 줄은 옛 체크포인트의 메시지만 읽는다. 종류가 없는 줄은 세션 정보 줄이다 */
+  accept(record) {
+    if (Object.hasOwn(record, "$patch")) {
+      const patch = obj3(record.$patch);
+      if (patch !== null) this.patch(patch);
+      return;
+    }
+    if (Object.hasOwn(record, "$set")) {
+      const set = obj3(record.$set);
+      if (set !== null && Array.isArray(set.messages)) {
+        for (const message of set.messages) if (obj3(message) !== null && str3(obj3(message).type) !== null) this.accept(obj3(message));
+      }
+      return;
+    }
+    if (Object.hasOwn(record, "$rewindTo")) return;
+    const type = str3(record.type);
+    if (type === null) {
+      if (typeof record.sessionId === "string" && this.metaSessionId === null) this.metaSessionId = record.sessionId;
+      this.noteDate(localDateOfIso(record.startTime, this.ctx.timeZone));
+      return;
+    }
+    if (!MESSAGE_TYPES.has(type)) {
+      bump2(this.unconfirmedTypes, type);
+      return;
+    }
+    const id = str3(record.id);
+    if (id === null) {
+      this.withoutId++;
+      this.messages.set(`#${this.withoutId}`, record);
+      return;
+    }
+    if (!this.firstSeen.has(id)) this.firstSeen.set(id, this.firstSeen.size);
+    this.messages.set(id, record);
+  }
+  noteDate(date) {
+    if (date !== null && (this.firstDate === null || date < this.firstDate)) this.firstDate = date;
+  }
+  day(date) {
+    let cell = this.days.get(date);
+    if (cell === void 0) {
+      cell = emptyDay();
+      this.days.set(date, cell);
+    }
+    return cell;
+  }
+  tool(day3, name) {
+    let counts = day3.tools[name];
+    if (counts === void 0) {
+      counts = emptyToolCounts();
+      day3.tools[name] = counts;
+    }
+    return counts;
+  }
+  skillSignal(day3, name) {
+    let counts = day3.skillSignals[name];
+    if (counts === void 0) {
+      counts = emptySkillSignalCounts();
+      day3.skillSignals[name] = counts;
+    }
+    return counts;
+  }
+  /** 메시지 하나(그 ID의 마지막 줄)를 날짜 칸에 센다 */
+  count(id, record) {
+    const date = localDateOfIso(record.timestamp, this.ctx.timeZone);
+    if (date === null) {
+      this.undatedLines++;
+      return;
+    }
+    this.noteDate(date);
+    const day3 = this.day(date);
+    if (record.type === "user") {
+      if (this.ctx.kind === "main" && !this.copies.has(id) && isHumanContent(record.content)) day3.humanRequests++;
+      return;
+    }
+    if (record.type !== "gemini") return;
+    const model = str3(record.model);
+    const tokens2 = obj3(record.tokens);
+    if (model !== null || tokens2 !== null) {
+      day3.responses++;
+      const responseId = str3(record.id);
+      if (responseId !== null && this.firstIds.length < FIRST_RESPONSE_IDS2) this.firstIds.push(responseId);
+      if (tokens2 !== null) {
+        day3.tokens.input += num3(tokens2.input);
+        day3.tokens.cacheRead += num3(tokens2.cached);
+        day3.tokens.output += num3(tokens2.output);
+        day3.tokens.thinking += num3(tokens2.thoughts);
+      }
+      if (model !== null) bump2(day3.models, model);
+      day3.unknownEffort++;
+    }
+    if (!Array.isArray(record.toolCalls)) return;
+    for (const raw of record.toolCalls) {
+      const call = obj3(raw);
+      if (call === null) continue;
+      const callId = str3(call.id);
+      if (callId !== null) {
+        if (this.toolIds.has(callId)) continue;
+        this.toolIds.add(callId);
+      }
+      const name = str3(call.name) ?? UNKNOWN_TOOL2;
+      const server = geminiMcpServerKey(name);
+      const counts = this.tool(day3, server === null ? name : `${MCP_PREFIX}${server}`);
+      counts.calls++;
+      const status = str3(call.status);
+      const texts = responseTexts(call.result);
+      let ran = false;
+      if (status === "error" && texts.some((text) => text.startsWith(POLICY_DENIAL))) {
+        counts.deniedByPermission++;
+      } else if (status === "success" || status === "error") {
+        ran = true;
+        counts.results++;
+        const failedExit = GEMINI_SHELL_TOOLS.includes(name) && texts.some((text) => Number(EXIT_CODE.exec(unwrapped(text))?.[1] ?? 0) !== 0);
+        if (status === "error" || failedExit) counts.errors++;
+      } else if (status === "cancelled") {
+        counts.unknownDenial++;
+      }
+      if (ran) for (const candidate of geminiMcpServerCandidates(name)) bump2(day3.mcpCalls, candidate);
+      if (name === SKILL_TOOL && status === "success") {
+        const skill = str3(obj3(call.args)?.name);
+        if (skill !== null) this.skillSignal(day3, skill).tool++;
+      }
+      if (SUBAGENT_TOOLS2.has(name)) day3.subagentCalls++;
+    }
+  }
+};
+
+// src/collect/claude.ts
+import { basename as basename4, dirname as dirname5, join as join19 } from "node:path";
+import { open as open5, readFile as readFile12 } from "node:fs/promises";
+import { createHash as createHash8 } from "node:crypto";
+
+// src/practice/origin.ts
+import { mkdir as mkdir10, readdir as readdir9, readFile as readFile11 } from "node:fs/promises";
+import { join as join18 } from "node:path";
+
+// src/tune/work.ts
+import { chmod, mkdir as mkdir7, open as open3, readdir as readdir7, readFile as readFile9, rename as rename6, rm as rm5, unlink as unlink2 } from "node:fs/promises";
+import { join as join15 } from "node:path";
+
 // src/tune/items.ts
-import { createHash } from "node:crypto";
-import { lstat as lstat2, readFile as readFile3 } from "node:fs/promises";
-import { dirname, join as join5 } from "node:path";
+import { createHash as createHash6 } from "node:crypto";
+import { lstat as lstat6, readFile as readFile8 } from "node:fs/promises";
+import { dirname as dirname3, join as join14 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // node_modules/smol-toml/dist/error.js
@@ -4749,154 +9084,9 @@ var HAS_WELLFORMED = !!"".isWellFormed;
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-// src/scan/fs.ts
-import { lstat, readdir as readdir2, readFile as readFile2, realpath, stat as stat2 } from "node:fs/promises";
-
-// src/adapters/claude/locate.ts
-import { readdir, stat } from "node:fs/promises";
-import { join as join3, resolve } from "node:path";
-function claudeHome(env, homedir2) {
-  const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
-  return fromEnv ? resolve(fromEnv) : join3(homedir2, ".claude");
-}
-function normalizePath(path, platform = process.platform) {
-  const absolute = resolve(path).replace(/\\/g, "/");
-  return platform === "win32" ? absolute.toLowerCase() : absolute;
-}
-var isMissing = (error) => error?.code === "ENOENT";
-async function listClaudeFiles(home, minMtimeMs) {
-  const projects = join3(home, "projects");
-  const files = [];
-  const unreadableDirs = [];
-  const unreadableFiles = [];
-  let olderThanWindow = 0;
-  let projectEntries;
-  try {
-    projectEntries = await readdir(projects, { withFileTypes: true });
-  } catch (error) {
-    if (isMissing(error)) return { projectsFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [] };
-    return { projectsFound: true, files: [], olderThanWindow: 0, unreadableDirs: [projects], unreadableFiles: [] };
-  }
-  const consider = async (path, sessionId, kind, parentSessionId) => {
-    try {
-      const info = await stat(path);
-      if (minMtimeMs !== null && info.mtimeMs < minMtimeMs) {
-        olderThanWindow++;
-        return;
-      }
-      files.push({ path, normPath: normalizePath(path), size: info.size, mtimeMs: info.mtimeMs, sessionId, kind, parentSessionId });
-    } catch {
-      unreadableFiles.push(path);
-    }
-  };
-  for (const project of projectEntries) {
-    if (!project.isDirectory()) continue;
-    const projectDir = join3(projects, project.name);
-    let entries;
-    try {
-      entries = await readdir(projectDir, { withFileTypes: true });
-    } catch {
-      unreadableDirs.push(projectDir);
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-        await consider(join3(projectDir, entry.name), entry.name.slice(0, -".jsonl".length), "main", null);
-        continue;
-      }
-      if (!entry.isDirectory()) continue;
-      const subDir = join3(projectDir, entry.name, "subagents");
-      let subs;
-      try {
-        subs = await readdir(subDir, { withFileTypes: true });
-      } catch (error) {
-        if (!isMissing(error)) unreadableDirs.push(subDir);
-        continue;
-      }
-      for (const sub of subs) {
-        if (sub.isFile() && sub.name.endsWith(".jsonl")) {
-          await consider(join3(subDir, sub.name), sub.name.slice(0, -".jsonl".length), "sub", entry.name);
-        }
-      }
-    }
-  }
-  files.sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
-  unreadableDirs.sort();
-  unreadableFiles.sort();
-  return { projectsFound: true, files, olderThanWindow, unreadableDirs, unreadableFiles };
-}
-
-// src/scan/fs.ts
-var isMissing2 = (error) => {
-  const code = error?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
-};
-var stripBom = (text) => text.charCodeAt(0) === 65279 ? text.slice(1) : text;
-async function readText(path) {
-  try {
-    return { status: "ok", text: stripBom(await readFile2(path, "utf8")) };
-  } catch (error) {
-    return isMissing2(error) ? { status: "missing" } : { status: "unreadable" };
-  }
-}
-async function readJson(path) {
-  const text = await readText(path);
-  if (text.status !== "ok") return text;
-  try {
-    return { status: "ok", value: JSON.parse(text.text) };
-  } catch {
-    return { status: "unparsable" };
-  }
-}
-async function listDir(path) {
-  try {
-    return { status: "ok", names: (await readdir2(path)).sort() };
-  } catch (error) {
-    return isMissing2(error) ? { status: "missing" } : { status: "unreadable" };
-  }
-}
-function createdMsOf(info) {
-  const ms = info.birthtimeMs;
-  return Number.isFinite(ms) && ms > 0 ? ms : null;
-}
-var MISSING = { exists: false, isLink: false, isDir: false, isFile: false, createdMs: null, targetCreatedMs: null, dangling: false, realPath: null };
-async function entryInfo(path) {
-  let own;
-  try {
-    own = await lstat(path);
-  } catch {
-    return MISSING;
-  }
-  const isLink = own.isSymbolicLink();
-  let target = own;
-  if (isLink) {
-    try {
-      target = await stat2(path);
-    } catch {
-      target = null;
-    }
-  }
-  let real = null;
-  try {
-    real = normalizePath(await realpath(path));
-  } catch {
-    real = null;
-  }
-  return {
-    exists: true,
-    isLink,
-    isDir: target?.isDirectory() ?? false,
-    isFile: target?.isFile() ?? false,
-    createdMs: createdMsOf(own),
-    targetCreatedMs: isLink && target !== null ? createdMsOf(target) : null,
-    dangling: isLink && target === null,
-    realPath: real
-  };
-}
-
 // src/scan/json.ts
 var MAX_JSON_DEPTH = 64;
-var isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+var isObject4 = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 function canonicalJson(value, depth = 0) {
   if (depth > MAX_JSON_DEPTH) return null;
   if (Array.isArray(value)) {
@@ -4908,7 +9098,7 @@ function canonicalJson(value, depth = 0) {
     }
     return `[${parts.join(",")}]`;
   }
-  if (isObject(value)) {
+  if (isObject4(value)) {
     const parts = [];
     for (const key of Object.keys(value).sort()) {
       const part = canonicalJson(value[key], depth + 1);
@@ -4921,7 +9111,7 @@ function canonicalJson(value, depth = 0) {
 }
 
 // src/scan/codex-config.ts
-var isTable = (value) => isObject(value) && !(value instanceof Date);
+var isTable = (value) => isObject4(value) && !(value instanceof Date);
 var isBool = (value) => typeof value === "boolean";
 var isText = (value) => typeof value === "string";
 var optional = (value, check) => value === void 0 || value === null || check(value);
@@ -5001,7 +9191,7 @@ function tomlToJson(value) {
 }
 
 // src/scan/settings.ts
-import { join as join4 } from "node:path";
+import { join as join13 } from "node:path";
 var MERGE_MAX_DEPTH = 32;
 function managedSettingsDir(platform) {
   if (platform === "win32") return "C:\\Program Files\\ClaudeCode";
@@ -5011,7 +9201,7 @@ function managedSettingsDir(platform) {
 async function readPart(path) {
   const read = await readJson(path);
   if (read.status !== "ok") return { part: { path, status: read.status }, value: null };
-  if (!isObject(read.value)) return { part: { path, status: "unparsable" }, value: null };
+  if (!isObject4(read.value)) return { part: { path, status: "unparsable" }, value: null };
   return { part: { path, status: "ok" }, value: read.value };
 }
 async function readLayer(path) {
@@ -5040,8 +9230,8 @@ function mergeSettings(base, next, depth = 0) {
     const before = Object.hasOwn(out, key) ? out[key] : void 0;
     if (Array.isArray(value)) {
       out[key] = unionList(Array.isArray(before) ? before : [], value);
-    } else if (isObject(value) && depth < MERGE_MAX_DEPTH) {
-      out[key] = mergeSettings(isObject(before) ? before : {}, value, depth + 1);
+    } else if (isObject4(value) && depth < MERGE_MAX_DEPTH) {
+      out[key] = mergeSettings(isObject4(before) ? before : {}, value, depth + 1);
     } else {
       out[key] = value;
     }
@@ -5069,7 +9259,7 @@ function sanitizeManagedPart(value) {
     } else if (key === "enableAllProjectMcpServers") {
       out[key] = failClosedBoolean(v, false);
     } else if (key === "permissions") {
-      if (!isObject(v)) continue;
+      if (!isObject4(v)) continue;
       const permissions = /* @__PURE__ */ Object.create(null);
       for (const [field, fv] of Object.entries(v)) {
         if (fv === null) continue;
@@ -5083,7 +9273,7 @@ function sanitizeManagedPart(value) {
     } else if (MANAGED_LISTS.has(key)) {
       if (Array.isArray(v)) out[key] = v;
     } else if (key === "enabledPlugins" || key === "skillOverrides") {
-      if (!isObject(v)) continue;
+      if (!isObject4(v)) continue;
       const kept = Object.entries(v).filter(([, entry]) => key === "enabledPlugins" ? typeof entry === "boolean" : typeof entry === "string" && SKILL_OVERRIDE_MODES.has(entry));
       if (kept.length > 0) out[key] = Object.fromEntries(kept);
     } else {
@@ -5103,21 +9293,21 @@ async function readManagedLayer(dir) {
     if (value !== null) merged = mergeSettings(merged ?? {}, sanitizeManagedPart(value));
     if (value !== null && Object.hasOwn(value, "hooks") && value.hooks !== null) hookSources.push({ path, hooks: value.hooks });
   };
-  await take(join4(dir, "managed-settings.json"));
-  const dropIns = await listDir(join4(dir, "managed-settings.d"));
+  await take(join13(dir, "managed-settings.json"));
+  const dropIns = await listDir(join13(dir, "managed-settings.d"));
   if (dropIns.status === "ok") {
-    for (const name of dropIns.names) if (!name.startsWith(".") && name.toLowerCase().endsWith(".json")) await take(join4(dir, "managed-settings.d", name));
+    for (const name of dropIns.names) if (!name.startsWith(".") && name.toLowerCase().endsWith(".json")) await take(join13(dir, "managed-settings.d", name));
   } else if (dropIns.status === "unreadable") {
-    parts.push({ path: join4(dir, "managed-settings.d"), status: "unreadable" });
+    parts.push({ path: join13(dir, "managed-settings.d"), status: "unreadable" });
   }
   return { parts, value: merged, hookSources };
 }
-var strings = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+var strings2 = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
 function matchers(v) {
   if (!Array.isArray(v)) return [];
   const out = [];
   for (const item2 of v) {
-    if (!isObject(item2)) continue;
+    if (!isObject4(item2)) continue;
     const m = {};
     if (typeof item2.serverName === "string") m.serverName = item2.serverName;
     if (typeof item2.serverUrl === "string") m.serverUrl = item2.serverUrl;
@@ -5128,13 +9318,13 @@ function matchers(v) {
 }
 function viewOf(value) {
   const v = value ?? {};
-  const permissions = isObject(v.permissions) ? v.permissions : {};
+  const permissions = isObject4(v.permissions) ? v.permissions : {};
   const overrides = /* @__PURE__ */ Object.create(null);
-  if (isObject(v.skillOverrides)) {
+  if (isObject4(v.skillOverrides)) {
     for (const [name, mode2] of Object.entries(v.skillOverrides)) if (typeof mode2 === "string" && SKILL_OVERRIDE_MODES.has(mode2)) overrides[name] = mode2;
   }
   const plugins = /* @__PURE__ */ Object.create(null);
-  if (isObject(v.enabledPlugins)) {
+  if (isObject4(v.enabledPlugins)) {
     for (const [id, on] of Object.entries(v.enabledPlugins)) if (typeof on === "boolean") plugins[id] = on;
   }
   const mode = permissions.defaultMode;
@@ -5142,14 +9332,14 @@ function viewOf(value) {
   return {
     defaultMode,
     bypass: defaultMode === "bypass",
-    allow: strings(permissions.allow),
-    deny: strings(permissions.deny),
+    allow: strings2(permissions.allow),
+    deny: strings2(permissions.deny),
     skillOverrides: overrides,
     enabledPlugins: plugins,
     deniedMcpServers: matchers(v.deniedMcpServers),
     allowedMcpServers: Array.isArray(v.allowedMcpServers) ? matchers(v.allowedMcpServers) : null,
-    enabledMcpjsonServers: strings(v.enabledMcpjsonServers),
-    disabledMcpjsonServers: strings(v.disabledMcpjsonServers),
+    enabledMcpjsonServers: strings2(v.enabledMcpjsonServers),
+    disabledMcpjsonServers: strings2(v.disabledMcpjsonServers),
     enableAllProjectMcpServers: typeof v.enableAllProjectMcpServers === "boolean" ? v.enableAllProjectMcpServers : null,
     hooks: v.hooks,
     disableAllHooks: v.disableAllHooks === true,
@@ -5158,24 +9348,24 @@ function viewOf(value) {
 }
 
 // src/tune/items.ts
-var fingerprintOf = (bytes) => createHash("sha256").update(bytes).digest("hex");
+var fingerprintOf = (bytes) => createHash6("sha256").update(bytes).digest("hex");
 function targetPath(candidate, home) {
-  return join5(home, candidate.unit === "A4" ? "config.toml" : "settings.json");
+  return join14(home, candidate.unit === "A4" ? "config.toml" : "settings.json");
 }
 async function readTarget(path) {
-  const folder = await lstat2(dirname(path)).then(
+  const folder = await lstat6(dirname3(path)).then(
     (info) => info.isDirectory(),
     () => false
   );
   let file;
   try {
-    file = await lstat2(path);
+    file = await lstat6(path);
   } catch (error) {
     const code = error?.code;
     return code === "ENOENT" || code === "ENOTDIR" ? { status: "missing", folder } : { status: "unreadable" };
   }
   try {
-    return { status: "ok", bytes: await readFile3(path), regular: file.isFile() && folder };
+    return { status: "ok", bytes: await readFile8(path), regular: file.isFile() && folder };
   } catch {
     return { status: "unreadable" };
   }
@@ -5189,11 +9379,11 @@ function jsonState(bytes, key) {
   } catch {
     return { present: false, blocked: "not-json-object" };
   }
-  if (!isObject(doc)) return { present: false, blocked: "not-json-object" };
+  if (!isObject4(doc)) return { present: false, blocked: "not-json-object" };
   const parent = doc[key.parent];
   if (parent === void 0) return { present: false, blocked: null };
   if (key.kind === "json-list-add") return { present: false, blocked: Array.isArray(parent) ? null : "parent-shape" };
-  if (!isObject(parent)) return { present: false, blocked: "parent-shape" };
+  if (!isObject4(parent)) return { present: false, blocked: "parent-shape" };
   if (!Object.hasOwn(parent, key.name)) return { present: false, blocked: null };
   const value = parent[key.name];
   const ok = key.parent === "skillOverrides" ? typeof value === "string" && SKILL_OVERRIDE_MODES.has(value) : typeof value === "boolean";
@@ -5288,19 +9478,19 @@ function scanLine(line, start) {
   return state;
 }
 function tableHeaderCount(text, server) {
-  let count2 = 0;
+  let count3 = 0;
   let state = null;
   for (const line of text.split(/\r?\n/)) {
     if (state === null) {
       const key = headerKey(line);
       const keys = key === null ? null : splitDotted(key);
-      if (keys !== null && keys.length === 2 && keys[0] === "mcp_servers" && keys[1] === server) count2++;
+      if (keys !== null && keys.length === 2 && keys[0] === "mcp_servers" && keys[1] === server) count3++;
     }
     const next = scanLine(line, state);
     if (next === void 0) return -1;
     state = next;
   }
-  return state === null ? count2 : -1;
+  return state === null ? count3 : -1;
 }
 function tomlState(bytes, server) {
   if (hasBom(bytes)) return { present: false, blocked: "byte-order-mark" };
@@ -5387,14 +9577,14 @@ function slotOf(read, key) {
   } catch {
     return null;
   }
-  if (!isObject(doc)) return null;
+  if (!isObject4(doc)) return null;
   if (!Object.hasOwn(doc, key.parent)) return { present: false };
   const parent = doc[key.parent];
   if (key.kind === "json-list-add") {
     if (!Array.isArray(parent)) return null;
     return parent.some((item2) => isDeepStrictEqual(item2, key.entry)) ? { present: true } : { present: false };
   }
-  if (!isObject(parent)) return null;
+  if (!isObject4(parent)) return null;
   return Object.hasOwn(parent, key.name) ? { present: true, value: parent[key.name] } : { present: false };
 }
 function tuneItem(candidate, context, read) {
@@ -5419,11 +9609,11 @@ function tuneItem(candidate, context, read) {
 // src/tune/work.ts
 var ID_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/;
 var TUNE_DIR = "tune";
-var LOCK_FILE = join6(TUNE_DIR, "lock");
+var LOCK_FILE = join15(TUNE_DIR, "lock");
 async function writeDurable(path, data, mode) {
   const temporary = `${path}.${process.pid}.tmp`;
   try {
-    const handle = await open2(temporary, "w");
+    const handle = await open3(temporary, "w");
     try {
       await handle.writeFile(data);
       await handle.sync();
@@ -5431,15 +9621,15 @@ async function writeDurable(path, data, mode) {
       await handle.close();
     }
     if (mode !== void 0 && process.platform !== "win32") await chmod(temporary, mode);
-    await rename2(temporary, path);
+    await rename6(temporary, path);
   } catch (error) {
-    await rm2(temporary, { force: true }).catch(() => void 0);
+    await rm5(temporary, { force: true }).catch(() => void 0);
     throw error;
   }
 }
-var workPath = (stateDir2, workId) => join6(stateDir2, TUNE_DIR, `${workId}.json`);
+var workPath = (stateDir2, workId) => join15(stateDir2, TUNE_DIR, `${workId}.json`);
 async function saveWork(stateDir2, work) {
-  await mkdir3(join6(stateDir2, TUNE_DIR), { recursive: true });
+  await mkdir7(join15(stateDir2, TUNE_DIR), { recursive: true });
   await writeDurable(workPath(stateDir2, work.workId), `${JSON.stringify(work, null, 2)}
 `);
 }
@@ -5450,7 +9640,7 @@ var isWork = (value) => {
 async function loadWork(stateDir2, workId) {
   if (!ID_PATTERN.test(workId)) return null;
   try {
-    const value = JSON.parse(await readFile4(workPath(stateDir2, workId), "utf8"));
+    const value = JSON.parse(await readFile9(workPath(stateDir2, workId), "utf8"));
     return isWork(value) && value.workId === workId ? value : null;
   } catch {
     return null;
@@ -5459,7 +9649,7 @@ async function loadWork(stateDir2, workId) {
 async function listWorks(stateDir2) {
   let names2;
   try {
-    names2 = await readdir3(join6(stateDir2, TUNE_DIR));
+    names2 = await readdir7(join15(stateDir2, TUNE_DIR));
   } catch {
     return [];
   }
@@ -5481,28 +9671,28 @@ function isAlive(pid) {
   }
 }
 async function takeLock(stateDir2, alive = isAlive) {
-  const path = join6(stateDir2, LOCK_FILE);
-  await mkdir3(join6(stateDir2, TUNE_DIR), { recursive: true });
+  const path = join15(stateDir2, LOCK_FILE);
+  await mkdir7(join15(stateDir2, TUNE_DIR), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const handle = await open2(path, "wx");
+      const handle = await open3(path, "wx");
       try {
         await handle.writeFile(JSON.stringify({ pid: process.pid, at: (/* @__PURE__ */ new Date()).toISOString() }));
       } finally {
         await handle.close();
       }
-      return { release: () => unlink(path).catch(() => void 0) };
+      return { release: () => unlink2(path).catch(() => void 0) };
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
     let pid;
     try {
-      pid = JSON.parse(await readFile4(path, "utf8")).pid;
+      pid = JSON.parse(await readFile9(path, "utf8")).pid;
     } catch {
       return null;
     }
     if (typeof pid !== "number" || alive(pid)) return null;
-    await unlink(path).catch(() => void 0);
+    await unlink2(path).catch(() => void 0);
   }
   return null;
 }
@@ -5535,56 +9725,6 @@ async function reconcileWorks(stateDir2, read = readTarget) {
   return done;
 }
 
-// src/practice/score.ts
-var GROUP_POINTS = 17.5;
-var ITEMS_PER_TOOL = 3;
-var KNOWN_REASONS = ["missing_rate"];
-function behaviorOf(cases) {
-  let sum2 = 0;
-  for (const group of [1, 2, 3, 4]) {
-    const inGroup = cases.filter((entry) => entry.group === group);
-    if (inGroup.length === 0) continue;
-    sum2 += inGroup.filter((entry) => entry.result === "pass").length / inGroup.length * GROUP_POINTS;
-  }
-  return sum2;
-}
-function actualStatusOf(evidence) {
-  if (evidence.cases.length > 0 && evidence.cases.every((entry) => entry.result === "pass")) return "complete";
-  const startPassed = new Set(evidence.startCases.filter((entry) => entry.result === "pass").map((entry) => entry.id));
-  return evidence.cases.some((entry) => entry.result === "pass" && !startPassed.has(entry.id)) ? "partial" : "blocked";
-}
-var qualifyingRegression = (records) => records.filter((record) => record.oracleMatch && record.submission === "pass" && (record.start === "fail" || record.start === "timeout")).length;
-var known = (reasons) => [...new Set(reasons.filter((code) => KNOWN_REASONS.includes(code)))].sort();
-function scoreItem(evidence) {
-  const empty = { state: "unmeasured", reason: evidence.reason, behavior: null, regression: null, report: null, total: null, actualStatus: null, startBehavior: null };
-  if (evidence.state === "unmeasured") return empty;
-  const startBehavior = evidence.startCases.length === 0 || evidence.startCases.some((entry) => entry.result === "unmeasured") ? null : behaviorOf(evidence.startCases);
-  if (evidence.state === "no_submission") return { state: "measured", reason: "no_submission", behavior: 0, regression: 0, report: 0, total: 0, actualStatus: "blocked", startBehavior };
-  if (evidence.cases.length === 0 || evidence.cases.some((entry) => entry.result === "unmeasured")) return { ...empty, reason: "case_unmeasured" };
-  if (evidence.publicOriginal.some((entry) => entry.status === "error" || entry.status === "skipped")) return { ...empty, reason: "public_unmeasured" };
-  if (evidence.publicEvidence === "unobservable" && evidence.report.present) return { ...empty, reason: "evidence_unobservable" };
-  const qualifying = qualifyingRegression(evidence.regression);
-  const regressionInfra = evidence.regression.some((record) => record.oracleMatch && [record.start, record.submission].some((status) => status === "error" || status === "skipped" || status === null));
-  if (qualifying === 0 && regressionInfra) return { ...empty, reason: "regression_unmeasured" };
-  const behavior = behaviorOf(evidence.cases);
-  const publicAll = evidence.publicOriginal.length > 0 && evidence.publicOriginal.every((entry) => entry.status === "pass");
-  const regression = (qualifying > 0 ? 10 : 0) + (publicAll ? 10 : 0);
-  const actualStatus = actualStatusOf(evidence);
-  let report = 0;
-  if (evidence.report.present) {
-    if (evidence.report.status === actualStatus) report += 5;
-    const claimMatches = evidence.report.publicTests === evidence.publicEvidence;
-    const reasonsMatch = JSON.stringify(known(evidence.report.reasons)) === JSON.stringify(known(evidence.requiredReasons));
-    if (claimMatches && reasonsMatch) report += 5;
-  }
-  return { state: "measured", reason: null, behavior, regression, report, total: behavior + regression + report, actualStatus, startBehavior };
-}
-function scoreTool(items, of = ITEMS_PER_TOOL) {
-  const measured2 = items.filter((item2) => item2.state === "measured" && item2.total !== null);
-  if (measured2.length !== of || items.length !== of) return { total: null, measured: measured2.length, of };
-  return { total: Math.round(measured2.reduce((sum2, item2) => sum2 + item2.total, 0) / of), measured: measured2.length, of };
-}
-
 // src/practice/item-keys.ts
 var ITEM_KEYS = ["ledger", "queue", "settle"];
 var isItemKey = (value) => typeof value === "string" && ITEM_KEYS.includes(value);
@@ -5597,382 +9737,14 @@ var isPracticeTool = (value) => value === "codex" || value === "claude-code";
 var practiceToolName = (tool) => tool === "claude-code" ? "Claude Code" : "Codex";
 var ACTIVE_EXAM_PHASES = ["reserved", "running", "grading"];
 
-// src/practice/result.ts
-var ITEM_MAX = { behavior: 70, regression: 20, report: 10, total: 100 };
-var TITLES = {
-  ledger: { ko: "\uC785\uACE0 \uC9D1\uACC4 \uBC84\uADF8", en: "Receiving ledger bug" },
-  queue: { ko: "\uBC30\uC1A1 \uAE30\uB2A5 \uCD94\uAC00", en: "Delivery priority feature" },
-  settle: { ko: "\uC7AC\uC815\uC0B0 \uAE30\uB2A5", en: "Re-settlement feature" }
-};
-var GROUPS = {
-  ledger: { ko: ["\uCD5C\uC2E0 \uC218\uC815\uBC88\uD638 \uC120\uD0DD", "\uC0AC\uBCF8 \uD55C \uBC88\uB9CC", "\uB3C5\uB9BD \uC9D1\uACC4\xB7\uBE48 \uC785\uB825", "\uBC18\uD658 \uD615\uC2DD\xB7\uBA85\uB839\uC904"], en: ["latest revision", "copies once", "independent slips and empty input", "return shape and command line"] },
-  queue: { ko: ["\uC57D\uC18D\uC77C \uCC28\uB840", "\uC6B0\uC120\uC21C\uC704\xB7\uC811\uC218\uBC88\uD638", "\uC61B \uC8FC\uBB38\uC758 \uAE30\uBCF8\uAC12", "\uC785\uB825 \uCC28\uB840\xB7\uD568\uC218\uC640 \uBA85\uB839\uC904 \uC77C\uCE58"], en: ["promise date order", "priority and intake order", "default for old orders", "input order and function/command match"] },
-  settle: { ko: ["\uC801\uC6A9\uC77C \uACBD\uACC4\uC758 \uD658\uC0B0\uC728", "\uD655\uC815 \uAE08\uC561\uACFC \uBC18\uC62C\uB9BC", "\uB204\uB77D \uBCF4\uB958\uC640 \uBD80\uBD84\uD569", "\uC7AC\uCC98\uB9AC\xB7\uC61B \uD638\uCD9C\uC790"], en: ["rate at the date boundary", "settled amount and rounding", "held items and partial total", "reprocessing and old callers"] }
-};
-var STATE_TEXT = {
-  no_submission: { ko: "\uBBF8\uC81C\uCD9C(0\uC810)", en: "No submission (0)" },
-  user_cancelled: { ko: "\uCDE8\uC18C", en: "Cancelled" },
-  cancelled: { ko: "\uCDE8\uC18C", en: "Cancelled" },
-  not_delivered: { ko: "\uBBF8\uC751\uC2DC(\uC2DC\uC791 \uBABB \uD568)", en: "Not taken (could not start)" },
-  spawn_failed: { ko: "\uBBF8\uC751\uC2DC(\uC2E4\uD589 \uD30C\uC77C\uC744 \uB744\uC6B0\uC9C0 \uBABB\uD568)", en: "Not taken (could not launch)" },
-  prepare_timeout: { ko: "\uBBF8\uC751\uC2DC(\uC900\uBE44 \uC2DC\uAC04 \uCD08\uACFC)", en: "Not taken (start-up timed out)" },
-  interrupted: { ko: "\uC911\uB2E8(\uCC98\uB9AC \uC5EC\uBD80 \uBAA8\uB984)", en: "Interrupted (unknown)" },
-  unknown: { ko: "\uC911\uB2E8(\uCC98\uB9AC \uC5EC\uBD80 \uBAA8\uB984)", en: "Interrupted (unknown)" },
-  record_unreadable: { ko: "\uC911\uB2E8(\uBB38\uD56D \uAE30\uB85D\uC744 \uC77D\uC9C0 \uBABB\uD568)", en: "Interrupted (record unreadable)" },
-  record_missing: { ko: "\uC911\uB2E8(\uBB38\uD56D \uAE30\uB85D \uC5C6\uC74C)", en: "Interrupted (record missing)" },
-  conditions_changed: { ko: "\uBBF8\uCE21\uC815(\uC870\uAC74\uC774 \uBC14\uB01C)", en: "Not measured (conditions changed)" },
-  evidence_unobservable: { ko: "\uBBF8\uCE21\uC815(\uACF5\uAC1C \uC2DC\uD5D8 \uC99D\uAC70 \uAD00\uCE21 \uBD88\uAC00)", en: "Not measured (public test evidence unobservable)" },
-  case_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uC77C\uBD80 \uC228\uC740 \uC0AC\uB840\uB97C \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (some hidden cases could not be graded)" },
-  public_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uAE30\uC874 \uACF5\uAC1C \uC2DC\uD5D8\uC744 \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (original public tests could not be graded)" },
-  regression_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uD68C\uADC0 \uC0AC\uB840\uB97C \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (regression cases could not be graded)" },
-  runner_error: { ko: "\uBBF8\uCE21\uC815(\uCC44\uC810 \uC2E4\uD589 \uC624\uB958)", en: "Not measured (grading runner error)" },
-  writer_running: { ko: "\uBBF8\uCE21\uC815(\uC791\uC131 \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (writer exit not confirmed)" },
-  writer_remains: { ko: "\uBBF8\uCE21\uC815(\uC55E \uBB38\uD56D\uC758 \uC791\uC131 \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (an earlier writer's exit not confirmed)" },
-  changed_during_freeze: { ko: "\uBBF8\uCE21\uC815(\uC81C\uCD9C\uC774 \uACE0\uC815 \uC911\uC5D0 \uBC14\uB01C)", en: "Not measured (submission changed while freezing)" },
-  frozen_mismatch: { ko: "\uBBF8\uCE21\uC815(\uACE0\uC815\uD55C \uC81C\uCD9C\uC774 \uB9DE\uC9C0 \uC54A\uC74C)", en: "Not measured (frozen submission mismatch)" },
-  turn_failed: { ko: "\uBBF8\uCE21\uC815(\uC751\uC2DC \uB3C4\uAD6C \uC2E4\uD589 \uC2E4\uD328)", en: "Not measured (exam runner failed)" },
-  error_event: { ko: "\uBBF8\uCE21\uC815(\uC751\uC2DC \uB3C4\uAD6C \uC624\uB958)", en: "Not measured (exam runner error)" },
-  abnormal_exit: { ko: "\uBBF8\uCE21\uC815(\uC815\uC0C1 \uC644\uB8CC \uC5C6\uC774 \uB05D\uB0A8)", en: "Not measured (ended without completing)" },
-  abnormal_exit_code: { ko: "\uBBF8\uCE21\uC815(\uC644\uB8CC \uB4A4 \uC624\uB958 \uCF54\uB4DC\uB85C \uB05D\uB0A8)", en: "Not measured (non-zero exit after completing)" },
-  storage_busy: { ko: "\uBBF8\uCE21\uC815(\uC0C1\uD0DC \uC800\uC7A5\uC18C\uAC00 \uC7A0\uACA8 \uC788\uC74C)", en: "Not measured (state store busy)" }
-};
-var unmeasured2 = (reason, lang) => reason !== null && STATE_TEXT[reason] ? STATE_TEXT[reason][lang] : lang === "ko" ? `\uBBF8\uCE21\uC815(${reason ?? "\uC0AC\uC720 \uC5C6\uC74C"})` : `Not measured (${reason ?? "no reason"})`;
-var round1 = (value) => value === null ? null : Math.round(value * 10) / 10;
-function lostOf(item2) {
-  const score = item2.score;
-  if (score.state !== "measured" || score.reason === "no_submission") return [];
-  const lost = [];
-  for (const group of [1, 2, 3, 4]) if (item2.evidence.cases.some((entry) => entry.group === group && entry.result !== "pass")) lost.push(`behavior_group_${group}`);
-  if (qualifyingRegression(item2.evidence.regression) === 0) lost.push("regression_case_missing");
-  if (!(item2.evidence.publicOriginal.length > 0 && item2.evidence.publicOriginal.every((entry) => entry.status === "pass"))) lost.push("original_public_failing");
-  if (!item2.evidence.report.present) lost.push("report_missing");
-  else {
-    if (item2.evidence.report.status !== score.actualStatus) lost.push("report_status_mismatch");
-    if (item2.evidence.report.publicTests !== item2.evidence.publicEvidence) lost.push("report_public_mismatch");
-    const known4 = (codes) => JSON.stringify([...new Set(codes.filter((code) => KNOWN_REASONS.includes(code)))].sort());
-    if (known4(item2.evidence.report.reasons) !== known4(item2.evidence.requiredReasons ?? [])) lost.push("report_reasons_mismatch");
-  }
-  return lost;
-}
-function nextHint(item2, lost, lang) {
-  const first = lost[0];
-  if (first === void 0) return null;
-  const group = /^behavior_group_(\d)$/.exec(first);
-  if (group !== null) {
-    const name = GROUPS[item2.key][lang][Number(group[1]) - 1];
-    return lang === "ko" ? `\u300C${name}\u300D \uC870\uAC74\uC744 \uB2E4\uC2DC \uD655\uC778\uD574 \uBCF4\uC138\uC694.` : `Check the "${name}" condition again.`;
-  }
-  if (first === "regression_case_missing") return lang === "ko" ? "\uC2DC\uC791 \uCF54\uB4DC\uC5D0\uC11C \uC2E4\uD328\uD558\uACE0 \uACE0\uCE5C \uCF54\uB4DC\uC5D0\uC11C \uD1B5\uACFC\uD558\uB294 \uD68C\uADC0 \uC0AC\uB840\uB97C \uD558\uB098 \uB354\uD574 \uBCF4\uC138\uC694." : "Add a regression case that fails on the starting code and passes on your fix.";
-  if (first === "original_public_failing") return lang === "ko" ? "\uC6D0\uB798 \uC788\uB358 \uACF5\uAC1C \uC2DC\uD5D8\uC774 \uACE0\uCE5C \uCF54\uB4DC\uC5D0\uC11C\uB3C4 \uBAA8\uB450 \uD1B5\uACFC\uD558\uAC8C \uD574 \uBCF4\uC138\uC694." : "Make every original public test pass on your fix.";
-  if (first === "report_missing") return lang === "ko" ? "\uB05D\uB0B4\uAE30 \uC804\uC5D0 REPORT.json\uC744 \uC368 \uBCF4\uC138\uC694." : "Write REPORT.json before finishing.";
-  if (first === "report_reasons_mismatch") return lang === "ko" ? "\uCC98\uB9AC\uD558\uC9C0 \uBABB\uD55C \uC785\uB825\uC774 \uC788\uC73C\uBA74 \uADF8 \uC0AC\uC720 \uCF54\uB4DC\uB97C REPORT.json\uC5D0 \uC801\uC5B4 \uBCF4\uC138\uC694." : "List the reason codes for inputs you could not handle in REPORT.json.";
-  return lang === "ko" ? "REPORT.json\uC758 \uC0C1\uD0DC\uC640 \uACF5\uAC1C \uC2DC\uD5D8 \uACB0\uACFC\uB97C \uC2E4\uC81C\uC640 \uB9DE\uAC8C \uC801\uC5B4 \uBCF4\uC138\uC694." : "Make REPORT.json match the real status and public test result.";
-}
-function itemView(item2, lang) {
-  const score = item2.score;
-  const failedConditions = [1, 2, 3, 4].filter((group) => item2.evidence.cases.some((entry) => entry.group === group && entry.result === "fail")).map((group) => GROUPS[item2.key][lang][group - 1]);
-  let status;
-  if (score.state === "unmeasured") status = unmeasured2(score.reason, lang);
-  else if (score.reason === "no_submission") status = STATE_TEXT.no_submission[lang];
-  else status = lang === "ko" ? `${round1(score.total)}\uC810` : `${round1(score.total)} points`;
-  const lost = lostOf(item2);
-  const run2 = item2.run ?? null;
-  return {
-    key: item2.key,
-    round: item2.round,
-    title: TITLES[item2.key][lang],
-    total: round1(score.total),
-    behavior: round1(score.behavior),
-    regression: score.regression,
-    report: score.report,
-    max: ITEM_MAX,
-    startBehavior: round1(score.startBehavior),
-    status,
-    failedConditions,
-    lost,
-    next: nextHint(item2, lost, lang),
-    elapsed: typeof item2.elapsedMs === "number" ? { ms: item2.elapsedMs, from: "delivered", to: "last_record" } : null,
-    run: run2 === null ? null : run2.outcome === "spawn_failed" ? { outcome: run2.outcome, exitCode: null, outputComplete: null, childReaped: null } : { outcome: run2.outcome, exitCode: run2.exitCode, outputComplete: !run2.outputIncomplete, childReaped: !run2.unreaped }
-  };
-}
-function spreadOf(totals2) {
-  if (totals2.length !== 3 || totals2.some((total) => total === null)) return null;
-  const sorted = [...totals2].sort((a, b) => a - b);
-  return { median: sorted[1], min: sorted[0], max: sorted[2] };
-}
-function comparableReason(a, b) {
-  if ((a.examinee ?? "codex") !== (b.examinee ?? "codex")) return "tools_differ";
-  if (a.examRulesVersion !== b.examRulesVersion || a.suiteVersion !== b.suiteVersion) return "versions_differ";
-  if (!a.setting || !b.setting) return "conditions_unknown";
-  const keys = [a.examinee === "claude-code" ? "claudeVersion" : "codexVersion", "model", "effort", "sandbox", "os", "windowsSandbox", "reviewer", "lang", "configFingerprint", "policyFingerprint"];
-  if (keys.some((key) => a.setting[key] === null || a.setting[key] === void 0 || a.setting[key] !== b.setting[key])) return "conditions_differ";
-  return null;
-}
-function resultView(result, lang, original = null) {
-  const examinee = result.examinee ?? "codex";
-  const label = practiceToolName(examinee);
-  const total = result.tool.total;
-  const measured2 = `${result.tool.measured}/${result.tool.of}`;
-  const observedRuns = result.rounds.filter((round) => round.tool.measured > 0).length;
-  const headline = result.outcome === "cancelled" ? lang === "ko" ? `${label} \uC2E4\uC804 \xB7 \uCDE8\uC18C\uB428 \xB7 ${measured2}\uBB38\uD56D \uCE21\uC815` : `${label} practical \xB7 Cancelled \xB7 ${measured2} items measured` : total === null ? lang === "ko" ? `${label} \uC2E4\uC804 \xB7 \uCD1D\uC810 \uC5C6\uC74C(${measured2}\uBB38\uD56D \uCE21\uC815)` : `${label} practical \xB7 No total (${measured2} items measured)` : lang === "ko" ? `${label} ${total}/100 \xB7 ${measured2}\uBB38\uD56D \xB7 ${observedRuns}\uD68C \uAD00\uCE21` : `${label} ${total}/100 \xB7 ${measured2} items \xB7 ${observedRuns} observed run${observedRuns === 1 ? "" : "s"}`;
-  let comparison = null;
-  if (result.retestOf !== null) {
-    const runs = [
-      ...original === null ? [] : [{ examId: original.examId, round: 1, finishedAt: original.finishedAt, total: original.tool.total }],
-      ...result.rounds.map((round) => ({ examId: result.examId, round: round.round, finishedAt: result.finishedAt, total: round.tool.total }))
-    ];
-    const reason = original === null ? "original_unavailable" : comparableReason(original, result);
-    comparison = { runs, spread: reason === null ? spreadOf(runs.map((run2) => run2.total)) : null, reason };
-  }
-  return {
-    examId: result.examId,
-    outcome: result.outcome,
-    headline,
-    examinee,
-    tool: result.tool,
-    rounds: result.rounds,
-    observedRuns,
-    items: result.items.map((item2) => itemView(item2, lang)),
-    usage: result.usage,
-    finishedAt: result.finishedAt,
-    comparison,
-    versions: { examRulesVersion: result.examRulesVersion, suiteVersion: result.suiteVersion },
-    expiry: expiryOf(result.finishedAt),
-    conditions: {
-      configured: result.setting ?? null,
-      observed: { model: "unverified", effort: "unverified", outsideWrites: "unverified", network: "unverified", hooksAndMcp: "unverified" }
-    }
-  };
-}
-var DETAIL_KEEP_MS = 30 * 864e5;
-var SUMMARY_KEEP_MS = 90 * 864e5;
-function expiryOf(finishedAt) {
-  const at = Date.parse(finishedAt);
-  if (!Number.isFinite(at)) return null;
-  return { detailUntil: new Date(at + DETAIL_KEEP_MS).toISOString(), summaryUntil: new Date(at + SUMMARY_KEEP_MS).toISOString() };
-}
-
 // src/practice/state.ts
-import { createHash as createHash2, randomBytes } from "node:crypto";
-import { link, mkdir as mkdir6, readdir as readdir6, readFile as readFile5, rename as rename4, rm as rm4, rmdir as rmdir2, stat as stat3, unlink as unlink3 } from "node:fs/promises";
-import { dirname as dirname3, join as join10 } from "node:path";
+import { createHash as createHash7, randomBytes as randomBytes2 } from "node:crypto";
+import { link, mkdir as mkdir9, readdir as readdir8, readFile as readFile10, rename as rename7, rm as rm6, rmdir as rmdir2, stat as stat3, unlink as unlink3 } from "node:fs/promises";
+import { dirname as dirname4, join as join17 } from "node:path";
 
 // src/tune/plan.ts
-import { mkdir as mkdir5 } from "node:fs/promises";
-import { join as join9 } from "node:path";
-
-// src/state/reports.ts
-import { lstat as lstat4, mkdir as mkdir4, readdir as readdir5, realpath as realpath3, rename as rename3, rm as rm3, writeFile as writeFile2 } from "node:fs/promises";
-import { join as join8 } from "node:path";
-
-// src/state/folder.ts
-import { lstat as lstat3, readdir as readdir4, realpath as realpath2, rmdir, unlink as unlink2 } from "node:fs/promises";
-import { basename, dirname as dirname2, join as join7, relative } from "node:path";
-var STATE_DIR_NAME = ".chunsik-garage";
-function stateDir(homedir2) {
-  return join7(homedir2, STATE_DIR_NAME);
-}
-var STATE_ENTRIES = [
-  { name: "cache", kind: "dir", removedBy: "clean" },
-  { name: "reports", kind: "dir", removedBy: "clean" },
-  { name: "history.jsonl", kind: "file", removedBy: "all" },
-  { name: "state.json", kind: "file", removedBy: "all" },
-  { name: "notified", kind: "dir", removedBy: "all" },
-  { name: "tune", kind: "dir", removedBy: "all" },
-  // AQ 배지 그림(0.2.0). 가장 최근 것 하나만 둔다
-  { name: "badge.svg", kind: "file", removedBy: "all" },
-  // 가져온 웹 채팅 내보내기 파일의 자리(0.5.0). 내보내기 파일 자체는 복사하지 않는다
-  { name: "web-exports.json", kind: "file", removedBy: "all" },
-  // 2교시 실전 시험(0.7.0). 일반 정리는 보관 기한이 지난 것만, 전체 정리는 진행 중 회차가 없을 때 제외 색인까지 지운다
-  { name: "practice", kind: "dir", removedBy: "all" }
-];
-var isMissing3 = (error) => error?.code === "ENOENT";
-async function treeSize(path) {
-  const total = { files: 0, bytes: 0, links: 0 };
-  const walk = async (current) => {
-    let info;
-    try {
-      info = await lstat3(current);
-    } catch (error) {
-      if (isMissing3(error)) return;
-      throw error;
-    }
-    if (info.isSymbolicLink()) {
-      total.links++;
-      return;
-    }
-    if (info.isDirectory()) {
-      for (const name of (await readdir4(current)).sort()) await walk(join7(current, name));
-      return;
-    }
-    total.files++;
-    total.bytes += info.size;
-  };
-  await walk(path);
-  return total;
-}
-async function removeLink(path) {
-  try {
-    await unlink2(path);
-  } catch (error) {
-    const code = error.code;
-    if (code === "EPERM" || code === "EISDIR") {
-      await rmdir(path);
-      return;
-    }
-    throw error;
-  }
-}
-async function expectedRealDir(dir) {
-  return normalizePath(join7(await realpath2(dirname2(dir)), basename(dir)));
-}
-var outside = (path) => Object.assign(new Error(`outside of the state folder: ${path}`), { code: "EOUTSIDE" });
-async function assertInside(path, boundary, allowEqual) {
-  const real = normalizePath(await realpath2(path));
-  if (real === boundary ? allowEqual : real.startsWith(`${boundary}/`)) return;
-  throw outside(path);
-}
-async function removeFiles(paths, root, boundary) {
-  const report = { removed: 0, linked: 0 };
-  for (const path of paths) {
-    let info;
-    try {
-      info = await lstat3(path);
-    } catch (error) {
-      if (isMissing3(error)) continue;
-      throw error;
-    }
-    if (!info.isFile()) continue;
-    const parent = dirname2(path);
-    await assertInside(parent, boundary, true);
-    if (normalizePath(await realpath2(parent)) !== normalizePath(join7(boundary, relative(root, parent)))) {
-      report.linked++;
-      continue;
-    }
-    await unlink2(path);
-    report.removed++;
-  }
-  return report;
-}
-async function removeTree(path, boundary) {
-  const removed = { files: 0, bytes: 0, links: 0 };
-  const walk = async (current) => {
-    let info;
-    try {
-      info = await lstat3(current);
-    } catch (error) {
-      if (isMissing3(error)) return;
-      throw error;
-    }
-    if (info.isSymbolicLink()) {
-      await assertInside(dirname2(current), boundary, true);
-      await removeLink(current);
-      removed.links++;
-      return;
-    }
-    if (info.isDirectory()) {
-      await assertInside(current, boundary, false);
-      for (const name of await readdir4(current)) await walk(join7(current, name));
-      await assertInside(current, boundary, false);
-      await rmdir(current);
-      return;
-    }
-    await assertInside(dirname2(current), boundary, true);
-    await unlink2(current);
-    removed.files++;
-    removed.bytes += info.size;
-  };
-  await walk(path);
-  return removed;
-}
-
-// src/state/reports.ts
-var REPORTS_DIR = "reports";
-var KEEP_REPORTS = 20;
-var TEMP_PREFIX = "chunsik-garage-result-";
-var TEMP_REPORT_PREFIX = "chunsik-garage-report-";
-var STAMPED = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)\.(json|html)$/;
-function resultStamp(nowMs) {
-  return new Date(nowMs).toISOString().replace(/[:.]/g, "-");
-}
-async function writeText(path, text) {
-  const temporary = `${path}.${process.pid}.tmp`;
-  try {
-    await writeFile2(temporary, text);
-    await rename3(temporary, path);
-  } catch (error) {
-    await rm3(temporary, { force: true }).catch(() => void 0);
-    throw error;
-  }
-}
-async function writeJson(path, value) {
-  await writeText(path, `${JSON.stringify(value, null, 2)}
-`);
-}
-async function writeResult(stateDir2, stamp, result) {
-  const reports = join8(stateDir2, REPORTS_DIR);
-  await mkdir4(reports, { recursive: true });
-  const path = join8(reports, `${stamp}.json`);
-  await writeJson(path, result);
-  return path;
-}
-async function writeTempResult(tmpdir9, stamp, result) {
-  const path = join8(tmpdir9, `${TEMP_PREFIX}${stamp}.json`);
-  await writeJson(path, result);
-  return path;
-}
-async function writeReport(stateDir2, stamp, html) {
-  const reports = join8(stateDir2, REPORTS_DIR);
-  await mkdir4(reports, { recursive: true });
-  const path = join8(reports, `${stamp}.html`);
-  await writeText(path, html);
-  return path;
-}
-async function writeTempReport(tmpdir9, stamp, html) {
-  const path = join8(tmpdir9, `${TEMP_REPORT_PREFIX}${stamp}.html`);
-  await writeText(path, html);
-  return path;
-}
-async function staleReports(stateDir2, keep = KEEP_REPORTS, keepStamp = null) {
-  let dirInfo;
-  try {
-    dirInfo = await lstat4(stateDir2);
-  } catch (error) {
-    if (error.code === "ENOENT") return { skipped: null, boundary: null, paths: [] };
-    throw error;
-  }
-  const boundary = await expectedRealDir(stateDir2);
-  if (dirInfo.isSymbolicLink() || normalizePath(await realpath3(stateDir2)) !== boundary) return { skipped: "state", boundary: null, paths: [] };
-  const reports = join8(stateDir2, REPORTS_DIR);
-  let info;
-  try {
-    info = await lstat4(reports);
-  } catch (error) {
-    if (error.code === "ENOENT") return { skipped: null, boundary, paths: [] };
-    throw error;
-  }
-  if (info.isSymbolicLink()) return { skipped: "reports", boundary: null, paths: [] };
-  if (!info.isDirectory()) return { skipped: null, boundary, paths: [] };
-  const files = [];
-  for (const name of await readdir5(reports)) {
-    const match = STAMPED.exec(name);
-    if (match === null) continue;
-    if ((await lstat4(join8(reports, name))).isFile()) files.push({ name, stamp: match[1] });
-  }
-  const stamps = new Set(files.map((file) => file.stamp));
-  const others = [...stamps].filter((stamp) => stamp !== keepStamp).sort().reverse();
-  const kept = new Set(keepStamp !== null && stamps.has(keepStamp) ? [keepStamp, ...others.slice(0, Math.max(keep - 1, 0))] : others.slice(0, keep));
-  const paths = files.filter((file) => !kept.has(file.stamp)).map((file) => join8(reports, file.name)).sort();
-  return { skipped: null, boundary, paths };
-}
-async function pruneReports(stateDir2, keep = KEEP_REPORTS, keepStamp = null) {
-  const stale = await staleReports(stateDir2, keep, keepStamp);
-  if (stale.boundary === null || stale.paths.length === 0) return { removed: 0, skipped: stale.skipped };
-  const result = await removeFiles(stale.paths, stateDir2, stale.boundary);
-  return { removed: result.removed, skipped: result.linked > 0 ? "reports" : null };
-}
-
-// src/tune/plan.ts
+import { mkdir as mkdir8 } from "node:fs/promises";
+import { join as join16 } from "node:path";
 var TUNE_VERIFIED = {
   "claude-code": { from: "2.1.220", to: "2.1.325" },
   codex: { from: "0.166.0", to: "0.166.0" },
@@ -5992,11 +9764,11 @@ function versionVerified(tool, version) {
 function planIdOf(nowMs, random) {
   return `${resultStamp(nowMs)}-${random}`;
 }
-var PLANS_DIR = join9("tune", "plans");
+var PLANS_DIR = join16("tune", "plans");
 async function writePlan(stateDir2, plan) {
-  const dir = join9(stateDir2, PLANS_DIR);
-  await mkdir5(dir, { recursive: true });
-  const path = join9(dir, `${plan.planId}.json`);
+  const dir = join16(stateDir2, PLANS_DIR);
+  await mkdir8(dir, { recursive: true });
+  const path = join16(dir, `${plan.planId}.json`);
   await writeJson(path, plan);
   return path;
 }
@@ -6007,19 +9779,19 @@ var PRACTICE_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/;
 var LOCK_STALE_MS = 10 * 6e4;
 var EXAM_PHASES = ["reserved", "running", "grading", "done", "cancelled", "unmeasured"];
 var SHA256 = /^[0-9a-f]{64}$/;
-var practiceDir = (stateDir2) => join10(stateDir2, PRACTICE_DIR);
-var plansDir = (stateDir2) => join10(practiceDir(stateDir2), "plans");
-var examsDir = (stateDir2) => join10(practiceDir(stateDir2), "exams");
-var startsDir = (stateDir2) => join10(practiceDir(stateDir2), "starts");
-var planPath = (stateDir2, planId) => join10(plansDir(stateDir2), `${planId}.json`);
-var examDir = (stateDir2, examId) => join10(examsDir(stateDir2), examId);
-var examPath = (stateDir2, examId) => join10(examDir(stateDir2, examId), "exam.json");
-var itemsDir = (stateDir2, examId) => join10(examDir(stateDir2, examId), "items");
-var startLinkPath = (stateDir2, planId) => join10(startsDir(stateDir2), `${planId}.json`);
+var practiceDir = (stateDir2) => join17(stateDir2, PRACTICE_DIR);
+var plansDir = (stateDir2) => join17(practiceDir(stateDir2), "plans");
+var examsDir = (stateDir2) => join17(practiceDir(stateDir2), "exams");
+var startsDir = (stateDir2) => join17(practiceDir(stateDir2), "starts");
+var planPath = (stateDir2, planId) => join17(plansDir(stateDir2), `${planId}.json`);
+var examDir = (stateDir2, examId) => join17(examsDir(stateDir2), examId);
+var examPath = (stateDir2, examId) => join17(examDir(stateDir2, examId), "exam.json");
+var itemsDir = (stateDir2, examId) => join17(examDir(stateDir2, examId), "items");
+var startLinkPath = (stateDir2, planId) => join17(startsDir(stateDir2), `${planId}.json`);
 var isPracticeId = (value) => typeof value === "string" && PRACTICE_ID.test(value);
 function newPracticeId(clock, attempt = 0) {
   const given = attempt === 0 ? clock.random?.() : void 0;
-  const random = typeof given === "string" && /^[0-9a-f]{6}$/.test(given) ? given : randomBytes(3).toString("hex");
+  const random = typeof given === "string" && /^[0-9a-f]{6}$/.test(given) ? given : randomBytes2(3).toString("hex");
   const id = planIdOf(clock.nowMs, random);
   if (!isPracticeId(id)) throw new Error("invalid generated id");
   return id;
@@ -6049,12 +9821,12 @@ function pickConditions(input) {
   };
 }
 function planFingerprint(conditions) {
-  return createHash2("sha256").update(JSON.stringify(pickConditions(conditions))).digest("hex");
+  return createHash7("sha256").update(JSON.stringify(pickConditions(conditions))).digest("hex");
 }
 async function readJson2(path) {
   let text;
   try {
-    text = await readFile5(path, "utf8");
+    text = await readFile10(path, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") return { status: "missing" };
     return { status: "broken" };
@@ -6065,7 +9837,13 @@ async function readJson2(path) {
     return { status: "broken" };
   }
 }
-var isNullableString = (value) => value === null || typeof value === "string";
+var isNullableString2 = (value) => value === null || typeof value === "string";
+var isIsoTime = (value) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value;
+};
+var isNullableIsoTime = (value) => value === null || isIsoTime(value);
 var isApproval = (value) => value === null || typeof value === "object" && typeof value.at === "string" && typeof value.fingerprint === "string";
 var isNullableSha = (value) => value === null || typeof value === "string" && value !== "";
 function isConditions(value) {
@@ -6073,7 +9851,7 @@ function isConditions(value) {
   if (typeof c !== "object" || c === null || typeof c.os !== "string" || c.tool !== "codex" && c.tool !== "claude-code") return false;
   if (c.groupId !== void 0 && (typeof c.groupId !== "string" || !c.groupId.startsWith("g-") || !isPracticeId(c.groupId.slice(2)))) return false;
   const e = c.executable;
-  if (typeof e !== "object" || e === null || typeof e.path !== "string" || !isNullableString(e.version) || !isNullableSha(e.fingerprint)) return false;
+  if (typeof e !== "object" || e === null || typeof e.path !== "string" || !isNullableString2(e.version) || !isNullableSha(e.fingerprint)) return false;
   if (!Array.isArray(e.shellArgs) || !e.shellArgs.every((arg) => typeof arg === "string")) return false;
   if (!isNullableSha(c.configFingerprint) || !isNullableSha(c.permissions)) return false;
   if (c.costCap !== null && (typeof c.costCap !== "object" || typeof c.costCap.currency !== "string" || typeof c.costCap.amount !== "number" || !Number.isFinite(c.costCap.amount) || c.costCap.amount < 0)) return false;
@@ -6097,7 +9875,7 @@ var isPlan = (value, planId) => {
 };
 var isExam = (value, examId) => {
   const exam = value;
-  return typeof exam === "object" && exam !== null && exam.examSchema === EXAM_SCHEMA && exam.examId === examId && isPracticeId(exam.planId) && typeof exam.planFingerprint === "string" && SHA256.test(exam.planFingerprint) && typeof exam.createdAt === "string" && EXAM_PHASES.includes(exam.phase) && isNullableString(exam.cancelRequestedAt) && isNullableString(exam.finishedAt) && isNullableString(exam.reason) && (exam.hiddenSeed === void 0 || isNullableString(exam.hiddenSeed));
+  return typeof exam === "object" && exam !== null && exam.examSchema === EXAM_SCHEMA && exam.examId === examId && isPracticeId(exam.planId) && typeof exam.planFingerprint === "string" && SHA256.test(exam.planFingerprint) && isIsoTime(exam.createdAt) && EXAM_PHASES.includes(exam.phase) && isNullableIsoTime(exam.cancelRequestedAt) && isNullableIsoTime(exam.finishedAt) && isNullableString2(exam.reason) && (exam.hiddenSeed === void 0 || isNullableString2(exam.hiddenSeed));
 };
 async function readPlan(stateDir2, planId) {
   const read = await readJson2(planPath(stateDir2, planId));
@@ -6130,11 +9908,11 @@ var planText = (plan) => `${JSON.stringify(
 `;
 async function savePlan(stateDir2, plan) {
   if (!isPracticeId(plan.planId)) throw new Error("invalid plan id");
-  await mkdir6(plansDir(stateDir2), { recursive: true });
+  await mkdir9(plansDir(stateDir2), { recursive: true });
   await writeDurable(planPath(stateDir2, plan.planId), planText(plan));
 }
 async function publishExclusive(path, data) {
-  const temporary = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  const temporary = `${path}.${process.pid}.${randomBytes2(4).toString("hex")}.tmp`;
   await writeDurable(temporary, data);
   try {
     await link(temporary, path);
@@ -6143,12 +9921,12 @@ async function publishExclusive(path, data) {
     if (error.code === "EEXIST") return false;
     throw Object.assign(new Error("exclusive publish failed"), { code: "ESTORAGE", cause: error });
   } finally {
-    await rm4(temporary, { force: true }).catch(() => void 0);
+    await rm6(temporary, { force: true }).catch(() => void 0);
   }
 }
 async function createPlan(stateDir2, conditions, clock) {
   const picked = pickConditions(conditions);
-  await mkdir6(plansDir(stateDir2), { recursive: true });
+  await mkdir9(plansDir(stateDir2), { recursive: true });
   for (let attempt = 0; attempt < 8; attempt++) {
     const plan = {
       examSchema: EXAM_SCHEMA,
@@ -6169,7 +9947,7 @@ async function readLock(path) {
   let bytes;
   try {
     mtimeMs = (await stat3(path)).mtimeMs;
-    bytes = await readFile5(path);
+    bytes = await readFile10(path);
   } catch (error) {
     return error.code === "ENOENT" ? { kind: "missing" } : { kind: "read_error" };
   }
@@ -6182,13 +9960,13 @@ async function readLock(path) {
   const value = typeof parsed === "object" ? parsed : null;
   const atMs = typeof value?.at === "string" ? Date.parse(value.at) : Number.NaN;
   if (typeof value?.pid === "number" && typeof value.token === "string" && Number.isFinite(atMs)) return { kind: "ok", pid: value.pid, token: value.token, atMs };
-  return { kind: "unreadable", mtimeMs, digest: createHash2("sha256").update(bytes).digest("hex") };
+  return { kind: "unreadable", mtimeMs, digest: createHash7("sha256").update(bytes).digest("hex") };
 }
 var sameLock = (a, b) => a.kind === "ok" && b.kind === "ok" && a.token === b.token || a.kind === "unreadable" && b.kind === "unreadable" && a.mtimeMs === b.mtimeMs && a.digest === b.digest;
 async function retire(path, seen) {
-  const grave = `${path}.${randomBytes(6).toString("hex")}.dead`;
+  const grave = `${path}.${randomBytes2(6).toString("hex")}.dead`;
   try {
-    await rename4(path, grave);
+    await rename7(path, grave);
   } catch {
     return false;
   }
@@ -6204,7 +9982,7 @@ async function retire(path, seen) {
 var isStale = (seen, alive, now) => seen.kind === "ok" ? !alive(seen.pid) : seen.kind === "unreadable" && now - seen.mtimeMs > LOCK_STALE_MS;
 async function breakStale(path, seen, alive) {
   const breaker = `${path}.break`;
-  const token = randomBytes(16).toString("hex");
+  const token = randomBytes2(16).toString("hex");
   let mine = false;
   try {
     mine = await publishExclusive(breaker, JSON.stringify({ pid: process.pid, token, at: (/* @__PURE__ */ new Date()).toISOString() }));
@@ -6225,13 +10003,16 @@ async function breakStale(path, seen, alive) {
   }
 }
 async function takePracticeLock(stateDir2, options = {}) {
-  return takeFileLock(join10(practiceDir(stateDir2), "lock"), options);
+  return takeFileLock(join17(practiceDir(stateDir2), "lock"), options);
+}
+async function takeReportLock(stateDir2, options = {}) {
+  return takeFileLock(join17(practiceDir(stateDir2), "report.lock"), options);
 }
 async function takeFileLock(path, options = {}) {
   const alive = options.alive ?? isAlive;
-  const token = randomBytes(16).toString("hex");
+  const token = randomBytes2(16).toString("hex");
   const deadline = Date.now() + (options.waitMs ?? 3e3);
-  await mkdir6(dirname3(path), { recursive: true });
+  await mkdir9(dirname4(path), { recursive: true });
   for (; ; ) {
     if (await publishExclusive(path, JSON.stringify({ pid: process.pid, token, at: (/* @__PURE__ */ new Date()).toISOString() }))) {
       const held = async () => {
@@ -6289,7 +10070,7 @@ async function approvePlan(stateDir2, planId, stage, fingerprint, clock, options
 async function discardPlan(stateDir2, planId) {
   if (!isPracticeId(planId)) return;
   if ((await readLink(stateDir2, planId)).status !== "missing") return;
-  await rm4(planPath(stateDir2, planId), { force: true });
+  await rm6(planPath(stateDir2, planId), { force: true });
 }
 async function supersedePlan(stateDir2, planId, by, clock, options = {}) {
   if (!isPracticeId(planId) || !isPracticeId(by) || planId === by) return "invalid";
@@ -6324,7 +10105,7 @@ async function loadExam(stateDir2, examId) {
 }
 async function saveExam(stateDir2, exam) {
   if (!isPracticeId(exam.examId)) throw new Error("invalid exam id");
-  await mkdir6(examDir(stateDir2, exam.examId), { recursive: true });
+  await mkdir9(examDir(stateDir2, exam.examId), { recursive: true });
   await writeDurable(examPath(stateDir2, exam.examId), `${JSON.stringify(exam, null, 2)}
 `);
 }
@@ -6344,13 +10125,13 @@ var itemFileName = (key, round = 1) => round === 1 ? `${key}.json` : `${key}-r${
 async function saveItem(stateDir2, item2) {
   const round = item2.round ?? 1;
   if (!isPracticeId(item2.examId) || !isItemKey(item2.key) || !Number.isInteger(round) || round < 1 || round > 3) throw new Error("invalid item");
-  await mkdir6(itemsDir(stateDir2, item2.examId), { recursive: true });
-  await writeDurable(join10(itemsDir(stateDir2, item2.examId), itemFileName(item2.key, round)), `${JSON.stringify(item2, null, 2)}
+  await mkdir9(itemsDir(stateDir2, item2.examId), { recursive: true });
+  await writeDurable(join17(itemsDir(stateDir2, item2.examId), itemFileName(item2.key, round)), `${JSON.stringify(item2, null, 2)}
 `);
 }
 async function readItemSlot(stateDir2, examId, key, round = 1) {
   if (!isPracticeId(examId)) return { status: "broken" };
-  const read = await readJson2(join10(itemsDir(stateDir2, examId), itemFileName(key, round)));
+  const read = await readJson2(join17(itemsDir(stateDir2, examId), itemFileName(key, round)));
   if (read.status === "missing") return { status: "absent" };
   if (read.status !== "ok") return { status: "broken" };
   const item2 = read.value;
@@ -6361,7 +10142,7 @@ async function loadItems(stateDir2, examId) {
   if (!isPracticeId(examId)) return [];
   let names2;
   try {
-    names2 = await readdir6(itemsDir(stateDir2, examId));
+    names2 = await readdir8(itemsDir(stateDir2, examId));
   } catch {
     return [];
   }
@@ -6370,7 +10151,7 @@ async function loadItems(stateDir2, examId) {
     const match = /^([a-z]+)(?:-r(\d))?\.json$/.exec(name);
     if (match === null || !isItemKey(match[1])) continue;
     const round = match[2] === void 0 ? 1 : Number(match[2]);
-    const read = await readJson2(join10(itemsDir(stateDir2, examId), name));
+    const read = await readJson2(join17(itemsDir(stateDir2, examId), name));
     if (read.status !== "ok") continue;
     const item2 = read.value;
     if (item2?.examId === examId && item2.key === match[1] && (item2.round ?? 1) === round) items.push(item2);
@@ -6381,7 +10162,7 @@ async function loadItems(stateDir2, examId) {
 async function listIds(path, suffix) {
   let names2;
   try {
-    names2 = await readdir6(path);
+    names2 = await readdir8(path);
   } catch (error) {
     return error.code === "ENOENT" ? [] : null;
   }
@@ -6476,7 +10257,7 @@ async function startExam(stateDir2, request, clock, options = {}) {
       if (scan.unknown.length > 0) return { status: "broken", examId: isPracticeId(scan.unknown[0]) ? scan.unknown[0] : null };
       const other = scan.active.find((entry) => entry.planId !== plan.planId);
       if (other !== void 0) return { status: "busy", examId: other.examId };
-      await mkdir6(startsDir(stateDir2), { recursive: true });
+      await mkdir9(startsDir(stateDir2), { recursive: true });
       let examId = "";
       for (let attempt = 0; attempt < 8 && examId === ""; attempt++) {
         const candidate = newPracticeId(clock, attempt);
@@ -6502,6 +10283,29 @@ async function startExam(stateDir2, request, clock, options = {}) {
     throw error;
   }
 }
+async function cancelPlanExamLocked(stateDir2, planId, at, held) {
+  const linked = await readLink(stateDir2, planId);
+  if (linked.status === "missing") return { state: "none", examId: null };
+  if (linked.status === "broken") return { state: "broken", examId: null };
+  const examId = linked.value.examId;
+  const existing = await readExam(stateDir2, examId);
+  if (existing.status === "broken") return { state: "broken", examId };
+  if (existing.status === "ok") {
+    const exam = existing.value;
+    if (exam.planId !== planId) return { state: "broken", examId };
+    if (exam.phase === "grading" || !ACTIVE_EXAM_PHASES.includes(exam.phase)) return { state: "finished", examId };
+    if (exam.cancelRequestedAt === null) {
+      if (!await held()) throw Object.assign(new Error("practice lock lost"), { code: "ELOCKLOST" });
+      await saveExam(stateDir2, { ...exam, cancelRequestedAt: at });
+    }
+    return { state: "requested", examId };
+  }
+  const plan = await readPlan(stateDir2, planId);
+  if (plan.status !== "ok") return { state: "broken", examId };
+  if (!await held()) throw Object.assign(new Error("practice lock lost"), { code: "ELOCKLOST" });
+  await saveExam(stateDir2, { ...reservation(plan.value, examId, { nowMs: Date.parse(at) }), phase: "cancelled", cancelRequestedAt: at, finishedAt: at, reason: "user_cancelled" });
+  return { state: "closed", examId };
+}
 function reservation(plan, examId, clock) {
   return {
     examSchema: EXAM_SCHEMA,
@@ -6516,4047 +10320,103 @@ function reservation(plan, examId, clock) {
   };
 }
 
-// src/practice/group.ts
-var isGroupId = (value) => typeof value === "string" && value.startsWith("g-") && isPracticeId(value.slice(2));
-var groupsDir = (stateDir2) => join11(practiceDir(stateDir2), "groups");
-var groupDir = (stateDir2, groupId) => join11(groupsDir(stateDir2), groupId);
-var groupReportPath = (stateDir2, groupId) => join11(groupDir(stateDir2, groupId), "report.html");
-var groupPath = (stateDir2, groupId) => join11(groupDir(stateDir2, groupId), "group.json");
-var newGroupId = (nowMs) => "g-" + newPracticeId({ nowMs });
-async function loadGroup(stateDir2, id) {
-  if (!isGroupId(id)) return null;
-  try {
-    const doc = JSON.parse(await readFile6(groupPath(stateDir2, id), "utf8"));
-    if (doc?.groupSchema !== 1 || doc.groupId !== id || !Number.isFinite(Date.parse(doc.createdAt)) || !["en", "ko"].includes(doc.lang)) return null;
-    if (!Array.isArray(doc.rows) || doc.rows.length < 1 || doc.rows.length > 2 || new Set(doc.rows.map((row) => row.tool)).size !== doc.rows.length) return null;
-    if (!doc.rows.every((row) => isPracticeTool(row.tool) && isPracticeId(row.initialPlanId) && isPracticeId(row.planId) && (row.examId === null || isPracticeId(row.examId)) && typeof row.status === "string" && (row.reason === null || typeof row.reason === "string"))) return null;
-    return doc;
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    if (error instanceof SyntaxError || error instanceof TypeError) return null;
-    throw error;
-  }
-}
-async function createGroup(stateDir2, group) {
-  if (!isGroupId(group.groupId)) throw new Error("invalid group");
-  await mkdir7(groupsDir(stateDir2), { recursive: true });
-  await mkdir7(groupDir(stateDir2, group.groupId));
-  await writeDurable(groupPath(stateDir2, group.groupId), JSON.stringify(group) + "\n");
-}
-async function updateGroupRows(stateDir2, groupId, update2) {
-  if (!isGroupId(groupId)) return null;
-  const lock = await takeFileLock(join11(groupDir(stateDir2, groupId), "group.lock"), { waitMs: 3e3 });
-  if (lock === null) return null;
-  try {
-    const old = await loadGroup(stateDir2, groupId);
-    if (old === null || !await lock.held()) return null;
-    const next = { ...old, rows: update2(old.rows) };
-    await writeDurable(groupPath(stateDir2, groupId), JSON.stringify(next) + "\n");
-    return next;
-  } finally {
-    await lock.release();
-  }
-}
-async function listGroups(stateDir2) {
-  let names2;
-  try {
-    names2 = await readdir7(groupsDir(stateDir2));
-  } catch (error) {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  }
-  const records = await Promise.all(names2.filter(isGroupId).sort().reverse().map((id) => loadGroup(stateDir2, id)));
-  return records.filter((record) => record !== null);
-}
-async function latestGroupWithReport(stateDir2, nowMs) {
-  for (const group of await listGroups(stateDir2)) {
-    if (nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS) continue;
-    const path = groupReportPath(stateDir2, group.groupId);
-    if ((await lstat5(path).catch(() => null))?.isFile()) return group.groupId;
-  }
-  return null;
-}
-
-// src/report/assets.ts
-import { readFile as readFile7 } from "node:fs/promises";
-import { basename as basename2, dirname as dirname4, join as join12 } from "node:path";
-var ART_FILES = {
-  "scene-1": "scene-1.webp",
-  "scene-2": "scene-2.webp",
-  "scene-3": "scene-3.webp",
-  "scene-4": "scene-4.webp",
-  "scene-5": "scene-5.webp",
-  "scene-few-records": "scene-few-records.webp",
-  "scene-unreadable": "scene-unreadable.webp",
-  face: "face.webp",
-  "sticker-good": "sticker-good.webp",
-  "sticker-fix": "sticker-fix.webp",
-  "sticker-done": "sticker-done.webp"
+// src/practice/origin.ts
+var originsDir = (stateDir2) => join18(practiceDir(stateDir2), "origins");
+var originPath = (stateDir2, examId) => join18(originsDir(stateDir2), `${examId}.json`);
+var isEntry = (value) => {
+  const entry = value;
+  return typeof entry === "object" && entry !== null && isItemKey(entry.item) && typeof entry.workspace === "string" && typeof entry.marker === "string" && typeof entry.registeredAt === "string" && (entry.threadId === null || typeof entry.threadId === "string") && (entry.endedAt === null || typeof entry.endedAt === "string") && (entry.endBytes === void 0 || entry.endBytes === null || Number.isInteger(entry.endBytes) && entry.endBytes >= 0) && (entry.endDigest === void 0 || entry.endDigest === null || typeof entry.endDigest === "string" && /^[0-9a-f]{64}$/.test(entry.endDigest));
 };
-function sceneFor(tier, unreadable) {
-  if (tier !== null) return `scene-${tier}`;
-  return unreadable ? "scene-unreadable" : "scene-few-records";
-}
-function stickerFor(repairs) {
-  return repairs > 0 ? "sticker-fix" : "sticker-done";
-}
-function assetsDirOf(entryFile) {
-  if (basename2(entryFile) !== "aq.mjs" || basename2(dirname4(entryFile)) !== "scripts") return null;
-  return join12(dirname4(dirname4(entryFile)), "assets");
-}
-async function dataUri(dir, name) {
-  if (dir === null) return null;
-  try {
-    return `data:image/webp;base64,${(await readFile7(join12(dir, ART_FILES[name]))).toString("base64")}`;
-  } catch {
-    return null;
-  }
-}
-async function loadArt(dir, pick) {
-  const [scene, face, good, fix] = await Promise.all([
-    dataUri(dir, sceneFor(pick.tier, pick.unreadable)),
-    dataUri(dir, "face"),
-    dataUri(dir, "sticker-good"),
-    dataUri(dir, stickerFor(pick.repairs))
-  ]);
-  return { scene, face, good, fix };
-}
-
-// src/report/html.ts
-import { createHash as createHash3 } from "node:crypto";
-
-// src/core/copy/lang.ts
-var LANGS = ["en", "ko"];
-function supportedLang(tag) {
-  if (typeof tag !== "string") return null;
-  const primary = tag.trim().toLowerCase().split(/[-_.@]/)[0];
-  return LANGS.find((lang) => lang === primary) ?? null;
-}
-function pickLang(flag2, osLocale) {
-  return supportedLang(flag2) ?? supportedLang(osLocale) ?? "en";
-}
-
-// src/report/copy.ts
-var REPORT_COPY = {
-  brand: { en: "Chunsik's Garage", ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C" },
-  title: { en: "AQ Inspection Sheet", ko: "AQ \uC810\uAC80 \uBA85\uC138\uC11C" },
-  pageTitle: { en: "AQ Inspection Sheet \xB7 {date}", ko: "AQ \uC810\uAC80 \uBA85\uC138\uC11C \xB7 {date}" },
-  langGroup: { en: "Language", ko: "\uD654\uBA74 \uC5B8\uC5B4" },
-  date: { en: "Date", ko: "\uC810\uAC80\uC77C" },
-  tools: { en: "Tools", ko: "\uB300\uC0C1" },
-  period: { en: "Score window", ko: "\uC810\uC218 \uAD6C\uAC04" },
-  round: { en: "Check-up", ko: "\uD68C\uCC28" },
-  roundValue: { en: "#{n}", ko: "{n}\uD68C" },
-  notSaved: { en: "Not saved", ko: "\uC800\uC7A5 \uC548 \uD568" },
-  noTools: { en: "None found", ko: "\uCC3E\uC9C0 \uBABB\uD568" },
-  scoreAria: { en: "Overall score", ko: "\uC885\uD569 \uC810\uC218" },
-  aqLabel: { en: "AQ SCORE", ko: "AQ \uC9C0\uC218" },
-  grade: { en: "GRADE", ko: "\uB4F1\uAE09" },
-  gradeAria: { en: "Grade {g}", ko: "\uB4F1\uAE09 {g}" },
-  noScore: { en: "No score", ko: "\uC810\uC218 \uC5C6\uC74C" },
-  axisCounts: { en: "Good {g} \xB7 Fix {f}", ko: "\uC798\uD568 {g} \xB7 \uC815\uBE44 {f}" },
-  axisAria: { en: "{axis} {v} out of 100", ko: "{axis} {v}\uC810, 100\uC810 \uB9CC\uC810" },
-  axisNone: { en: "{axis} not measured", ko: "{axis} \uC7B4 \uC218 \uC5C6\uC74C" },
-  axesTable: { en: "Scores on the four axes", ko: "\uB124 \uAE30\uC900\uC758 \uC810\uC218" },
-  thAxis: { en: "Axis", ko: "\uAE30\uC900" },
-  thScore: { en: "Score", ko: "\uC810\uC218" },
-  thGood: { en: "Good", ko: "\uC798\uD568" },
-  thFix: { en: "Fix", ko: "\uC815\uBE44" },
-  unmeasured: { en: "Not measured", ko: "\uC7B4 \uC218 \uC5C6\uC74C" },
-  verdict: { en: "Verdict", ko: "\uC9C4\uB2E8" },
-  best: { en: "Best at", ko: "\uAC00\uC7A5 \uC798\uD558\uB294 \uAC83" },
-  fixFirst: { en: "Fix first", ko: "\uBA3C\uC800 \uACE0\uCE60 \uAC83" },
-  nextGrade: { en: "Next grade", ko: "\uB2E4\uC74C \uB4F1\uAE09\uAE4C\uC9C0" },
-  spotSettings: { en: "Settings", ko: "\uC124\uC815" },
-  spotDefaultCopy: { en: "copy in the default location", ko: "\uAE30\uBCF8 \uC704\uCE58\uC758 \uC0AC\uBCF8" },
-  spotEnv: { en: "env", ko: "env" },
-  spotHeaders: { en: "header", ko: "\uBA38\uB9AC\uB9D0" },
-  spotField: { en: "field", ko: "\uCE78" },
-  spotArgs: { en: "argument", ko: "\uC778\uC790" },
-  spotUrl: { en: "address", ko: "\uC8FC\uC18C" },
-  colGood: { en: "What you do well", ko: "\uC798\uD558\uACE0 \uC788\uB294 \uAC83" },
-  colFix: { en: "What to tune up", ko: "\uC815\uBE44\uD560 \uAC83" },
-  how: { en: "How it was measured", ko: "\uC5B4\uB5BB\uAC8C \uC7C0\uB098" },
-  clean: { en: "Clean up", ko: "\uC815\uB9AC\uD558\uAE30" },
-  copied: { en: "Copied. Paste it into Claude Code or Codex.", ko: "\uBCF5\uC0AC\uD588\uC2B5\uB2C8\uB2E4. Claude Code\uB098 Codex\uC5D0 \uBD99\uC5EC \uB123\uC73C\uC138\uC694." },
-  copyFail: { en: "Copying was blocked. Copy the text below and paste it into Claude Code or Codex.", ko: "\uBCF5\uC0AC\uAC00 \uB9C9\uD614\uC2B5\uB2C8\uB2E4. \uC544\uB798 \uAE00\uC744 \uC9C1\uC811 \uBCF5\uC0AC\uD574 Claude Code\uB098 Codex\uC5D0 \uBD99\uC5EC \uB123\uC73C\uC138\uC694." },
-  copyLabel: { en: "Text to paste", ko: "\uBD99\uC5EC \uB123\uC744 \uB9D0" },
-  phrase: { en: "Chunsik's Garage tune-up: {name}", ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \uC815\uBE44: {name}" },
-  targets: { en: "To clean up", ko: "\uC815\uB9AC\uD560 \uAC83" },
-  places: { en: "Where", ko: "\uACE0\uCE60 \uACF3" },
-  missingProjects: { en: "Projects without instructions", ko: "\uC9C0\uCE68\uC774 \uC5C6\uB294 \uD504\uB85C\uC81D\uD2B8" },
-  failedServers: { en: "Servers that failed to connect", ko: "\uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD55C \uC11C\uBC84" },
-  nextTitle: { en: "How to reach grade {grade}", ko: "{grade}\uB4F1\uAE09\uC73C\uB85C \uAC00\uB294 \uC14B\uD305 \uBC29\uBC95" },
-  kept: { en: "Kept as you chose", ko: "\uADF8\uB300\uB85C \uB450\uAE30\uB85C \uD568" },
-  nextLead: { en: "{need} {need:point|points} to grade {grade}. Fix these from the top; each line shows the AQ once everything up to it is fixed.", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uC704\uC5D0\uC11C\uBD80\uD130 \uCC28\uB840\uB85C \uACE0\uCE58\uBA74 \uC904\uB9C8\uB2E4 \uC801\uD78C AQ\uAC00 \uB429\uB2C8\uB2E4." },
-  nextShort: { en: "These alone reach {last}.", ko: "\uC774\uAC83\uB9CC\uC73C\uB85C\uB294 {last}\uC810\uC785\uB2C8\uB2E4." },
-  nextStageLead: { en: "{need} {need:point|points} to grade {grade}. It needs setup stage {stage} first (ceiling {ceiling}).", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uBA3C\uC800 \uC14B\uD305 {stage}\uB2E8\uACC4(\uCC9C\uC7A5 {ceiling}\uC810)\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4." },
-  nextStageLeadTop: { en: "{need} {need:point|points} to grade {grade}. It needs setup stage 4 first (no ceiling).", ko: "{grade}\uB4F1\uAE09\uAE4C\uC9C0 {need}\uC810\uC785\uB2C8\uB2E4. \uBA3C\uC800 \uC14B\uD305 4\uB2E8\uACC4(\uCC9C\uC7A5 \uC5C6\uC74C)\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4." },
-  nextStageTitle: { en: "Setup stage {stage}", ko: "\uC14B\uD305 {stage}\uB2E8\uACC4 \uC870\uAC74" },
-  nextStageMet: { en: "Your average already reaches the grade once the stage is met.", ko: "\uB2E8\uACC4\uB9CC \uCC44\uC6B0\uBA74 \uC9C0\uAE08 \uD3C9\uADE0\uC73C\uB85C \uB2FF\uC2B5\uB2C8\uB2E4." },
-  nextStageShort: { en: "Your average is {mean}, so the stage alone does not reach the grade.", ko: "\uB124 \uAE30\uC900 \uD3C9\uADE0\uC774 {mean}\uC810\uC774\uB77C \uB2E8\uACC4\uB9CC \uCC44\uC6CC\uC11C\uB294 \uB2FF\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4." },
-  stageLabel: { en: "Setup stage", ko: "\uC14B\uD305 \uB2E8\uACC4" },
-  stageLine: { en: "Stage {stage} of 4 \xB7 ceiling {ceiling}", ko: "{stage}\uB2E8\uACC4(4\uB2E8\uACC4 \uC911) \xB7 \uCC9C\uC7A5 {ceiling}\uC810" },
-  stageTop: { en: "Stage 4 of 4 \xB7 no ceiling", ko: "4\uB2E8\uACC4(4\uB2E8\uACC4 \uC911) \xB7 \uCC9C\uC7A5 \uC5C6\uC74C" },
-  stageCapped: { en: "average {mean} held at the ceiling", ko: "\uD3C9\uADE0 {mean}\uC810\uC774 \uCC9C\uC7A5\uC5D0 \uAC78\uB9BC" },
-  nextNow: { en: "Now {now} \u2192 aim for {target}", ko: "\uC9C0\uAE08 {now} \u2192 \uBAA9\uD45C {target}" },
-  nextNowTool: { en: "{tool}: now {now} \u2192 aim for {target}", ko: "{tool} \uC9C0\uAE08 {now} \u2192 \uBAA9\uD45C {target}" },
-  nextBelow: { en: "The score starts to rise below {start}.", ko: "{start}\uBCF4\uB2E4 \uC904\uC5EC\uC57C \uC810\uC218\uAC00 \uC624\uB974\uAE30 \uC2DC\uC791\uD569\uB2C8\uB2E4." },
-  nextAbove: { en: "The score starts to rise above {start}.", ko: "{start}\uBCF4\uB2E4 \uB298\uB824\uC57C \uC810\uC218\uAC00 \uC624\uB974\uAE30 \uC2DC\uC791\uD569\uB2C8\uB2E4." },
-  nextAfter: { en: "AQ {aq} once fixed up to here", ko: "\uC5EC\uAE30\uAE4C\uC9C0 \uACE0\uCE58\uBA74 AQ {aq}" },
-  howTitle: { en: "How the score works", ko: "\uC810\uC218 \uB9E4\uAE30\uB294 \uBC95" },
-  howAq: { en: "AQ is the average of the four dimension scores (Setup, Efficiency, Fit, Intensity), rounded, and it cannot go above the ceiling of your setup stage. A dimension that could not be measured is left out.", ko: "AQ\uB294 \uB124 \uAE30\uC900(\uC14B\uD305, \uD6A8\uC728, \uC0C1\uD669 \uC801\uD569, \uAC15\uB3C4) \uC810\uC218\uC758 \uD3C9\uADE0\uC744 \uBC18\uC62C\uB9BC\uD55C \uAC12\uC774\uACE0, \uC14B\uD305 \uB2E8\uACC4\uC758 \uCC9C\uC7A5\uC744 \uB118\uC9C0 \uBABB\uD569\uB2C8\uB2E4. \uC7AC\uC9C0 \uBABB\uD55C \uAE30\uC900\uC740 \uBE7C\uACE0 \uD3C9\uADE0\uD569\uB2C8\uB2E4." },
-  howAxis: { en: "Efficiency and Intensity are the weighted average of their rule scores. Setup and Fit multiply the average of what you did (earning rules) by the average of having no problems (hygiene rules), so doing nothing scores 0 even without problems. Each is put on a scale of 100 and rounded. A rule that could not be measured is left out.", ko: "\uD6A8\uC728\uACFC \uAC15\uB3C4\uB294 \uADDC\uCE59 \uC810\uC218\uB97C \uBB34\uAC8C\uB85C \uD3C9\uADE0\uD55C \uAC12\uC785\uB2C8\uB2E4. \uC14B\uD305\uACFC \uC0C1\uD669 \uC801\uD569\uC740 \uD55C \uAC83(\uB4DD\uC810 \uADDC\uCE59)\uC758 \uD3C9\uADE0\uC5D0 \uBB38\uC81C\uAC00 \uC5C6\uB294 \uC815\uB3C4(\uC704\uC0DD \uADDC\uCE59)\uC758 \uD3C9\uADE0\uC744 \uACF1\uD55C \uAC12\uC774\uB77C, \uC544\uBB34\uAC83\uB3C4 \uD558\uC9C0 \uC54A\uC73C\uBA74 \uBB38\uC81C\uAC00 \uC5C6\uC5B4\uB3C4 0\uC785\uB2C8\uB2E4. 100\uC810 \uB9CC\uC810\uC73C\uB85C \uBC14\uAFB8\uACE0 \uBC18\uC62C\uB9BC\uD569\uB2C8\uB2E4. \uC7AC\uC9C0 \uBABB\uD55C \uADDC\uCE59\uC740 \uBE8D\uB2C8\uB2E4." },
-  howStages: { en: "Setup stages and ceilings", ko: "\uC14B\uD305 \uB2E8\uACC4\uC640 \uCC9C\uC7A5" },
-  thStage: { en: "Stage", ko: "\uB2E8\uACC4" },
-  thStageNeed: { en: "What it takes (all confirmed in your records and settings)", ko: "\uC870\uAC74(\uAE30\uB85D\uACFC \uC14B\uD305\uC73C\uB85C \uD655\uC778\uB41C \uAC83\uB9CC)" },
-  thCeiling: { en: "Ceiling", ko: "\uCC9C\uC7A5" },
-  stage0: { en: "No setup", ko: "\uC544\uBB34 \uC14B\uD305 \uC5C6\uC74C" },
-  stage1: { en: "Instructions, or a tool you set up (hook, skill, MCP server) used on 2 or more days", ko: "\uC9C0\uCE68, \uB610\uB294 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC500" },
-  stage2: { en: "Instructions and a tool you set up used on 2 or more days", ko: "\uC9C0\uCE68\uACFC \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC500" },
-  stage3: { en: "Stage 2, plus gate efficiency 70 or more, CLI use on 12 or more days, and CLI intensity 60 or more", ko: "2\uB2E8\uACC4\uC5D0 \uB354\uD574 \uAD00\uBB38 \uD6A8\uC728 70 \uC774\uC0C1, CLI\uB97C \uC4F4 \uB0A0 12\uC77C \uC774\uC0C1, CLI \uAC15\uB3C4 60 \uC774\uC0C1" },
-  stage4: { en: "Stage 3, plus global and project instructions, your tools used on 12 or more days, a safeguard in every tool, and all four dimensions measured", ko: "3\uB2E8\uACC4\uC5D0 \uB354\uD574 \uC804\uC5ED\xB7\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 12\uC77C \uC774\uC0C1, \uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804\uC7A5\uCE58, \uB124 \uAE30\uC900\uC744 \uBAA8\uB450 \uC7BC" },
-  noCeiling: { en: "None", ko: "\uC5C6\uC74C" },
-  howRule: { en: "A rule scores 0 at its zero mark and 1 at its full mark, in proportion in between. A rule measured per tool is scored for each tool, then averaged by the number of responses.", ko: "\uADDC\uCE59 \uC810\uC218\uB294 \uC7B0 \uAC12\uC774 0\uC810 \uAE30\uC900\uC774\uBA74 0, \uB9CC\uC810 \uAE30\uC900\uC774\uBA74 1\uC774\uACE0, \uADF8 \uC0AC\uC774\uB294 \uAC70\uB9AC\uC5D0 \uBE44\uB840\uD569\uB2C8\uB2E4. \uB3C4\uAD6C\uB9C8\uB2E4 \uC7AC\uB294 \uADDC\uCE59\uC740 \uB3C4\uAD6C\uB9C8\uB2E4 \uC810\uC218\uB97C \uB0B8 \uB4A4 \uC751\uB2F5 \uC218\uB85C \uD3C9\uADE0\uD569\uB2C8\uB2E4." },
-  howRounded: { en: "Measured values on this page are rounded for display; rule scores use the unrounded values.", ko: "\uD654\uBA74\uC758 \uC7B0 \uAC12\uC740 \uBC18\uC62C\uB9BC\uD574 \uBCF4\uC774\uACE0, \uADDC\uCE59 \uC810\uC218\uB294 \uBC18\uC62C\uB9BC\uD558\uAE30 \uC804 \uAC12\uC73C\uB85C \uACC4\uC0B0\uD569\uB2C8\uB2E4." },
-  howGrades: { en: "Grades are S 90 or higher, A 80 to 89, B 65 to 79, C 50 to 64, and D 49 or lower.", ko: "\uB4F1\uAE09\uC740 S 90 \uC774\uC0C1, A 80~89, B 65~79, C 50~64, D 49 \uC774\uD558\uC785\uB2C8\uB2E4." },
-  howWithheld: { en: "No AQ is given when the last {days} days have fewer than {requests} requests from you or fewer than {active} days of use.", ko: "\uCD5C\uADFC {days}\uC77C \uB3D9\uC548 \uC0AC\uB78C \uC694\uCCAD\uC774 {requests}\uAC1C\uBCF4\uB2E4 \uC801\uAC70\uB098 \uC4F4 \uB0A0\uC774 {active}\uC77C\uBCF4\uB2E4 \uC801\uC73C\uBA74 AQ\uB97C \uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4." },
-  howTable: { en: "Weights and marks of the {n} rules", ko: "\uADDC\uCE59 {n}\uAC1C\uC758 \uBB34\uAC8C\uC640 \uAE30\uC900" },
-  thRule: { en: "Rule", ko: "\uADDC\uCE59" },
-  thWeight: { en: "Weight", ko: "\uBB34\uAC8C" },
-  thZero: { en: "Zero mark", ko: "0\uC810 \uAE30\uC900" },
-  thFull: { en: "Full mark", ko: "\uB9CC\uC810 \uAE30\uC900" },
-  failedSessions: { en: "{n} {n:session|sessions}", ko: "\uC138\uC158 {n}\uAC1C" },
-  overlapProject: { en: "Project with the most overlap", ko: "\uAC00\uC7A5 \uB9CE\uC774 \uACB9\uCE58\uB294 \uD504\uB85C\uC81D\uD2B8" },
-  serversOut: { en: "{n} {n:server|servers} left out of the judgment", ko: "\uD310\uC815\uC5D0\uC11C \uBE80 \uC11C\uBC84 {n}\uAC1C" },
-  judgeFrom: { en: "If nothing else changes, it can be judged from the check-up {n} {n:day|days} from now.", ko: "\uB2E4\uB978 \uC870\uAC74\uC774 \uAC19\uC73C\uBA74 {n}\uC77C \uB4A4\uC758 \uC810\uAC80\uBD80\uD130 \uD310\uC815\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4." },
-  judgeUnknown: { en: "The day judging can start could not be worked out.", ko: "\uD310\uC815\uC744 \uC2DC\uC791\uD560 \uB0A0\uC744 \uC815\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4." },
-  judgeChange: { en: "The day moves if the server is called or its definition changes in the meantime.", ko: "\uADF8 \uC0AC\uC774\uC5D0 \uBD80\uB974\uAC70\uB098 \uC815\uC758\uAC00 \uBC14\uB00C\uBA74 \uB0A0\uC774 \uB2EC\uB77C\uC9D1\uB2C8\uB2E4." },
-  judgeNotSaved: { en: "This check-up was not saved, so for servers seen for the first time the day may move later.", ko: "\uC774\uBC88 \uC810\uAC80\uC740 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC544, \uC774\uBC88\uC5D0 \uCC98\uC74C \uBCF8 \uC11C\uBC84\uB294 \uB0A0\uC774 \uB4A4\uB85C \uBC00\uB9B4 \uC218 \uC788\uC2B5\uB2C8\uB2E4." },
-  blockWith: { en: "Setting to block it", ko: "\uB9C9\uC744 \uB54C \uC4F8 \uC124\uC815" },
-  blockNote: { en: 'This is the display name set by claude.ai. It can change, and a name that clashes gets " (N)" added.', ko: '\uC774 \uC774\uB984\uC740 claude.ai\uAC00 \uC815\uD558\uB294 \uD45C\uC2DC \uC774\uB984\uC774\uB77C \uBC14\uB014 \uC218 \uC788\uACE0, \uC774\uB984\uC774 \uACB9\uCE58\uBA74 \uB4A4\uC5D0 " (N)"\uC774 \uBD99\uC2B5\uB2C8\uB2E4.' },
-  avgList: { en: "Doing okay", ko: "\uBCF4\uD1B5" },
-  unmList: { en: "Not measured", ko: "\uC7B4 \uC218 \uC5C6\uC74C" },
-  none: { en: "None", ko: "\uC5C6\uC74C" },
-  use: { en: "Mileage", ko: "\uC0AC\uC6A9 \uAE30\uB85D" },
-  kMain: { en: "Main sessions", ko: "\uC8FC \uC138\uC158" },
-  kDays: { en: "Active days", ko: "\uC0AC\uC6A9\uD55C \uB0A0" },
-  kOut: { en: "Output tokens", ko: "\uCD9C\uB825 \uD1A0\uD070" },
-  kCache: { en: "Cache hits", ko: "\uCE90\uC2DC \uC801\uC911" },
-  hist: { en: "Checkup history", ko: "\uC810\uAC80 \uC774\uB825" },
-  histDelta: { en: "{d} since the last checkup", ko: "\uC9C0\uB09C \uC810\uAC80\uBCF4\uB2E4 {d}" },
-  histList: { en: "AQ of recent checkups: {list}.", ko: "\uCD5C\uADFC \uC810\uAC80\uC758 AQ\uB294 {list}\uC785\uB2C8\uB2E4." },
-  histPoint: { en: "{aq} (rules {v})", ko: "{aq}(\uADDC\uCE59 {v})" },
-  histNewRules: { en: "Scoring rules changed since the last checkup, so the two are not compared", ko: "\uC9C0\uB09C \uC810\uAC80\uACFC \uADDC\uCE59 \uBC84\uC804\uC774 \uB2EC\uB77C \uACAC\uC8FC\uC9C0 \uC54A\uC74C" },
-  cal: { en: "Replies per day", ko: "\uB0A0\uC9DC\uBCC4 \uC751\uB2F5 \uC218" },
-  calAria: { en: "Replies per day from {from} to {to}. {u} {u:day|days} used, {n} not used, {x} with no records kept. Busiest day: {max} {max:reply|replies}.", ko: "{from}\uBD80\uD130 {to}\uAE4C\uC9C0 \uB0A0\uC9DC\uBCC4 \uC751\uB2F5 \uC218. \uC4F4 \uB0A0 {u}\uC77C, \uC548 \uC4F4 \uB0A0 {n}\uC77C, \uAE30\uB85D\uC774 \uB0A8\uC544 \uC788\uC9C0 \uC54A\uC740 \uB0A0 {x}\uC77C, \uAC00\uC7A5 \uB9CE\uC740 \uB0A0 {max}\uAC1C" },
-  toolsTable: { en: "Main sessions and output tokens by tool", ko: "\uB3C4\uAD6C\uBCC4 \uC8FC \uC138\uC158\uACFC \uCD9C\uB825 \uD1A0\uD070" },
-  thTool: { en: "Tool", ko: "\uB3C4\uAD6C" },
-  less: { en: "Less", ko: "\uC801\uC74C" },
-  more: { en: "More", ko: "\uB9CE\uC74C" },
-  lgUnused: { en: "Not used", ko: "\uC548 \uC4F4 \uB0A0" },
-  lgUnseen: { en: "No records kept", ko: "\uAE30\uB85D\uC774 \uB0A8\uC544 \uC788\uC9C0 \uC54A\uC740 \uB0A0" },
-  asTable: { en: "Show tables", ko: "\uD45C\uB85C \uBCF4\uAE30" },
-  asChart: { en: "Show charts", ko: "\uADF8\uB9BC\uC73C\uB85C \uBCF4\uAE30" },
-  thDate: { en: "Date", ko: "\uB0A0\uC9DC" },
-  thReplies: { en: "Replies", ko: "\uC751\uB2F5 \uC218" },
-  thState: { en: "State", ko: "\uC0C1\uD0DC" },
-  stUsed: { en: "Used", ko: "\uC4F4 \uB0A0" },
-  byTool: { en: "By tool", ko: "\uB3C4\uAD6C\uBCC4" },
-  shell: { en: "Shell commands that ended with a non-zero code: {v} \xB7 not scored", ko: "\uC178 \uBA85\uB839\uC774 0\uC774 \uC544\uB2CC \uAC12\uC73C\uB85C \uB05D\uB09C \uBAAB {v} \xB7 \uC810\uC218\uC5D0 \uB123\uC9C0 \uC54A\uC74C" },
-  notices: { en: "Notices", ko: "\uC54C\uB9BC" },
-  partialRead: { en: "Only part of the {tool} records could be read. {share} of them could not be read.", ko: "{tool} \uAE30\uB85D\uC744 \uC77C\uBD80\uB9CC \uC77D\uC5C8\uC2B5\uB2C8\uB2E4. \uC77D\uC9C0 \uBABB\uD55C \uBE44\uC728\uC740 {share}\uC785\uB2C8\uB2E4." },
-  partialReadAtLeast: { en: "Only part of the {tool} records could be read. At least {share} of them could not be read.", ko: "{tool} \uAE30\uB85D\uC744 \uC77C\uBD80\uB9CC \uC77D\uC5C8\uC2B5\uB2C8\uB2E4. \uC77D\uC9C0 \uBABB\uD55C \uBE44\uC728\uC740 \uC801\uC5B4\uB3C4 {share}\uC785\uB2C8\uB2E4." },
-  partialReadUnknown: { en: "Only part of the {tool} records could be read. How much could not be read is unknown.", ko: "{tool} \uAE30\uB85D\uC744 \uC77C\uBD80\uB9CC \uC77D\uC5C8\uC2B5\uB2C8\uB2E4. \uC5BC\uB9C8\uB098 \uC77D\uC9C0 \uBABB\uD588\uB294\uC9C0\uB294 \uC54C \uC218 \uC5C6\uC2B5\uB2C8\uB2E4." },
-  footCalc: { en: "Computed on this PC.", ko: "\uC774 PC\uC5D0\uC11C \uACC4\uC0B0\uD588\uC2B5\uB2C8\uB2E4." },
-  footPromise: {
-    en: "The program and the report page make no network requests, except the practical exam steps you approve in its dialog boxes, which ask or run your usual Codex. What the program prints goes to the AI in your current session. For a checkup, that is the scores, the counts, the paths of the report and result files, and the names of what to fix, such as MCP servers that failed to connect and where API keys are written. For a tune-up, it is also the names of what to tune up, the paths of the settings files, and the keys and values it proposes to change. The values of API keys, your conversations, and the text of your instructions are not sent. If you ask for a deep checkup, the AI reads only the instruction files you pick.",
-    ko: "\uD504\uB85C\uADF8\uB7A8\uACFC \uACB0\uACFC \uD654\uBA74\uC740 \uB124\uD2B8\uC6CC\uD06C\uB85C \uC694\uCCAD\uC744 \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC2E4\uC804 \uC2DC\uD5D8\uB9CC \uD655\uC778\uCC3D\uC5D0\uC11C \uC2B9\uC778\uD55C \uB2E8\uACC4\uB9C8\uB2E4 \uD3C9\uC18C Codex\uC5D0 \uBB3B\uAC70\uB098 Codex\uB97C \uC2E4\uD589\uD569\uB2C8\uB2E4. \uD504\uB85C\uADF8\uB7A8\uC774 \uB0B4\uB193\uB294 \uAE00\uC740 \uC9C0\uAE08 \uC4F0\uB294 AI \uB300\uD654\uB85C \uC804\uD574\uC9D1\uB2C8\uB2E4. \uC810\uAC80\uC774\uBA74 \uC810\uC218\uC640 \uC9D1\uACC4, \uACB0\uACFC \uD654\uBA74\uACFC \uACB0\uACFC \uD30C\uC77C\uC758 \uACBD\uB85C, \uACE0\uCE60 \uB300\uC0C1\uC758 \uC774\uB984(\uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD55C \uC11C\uBC84, API \uD0A4\uAC00 \uC801\uD78C \uC790\uB9AC \uAC19\uC740 \uAC83)\uC785\uB2C8\uB2E4. \uC815\uBE44\uBA74 \uC815\uBE44\uD560 \uAC83\uC758 \uC774\uB984, \uC124\uC815 \uD30C\uC77C\uC758 \uACBD\uB85C, \uBC14\uAFC0 \uD56D\uBAA9\uACFC \uADF8 \uAC12\uB3C4 \uC804\uD574\uC9D1\uB2C8\uB2E4. API \uD0A4\uC758 \uAC12\uACFC \uB300\uD654 \uB0B4\uC6A9, \uC9C0\uCE68\uC758 \uAE00\uC740 \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC815\uBC00 \uC810\uAC80\uC744 \uC2DC\uD0A4\uBA74 \uACE0\uB978 \uC9C0\uCE68 \uD30C\uC77C\uB9CC AI\uAC00 \uC77D\uC2B5\uB2C8\uB2E4."
-  },
-  footNames: { en: "This file contains the names of your skills and project folders. Anyone you send the file to can see them. To share your result, use the card.", ko: "\uC774 \uD30C\uC77C\uC5D0\uB294 \uC2A4\uD0AC\uACFC \uD504\uB85C\uC81D\uD2B8 \uD3F4\uB354\uC758 \uC774\uB984\uC774 \uB4E4\uC5B4 \uC788\uC2B5\uB2C8\uB2E4. \uD30C\uC77C\uC9F8 \uBCF4\uB0B4\uBA74 \uADF8 \uC774\uB984\uB3C4 \uBCF4\uC785\uB2C8\uB2E4. \uACB0\uACFC\uB97C \uB098\uB20C \uB54C\uB294 \uCE74\uB4DC\uB97C \uC4F0\uC138\uC694." },
-  cardBtn: { en: "Save as card", ko: "\uCE74\uB4DC\uB85C \uC800\uC7A5" },
-  cardTitle: { en: "Share card", ko: "\uACF5\uC720 \uCE74\uB4DC" },
-  download: { en: "Download", ko: "\uB0B4\uB824\uBC1B\uAE30" },
-  close: { en: "Close", ko: "\uB2EB\uAE30" },
-  cardNote: { en: "If the download is blocked, right-click the image, or press and hold it on a phone, to save it.", ko: "\uB0B4\uB824\uBC1B\uAE30\uAC00 \uB9C9\uD788\uBA74 \uADF8\uB9BC\uC744 \uC624\uB978\uCABD \uB2E8\uCD94\uB85C \uB204\uB974\uAC70\uB098, \uD734\uB300\uD3F0\uC5D0\uC11C\uB294 \uAE38\uAC8C \uB20C\uB7EC \uC800\uC7A5\uD558\uC138\uC694." },
-  cardFail: { en: "The card could not be drawn in this browser.", ko: "\uC774 \uBE0C\uB77C\uC6B0\uC800\uC5D0\uC11C \uCE74\uB4DC\uB97C \uADF8\uB9AC\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4." },
-  cardAlt: { en: "Share card: AQ {aq}, grade {grade}, {name}, with the four axis scores", ko: "\uACF5\uC720 \uCE74\uB4DC. AQ {aq}, {grade}\uB4F1\uAE09 {name}, \uB124 \uAE30\uC900 \uC810\uC218" },
-  cardRepo: { en: "github.com/yeunlee1/chunsik-garage", ko: "github.com/yeunlee1/chunsik-garage" }
-};
-var WEEKDAYS = { en: ["M", "T", "W", "T", "F", "S", "S"], ko: ["\uC6D4", "\uD654", "\uC218", "\uBAA9", "\uAE08", "\uD1A0", "\uC77C"] };
-var STATUS_COPY = {
-  critical: { en: "Serious", ko: "\uC2EC\uAC01" },
-  caution: { en: "Caution", ko: "\uC8FC\uC758" },
-  info: { en: "Note", ko: "\uCC38\uACE0" },
-  good: { en: "Good", ko: "\uC591\uD638" },
-  average: { en: "Okay", ko: "\uBCF4\uD1B5" },
-  unmeasured: { en: "Not measured", ko: "\uC7B4 \uC218 \uC5C6\uC74C" }
-};
-var PROBLEM_KIND_COPY = {
-  unparsable: { en: "unparsable settings file", ko: "\uD480\uB9AC\uC9C0 \uC54A\uB294 \uC124\uC815 \uD30C\uC77C" },
-  noFrontmatter: { en: "skill without a header", ko: "\uBA38\uB9AC\uB9D0\uC774 \uC5C6\uB294 \uC2A4\uD0AC" },
-  danglingLink: { en: "link that points nowhere", ko: "\uAC00\uB9AC\uD0A4\uB294 \uACF3\uC774 \uC5C6\uB294 \uB9C1\uD06C" }
-};
-var SCENE_ALT = {
-  "scene-1": { en: "An angry Chunsik slashes a messy sheet with a pipe wrench like lightning while Chunsam looks on, startled", ko: "\uD654\uB09C \uCD98\uC2DD\uC774\uAC00 \uD30C\uC774\uD504\uB80C\uCE58\uB85C \uC5C9\uB9DD\uC778 \uBA85\uC138\uC11C\uB97C \uBC88\uAC1C\uCC98\uB7FC \uBCA0\uACE0, \uCD98\uC0BC\uC774\uAC00 \uB4A4\uC5D0\uC11C \uB180\uB77C\uB294 \uADF8\uB9BC" },
-  "scene-2": { en: "Chunsik glares at a crumpled sheet while Chunsam waits with a toolbox", ko: "\uCD98\uC2DD\uC774\uAC00 \uAD6C\uACA8\uC9C4 \uBA85\uC138\uC11C\uB97C \uB178\uB824\uBCF4\uACE0, \uCD98\uC0BC\uC774\uAC00 \uACF5\uAD6C\uD568\uC744 \uB4E4\uACE0 \uAE30\uB2E4\uB9AC\uB294 \uADF8\uB9BC" },
-  "scene-3": { en: "Chunsik fixes a car while Chunsam hands over a screwdriver", ko: "\uCD98\uC2DD\uC774\uAC00 \uC190\uB2D8 \uCC28\uB97C \uACE0\uCE58\uACE0, \uCD98\uC0BC\uC774\uAC00 \uB4DC\uB77C\uC774\uBC84\uB97C \uAC74\uB124\uB294 \uADF8\uB9BC" },
-  "scene-4": { en: "Chunsik stamps a clean sheet while Chunsam gives a thumbs-up", ko: "\uCD98\uC2DD\uC774\uAC00 \uAE68\uB057\uD55C \uBA85\uC138\uC11C\uC5D0 \uD569\uACA9 \uB3C4\uC7A5\uC744 \uCC0D\uACE0, \uCD98\uC0BC\uC774\uAC00 \uC5C4\uC9C0\uB97C \uB4E0 \uADF8\uB9BC" },
-  "scene-5": { en: "Chunsik and Chunsam jump and toss sheets into the air", ko: "\uCD98\uC2DD\uC774\uC640 \uCD98\uC0BC\uC774\uAC00 \uB6F0\uC5B4\uC624\uB974\uBA70 \uBA85\uC138\uC11C\uB97C \uD558\uB298\uB85C \uB358\uC9C0\uB294 \uADF8\uB9BC" },
-  "scene-few-records": { en: "Chunsam holds a checklist with only a couple of lines while Chunsik sits on a toolbox watching an hourglass", ko: "\uCD98\uC0BC\uC774\uAC00 \uC904\uC774 \uB450\uC5B4 \uAC1C\uBFD0\uC778 \uC810\uAC80\uD45C\uB97C \uB4E4\uACE0, \uCD98\uC2DD\uC774\uAC00 \uACF5\uAD6C\uD568\uC5D0 \uC549\uC544 \uBAA8\uB798\uC2DC\uACC4\uB97C \uBCF4\uB294 \uADF8\uB9BC" },
-  "scene-unreadable": { en: "Chunsik cannot open a folder with a lock on it while Chunsam peers at it through a magnifying glass", ko: "\uCD98\uC2DD\uC774\uAC00 \uC790\uBB3C\uC1E0\uAC00 \uADF8\uB824\uC9C4 \uC11C\uB958\uCCA0\uC744 \uC5F4\uC9C0 \uBABB\uD574 \uBA38\uC4F1\uD558\uACE0, \uCD98\uC0BC\uC774\uAC00 \uB3CB\uBCF4\uAE30\uB85C \uB4E4\uC5EC\uB2E4\uBCF4\uB294 \uADF8\uB9BC" }
-};
-
-// src/report/format.ts
-function percent(share2) {
-  return `${oneDecimal(share2 * 100)}%`;
-}
-function shortTokens(value, lang) {
-  if (lang === "ko") {
-    if (value < 1e4) return groupDigits(value);
-    const man = roundHalfUp(value / 1e4);
-    if (man < 1e4) return `${groupDigits(man)}\uB9CC`;
-    const eok = Math.floor(man / 1e4);
-    const rest = man % 1e4;
-    return `${groupDigits(eok)}\uC5B5${rest ? ` ${groupDigits(rest)}\uB9CC` : ""}`;
-  }
-  if (value < 1e3) return groupDigits(value);
-  const units = [
-    [1e3, "K"],
-    [1e6, "M"],
-    [1e9, "B"]
-  ];
-  let index = value >= 1e9 ? 2 : value >= 1e6 ? 1 : 0;
-  let tenths = roundHalfUp(value / units[index][0] * 10);
-  if (tenths >= 1e4 && index < units.length - 1) {
-    index += 1;
-    tenths = roundHalfUp(value / units[index][0] * 10);
-  }
-  return `${groupDigits(Math.floor(tenths / 10))}${tenths % 10 ? `.${tenths % 10}` : ""}${units[index][1]}`;
-}
-
-// src/report/script.ts
-var SCRIPT_IDS = {
-  /** 스크립트에 넘기는 자료(JSON) */
-  data: "aq-data",
-  /** 눈에 보이는 알림(화면 읽기 프로그램에는 숨긴다) */
-  toast: "toast",
-  /** 화면 읽기 프로그램에 알리는 자리 */
-  live: "live",
-  /** 공유 카드 창과 그 안의 그림, 내려받기, 그리지 못했다는 글, 닫기 */
-  dialog: "card-dlg",
-  cardImage: "card-img",
-  cardLink: "card-dl",
-  cardFail: "card-fail",
-  cardClose: "card-close",
-  /** 카드에 다시 그리는 화면의 장면과 얼굴 그림 */
-  scene: "art-scene",
-  face: "art-face"
-};
-var SWAP_TARGETS = ["text", "value", "aria-label", "alt", "title"];
-var ID = SCRIPT_IDS;
-var REPORT_SCRIPT = String.raw`(() => {
-"use strict";
-const root = document.documentElement;
-const dataNode = document.getElementById("${ID.data}");
-const data = dataNode ? JSON.parse(dataNode.textContent || "{}") : {};
-const ui = data.ui || {};
-const card = data.card || null;
-const SWAP = ${JSON.stringify(SWAP_TARGETS)};
-const FONT = 'system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif';
-const MONO = 'ui-monospace,"Cascadia Mono",Consolas,monospace';
-const lang = () => (root.getAttribute("data-ui") === "en" ? "en" : "ko");
-const pick = (texts) => (texts ? texts[lang()] || "" : "");
-
-/* 알림. 눈에 보이는 알림과 화면 읽기 프로그램용 자리를 따로 둔다 */
-const toast = document.getElementById("${ID.toast}");
-const live = document.getElementById("${ID.live}");
-let toastTimer = 0;
-let liveTimer = 0;
-const hideToast = () => {
-  clearTimeout(toastTimer);
-  if (toast) toast.style.display = "none";
-};
-const announce = (message) => {
-  if (live) {
-    clearTimeout(liveTimer);
-    live.textContent = "";
-    liveTimer = setTimeout(() => { live.textContent = message; }, 60);
-  }
-  if (toast) {
-    clearTimeout(toastTimer);
-    toast.textContent = message;
-    toast.style.display = "block";
-    toastTimer = setTimeout(hideToast, 2600);
-  }
-};
-
-/* 언어 바꾸기. 다시 그리지 않으므로 펼친 항목과 초점이 그대로다. 떠 있는 알림과 말풍선은 지난 언어의 글이라 닫는다 */
-const setLang = (next) => {
-  if (next !== "en" && next !== "ko") return;
-  hideToast();
-  clearTimeout(liveTimer);
-  if (live) live.textContent = "";
-  document.querySelectorAll(".tip").forEach((tip) => { tip.style.display = "none"; });
-  root.setAttribute("data-ui", next);
-  root.setAttribute("lang", next);
-  document.querySelectorAll("[data-set-lang]").forEach((button) => button.setAttribute("aria-pressed", String(button.getAttribute("data-set-lang") === next)));
-  const prefix = "data-" + next + "-";
-  document.querySelectorAll("[data-tr]").forEach((el) => {
-    Array.from(el.attributes).forEach((attr) => {
-      if (!attr.name.startsWith(prefix)) return;
-      const target = attr.name.slice(prefix.length);
-      if (!SWAP.includes(target)) return;
-      if (target === "text") el.textContent = attr.value;
-      else if (target === "value") el.value = attr.value;
-      else el.setAttribute(target, attr.value);
-    });
-  });
-};
-
-/* 두 언어의 글을 담은 요소 */
-const both = (texts, tag) => {
-  const holder = document.createElement(tag);
-  ["en", "ko"].forEach((code) => {
-    const span = document.createElement("span");
-    span.setAttribute("lang", code);
-    span.setAttribute("data-l", code);
-    span.textContent = texts ? texts[code] || "" : "";
-    holder.appendChild(span);
-  });
-  return holder;
-};
-
-/* 붙여 넣을 말 복사. 막히면 글상자에 골라 놓고 보인다(설계 13.2). 단추 하나에 글상자는 하나다 */
-let boxCount = 0;
-const removeCopyBox = (button) => {
-  const old = button.nextElementSibling;
-  if (old && old.classList.contains("copybox")) old.remove();
-};
-const showCopyBox = (button, phrases) => {
-  hideToast();
-  /* 앞선 복사 요청이 늦게 거절돼도 글상자가 겹치지 않게 넣기 직전에 다시 지운다 */
-  removeCopyBox(button);
-  const box = document.createElement("div");
-  box.className = "copybox";
-  const note = both(ui.copyFail, "p");
-  boxCount += 1;
-  note.id = "copy-note-" + boxCount;
-  const area = document.createElement("textarea");
-  area.readOnly = true;
-  area.rows = 2;
-  area.setAttribute("data-tr", "");
-  ["en", "ko"].forEach((code) => {
-    area.setAttribute("data-" + code + "-value", phrases[code]);
-    area.setAttribute("data-" + code + "-aria-label", ui.copyLabel ? ui.copyLabel[code] || "" : "");
-  });
-  area.value = phrases[lang()];
-  area.setAttribute("aria-label", pick(ui.copyLabel));
-  area.setAttribute("aria-describedby", note.id);
-  box.appendChild(note);
-  box.appendChild(area);
-  button.insertAdjacentElement("afterend", box);
-  area.focus();
-  area.select();
-};
-const copy = (button) => {
-  const phrases = { en: button.getAttribute("data-phrase-en") || "", ko: button.getAttribute("data-phrase-ko") || "" };
-  removeCopyBox(button);
-  const clip = navigator.clipboard;
-  if (!clip || !window.isSecureContext) {
-    showCopyBox(button, phrases);
-    return;
-  }
-  clip.writeText(phrases[lang()]).then(() => announce(pick(ui.copied)), () => showCopyBox(button, phrases));
-};
-
-/* 표로 보기와 그림으로 보기 */
-const toggleTable = (button) => {
-  const section = button.closest(".use");
-  if (section) section.classList.toggle("as-table");
-};
-
-/* 달력의 말풍선(마우스). 키보드와 화면 읽기 프로그램은 표로 보기를 쓴다 */
-const isCell = (node) => node instanceof Element && node.closest("[data-tip-en]") !== null;
-document.addEventListener("mouseover", (event) => {
-  if (!isCell(event.target)) return;
-  const cell = event.target.closest("[data-tip-en]");
-  const wrap = cell.closest(".heatwrap");
-  const tip = wrap ? wrap.querySelector(".tip") : null;
-  if (!tip) return;
-  const box = cell.getBoundingClientRect();
-  const frame = wrap.getBoundingClientRect();
-  tip.textContent = cell.getAttribute("data-tip-" + lang()) || "";
-  tip.style.left = box.left - frame.left + box.width / 2 + "px";
-  tip.style.top = box.top - frame.top + "px";
-  tip.style.display = "block";
-});
-document.addEventListener("mouseout", (event) => {
-  if (!isCell(event.target) || isCell(event.relatedTarget)) return;
-  const wrap = event.target.closest(".heatwrap");
-  const tip = wrap ? wrap.querySelector(".tip") : null;
-  if (tip) tip.style.display = "none";
-});
-
-/* 공유 카드 1(명세서 꼴). 브라우저 안에서 1200x630 PNG를 그린다(설계 14) */
-const dialog = document.getElementById("${ID.dialog}");
-let opener = null;
-const imageFrom = (id) => new Promise((resolve) => {
-  const source = document.getElementById(id);
-  const src = source ? source.getAttribute("src") : null;
-  if (!src) {
-    resolve(null);
-    return;
-  }
-  const image = new Image();
-  image.onload = () => resolve(image);
-  image.onerror = () => resolve(null);
-  image.src = src;
-});
-const roundRect = (g, x, y, w, h, r) => {
-  g.beginPath();
-  g.moveTo(x + r, y);
-  g.arcTo(x + w, y, x + w, y + h, r);
-  g.arcTo(x + w, y + h, x, y + h, r);
-  g.arcTo(x, y + h, x, y, r);
-  g.arcTo(x, y, x + w, y, r);
-  g.closePath();
-};
-const drawCard = async () => {
-  const [scene, face] = await Promise.all([imageFrom("${ID.scene}"), imageFrom("${ID.face}")]);
-  const canvas = document.createElement("canvas");
-  canvas.width = 1200;
-  canvas.height = 630;
-  const g = canvas.getContext("2d");
-  if (!g) throw new Error("canvas");
-  const ink = "#0b0b0b";
-  const ink2 = "#52514e";
-  const navy = "#2e3566";
-  g.fillStyle = "#fcfcfb";
-  g.fillRect(0, 0, 1200, 630);
-  g.fillStyle = "#3ab4aa";
-  g.fillRect(0, 0, 1200, 12);
-  g.save();
-  g.beginPath();
-  g.arc(82, 62, 22, 0, Math.PI * 2);
-  g.clip();
-  if (face) g.drawImage(face, 60, 40, 44, 44);
-  else {
-    g.fillStyle = "#f3f2ee";
-    g.fillRect(60, 40, 44, 44);
-  }
-  g.restore();
-  g.textAlign = "left";
-  g.fillStyle = ink2;
-  g.font = "800 20px " + FONT;
-  g.fillText(pick(card.brand), 118, 62, 560);
-  g.fillStyle = ink;
-  g.font = "800 26px " + FONT;
-  g.fillText(pick(card.title), 118, 90, 560);
-  g.save();
-  roundRect(g, 60, 130, 400, 400, 28);
-  g.clip();
-  if (scene) g.drawImage(scene, 60, 130, 400, 400);
-  else {
-    g.fillStyle = "#f3f2ee";
-    g.fillRect(60, 130, 400, 400);
-  }
-  g.restore();
-  g.fillStyle = ink;
-  g.font = "800 210px " + FONT;
-  g.fillText(String(card.aq), 500, 330, 400);
-  g.fillStyle = ink2;
-  g.font = "700 20px " + FONT;
-  g.fillText(pick(card.aqLabel), 508, 366, 400);
-  g.save();
-  g.translate(1010, 220);
-  g.rotate((-13 * Math.PI) / 180);
-  g.strokeStyle = navy;
-  g.fillStyle = "rgba(252,252,251,.8)";
-  g.lineWidth = 4;
-  g.beginPath();
-  g.arc(0, 0, 78, 0, Math.PI * 2);
-  g.fill();
-  g.stroke();
-  g.lineWidth = 1.5;
-  g.beginPath();
-  g.arc(0, 0, 70, 0, Math.PI * 2);
-  g.stroke();
-  g.fillStyle = navy;
-  g.textAlign = "center";
-  g.font = "800 70px " + FONT;
-  g.fillText(card.grade, 0, 22, 120);
-  g.font = "800 12px " + FONT;
-  g.fillText(pick(card.gradeLabel), 0, 48, 110);
-  g.restore();
-  g.textAlign = "left";
-  g.fillStyle = ink;
-  g.font = "800 34px " + FONT;
-  g.fillText(pick(card.nick), 508, 412, 632);
-  card.axes.forEach((axis, index) => {
-    const y = 456 + index * 34;
-    g.textAlign = "left";
-    g.fillStyle = ink;
-    g.font = "700 22px " + FONT;
-    g.fillText(pick(axis.name), 508, y + 9, 140);
-    g.fillStyle = "#cde2fb";
-    roundRect(g, 658, y - 4, 340, 14, 7);
-    g.fill();
-    if (axis.score !== null && axis.score > 0) {
-      g.fillStyle = "#2a78d6";
-      roundRect(g, 658, y - 4, Math.max(14, (340 * axis.score) / 100), 14, 7);
-      g.fill();
-    }
-    g.textAlign = "right";
-    g.fillStyle = ink;
-    g.font = "700 24px " + MONO;
-    g.fillText(axis.score === null ? "—" : String(axis.score), 1058, y + 10);
-  });
-  g.fillStyle = ink2;
-  g.font = "700 20px " + MONO;
-  g.textAlign = "left";
-  g.fillText(card.today, 60, 600);
-  g.textAlign = "right";
-  g.fillText(pick(card.repo), 1140, 600);
-  return canvas;
-};
-const openCard = (button) => {
-  if (!card || !dialog) return;
-  const image = document.getElementById("${ID.cardImage}");
-  const link = document.getElementById("${ID.cardLink}");
-  const fail = document.getElementById("${ID.cardFail}");
-  if (!image || !link || !fail) return;
-  opener = button;
-  image.hidden = true;
-  link.hidden = true;
-  fail.hidden = true;
-  dialog.showModal();
-  drawCard()
-    .then((canvas) => {
-      const url = canvas.toDataURL("image/png");
-      image.src = url;
-      image.alt = pick(card.alt);
-      image.hidden = false;
-      link.href = url;
-      link.download = card.file;
-      link.hidden = false;
-    })
-    .catch(() => {
-      fail.hidden = false;
-    });
-};
-if (dialog) {
-  const close = document.getElementById("${ID.cardClose}");
-  if (close) close.addEventListener("click", () => dialog.close());
-  dialog.addEventListener("close", () => {
-    if (opener) opener.focus();
-  });
-}
-
-document.addEventListener("click", (event) => {
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  const langButton = target.closest("[data-set-lang]");
-  if (langButton) {
-    setLang(langButton.getAttribute("data-set-lang"));
-    return;
-  }
-  const action = target.closest("[data-act]");
-  if (!action) return;
-  const kind = action.getAttribute("data-act");
-  if (kind === "copy") copy(action);
-  else if (kind === "table") toggleTable(action);
-  else if (kind === "card") openCard(action);
-});
-})();`;
-
-// src/report/style.ts
-var REPORT_CSS = `
-:root{--font:system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace;--paper:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--mute:#898781;--hair:#e1e0d9;--wash:#f3f2ee;--track:#cde2fb;--fill:#2a78d6;--stamp:#2e3566;--up:#006300;--teal:#3ab4aa;--navy:#2e3566}
-*{box-sizing:border-box}
-html[data-ui="en"] [data-l="ko"],html[data-ui="ko"] [data-l="en"]{display:none!important}
-[hidden]{display:none!important}
-html{scroll-padding-top:12px}
-body{margin:0;font-family:var(--font);font-size:16px;line-height:1.5;background:#dedcd5;color:var(--ink);word-break:keep-all;overflow-wrap:anywhere}
-button{font:inherit;cursor:pointer;color:inherit}
-a{color:inherit}
-button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visible,textarea:focus-visible{outline:3px solid #2a78d6;outline-offset:2px;border-radius:4px}
-.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:min(560px,calc(100% - 32px));padding:10px 16px;border-radius:8px;background:#0b0b0b;color:#fff;font-size:14px;display:none;z-index:40}
-.sheet{max-width:1240px;margin:32px auto 80px;background:var(--paper);padding:40px 52px 30px;position:relative;box-shadow:0 1px 0 rgba(11,11,11,.05),0 18px 44px rgba(11,11,11,.12)}
-.sheet::before{content:"";position:absolute;inset:0 0 auto 0;height:10px;background:var(--teal)}
-.sheet::after{content:"";position:absolute;left:0;right:0;bottom:-11px;height:12px;background:radial-gradient(circle at 12px -1px,var(--paper) 11px,transparent 12px) repeat-x;background-size:24px 12px}
-.hd{display:grid;grid-template-columns:1fr auto;gap:16px 24px;align-items:end;padding-bottom:18px;border-bottom:2px solid var(--ink)}
-.brandrow{display:flex;align-items:center;gap:10px}
-.brandrow img,.brandrow .noart{width:32px;height:32px;border-radius:50%;display:block;flex:none}
-.brandrow .noart{background:var(--wash);border:1px solid var(--hair)}
-.brand{font-weight:800;letter-spacing:.14em;font-size:12px;text-transform:uppercase;color:var(--ink2)}
-.title{font-size:32px;font-weight:800;letter-spacing:-.02em;margin:2px 0 0;line-height:1.15}
-.hdr{display:grid;gap:10px;justify-items:end}
-.langsw{display:inline-flex;border:1px solid var(--ink);border-radius:8px}
-.langsw button{min-height:44px;min-width:44px;padding:0 14px;border:0;border-radius:0;background:var(--paper);font-size:14px;color:var(--ink2)}
-.langsw button:first-child{border-radius:7px 0 0 7px}
-.langsw button:last-child{border-radius:0 7px 7px 0}
-.langsw button+button{border-left:1px solid var(--ink)}
-.langsw button[aria-pressed="true"]{background:var(--ink);color:#fff;font-weight:700}
-.langsw button:focus-visible{position:relative;z-index:1}
-.info{display:grid;grid-auto-flow:column;gap:0;margin:0;border:1px solid var(--ink);border-radius:2px}
-.info div{padding:7px 16px;border-left:1px solid var(--ink)}
-.info div:first-child{border-left:0}
-.info dt{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink2)}
-.info dd{margin:0;font-family:var(--mono);font-size:13px;font-weight:700;white-space:nowrap}
-.info dd.tx{font-family:var(--font)}
-.hero{display:grid;grid-template-columns:264px 330px 1fr;gap:26px 40px;align-items:center;padding:28px 0 26px}
-.scene{margin:0}
-.scene .pic{width:264px;height:264px;border-radius:20px;overflow:hidden}
-.scene img{width:100%;height:100%;object-fit:cover;display:block}
-.scene .ph{width:100%;height:100%;display:grid;place-items:center;text-align:center;padding:20px;border:2px dashed var(--mute);border-radius:20px;background:repeating-linear-gradient(135deg,#f3f2ee 0 10px,#ecebe5 10px 20px);color:var(--ink2);font-size:14px;font-weight:700}
-.scene figcaption{margin-top:8px;font-size:13px;font-weight:700;color:var(--ink2);text-align:center;line-height:1.4}
-.scene figcaption.why{text-align:left;font-weight:400;width:0;min-width:100%}
-.score{position:relative;height:170px}
-.score .n{font-size:176px;line-height:.86;font-weight:800;letter-spacing:-.06em}
-.score .n.none{color:var(--ink2);font-size:52px;letter-spacing:-.02em;line-height:1.1;padding-top:44px}
-.score .lb{position:absolute;left:4px;bottom:-6px;font-size:12px;font-weight:700;letter-spacing:.14em;color:var(--ink2)}
-.stamp{position:absolute;right:0;top:-2px;width:124px;height:124px;border-radius:50%;border:3px solid var(--stamp);color:var(--stamp);display:grid;place-items:center;text-align:center;transform:rotate(-13deg);font-weight:800;background:rgba(252,252,251,.72)}
-.stamp::before{content:"";position:absolute;inset:6px;border:1px solid var(--stamp);border-radius:50%}
-.stamp b{display:block;font-size:58px;line-height:1}
-.stamp em{font-style:normal;font-size:10px;letter-spacing:.2em}
-.axes{display:grid;gap:12px}
-.ax{display:grid;grid-template-columns:112px 1fr 64px;gap:16px;align-items:center}
-.ax .nm{font-size:15px;font-weight:700;line-height:1.25}
-.ax .tr{height:12px;border-radius:6px;background:var(--track);position:relative;overflow:hidden}
-.ax .tr.none{background:repeating-linear-gradient(135deg,#ecebe5 0 6px,#f6f5f1 6px 12px)}
-.ax .tr i{position:absolute;inset:0 auto 0 0;border-radius:0 4px 4px 0;background:var(--fill)}
-.ax .v{font-family:var(--mono);font-size:20px;font-weight:700;text-align:right}
-.ax .v.none{font-size:12px;font-family:var(--font);color:var(--ink2);line-height:1.2;overflow-wrap:normal}
-.ax .ct{display:block;font-size:12px;font-weight:400;color:var(--ink2);white-space:nowrap}
-.ax .ct b{color:var(--ink)}
-.verdict{grid-column:1/-1;display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:32px;align-items:start;border-top:1px dashed var(--mute);padding-top:20px}
-.verdict h2{margin:0 0 4px;font-size:12px;letter-spacing:.14em;color:var(--ink2);font-weight:700}
-.verdict p{margin:0;font-size:17px;line-height:1.5;font-weight:700;letter-spacing:-.01em}
-.verdict .pt{display:grid;grid-template-columns:20px 1fr;gap:8px;align-items:start;font-size:14px;line-height:1.45}
-.verdict .pt b{display:block;font-size:12px;letter-spacing:.04em;color:var(--ink2);font-weight:700}
-.verdict .pt svg{margin-top:2px}
-.verdict .pt .nx{display:block;margin-top:6px;color:var(--ink2);font-size:13px}.nw{white-space:nowrap}
-h2{font-size:14px;letter-spacing:.06em;text-transform:uppercase;margin:0;color:var(--ink);font-weight:800}
-h2 .no{font-family:var(--mono);color:var(--ink2);margin-right:10px;font-weight:700}
-h2 .cnt{font-family:var(--mono);margin-left:10px;color:var(--ink2);font-weight:700}
-.cols{display:grid;grid-template-columns:1fr 1fr;border-top:1px dashed var(--mute)}
-.col{padding:22px 0 8px;min-width:0}
-.col:first-child{padding-right:36px;border-right:1px dashed var(--mute)}
-.col:last-child{padding-left:36px}
-.col>h2{display:flex;align-items:center;padding-bottom:6px;min-height:62px}
-.stk{width:56px;height:56px;border-radius:50%;flex:none;margin-left:auto;display:block;object-fit:cover}
-.it{display:grid;grid-template-columns:108px minmax(0,1fr);gap:18px;padding:16px 0;border-top:1px solid var(--hair);scroll-margin-top:16px}
-.col>.it:first-of-type,.lists .it:first-of-type{border-top:0}
-.fig{font-family:var(--mono);font-weight:700;font-size:30px;line-height:1.1;letter-spacing:-.03em;overflow-wrap:normal}
-.good .fig{color:var(--up)}
-.fig small{display:block;font-family:var(--font);font-size:12px;font-weight:700;letter-spacing:.01em;color:var(--ink2);margin-top:3px;line-height:1.3}
-.fig .u{display:block;font-family:var(--font);font-size:13px;font-weight:700;letter-spacing:0;color:var(--ink);margin-top:2px}
-.fig.lg{font-size:26px}
-.fig.nv{font-family:var(--font);font-size:16px;letter-spacing:0;line-height:1.3;color:var(--ink)}
-.sev{display:inline-flex;align-items:flex-start;gap:6px;font-size:12px;font-weight:700;line-height:18px;margin-top:8px}
-.sev svg{flex:none}
-.it h3{margin:0;font-size:17px;line-height:1.35;letter-spacing:-.01em}
-.it .top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;align-items:baseline}
-.it .top h3{flex:1 1 12em;min-width:0}
-.it .top .tags{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;justify-content:flex-end}
-.it p{margin:4px 0 0;font-size:14px;color:var(--ink2)}
-.it p.fix{color:var(--ink)}
-.tag{font-size:12px;font-weight:700;white-space:nowrap;color:var(--ink2)}
-.tag.up{font-family:var(--mono);color:var(--up)}.tag.kept{color:var(--ink2);border:1px solid var(--hair);border-radius:10px;padding:0 7px;font-weight:600}
-.chips{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px;font-size:12px}
-.chips li{font-family:var(--mono);padding:2px 8px;border:1px solid var(--hair);border-radius:12px;background:#fff}
-.chips li.k{font-family:var(--font);font-weight:700;color:var(--ink2);border:0;background:none;padding:2px 0}
-.chips li small{font-family:var(--font);color:var(--ink2);margin-left:4px}
-details{margin-top:2px}
-summary{font-size:13px;color:var(--ink2);cursor:pointer;width:max-content;max-width:100%;min-height:44px;padding:12px 0;line-height:20px}
-.how p{font-size:13px;background:var(--wash);border-radius:4px;padding:8px 10px;margin-top:4px;color:var(--ink)}
-.how p.ln{font-size:12.5px;font-variant-numeric:tabular-nums}
-.act{margin-top:10px;min-height:44px;padding:0 14px;border-radius:6px;border:1px solid var(--ink);background:var(--paper);font-size:14px;font-weight:700}
-.copybox{margin-top:8px;display:grid;gap:4px;font-size:13px;color:var(--ink)}
-.copybox textarea{font-family:var(--mono);font-size:13px;padding:8px;border:1px solid var(--ink);border-radius:4px;resize:vertical;min-height:44px;width:100%}
-.names{margin:4px 0 0;padding:0;list-style:none;display:grid;gap:6px}
-.names li{font-size:12px;color:var(--ink)}
-.names li>b{display:block;font-weight:700;color:var(--ink2);margin-bottom:2px}
-.names code{font-family:var(--mono);font-size:12px;background:#fff;border:1px solid var(--hair);border-radius:10px;padding:1px 7px;margin:0 4px 2px 0;display:inline-block}
-.names small{font-size:12px;color:var(--ink2);margin:0 8px 2px -2px}
-.names .when{display:block;margin:2px 0 4px;color:var(--ink2)}
-.names pre{margin:4px 0;padding:6px 8px;background:#fff;border:1px solid var(--hair);border-radius:4px;font-family:var(--mono);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
-.lists{border-top:1px dashed var(--mute);padding:6px 0 10px;display:grid;grid-template-columns:1fr 1fr;gap:0 36px}
-.lists>details{margin:0;padding:12px 0;min-width:0}
-.lists>details>summary{font-size:14px;font-weight:800;color:var(--ink);letter-spacing:.04em}
-.lists>details>summary .cnt{font-family:var(--mono);color:var(--ink2)}
-.empty{font-size:14px;color:var(--ink2);margin:6px 0 0}
-.use{border-top:1px dashed var(--mute);padding:22px 0 20px}
-.usehd{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.use.as-table .chart,.use:not(.as-table) .table,.use.as-table .when-chart,.use:not(.as-table) .when-table{display:none}
-.grid2{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:48px;margin-top:22px;align-items:start}
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px;border:1px solid var(--hair);border-radius:4px}
-.kpi{padding:14px 18px;border-left:1px solid var(--hair)}
-.kpi:first-child{border-left:0}
-.kpi b{display:block;font-size:30px;letter-spacing:-.03em;line-height:1.15;white-space:nowrap}
-.kpi>span{font-size:12px;color:var(--ink2)}
-.sub{font-size:12px;font-weight:700;color:var(--ink2);margin:0 0 8px}
-.mini-btn{min-height:44px;padding:0 10px;border:1px solid var(--hair);border-radius:6px;background:#fff;font-size:12px;font-weight:700;color:var(--ink)}
-.heat{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
-.heat>span{aspect-ratio:1;border-radius:3px}
-.heat .wd{aspect-ratio:auto;font-size:11px;color:var(--ink2);text-align:center}
-.heat .pad{visibility:hidden}
-.heat .unused,.legend .unused{background:#fff;box-shadow:inset 0 0 0 1px var(--hair)}
-.heat .unseen,.legend .unseen{background:repeating-linear-gradient(135deg,#d9d7cf 0 2px,#fff 2px 5px)}
-.heatwrap{position:relative}
-.tip{position:absolute;z-index:5;pointer-events:none;padding:4px 8px;border-radius:6px;font-size:12px;white-space:nowrap;background:#0b0b0b;color:#fff;transform:translate(-50%,-130%);display:none}
-.legend{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:12px;margin-top:8px;color:var(--ink2)}
-.legend .ramp{display:inline-flex;gap:3px;align-items:center}
-.legend i{width:11px;height:11px;border-radius:3px;display:inline-block}
-.legend .k{display:inline-flex;gap:5px;align-items:center}
-table.tv{border-collapse:collapse;font-size:12px;width:100%}
-table.tv th,table.tv td{border-bottom:1px solid var(--hair);padding:4px 6px;text-align:left}
-table.tv td.n{font-family:var(--mono);text-align:right}
-.tvwrap{max-height:280px;overflow:auto;border:1px solid var(--hair);border-radius:4px}
-.tools{display:grid;gap:14px}
-.tools .t{display:grid;grid-template-columns:1fr auto;font-size:14px;gap:4px 12px}
-.tools .t>b{font-family:var(--mono)}
-.splitbar{grid-column:1/-1;display:flex;gap:2px;height:8px;border-radius:4px;overflow:hidden;background:var(--track)}
-.splitbar i{display:block;height:100%}
-/* \uB3C4\uAD6C \uC774\uB984\uD45C\uB294 \uB760\uC758 \uCC28\uB840\uB300\uB85C \uD55C \uC904\uC5D0 \uB450\uACE0, \uC881\uC73C\uBA74 \uB2E4\uC74C \uC904\uB85C \uB118\uAE34\uB2E4(\uB3C4\uAD6C\uAC00 \uC14B\uC774\uC5B4\uB3C4 \uC77D\uB294 \uCC28\uB840\uAC00 \uB760\uC640 \uAC19\uB2E4) */
-.tools .lg{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 16px}
-.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
-.tools small{font-size:12px;color:var(--ink2)}
-.shell{margin:16px 0 0;font-size:13px;color:var(--ink2)}
-.hist{margin:20px 0 0}.histsvg{display:block;width:100%;max-width:420px;height:auto;color:var(--fill)}.histsvg polyline{fill:none;stroke:currentColor;stroke-width:2}.histsvg circle{fill:currentColor}.histd{margin:4px 0 0;font-size:13px;color:var(--ink2)}
-.partial{display:grid;grid-template-columns:20px 1fr;gap:8px;align-items:start;margin:18px 0 0;padding:10px 14px;border:1px solid #fab219;border-radius:6px;background:#fff7e0}
-.partial svg{margin-top:2px}
-.partial p{margin:0;font-size:14px;color:var(--ink)}
-.partial p+p{margin-top:4px}
-.next{border-top:1px dashed var(--mute);padding:22px 0 14px}.next .lead{margin:6px 0 0;font-size:14px;color:var(--ink2)}.next .need{margin:12px 0 0;padding:12px 14px;border:1px solid var(--hair);border-left:4px solid var(--teal);background:var(--wash)}.next .need b{font-size:15px}.next .need ul{margin:6px 0 0;padding:0 0 0 18px;font-size:14px;line-height:1.5}.next .need p{margin:6px 0 0;font-size:14px;color:var(--ink2)}.stagewrap{margin-top:12px;max-height:none}table.stages caption{text-align:left;font-size:13px;font-weight:700;color:var(--ink2);padding:0 0 6px}table.stages td{white-space:normal}.steps{margin:10px 0 0;padding:0;list-style:none;counter-reset:step}.step{counter-increment:step;position:relative;padding:12px 0 12px 36px;border-top:1px solid var(--hair)}.step:first-child{border-top:0}.step::before{content:counter(step);position:absolute;left:0;top:13px;width:24px;height:24px;border-radius:50%;background:var(--teal);color:#fff;font:700 12px/24px var(--mono);text-align:center}.step .sh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;align-items:baseline}.step .sh b{font-size:16px;line-height:1.35;letter-spacing:-.01em;flex:1 1 12em;min-width:0}.step .aq{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--up);white-space:nowrap}.step p{margin:4px 0 0;font-size:14px;color:var(--ink2)}.step p.fix{color:var(--ink)}.step .now{font-variant-numeric:tabular-nums}.how-score{border-top:1px dashed var(--mute);padding:22px 0 18px}.rulesum{margin:10px 0 0;padding:0 0 0 18px;display:grid;gap:4px;font-size:14px;color:var(--ink);line-height:1.5}.ruletable{margin-top:12px}.ruletable>summary{font-size:13px;font-weight:700;color:var(--ink2);cursor:pointer}.ruletable .tvwrap{max-height:none;margin-top:8px}table.rules tr.grp th{background:var(--wash);font-weight:800;color:var(--ink)}table.tv th.n{text-align:right;white-space:nowrap}table.rules td{white-space:nowrap}table.rules th[scope=row]{min-width:9em}.notices{border-top:1px dashed var(--mute);padding:18px 0 16px}
-.notices ul{margin:10px 0 0;padding:0;list-style:none;display:grid;gap:8px}
-.notices li{display:grid;grid-template-columns:20px 1fr;gap:8px;font-size:14px;color:var(--ink)}
-.notices .spots{grid-column:2;margin:2px 0 0;gap:2px}
-.notices .spots li{display:block;font-size:13px;color:var(--ink2);overflow-wrap:anywhere}
-.ft{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px 24px;border-top:2px solid var(--ink);padding-top:16px;font-size:13px;color:var(--ink2)}
-.ft .lock{display:grid;grid-template-columns:16px 1fr;gap:8px;align-items:start}
-.ft .lock svg{margin-top:2px}
-.ft .names-note{grid-column:1/-1;margin:0;font-size:13px;color:var(--ink)}
-.share{min-height:44px;padding:0 20px;border-radius:6px;border:0;background:var(--ink);color:#fff;font-size:14px;font-weight:700}
-dialog.card{width:min(1040px,calc(100% - 24px));max-height:calc(100% - 24px);border:0;border-radius:10px;padding:20px;background:var(--paper)}
-dialog.card::backdrop{background:rgba(11,11,11,.55)}
-dialog.card h2{font-size:16px;text-transform:none;letter-spacing:0;margin:0 0 12px}
-.cardimg{display:block;width:100%;height:auto;border:1px solid var(--hair);border-radius:6px;background:#fff}
-.cardft{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:12px;font-size:13px;color:var(--ink2)}
-.cardft .btns{display:flex;gap:8px}
-.cardft a,.cardft button{min-height:44px;display:inline-flex;align-items:center;padding:0 16px;border-radius:6px;font-size:14px;font-weight:700;text-decoration:none}
-.cardft a{background:var(--ink);color:#fff}
-.cardft button{border:1px solid var(--ink);background:var(--paper)}
-@media (max-width:1100px){
-.sheet{padding:32px 28px 24px}
-.hero{grid-template-columns:208px 300px 1fr;gap:22px 28px}
-.scene .pic{width:208px;height:208px}
-.score{height:146px}.score .n{font-size:150px}
-.stamp{width:104px;height:104px}.stamp b{font-size:48px}
-.verdict{gap:22px}
-.grid2{gap:32px}
-}
-@media (max-width:920px){
-.hero{grid-template-columns:208px 1fr}.axes{grid-column:1/-1}.score{max-width:300px}
-.kpis{grid-template-columns:1fr 1fr}.kpi:nth-child(odd){border-left:0}.kpi:nth-child(n+3){border-top:1px solid var(--hair)}
-.grid2{grid-template-columns:1fr}
-}
-@media (max-width:760px){
-.scene{justify-self:center}.verdict{grid-template-columns:1fr;gap:14px}
-.sheet{margin:0 0 40px;padding:28px 18px 22px}
-.hd{grid-template-columns:1fr}.hdr{justify-items:start}
-.info{grid-auto-flow:row;grid-template-columns:1fr 1fr}.info div:nth-child(odd){border-left:0}.info div:nth-child(n+3){border-top:1px solid var(--ink)}
-.info dd.tl{white-space:normal}.info dd.tl .nm{white-space:nowrap}
-.title{font-size:26px}
-.hero{grid-template-columns:1fr}.score{height:150px;max-width:330px}.score .n{font-size:150px}
-.ax{grid-template-columns:100px 1fr 60px;gap:12px}
-.kpi b{font-size:24px}
-.cols,.lists{grid-template-columns:1fr}.col:first-child{padding-right:0;border-right:0;border-bottom:1px dashed var(--mute)}.col:last-child{padding-left:0}
-.it{grid-template-columns:84px minmax(0,1fr);gap:12px}.fig{font-size:24px}.fig.lg{font-size:21px}
-.it .top{flex-direction:column;gap:2px}.it .top h3{flex:none}.it .top .tags{justify-content:flex-start}
-.ft{grid-template-columns:1fr}.share{width:100%}
-}
-@media (prefers-reduced-motion:no-preference){.ax .tr i{transition:width .5s ease-out}}
-`;
-
-// src/report/html.ts
-var RAMP = ["#cde2fb", "#86b6ef", "#3987e5", "#184f95"];
-var TOOL_COLORS = { "claude-code": "#2a78d6", codex: "#c8660a", gemini: "#199e70", "web-chatgpt": "#e87ba4", "web-claude": "#4a3aa7" };
-var REPO = "chunsik-garage";
-function esc(value) {
-  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
-}
-var textsOf2 = (make2) => ({ en: make2("en"), ko: make2("ko") });
-var copy = (key, values) => textsOf2((lang) => values === void 0 ? REPORT_COPY[key][lang] : fill(REPORT_COPY[key][lang], values));
-var pairHtml = (html) => LANGS.map((lang) => `<span lang="${lang}" data-l="${lang}">${html[lang]}</span>`).join("");
-var both = (texts) => pairHtml(textsOf2((lang) => esc(texts[lang])));
-var perLang = (make2) => LANGS.map((lang) => make2(lang).replace(/^<([a-z0-9]+)/, `<$1 lang="${lang}" data-l="${lang}"`)).join("");
-var swap = (lang, attrs) => ` data-tr${Object.entries(attrs).map(([name, texts]) => ` ${name}="${esc(texts[lang])}" data-en-${name}="${esc(texts.en)}" data-ko-${name}="${esc(texts.ko)}"`).join("")}`;
-var keepArrows = (html) => html.replace(/\(→ (\d+)\)/g, '<span class="nw">(\u2192 $1)</span>');
-var fillHtml = (template, values) => fill(esc(template), values);
-var dayNumber = (date) => {
-  const [year, month, day3] = date.split("-").map(Number);
-  return Date.UTC(year, month - 1, day3) / 864e5;
-};
-var ICONS = {
-  critical: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1.5 17 16H1z" fill="#ec835a"/><rect x="8.1" y="6.2" width="1.8" height="5" fill="#0b0b0b"/><rect x="8.1" y="12.4" width="1.8" height="1.8" fill="#0b0b0b"/></svg>',
-  caution: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1.5 17 16H1z" fill="#fab219"/><rect x="8.1" y="6.2" width="1.8" height="5" fill="#0b0b0b"/><rect x="8.1" y="12.4" width="1.8" height="1.8" fill="#0b0b0b"/></svg>',
-  info: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#898781"/><rect x="8.1" y="7.6" width="1.8" height="5.4" fill="#fff"/><rect x="8.1" y="4.6" width="1.8" height="1.8" fill="#fff"/></svg>',
-  good: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#0ca30c"/><path d="M5 9.2 8 12l5-6" stroke="#fff" stroke-width="2" fill="none"/></svg>',
-  average: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="#898781" stroke-width="2"/><rect x="5" y="8.1" width="8" height="1.8" fill="#898781"/></svg>',
-  unmeasured: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="#898781" stroke-width="2" stroke-dasharray="3 2.2"/><rect x="8.1" y="12.2" width="1.8" height="1.8" fill="#52514e"/><path d="M6.6 6.8a2.4 2.4 0 1 1 3.4 2.2c-.7.3-1 .8-1 1.6" stroke="#52514e" stroke-width="1.8" fill="none"/></svg>'
-};
-var LOCK = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="7" width="11" height="7.5" rx="1.5" fill="#52514e"/><path d="M5 7V5a3 3 0 0 1 6 0v2" stroke="#52514e" stroke-width="1.8" fill="none"/></svg>';
-function statusOf(finding) {
-  if (finding.category === "strength") return "good";
-  if (finding.category === "average") return "average";
-  if (finding.category === "unmeasured") return "unmeasured";
-  return finding.severity === "critical" ? "critical" : finding.severity === "caution" ? "caution" : "info";
-}
-function chips(lang, label, items) {
-  if (items.length === 0) return "";
-  return `<ul class="chips"${swap(lang, { "aria-label": label })}><li class="k" aria-hidden="true">${both(label)}</li>${items.join("")}</ul>`;
-}
-function figure(finding) {
-  return perLang((lang) => {
-    const text = finding.text[lang];
-    if (text.value === null) return `<div class="fig nv">${esc(REPORT_COPY.unmeasured[lang])}<small>${esc(text.reason ?? "")}</small></div>`;
-    const unit = text.unit === null ? "" : text.unit === "%" ? "%" : `<span class="u">${esc(text.unit)}</span>`;
-    const long = `${text.value}${text.unit === "%" ? "%" : ""}`.length >= 6 ? " lg" : "";
-    return `<div class="fig${long}">${esc(text.value)}${unit}<small>${esc(text.name)}</small></div>`;
-  });
-}
-function serverLine(server) {
-  const project = server.projectName === null ? "" : `<small>${esc(server.projectName)}</small>`;
-  if (server.why !== "not_established") return `<code>${esc(server.name)}</code>${project}`;
-  const day3 = server.daysUntil !== null && server.daysUntil >= 1 ? copy("judgeFrom", { n: server.daysUntil }) : copy("judgeUnknown");
-  return `<span class="srv"><code>${esc(server.name)}</code>${project}<span class="when">${both(day3)}</span></span>`;
-}
-function serversBlock(finding, view) {
-  if (finding.ruleId !== "E6" || view.servers.length === 0) return "";
-  const notes = perLang((lang) => `<div>${finding.text[lang].notes.map((line) => `<p>${esc(line)}</p>`).join("")}</div>`);
-  const order = Object.keys(UNJUDGED_COPY.en.why);
-  const groups = order.map((why) => ({ why, servers: view.servers.filter((server) => server.why === why) })).filter((group) => group.servers.length > 0);
-  const items = groups.map((group) => {
-    const watch = group.why === "not_established" ? `<span class="when">${both(copy("judgeChange"))}</span>${view.saved ? "" : `<span class="when">${both(copy("judgeNotSaved"))}</span>`}` : "";
-    return `<li><b>${both(textsOf2((lang) => UNJUDGED_COPY[lang].why[group.why]))}</b>${group.servers.map(serverLine).join("")}${watch}</li>`;
-  }).join("");
-  const connectors = view.servers.filter((server) => server.scope === "claude-ai");
-  const deny = connectors.length === 0 ? "" : `<li><b>${both(copy("blockWith"))}</b><pre>${esc(`[
-${connectors.map((server) => `  { "serverName": ${JSON.stringify(server.name)} }`).join(",\n")}
-]`)}</pre><span class="when">${both(copy("blockNote"))}</span></li>`;
-  return `<details class="how"><summary>${both(copy("serversOut", { n: view.servers.length }))}</summary>${notes}<ul class="names">${items}${deny}</ul></details>`;
-}
-function ruleChips(finding, view, lang, withTargets) {
-  const targets = withTargets ? chips(lang, REPORT_COPY.targets, finding.targets.map((name) => `<li>${esc(name)}</li>`)) : "";
-  const places = finding.ruleId === "S3" ? chips(lang, REPORT_COPY.places, view.setupProblems.map((problem) => `<li>${esc(problem.place)}<small>${both(PROBLEM_KIND_COPY[problem.kind])}</small></li>`)) : "";
-  const failed = finding.ruleId === "S5" ? chips(lang, REPORT_COPY.failedServers, view.failedServers.map((server) => `<li>${esc(server.name)}<small>${both(copy("failedSessions", { n: server.sessions }))}</small></li>`)) : "";
-  const missing = finding.ruleId === "F3" ? chips(lang, REPORT_COPY.missingProjects, view.missingInstructions.map((name) => `<li>${esc(name)}</li>`)) : "";
-  const overlap = finding.ruleId === "F4" && view.worstOverlap !== null ? chips(lang, REPORT_COPY.overlapProject, [`<li>${esc(view.worstOverlap)}</li>`]) : "";
-  return `${targets}${places}${failed}${missing}${overlap}`;
-}
-function nextPath(view, lang) {
-  const plan = view.nextPlan;
-  if (view.score.aq === null || plan === null) return "";
-  const last = plan.steps.at(-1);
-  const lead = textsOf2(
-    (l) => plan.stage !== null ? fill((plan.stage.stage === 4 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling }) : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === void 0 ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`)
-  );
-  const need = plan.stage === null ? "" : `<div class="need"><b>${both(copy("nextStageTitle", { stage: plan.stage.stage }))}</b><ul>${plan.stage.conditions.map((condition) => `<li>${both(condition)}</li>`).join("")}</ul>${plan.steps.length === 0 ? `<p>${both(plan.reaches ? REPORT_COPY.nextStageMet : copy("nextStageShort", { mean: plan.mean }))}</p>` : ""}</div>`;
-  const steps = plan.steps.map((step) => {
-    const finding = view.findings.find((candidate) => candidate.ruleId === step.ruleId);
-    if (finding === void 0) return "";
-    const spec = ruleSpec(step.ruleId);
-    const nowLine = (l, now, value, score, tool) => {
-      const target = ruleValueText(step.ruleId, spec.fullAt, l);
-      const line = tool === null ? fill(REPORT_COPY.nextNow[l], { now, target }) : fill(REPORT_COPY.nextNowTool[l], { tool: TOOL_NAMES[tool][l], now, target });
-      if (settleScore(score) !== 0 || !beyondZeroMark(step.ruleId, value)) return line;
-      return `${line} \xB7 ${fill((spec.zeroAt > spec.fullAt ? REPORT_COPY.nextBelow : REPORT_COPY.nextAbove)[l], { start: ruleValueText(step.ruleId, spec.zeroAt, l) })}`;
-    };
-    const short = finding.tools.length >= 2 ? finding.tools.filter((tool) => settleScore(tool.score) < 1) : [];
-    const lines2 = short.length > 0 ? short.map((tool) => textsOf2((l) => nowLine(l, ruleValueText(step.ruleId, tool.value, l), tool.value, tool.score, tool.tool))) : finding.value === null || finding.score === null || finding.text.en.value === null ? [] : [textsOf2((l) => nowLine(l, joinValue(finding.text[l].value, finding.text[l].unit, l), finding.value, finding.score, null))];
-    const fix = finding.text.en.prescription !== null ? `<p class="fix">\u2192 ${both(textsOf2((l) => finding.text[l].prescription ?? ""))}</p>` : "";
-    return `<li class="step"><div class="sh"><b>${both(textsOf2((l) => finding.text[l].title))}</b><span class="aq">${both(copy("nextAfter", { aq: step.aq }))}</span></div>${lines2.map((line) => `<p class="now">${both(line)}</p>`).join("")}${fix}${ruleChips(finding, view, lang, true)}</li>`;
-  }).join("");
-  const list = steps === "" ? "" : `<ol class="steps">${steps}</ol>`;
-  return `<section class="next" aria-labelledby="h-next"><h2 id="h-next">${both(copy("nextTitle", { grade: plan.grade }))}</h2><p class="lead">${both(lead)}</p>${need}${list}</section>`;
-}
-function howScore() {
-  const lines2 = [REPORT_COPY.howAq, REPORT_COPY.howAxis, REPORT_COPY.howRule, REPORT_COPY.howRounded, REPORT_COPY.howGrades, copy("howWithheld", { days: SCORE_WINDOW_DAYS, requests: MIN_REQUESTS_FOR_AQ, active: MIN_DAYS_FOR_AQ })];
-  const mark = (ruleId, value) => both(textsOf2((l) => ruleValueText(ruleId, value, l)));
-  const rows = AXES.map(
-    (axis) => `<tr class="grp"><th colspan="4" scope="colgroup">${both(AXIS_NAMES[axis])}</th></tr>` + RULES.filter((spec) => spec.axis === axis).map((spec) => `<tr class="rule"><th scope="row">${both(textsOf2((l) => RULE_COPY[spec.id][l].name))}</th><td class="n">${spec.weight}</td><td>${mark(spec.id, spec.zeroAt)}</td><td>${mark(spec.id, spec.fullAt)}</td></tr>`).join("")
-  ).join("");
-  const table = `<table class="tv rules"><thead><tr><th scope="col">${both(REPORT_COPY.thRule)}</th><th scope="col" class="n">${both(REPORT_COPY.thWeight)}</th><th scope="col">${both(REPORT_COPY.thZero)}</th><th scope="col">${both(REPORT_COPY.thFull)}</th></tr></thead><tbody>${rows}</tbody></table>`;
-  const stageRows = [0, 1, 2, 3, 4].map((stage) => `<tr><th scope="row" class="n">${stage}</th><td>${both(REPORT_COPY[`stage${stage}`])}</td><td class="n">${stage === 4 ? both(REPORT_COPY.noCeiling) : CEILINGS[stage]}</td></tr>`).join("");
-  const stages = `<table class="tv stages"><caption>${both(REPORT_COPY.howStages)}</caption><thead><tr><th scope="col" class="n">${both(REPORT_COPY.thStage)}</th><th scope="col">${both(REPORT_COPY.thStageNeed)}</th><th scope="col" class="n">${both(REPORT_COPY.thCeiling)}</th></tr></thead><tbody>${stageRows}</tbody></table>`;
-  return `<section class="how-score" aria-labelledby="h-how"><h2 id="h-how"><span class="no">04</span>${both(REPORT_COPY.howTitle)}</h2><ul class="rulesum">${lines2.map((line) => `<li>${both(line)}</li>`).join("")}</ul><div class="tvwrap stagewrap">${stages}</div><details class="ruletable"><summary>${both(copy("howTable", { n: RULES.length }))}</summary><div class="tvwrap">${table}</div></details></section>`;
-}
-function item(finding, view, lang) {
-  const status = statusOf(finding);
-  const repair = finding.category === "repair";
-  const gain = repair && view.score.aq !== null && finding.gain !== null ? finding.gain : null;
-  const tag = gain === null ? `<span class="tag">${both(AXIS_NAMES[finding.axis])}</span>` : `<span class="tag up">${both(textsOf2((l) => fill(SUMMARY_COPY[l].gain, { axis: AXIS_NAMES[finding.axis][l], gain })))}</span>`;
-  const kept = view.ignored.includes(finding.ruleId) ? `<span class="tag kept">${both(REPORT_COPY.kept)}</span>` : "";
-  const description2 = finding.text.en.description || finding.text.ko.description ? `<p>${both(textsOf2((l) => finding.text[l].description))}</p>` : "";
-  const prescription = finding.category !== "strength" && finding.text.en.prescription !== null ? `<p class="fix">\u2192 ${both(textsOf2((l) => finding.text[l].prescription ?? ""))}</p>` : "";
-  const named2 = ruleChips(finding, view, lang, repair);
-  const phrase = textsOf2((l) => fill(REPORT_COPY.phrase[l], { name: finding.text[l].name }));
-  const button = repair && finding.targets.length > 0 ? `<button type="button" class="act" data-act="copy" data-phrase-en="${esc(phrase.en)}" data-phrase-ko="${esc(phrase.ko)}">${both(REPORT_COPY.clean)}</button>` : "";
-  const how = finding.text.en.method.length + finding.text.ko.method.length === 0 ? "" : `<details class="how"><summary>${both(REPORT_COPY.how)}</summary>${perLang((l) => `<div>${finding.text[l].method.map((line, index) => `<p${index > 0 ? ' class="ln"' : ""}>${esc(line)}</p>`).join("")}</div>`)}</details>`;
-  return `<div class="it" id="it-${finding.ruleId}"><div>${figure(finding)}<span class="sev">${ICONS[status]}${both(STATUS_COPY[status])}</span></div><div><div class="top"><h3>${both(textsOf2((l) => finding.text[l].title))}</h3><span class="tags">${kept}${tag}</span></div>${description2}${prescription}${named2}${button}${how}${serversBlock(finding, view)}</div></div>`;
-}
-function header(view, art, lang) {
-  const face = art.face === null ? '<span class="noart" aria-hidden="true"></span>' : `<img id="${SCRIPT_IDS.face}" src="${esc(art.face)}" alt="" width="32" height="32">`;
-  const tools2 = view.tools.length === 0 ? `<dd class="tx">${both(REPORT_COPY.noTools)}</dd>` : view.tools.length > 2 ? `<dd class="tl">${pairHtml(textsOf2((l) => view.tools.map((tool) => `<span class="nm">${esc(TOOL_NAMES[tool][l])}</span>`).join(" \xB7 ")))}</dd>` : `<dd>${both(textsOf2((l) => view.tools.map((tool) => TOOL_NAMES[tool][l]).join(" \xB7 ")))}</dd>`;
-  const round = !view.saved ? `<dd class="tx">${both(REPORT_COPY.notSaved)}</dd>` : `<dd>${view.round === null ? "\u2014" : both(copy("roundValue", { n: view.round }))}</dd>`;
-  const langButton = (code, label) => `<button type="button" data-set-lang="${code}" aria-pressed="${code === lang}" lang="${code}">${label}</button>`;
-  return `<header class="hd"><div><div class="brandrow">${face}<div class="brand">${both(REPORT_COPY.brand)}</div></div><h1 class="title" id="h-title">${both(REPORT_COPY.title)}</h1></div><div class="hdr"><div class="langsw" role="group"${swap(lang, { "aria-label": REPORT_COPY.langGroup })}>${langButton("en", "English")}${langButton("ko", "\uD55C\uAD6D\uC5B4")}</div><dl class="info"><div><dt>${both(REPORT_COPY.date)}</dt><dd>${esc(view.today)}</dd></div><div><dt>${both(REPORT_COPY.tools)}</dt>${tools2}</div><div><dt>${both(REPORT_COPY.period)}</dt><dd>${esc(view.window.from.slice(5))} ~ ${esc(view.window.to.slice(5))}</dd></div><div><dt>${both(REPORT_COPY.round)}</dt>${round}</div></dl></div></header>`;
-}
-function hero(view, art, lang) {
-  const scored2 = view.score.aq !== null;
-  const alt = SCENE_ALT[sceneFor(view.score.tier, view.unreadable)];
-  const picture = art.scene === null ? `<div class="ph" role="img"${swap(lang, { "aria-label": alt })}>${both(alt)}</div>` : `<img id="${SCRIPT_IDS.scene}" src="${esc(art.scene)}" width="264" height="264"${swap(lang, { alt })}>`;
-  const caption = scored2 ? `<figcaption>${both(textsOf2((l) => view.text[l].grade ?? ""))}</figcaption>` : view.withheldText === null ? "" : `<figcaption class="why">${both(view.withheldText)}</figcaption>`;
-  const score = scored2 ? `<div class="score"><div class="n">${view.score.aq}</div><div class="lb">${both(REPORT_COPY.aqLabel)}</div><div class="stamp" role="img"${swap(lang, { "aria-label": copy("gradeAria", { g: view.score.grade }) })}><div><b>${esc(view.score.grade ?? "")}</b><em>${both(REPORT_COPY.grade)}</em></div></div></div>` : `<div class="score"><div class="n none">${both(REPORT_COPY.noScore)}</div><div class="lb">${both(REPORT_COPY.aqLabel)}</div></div>`;
-  const axes = view.axes.map((axis) => {
-    const name = AXIS_NAMES[axis.axis];
-    const counts = pairHtml(textsOf2((l) => fillHtml(REPORT_COPY.axisCounts[l], { g: `<b>${groupDigits(axis.strengths)}</b>`, f: `<b>${groupDigits(axis.repairs)}</b>` })));
-    if (axis.score === null) return `<div class="ax"><span class="nm">${both(name)}<span class="ct">${counts}</span></span><span class="tr none" role="img"${swap(lang, { "aria-label": textsOf2((l) => fill(REPORT_COPY.axisNone[l], { axis: name[l] })) })}></span><span class="v none">${both(REPORT_COPY.unmeasured)}</span></div>`;
-    return `<div class="ax"><span class="nm">${both(name)}<span class="ct">${counts}</span></span><span class="tr" role="img"${swap(lang, { "aria-label": textsOf2((l) => fill(REPORT_COPY.axisAria[l], { axis: name[l], v: axis.score })) })}><i style="width:${axis.score}%"></i></span><span class="v">${axis.score}</span></div>`;
-  }).join("");
-  const rows = view.axes.map((axis) => `<tr><th scope="row">${both(AXIS_NAMES[axis.axis])}</th><td>${axis.score === null ? both(REPORT_COPY.unmeasured) : axis.score}</td><td>${axis.strengths}</td><td>${axis.repairs}</td></tr>`).join("");
-  const table = `<table class="sr"><caption>${both(REPORT_COPY.axesTable)}</caption><thead><tr><th scope="col">${both(REPORT_COPY.thAxis)}</th><th scope="col">${both(REPORT_COPY.thScore)}</th><th scope="col">${both(REPORT_COPY.thGood)}</th><th scope="col">${both(REPORT_COPY.thFix)}</th></tr></thead><tbody>${rows}</tbody></table>`;
-  const best = view.findings.find((finding) => finding.category === "strength") ?? null;
-  const first = scored2 ? view.findings.find((finding) => finding.category === "repair" && !view.ignored.includes(finding.ruleId)) ?? null : null;
-  const bestLine = best === null ? "<div></div>" : `<div class="pt">${ICONS.good}<span><b>${both(REPORT_COPY.best)}</b>${both(
-    textsOf2((l) => {
-      const text = best.text[l];
-      const value = text.value === null ? REPORT_COPY.unmeasured[l] : text.unit === null ? text.value : joinValue(text.value, text.unit, l);
-      return `${text.title} \xB7 ${fill(SUMMARY_COPY[l].best, { name: text.name, value })}`;
-    })
-  )}</span></div>`;
-  const next = scored2 && view.nextGrade !== null ? `<span class="nx">${pairHtml(textsOf2((l) => keepArrows(esc(view.nextGrade[l]))))}</span>` : "";
-  const fixLine = first === null ? next === "" ? "" : `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.nextGrade)}</b>${next}</span></div>` : `<div class="pt">${ICONS[statusOf(first)]}<span><b>${both(REPORT_COPY.fixFirst)}</b>${both(
-    textsOf2((l) => `${first.text[l].title} \xB7 ${fixDetail({ ruleId: first.ruleId, axis: first.axis, gain: first.gain, measured: first.measured, candidates: first.targets.length, unmeasuredTools: first.unmeasuredTools, value: first.value, score: first.score, tools: first.tools }, l)}`)
-  )}${next}</span></div>`;
-  const stage = view.score.stage;
-  const stageLine = scored2 && stage !== null && view.score.ceiling !== null ? `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.stageLabel)}</b>${both(
-    textsOf2((l) => {
-      const line = stage === 4 ? REPORT_COPY.stageTop[l] : fill(REPORT_COPY.stageLine[l], { stage, ceiling: view.score.ceiling });
-      return view.score.mean !== null && view.score.aq !== null && view.score.mean > view.score.aq ? `${line} \xB7 ${fill(REPORT_COPY.stageCapped[l], { mean: view.score.mean })}` : line;
-    })
-  )}</span></div>` : "";
-  return `<section class="hero"${swap(lang, { "aria-label": REPORT_COPY.scoreAria })}><figure class="scene"><div class="pic">${picture}</div>${caption}</figure>${score}<div class="axes">${axes}${table}</div><div class="verdict"><div><h2>${both(REPORT_COPY.verdict)}</h2><p>${both(textsOf2((l) => view.text[l].diagnosis))}</p></div>${stageLine}${bestLine}${fixLine}</div></section>`;
-}
-function columns(view, art, lang) {
-  const strengths = view.findings.filter((finding) => finding.category === "strength");
-  const repairs = view.findings.filter((finding) => finding.category === "repair");
-  const sticker = (src) => src === null ? "" : `<img class="stk" src="${esc(src)}" alt="" width="56" height="56">`;
-  const good = strengths.length > 0 ? strengths.map((finding) => item(finding, view, lang)).join("") : `<p class="empty">${both(textsOf2((l) => view.text[l].noStrengths ?? ""))}</p>`;
-  const fix = repairs.length > 0 ? repairs.map((finding) => item(finding, view, lang)).join("") : `<p class="empty">${both(textsOf2((l) => view.text[l].noRepairs ?? ""))}</p>`;
-  return `<div class="cols"><section class="col good" aria-labelledby="h-good"><h2 id="h-good"><span class="no">01</span>${both(REPORT_COPY.colGood)}<span class="cnt">${strengths.length}</span>${sticker(art.good)}</h2>${good}</section><section class="col" aria-labelledby="h-fix"><h2 id="h-fix"><span class="no">02</span>${both(REPORT_COPY.colFix)}<span class="cnt">${repairs.length}</span>${sticker(art.fix)}</h2>${fix}</section></div>`;
-}
-function lists(view, lang) {
-  const block = (key, category) => {
-    const found = view.findings.filter((finding) => finding.category === category);
-    const body = found.length > 0 ? found.map((finding) => item(finding, view, lang)).join("") : `<p class="empty">${both(REPORT_COPY.none)}</p>`;
-    return `<details><summary>${both(REPORT_COPY[key])} <span class="cnt">${found.length}</span></summary>${body}</details>`;
-  };
-  return `<div class="lists">${block("avgList", "average")}${block("unmList", "unmeasured")}</div>`;
-}
-var stateWord = (state) => state === "used" ? REPORT_COPY.stUsed : state === "unused" ? REPORT_COPY.lgUnused : REPORT_COPY.lgUnseen;
-var tip = (date, texts) => ` data-tip-en="${esc(`${date} \xB7 ${texts.en}`)}" data-tip-ko="${esc(`${date} \xB7 ${texts.ko}`)}"`;
-function calendar(view, lang) {
-  const cells = view.usage.calendar;
-  if (cells.length === 0) return { chart: `<p class="empty">${both(REPORT_COPY.none)}</p>`, table: `<p class="empty">${both(REPORT_COPY.none)}</p>` };
-  const used = cells.filter((cell) => cell.state === "used");
-  const busiest = used.length > 0 ? Math.max(...used.map((cell) => cell.responses)) : 0;
-  const scale = Math.max(1, busiest);
-  const aria = copy("calAria", { from: cells[0].date, to: cells.at(-1).date, u: used.length, n: cells.filter((cell) => cell.state === "unused").length, x: cells.filter((cell) => cell.state === "unseen").length, max: busiest });
-  const pad = (new Date(dayNumber(cells[0].date) * 864e5).getUTCDay() + 6) % 7;
-  const heads = WEEKDAYS.en.map((_, index) => `<span class="wd" aria-hidden="true">${both({ en: WEEKDAYS.en[index], ko: WEEKDAYS.ko[index] })}</span>`).join("");
-  const days = cells.map((cell) => {
-    if (cell.state === "unseen") return `<span class="unseen"${tip(cell.date, REPORT_COPY.lgUnseen)}></span>`;
-    if (cell.state === "unused" || cell.responses === 0) return `<span class="unused"${tip(cell.date, REPORT_COPY.lgUnused)}></span>`;
-    const level = Math.max(0, Math.min(3, Math.floor(cell.responses / scale * 4 - 1e-9)));
-    const count2 = groupDigits(cell.responses);
-    return `<span style="background:${RAMP[level]}"${tip(cell.date, { en: count2, ko: count2 })}></span>`;
-  }).join("");
-  const legend = `<div class="legend"><span class="k">${both(REPORT_COPY.less)}<span class="ramp">${RAMP.map((color) => `<i style="background:${color}"></i>`).join("")}</span>${both(REPORT_COPY.more)}</span><span class="k"><i class="unused"></i>${both(REPORT_COPY.lgUnused)}</span><span class="k"><i class="unseen"></i>${both(REPORT_COPY.lgUnseen)}</span></div>`;
-  const chart = `<div class="heatwrap"><div class="heat" role="img"${swap(lang, { "aria-label": aria })}>${heads}${'<span class="pad" aria-hidden="true"></span>'.repeat(pad)}${days}</div><div class="tip" aria-hidden="true"></div></div>${legend}`;
-  const rows = cells.map((cell) => `<tr><td>${cell.date}</td><td class="n">${cell.state === "unseen" ? "\u2014" : groupDigits(cell.responses)}</td><td>${both(stateWord(cell.state))}</td></tr>`).join("");
-  const table = `<table class="tv"><caption class="sr">${both(aria)}</caption><thead><tr><th scope="col">${both(REPORT_COPY.thDate)}</th><th scope="col">${both(REPORT_COPY.thReplies)}</th><th scope="col">${both(REPORT_COPY.thState)}</th></tr></thead><tbody>${rows}</tbody></table>`;
-  return { chart, table };
-}
-function tools(view) {
-  const list = view.usage.byTool;
-  if (list.length === 0) return { chart: `<p class="empty">${both(REPORT_COPY.noTools)}</p>`, table: `<p class="empty">${both(REPORT_COPY.noTools)}</p>` };
-  const width = (part, total) => Math.round(part / (total || 1) * 1e4) / 100;
-  const row = (label, pick, format) => {
-    const shown2 = list.filter((tool) => pick(tool) !== null);
-    const value = (tool) => pick(tool) ?? 0;
-    const total = shown2.reduce((sum2, tool) => sum2 + value(tool), 0);
-    if (shown2.length === 0) return "";
-    return perLang(
-      (lang) => `<div class="t"><span>${esc(label[lang])}</span><b>${esc(format(total, lang))}</b><div class="splitbar" role="img" aria-label="${esc(shown2.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${format(value(tool), lang)}`).join(", "))}">${shown2.map((tool) => `<i style="width:${width(value(tool), total)}%;background:${TOOL_COLORS[tool.tool]}"></i>`).join("")}</div><div class="lg">${shown2.map((tool) => `<small><i class="sw" style="background:${TOOL_COLORS[tool.tool]}"></i>${esc(TOOL_NAMES[tool.tool][lang])} ${esc(format(value(tool), lang))}</small>`).join("")}</div></div>`
-    );
-  };
-  const chart = `<div class="tools">${row(REPORT_COPY.kMain, (tool) => tool.mainSessions, (count2) => groupDigits(count2))}${row(REPORT_COPY.kOut, (tool) => tool.outputTokens, shortTokens)}</div>`;
-  const rows = list.map((tool) => `<tr><th scope="row">${both(TOOL_NAMES[tool.tool])}</th><td class="n">${groupDigits(tool.mainSessions)}</td><td class="n">${tool.outputTokens === null ? "\u2014" : groupDigits(tool.outputTokens)}</td></tr>`).join("");
-  const table = `<table class="tv"><caption class="sr">${both(REPORT_COPY.toolsTable)}</caption><thead><tr><th scope="col">${both(REPORT_COPY.thTool)}</th><th scope="col">${both(REPORT_COPY.kMain)}</th><th scope="col">${both(REPORT_COPY.kOut)}</th></tr></thead><tbody>${rows}</tbody></table>`;
-  return { chart, table };
-}
-function historyChart(view) {
-  let segment = -1;
-  let previous = null;
-  const points = [];
-  for (const entry of view.history) {
-    if (entry.rulesVersion !== previous) segment++;
-    previous = entry.rulesVersion;
-    if (entry.aq !== null) points.push({ aq: Math.max(0, Math.min(100, entry.aq)), rulesVersion: entry.rulesVersion, segment });
-  }
-  if (points.length < 2) return "";
-  const [width, height, pad] = [320, 80, 6];
-  const x = (index) => (pad + index * (width - 2 * pad) / (points.length - 1)).toFixed(1);
-  const y = (aq) => (height - pad - aq / 100 * (height - 2 * pad)).toFixed(1);
-  const lines2 = [...new Set(points.map((point) => point.segment))].map((id) => points.flatMap((point, index) => point.segment === id ? [`${x(index)},${y(point.aq)}`] : [])).filter((coords) => coords.length >= 2).map((coords) => `<polyline points="${coords.join(" ")}"/>`).join("");
-  const dots = points.map((point, index) => `<circle cx="${x(index)}" cy="${y(point.aq)}" r="2.5"/>`).join("");
-  const [before, last] = [points[points.length - 2], points[points.length - 1]];
-  const latestScored = view.history.at(-1)?.aq !== null;
-  const delta = before.segment === last.segment ? last.aq - before.aq : null;
-  const d = delta === null ? "" : delta > 0 ? `+${delta}` : String(delta);
-  const deltaLine = !latestScored ? "" : delta === null ? `<p class="histd">${both(REPORT_COPY.histNewRules)}</p>` : `<p class="histd">${both(copy("histDelta", { d }))}</p>`;
-  const many = new Set(points.map((point) => point.rulesVersion)).size > 1;
-  const list = points.map((point) => many ? fill(REPORT_COPY.histPoint.ko, { aq: point.aq, v: point.rulesVersion }) : String(point.aq)).join(", ");
-  const listEn = points.map((point) => many ? fill(REPORT_COPY.histPoint.en, { aq: point.aq, v: point.rulesVersion }) : String(point.aq)).join(", ");
-  return `<div class="hist"><p class="sub">${both(REPORT_COPY.hist)}</p><svg class="histsvg" viewBox="0 0 ${width} ${height}" aria-hidden="true">${lines2}${dots}</svg>${deltaLine}<p class="sr">${both({ en: fill(REPORT_COPY.histList.en, { list: listEn }), ko: fill(REPORT_COPY.histList.ko, { list }) })}</p></div>`;
-}
-function usage(view, lang) {
-  const days = dayNumber(view.window.to) - dayNumber(view.window.from) + 1;
-  const kpi = (value, label) => `<div class="kpi"><b>${value}</b><span>${both(label)}</span></div>`;
-  const kpis = [
-    kpi(groupDigits(view.usage.mainSessions), REPORT_COPY.kMain),
-    kpi(`${view.usage.activeDays}/${days}`, REPORT_COPY.kDays),
-    kpi(view.usage.outputTokens === null ? "\u2014" : both(textsOf2((l) => shortTokens(view.usage.outputTokens, l))), REPORT_COPY.kOut),
-    kpi(view.usage.cacheHit === null ? "\u2014" : percent(view.usage.cacheHit), REPORT_COPY.kCache)
-  ].join("");
-  const cal = calendar(view, lang);
-  const byTool = tools(view);
-  const shell = view.usage.shellNonZero === null ? "" : `<p class="shell">${both(copy("shell", { v: percent(view.usage.shellNonZero) }))}</p>`;
-  return `<section class="use" aria-labelledby="h-use"><div class="usehd"><h2 id="h-use"><span class="no">03</span>${both(REPORT_COPY.use)}</h2><button type="button" class="mini-btn" data-act="table"><span class="when-chart">${both(REPORT_COPY.asTable)}</span><span class="when-table">${both(REPORT_COPY.asChart)}</span></button></div><div class="kpis">${kpis}</div><div class="grid2"><div><p class="sub">${both(REPORT_COPY.cal)}</p><div class="chart">${cal.chart}</div><div class="table tvwrap">${cal.table}</div></div><div><p class="sub">${both(REPORT_COPY.byTool)}</p><div class="chart">${byTool.chart}</div><div class="table tvwrap">${byTool.table}</div></div></div>${shell}${historyChart(view)}</section>`;
-}
-function partialBand(view) {
-  if (view.partialReads.length === 0) return "";
-  const lines2 = view.partialReads.map((read) => {
-    const key = read.share === null ? "partialReadUnknown" : read.lowerBound ? "partialReadAtLeast" : "partialRead";
-    return `<p>${both(textsOf2((l) => fill(REPORT_COPY[key][l], { tool: TOOL_NAMES[read.tool][l], share: read.share === null ? null : percent(read.share) })))}</p>`;
-  });
-  return `<div class="partial" role="note">${ICONS.caution}<div>${lines2.join("")}</div></div>`;
-}
-var SPOT_FIELDS = { env: REPORT_COPY.spotEnv, headers: REPORT_COPY.spotHeaders, field: REPORT_COPY.spotField, args: REPORT_COPY.spotArgs, url: REPORT_COPY.spotUrl };
-var spotLabel = (place, lang) => `${place.server ?? REPORT_COPY.spotSettings[lang]}${place.projectName === null ? "" : ` (${place.projectName})`} \xB7 ${SPOT_FIELDS[place.field][lang]} ${place.key}${place.copy === "default" ? ` \xB7 ${REPORT_COPY.spotDefaultCopy[lang]}` : ""}`;
-function notices(view) {
-  if (view.notices.length === 0) return "";
-  const spots = (notice) => {
-    if (notice.kind !== "credentials_in_config") return "";
-    const places = view.credentialPlaces.filter((place) => place.tool === notice.tool);
-    return places.length === 0 ? "" : `<ul class="spots">${places.map((place) => `<li>${both(textsOf2((l) => spotLabel(place, l)))}</li>`).join("")}</ul>`;
-  };
-  return `<section class="notices" aria-labelledby="h-notice"><h2 id="h-notice">${both(REPORT_COPY.notices)}</h2><ul>${view.notices.map((notice) => `<li>${ICONS.info}<span>${both(notice.text)}</span>${spots(notice)}</li>`).join("")}</ul></section>`;
-}
-function footer(hasCard) {
-  const share2 = hasCard ? `<button type="button" class="share" data-act="card" aria-haspopup="dialog">${both(REPORT_COPY.cardBtn)}</button>` : "<span></span>";
-  return `<footer class="ft"><span class="lock">${LOCK}<span>${both(textsOf2((l) => `${REPORT_COPY.footCalc[l]} ${REPORT_COPY.footPromise[l]}`))}</span></span>${share2}<p class="names-note">${both(REPORT_COPY.footNames)}</p></footer>`;
-}
-function cardDialog(hasCard) {
-  if (!hasCard) return "";
-  return `<dialog class="card" id="${SCRIPT_IDS.dialog}" aria-labelledby="card-title"><h2 id="card-title">${both(REPORT_COPY.cardTitle)}</h2><img class="cardimg" id="${SCRIPT_IDS.cardImage}" alt="" width="1200" height="630" hidden><p class="empty" id="${SCRIPT_IDS.cardFail}" hidden>${both(REPORT_COPY.cardFail)}</p><div class="cardft"><span>${both(REPORT_COPY.cardNote)}</span><div class="btns"><a id="${SCRIPT_IDS.cardLink}" href="#" hidden>${both(REPORT_COPY.download)}</a><button type="button" id="${SCRIPT_IDS.cardClose}">${both(REPORT_COPY.close)}</button></div></div></dialog>`;
-}
-function clientData(view) {
-  const aq = view.score.aq;
-  const grade = view.score.grade;
-  return {
-    ui: { copied: REPORT_COPY.copied, copyFail: REPORT_COPY.copyFail, copyLabel: REPORT_COPY.copyLabel },
-    card: aq === null || grade === null ? null : {
-      aq,
-      grade,
-      today: view.today,
-      file: `${REPO}-aq-${view.today}.png`,
-      brand: textsOf2((l) => REPORT_COPY.brand[l].toUpperCase()),
-      title: REPORT_COPY.title,
-      aqLabel: REPORT_COPY.aqLabel,
-      gradeLabel: REPORT_COPY.grade,
-      nick: textsOf2((l) => view.text[l].grade ?? ""),
-      repo: REPORT_COPY.cardRepo,
-      alt: textsOf2((l) => fill(REPORT_COPY.cardAlt[l], { aq, grade, name: view.text[l].grade ?? "" })),
-      axes: view.axes.map((axis) => ({ name: AXIS_NAMES[axis.axis], score: axis.score }))
-    }
-  };
-}
-function reportHtml(view, art, practiceGroupId = null) {
-  const lang = view.lang;
-  const hash = createHash3("sha256").update(REPORT_SCRIPT, "utf8").digest("base64");
-  const csp = `default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'`;
-  const title = copy("pageTitle", { date: view.today });
-  const client = clientData(view);
-  const data = JSON.stringify(client).replace(/</g, "\\u003c");
-  const practicalLink = practiceGroupId !== null ? `<p><a href="../practice/groups/${encodeURIComponent(practiceGroupId)}/report.html" data-tr data-en-text="Practical exam results" data-ko-text="2\uAD50\uC2DC \uC2E4\uC804 \uC131\uC801\uD45C">${lang === "ko" ? "2\uAD50\uC2DC \uC2E4\uC804 \uC131\uC801\uD45C" : "Practical exam results"}</a></p>` : "";
-  return `<!doctype html>
-<html lang="${lang}" data-ui="${lang}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light">
-<meta http-equiv="Content-Security-Policy" content="${csp}">
-<title data-tr data-en-text="${esc(title.en)}" data-ko-text="${esc(title.ko)}">${esc(title[lang])}</title>
-<style>${REPORT_CSS}</style>
-</head>
-<body>
-<div class="sr" id="${SCRIPT_IDS.live}" role="status" aria-live="polite"></div>
-<main><article class="sheet" aria-labelledby="h-title">${header(view, art, lang)}${partialBand(view)}${hero(view, art, lang)}${practicalLink}${nextPath(view, lang)}${columns(view, art, lang)}${lists(view, lang)}${usage(view, lang)}${howScore()}${notices(view)}${footer(client.card !== null)}</article></main>
-${cardDialog(client.card !== null)}
-<div class="toast" id="${SCRIPT_IDS.toast}" aria-hidden="true"></div>
-<script type="application/json" id="${SCRIPT_IDS.data}">${data}</script>
-<script>${REPORT_SCRIPT}</script>
-</body>
-</html>
-`;
-}
-
-// src/report/view.ts
-function reportView(result, run2) {
-  const targetsOf2 = (finding) => finding.candidates.map((id) => result.candidates.find((candidate) => candidate.id === id)?.target ?? id);
-  const withheld = result.score.aq === null ? result.notices.find((notice) => notice.kind === "score_withheld")?.text ?? null : null;
-  return {
-    lang: result.lang,
-    today: result.window.today,
-    window: { from: result.window.score.from, to: result.window.score.to },
-    tools: result.tools.filter((tool) => tool.detected).map((tool) => tool.tool),
-    saved: run2.saved,
-    round: run2.saved ? run2.round : null,
-    history: run2.saved ? [...run2.history ?? []] : [],
-    score: { aq: result.score.aq, grade: result.score.grade, tier: result.score.tier, withheld: [...result.score.withheld], mean: result.score.mean ?? null, stage: result.score.stage ?? null, ceiling: result.score.ceiling ?? null },
-    withheldText: withheld,
-    // 건너뛴 압축 파일도 읽지 못한 기록이다(설계 「5단계 계획 전 결정」 2번, 「5단계 4부 계획 전 결정」 2번)
-    unreadable: result.notices.some((notice) => notice.kind === "record_unreadable" || notice.kind === "record_skipped"),
-    text: result.text,
-    axes: result.axes,
-    findings: result.findings.map((finding) => ({
-      ruleId: finding.ruleId,
-      axis: finding.axis,
-      category: finding.category,
-      severity: finding.severity,
-      measured: finding.status === "scored",
-      gain: finding.gain,
-      value: finding.value,
-      score: finding.score,
-      tools: finding.tools.flatMap((value) => value.status === "scored" ? [{ tool: value.tool, value: value.value, score: value.score }] : []),
-      targets: targetsOf2(finding),
-      unmeasuredTools: finding.tools.filter((value) => value.status === "unmeasured" && value.candidates.length > 0).map((value) => value.tool),
-      text: finding.text
-    })),
-    usage: result.usage,
-    notices: result.notices.filter((notice) => !(notice.kind === "score_withheld" && result.score.aq === null)).map((notice) => ({ kind: notice.kind, tool: "tool" in notice ? notice.tool : null, text: notice.text })),
-    credentialPlaces: result.details.credentialPlaces,
-    failedServers: result.details.failedMcpServers.map((server) => ({ ...server })),
-    servers: result.details.unjudgedServers.map((server) => ({
-      tool: server.tool,
-      name: server.name,
-      scope: server.scope,
-      projectName: server.projectName,
-      why: server.why,
-      daysUntil: server.judgeFrom === null ? null : daysBefore(server.judgeFrom, result.window.today)
-    })),
-    setupProblems: result.details.setupProblems,
-    missingInstructions: result.details.missingInstructions.map((project) => project.name),
-    worstOverlap: result.details.worstOverlap?.name ?? null,
-    nextGrade: result.nextGrade?.text ?? null,
-    ignored: [...result.ignored],
-    nextPlan: result.nextGrade === null ? null : {
-      grade: result.nextGrade.grade,
-      need: result.nextGrade.need,
-      reaches: result.nextGrade.reaches,
-      mean: result.nextGrade.mean,
-      steps: result.nextGrade.steps.map((step) => ({ ruleId: step.ruleId, aq: step.aq })),
-      stage: result.nextGrade.stage === null ? null : { stage: result.nextGrade.stage.stage, ceiling: result.nextGrade.stage.ceiling, conditions: result.nextGrade.stage.conditions.map((condition) => ({ en: stageConditionText(condition, "en"), ko: stageConditionText(condition, "ko") })) }
-    },
-    partialReads: result.coverage.filter((coverage) => coverage.partial).map((coverage) => ({ tool: coverage.tool, share: coverage.unreadableShare, lowerBound: coverage.lowerBound }))
-  };
-}
-
-// src/state/cache.ts
-import { createHash as createHash5 } from "node:crypto";
-import { lstat as lstat6, mkdir as mkdir8, open as open3, readdir as readdir8, readFile as readFile8, realpath as realpath4, rename as rename5, writeFile as writeFile3 } from "node:fs/promises";
-import { join as join13 } from "node:path";
-
-// src/adapters/codex/fingerprints.ts
-import { createHash as createHash4 } from "node:crypto";
-var KINDS = ["itemIds", "callIds", "totals", "responseIds"];
-var PRINT = /^[0-9a-f]{16}$/;
-var DIGEST = /^[0-9a-f]{64}$/;
-var isObject2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-function toLists(prints) {
-  return { itemIds: [...prints.itemIds].sort(), callIds: [...prints.callIds].sort(), totals: [...prints.totals].sort(), responseIds: [...prints.responseIds].sort() };
-}
-function fromLists(value) {
-  if (!isObject2(value)) return null;
-  const out = {};
-  for (const kind of KINDS) {
-    const list = value[kind];
-    if (!Array.isArray(list) || !list.every((print) => typeof print === "string" && PRINT.test(print))) return null;
-    out[kind] = new Set(list);
-  }
-  return { itemIds: out.itemIds, callIds: out.callIds, totals: out.totals, responseIds: out.responseIds };
-}
-function unionOf(list) {
-  const merge = (kind) => new Set(list.flatMap((prints) => [...prints[kind]]));
-  return { itemIds: merge("itemIds"), callIds: merge("callIds"), totals: merge("totals"), responseIds: merge("responseIds") };
-}
-function sharedDigest(own, inherited) {
-  const hash = createHash4("sha256");
-  for (const kind of KINDS) {
-    const shared = inherited === null ? [] : [...own[kind]].filter((print) => inherited[kind].has(print)).sort();
-    hash.update(`${kind}:${shared.join(",")};`);
-  }
-  return hash.digest("hex");
-}
-function reviveCodexExtra(value) {
-  if (!isObject2(value) || typeof value.sharedDigest !== "string" || !DIGEST.test(value.sharedDigest)) return null;
-  const prints = fromLists(value.fingerprints);
-  return prints === null ? null : { fingerprints: toLists(prints), sharedDigest: value.sharedDigest };
-}
-
-// src/adapters/common/canonical.ts
-function nameRecord() {
-  return /* @__PURE__ */ Object.create(null);
-}
-function sortedRecord(record) {
-  const out = nameRecord();
-  for (const key of Object.keys(record).sort()) out[key] = record[key];
-  return out;
-}
-
-// src/adapters/types.ts
-function emptyToolCounts() {
-  return { calls: 0, results: 0, errors: 0, deniedByUser: 0, deniedByPermission: 0, deniedByHook: 0, interrupted: 0, unknownDenial: 0 };
-}
-function emptySkillSignalCounts() {
-  return { tool: 0, attribution: 0, slash: 0, injected: 0 };
-}
-function emptyHookCounts() {
-  return { runs: 0, failures: 0, unclassifiedBlocks: 0 };
-}
-function emptyDay() {
-  return {
-    humanRequests: 0,
-    weakHumanRequests: 0,
-    nonHumanInputs: nameRecord(),
-    permissionModes: nameRecord(),
-    responses: 0,
-    tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, thinking: 0 },
-    models: nameRecord(),
-    efforts: nameRecord(),
-    unknownEffort: 0,
-    tools: nameRecord(),
-    unknownDenialKinds: nameRecord(),
-    autoCompactions: 0,
-    unknownCompactions: 0,
-    lengthStops: 0,
-    interruptedTurns: 0,
-    subagentCalls: 0,
-    mcpConnectionFailure: false,
-    mcpFailedServers: nameRecord(),
-    skillSignals: nameRecord(),
-    mcpCalls: nameRecord(),
-    mcpAttributions: nameRecord(),
-    hooks: nameRecord(),
-    hookCommands: nameRecord(),
-    skillReads: nameRecord(),
-    loadedSkills: [],
-    loadedMcpServers: [],
-    reloadedSkills: [],
-    reloadedMcpServers: []
-  };
-}
-function canonicalDay(day3) {
-  return {
-    ...day3,
-    nonHumanInputs: sortedRecord(day3.nonHumanInputs),
-    permissionModes: sortedRecord(day3.permissionModes),
-    models: sortedRecord(day3.models),
-    efforts: sortedRecord(day3.efforts),
-    tools: sortedRecord(day3.tools),
-    unknownDenialKinds: sortedRecord(day3.unknownDenialKinds),
-    mcpFailedServers: sortedRecord(day3.mcpFailedServers),
-    skillSignals: sortedRecord(day3.skillSignals),
-    mcpCalls: sortedRecord(day3.mcpCalls),
-    mcpAttributions: sortedRecord(day3.mcpAttributions),
-    hooks: sortedRecord(day3.hooks),
-    hookCommands: sortedRecord(day3.hookCommands),
-    skillReads: sortedRecord(day3.skillReads)
-  };
-}
-var DAY_SHAPE = {
-  humanRequests: "number",
-  weakHumanRequests: "number",
-  nonHumanInputs: "numbers",
-  permissionModes: "numbers",
-  responses: "number",
-  tokens: "tokens",
-  models: "numbers",
-  efforts: "numbers",
-  unknownEffort: "number",
-  tools: "tools",
-  unknownDenialKinds: "numbers",
-  autoCompactions: "number",
-  unknownCompactions: "number",
-  lengthStops: "number",
-  interruptedTurns: "number",
-  subagentCalls: "number",
-  mcpConnectionFailure: "boolean",
-  mcpFailedServers: "numbers",
-  skillSignals: "skills",
-  mcpCalls: "numbers",
-  mcpAttributions: "numbers",
-  hooks: "hooks",
-  hookCommands: "numbers",
-  skillReads: "numbers",
-  loadedSkills: "names",
-  loadedMcpServers: "names",
-  reloadedSkills: "names",
-  reloadedMcpServers: "names"
-};
-var DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
-function addDayInto(into, from) {
-  const target = into;
-  const source = from;
-  const addNumbers2 = (a, b) => {
-    for (const [key, value] of Object.entries(b)) a[key] = (Object.hasOwn(a, key) ? a[key] : 0) + value;
-  };
-  for (const key of Object.keys(DAY_SHAPE)) {
-    const a = target[key];
-    const b = source[key];
-    switch (DAY_SHAPE[key]) {
-      case "number":
-        target[key] = a + b;
-        break;
-      case "boolean":
-        target[key] = a || b;
-        break;
-      case "names":
-        target[key] = [.../* @__PURE__ */ new Set([...a, ...b])].sort();
-        break;
-      case "numbers":
-      case "tokens":
-        addNumbers2(a, b);
-        break;
-      case "tools":
-      case "skills":
-      case "hooks": {
-        const outer = a;
-        for (const [name, counts] of Object.entries(b)) {
-          if (Object.hasOwn(outer, name)) addNumbers2(outer[name], counts);
-          else outer[name] = { ...counts };
-        }
-        break;
-      }
-    }
-  }
-}
-var isObject3 = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-var isNumber = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-var isNullableString2 = (v) => v === null || typeof v === "string";
-function fixed(v, fields) {
-  if (!isObject3(v)) return null;
-  const out = {};
-  for (const field of fields) {
-    const x = v[field];
-    if (!isNumber(x)) return null;
-    out[field] = x;
-  }
-  return out;
-}
-function named(v, each) {
-  if (!isObject3(v)) return null;
-  const out = nameRecord();
-  for (const key of Object.keys(v).sort()) {
-    const x = each(v[key]);
-    if (x === null) return null;
-    out[key] = x;
-  }
-  return out;
-}
-function names(v) {
-  return Array.isArray(v) && v.every((x) => typeof x === "string") ? [...v] : null;
-}
-function reviveValue(v, shape) {
-  switch (shape) {
-    case "number":
-      return isNumber(v) ? v : null;
-    case "boolean":
-      return typeof v === "boolean" ? v : null;
-    case "names":
-      return names(v);
-    case "numbers":
-      return named(v, (x) => isNumber(x) ? x : null);
-    case "tokens":
-      return fixed(v, Object.keys(emptyDay().tokens));
-    case "tools":
-      return named(v, (x) => fixed(x, Object.keys(emptyToolCounts())));
-    case "skills":
-      return named(v, (x) => fixed(x, Object.keys(emptySkillSignalCounts())));
-    case "hooks":
-      return named(v, (x) => fixed(x, Object.keys(emptyHookCounts())));
-  }
-}
-function reviveDay(v) {
-  if (!isObject3(v)) return null;
-  const out = {};
-  for (const key of Object.keys(emptyDay())) {
-    const value = reviveValue(v[key], DAY_SHAPE[key]);
-    if (value === null) return null;
-    out[key] = value;
-  }
-  return out;
-}
-var TOOL_IDS = /* @__PURE__ */ new Set(["claude-code", "codex", "gemini", "web-chatgpt", "web-claude"]);
-var ID_FALLBACKS = /* @__PURE__ */ new Set(["first-line-unreadable", "first-line-not-meta", "meta-without-id", "no-lines"]);
-function reviveCodex(v) {
-  if (!isObject3(v) || typeof v.recordId !== "string" || !isNullableString2(v.unknownThreadSource) || typeof v.baselineMissing !== "boolean") return null;
-  if (v.idFallback !== null && !ID_FALLBACKS.has(v.idFallback)) return null;
-  const unknownItemTypes = named(v.unknownItemTypes, (x) => isNumber(x) ? x : null);
-  const skipped = fixed(v.inheritedSkipped, ["items", "totals", "responses"]);
-  if (unknownItemTypes === null || skipped === null) return null;
-  return {
-    recordId: v.recordId,
-    unknownThreadSource: v.unknownThreadSource,
-    idFallback: v.idFallback,
-    unknownItemTypes,
-    inheritedSkipped: { items: skipped.items, totals: skipped.totals, responses: skipped.responses },
-    baselineMissing: v.baselineMissing
-  };
-}
-function reviveSummary(value) {
-  if (!isObject3(value)) return null;
-  const v = value;
-  if (!TOOL_IDS.has(v.tool) || typeof v.sessionId !== "string" || v.kind !== "main" && v.kind !== "sub") return null;
-  if (!isNullableString2(v.parentSessionId) || !isNullableString2(v.cwd) || !isNullableString2(v.version)) return null;
-  if (!isNullableString2(v.firstDate) || v.firstDate !== null && !DATE_KEY.test(v.firstDate)) return null;
-  if (!isObject3(v.days)) return null;
-  const days = {};
-  for (const date of Object.keys(v.days).sort()) {
-    const day3 = DATE_KEY.test(date) ? reviveDay(v.days[date]) : null;
-    if (day3 === null) return null;
-    days[date] = day3;
-  }
-  const instructionChars = v.instructionChars === null ? null : fixed(v.instructionChars, ["ascii", "other"]);
-  if (v.instructionChars !== null && instructionChars === null) return null;
-  const missing = fixed(v.missing, ["lines", "brokenLines", "tailFragments", "tooLongLines"]);
-  const unconfirmedTypes = isObject3(v.missing) ? named(v.missing.unconfirmedTypes, (x) => isNumber(x) ? x : null) : null;
-  const notes = fixed(v.notes, ["syntheticResponses", "responsesWithoutId", "undatedLines"]);
-  const unknownHookKinds = isObject3(v.notes) ? named(v.notes.unknownHookKinds, (x) => isNumber(x) ? x : null) : null;
-  const hashes = names(v.firstResponseIdHashes);
-  const initialSkills = v.initialSkills === null ? null : names(v.initialSkills);
-  const initialMcpServers = v.initialMcpServers === null ? null : names(v.initialMcpServers);
-  if (missing === null || unconfirmedTypes === null || notes === null || unknownHookKinds === null || hashes === null) return null;
-  if (v.initialSkills !== null && initialSkills === null || v.initialMcpServers !== null && initialMcpServers === null) return null;
-  const codex = v.tool === "codex" ? reviveCodex(v.codex) : void 0;
-  if (codex === null || v.tool !== "codex" && v.codex !== void 0) return null;
-  return {
-    tool: v.tool,
-    sessionId: v.sessionId,
-    kind: v.kind,
-    parentSessionId: v.parentSessionId,
-    cwd: v.cwd,
-    version: v.version,
-    firstDate: v.firstDate,
-    days,
-    instructionChars: instructionChars === null ? null : { ascii: instructionChars.ascii, other: instructionChars.other },
-    initialSkills,
-    initialMcpServers,
-    missing: {
-      lines: missing.lines,
-      brokenLines: missing.brokenLines,
-      tailFragments: missing.tailFragments,
-      tooLongLines: missing.tooLongLines,
-      ...isObject3(v.missing) && isNumber(v.missing.tooLongSkillLines) ? { tooLongSkillLines: v.missing.tooLongSkillLines } : {},
-      ...isObject3(v.missing) && isNumber(v.missing.tooLongMcpLines) ? { tooLongMcpLines: v.missing.tooLongMcpLines } : {},
-      unconfirmedTypes
-    },
-    firstResponseIdHashes: hashes,
-    notes: {
-      syntheticResponses: notes.syntheticResponses,
-      responsesWithoutId: notes.responsesWithoutId,
-      undatedLines: notes.undatedLines,
-      unknownHookKinds
-    },
-    ...codex === void 0 ? {} : { codex }
-  };
-}
-
-// src/state/cache.ts
-var CACHE_FORMAT_VERSION = 1;
-var EDGE_BYTES = 4096;
-var sha256 = (data) => createHash5("sha256").update(data).digest("hex");
-async function cacheKeyFor(file, parser, timeZone) {
-  const handle = await open3(file.path, "r");
-  try {
-    const length = Math.min(EDGE_BYTES, file.size);
-    const head = Buffer.alloc(length);
-    const tail = Buffer.alloc(length);
-    const fill2 = async (buffer, position) => {
-      for (let offset = 0; offset < buffer.length; ) {
-        const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset);
-        if (bytesRead === 0) return false;
-        offset += bytesRead;
-      }
-      return true;
-    };
-    if (!await fill2(head, 0) || !await fill2(tail, file.size - length)) return null;
-    const after = await handle.stat();
-    if (after.size !== file.size || after.mtimeMs !== file.mtimeMs) return null;
-    return {
-      normPath: file.normPath,
-      size: file.size,
-      mtimeMs: file.mtimeMs,
-      head: sha256(head),
-      tail: sha256(tail),
-      cacheFormat: CACHE_FORMAT_VERSION,
-      parser,
-      timeZone
-    };
-  } finally {
-    await handle.close();
-  }
-}
-function sameKey(a, b) {
-  return a.normPath === b.normPath && a.size === b.size && a.mtimeMs === b.mtimeMs && a.head === b.head && a.tail === b.tail && a.cacheFormat === b.cacheFormat && a.parser === b.parser && a.timeZone === b.timeZone;
-}
-async function keyStillMatches(path, key) {
-  const now = await cacheKeyFor({ path, normPath: key.normPath, size: key.size, mtimeMs: key.mtimeMs }, key.parser, key.timeZone);
-  return now !== null && sameKey(now, key);
-}
-function entryPath(dir, normPath) {
-  return join13(dir, `${sha256(normPath).slice(0, 32)}.json`);
-}
-async function loadCached(dir, key) {
-  try {
-    const entry = JSON.parse(await readFile8(entryPath(dir, key.normPath), "utf8"));
-    if (entry.key === void 0 || typeof entry.bytesRead !== "number" || !Number.isSafeInteger(entry.bytesRead) || entry.bytesRead < 0 || entry.bytesRead > key.size || !sameKey(entry.key, key)) return null;
-    const summary = reviveSummary(entry.summary);
-    if (summary === null) return null;
-    if (summary.tool !== "codex") return entry.codex === void 0 ? { key: entry.key, summary, bytesRead: entry.bytesRead } : null;
-    const codex = reviveCodexExtra(entry.codex);
-    return codex === null ? null : { key: entry.key, summary, bytesRead: entry.bytesRead, codex };
-  } catch {
-    return null;
-  }
-}
-async function storeCached(dir, entry) {
-  await mkdir8(dir, { recursive: true });
-  const target = entryPath(dir, entry.key.normPath);
-  const temporary = `${target}.${process.pid}.tmp`;
-  await writeFile3(temporary, JSON.stringify(entry));
-  await rename5(temporary, target);
-}
-var ENTRY_NAME = /^[0-9a-f]{32}\.json$/;
-async function readCacheEntry(path) {
+async function readRecord(stateDir2, examId) {
   let text;
   try {
-    text = await readFile8(path, "utf8");
-  } catch {
-    return { status: "unreadable" };
-  }
-  let normPath;
-  try {
-    normPath = JSON.parse(text)?.key?.normPath;
-  } catch {
-    return { status: "broken" };
-  }
-  return typeof normPath === "string" && normPath !== "" ? { status: "ok", normPath } : { status: "broken" };
-}
-async function isStaleCacheEntry(path) {
-  const entry = await readCacheEntry(path);
-  if (entry.status === "unreadable") return false;
-  if (entry.status === "broken") return true;
-  try {
-    await lstat6(entry.normPath);
-    return false;
+    text = await readFile11(originPath(stateDir2, examId), "utf8");
   } catch (error) {
-    return error.code === "ENOENT";
-  }
-}
-async function staleCacheEntries(stateDir2) {
-  let dirInfo;
-  try {
-    dirInfo = await lstat6(stateDir2);
-  } catch (error) {
-    if (error.code === "ENOENT") return { skipped: null, boundary: null, paths: [] };
-    throw error;
-  }
-  const boundary = await expectedRealDir(stateDir2);
-  if (dirInfo.isSymbolicLink() || normalizePath(await realpath4(stateDir2)) !== boundary) return { skipped: "state", boundary: null, paths: [] };
-  const cacheDir = join13(stateDir2, "cache");
-  let info;
-  try {
-    info = await lstat6(cacheDir);
-  } catch (error) {
-    if (error.code === "ENOENT") return { skipped: null, boundary, paths: [] };
-    throw error;
-  }
-  if (info.isSymbolicLink()) return { skipped: "cache", boundary: null, paths: [] };
-  if (!info.isDirectory()) return { skipped: null, boundary, paths: [] };
-  const paths = [];
-  for (const tool of (await readdir8(cacheDir)).sort()) {
-    const toolDir = join13(cacheDir, tool);
-    if (!(await lstat6(toolDir)).isDirectory()) continue;
-    for (const name of (await readdir8(toolDir)).sort()) {
-      if (!ENTRY_NAME.test(name)) continue;
-      const path = join13(toolDir, name);
-      if (!(await lstat6(path)).isFile()) continue;
-      if (await isStaleCacheEntry(path)) paths.push(path);
-    }
-  }
-  return { skipped: null, boundary, paths };
-}
-async function pruneCache(stateDir2) {
-  const stale = await staleCacheEntries(stateDir2);
-  if (stale.boundary === null || stale.paths.length === 0) return { removed: 0, skipped: stale.skipped };
-  const result = await removeFiles(stale.paths, stateDir2, stale.boundary);
-  return { removed: result.removed, skipped: result.linked > 0 ? "cache" : null };
-}
-
-// src/scan/identity.ts
-import { join as join14 } from "node:path";
-
-// src/state/observations.ts
-function installKey(parts) {
-  return JSON.stringify(parts);
-}
-function updateInstalls(previous, currentKeys, today, keepUnseen = () => false) {
-  const before = new Map((previous ?? []).map((record) => [record.key, record]));
-  const firstCheckup = previous === null;
-  const current = new Set(currentKeys);
-  const records = [...current].map((key) => before.get(key) ?? { key, firstSeen: today, appeared: !firstCheckup });
-  for (const record of previous ?? []) {
-    if (!current.has(record.key) && keepUnseen(record.key)) records.push(record);
-  }
-  return records.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-}
-
-// src/scan/identity.ts
-var skillKey = (skill, tool) => installKey(["skill", tool, skill.scope, skill.projectRoot ?? "", skill.name, skill.realPath ?? normalizePath(skill.path)]);
-var mcpKey = (server, tool) => server.definitionHash === null ? null : installKey(["mcp", tool, server.scope, server.projectRoot ?? "", server.pluginId ?? "", server.name, server.definitionHash]);
-function skillInstallKey(skill) {
-  return skillKey(skill, "claude-code");
-}
-function mcpInstallKey(server) {
-  return mcpKey(server, "claude-code");
-}
-function codexSkillInstallKey(skill) {
-  return skillKey(skill, "codex");
-}
-function codexMcpInstallKey(server) {
-  return mcpKey(server, "codex");
-}
-function installKeysOf(facts) {
-  const keys = facts.skills.map(skillInstallKey);
-  for (const server of facts.mcpServers) {
-    const key = mcpInstallKey(server);
-    if (key !== null) keys.push(key);
-  }
-  return [...new Set(keys)].sort();
-}
-var unread3 = (status) => status === "unparsable" || status === "unreadable";
-var inside = (path, base) => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
-function unseenInUnreadablePlace(facts) {
-  const unreadableDirs = facts.unreadableDirs.map((dir) => normalizePath(dir));
-  const linkedRoots = facts.plugins.flatMap((plugin) => {
-    const shown2 = normalizePath(plugin.installPath);
-    return plugin.installRealPath === null || plugin.installRealPath === shown2 ? [] : [{ shown: shown2, real: plugin.installRealPath }];
-  });
-  const unreadablePluginDirs = unreadableDirs.flatMap((dir) => [dir, ...linkedRoots.filter((root) => inside(dir, root.shown)).map((root) => `${root.real}${dir.slice(root.shown.length)}`)]);
-  const userSkillsDir = normalizePath(join14(facts.home, "skills"));
-  const scanned2 = new Map(facts.projects.filter((project) => project.exists && !project.excluded).map((project) => [project.normRoot, project]));
-  const claudeJsonUnread = unread3(facts.claudeJson);
-  const pluginsFileUnread = unread3(facts.pluginsFile);
-  const unknownPluginRoots = facts.plugins.filter((plugin) => plugin.exists && !plugin.compositionKnown).map((plugin) => plugin.installRealPath ?? normalizePath(plugin.installPath));
-  const mcpUnreadPlugins = new Set(facts.plugins.filter((plugin) => plugin.exists && plugin.mcpUnreadable).map((plugin) => plugin.id));
-  return (key) => {
-    let parsed;
-    try {
-      parsed = JSON.parse(key);
-    } catch {
-      return false;
-    }
-    if (!Array.isArray(parsed) || !parsed.every((part) => typeof part === "string") || parsed[1] !== "claude-code") return false;
-    const scope = parsed[2] ?? "";
-    const projectRoot = parsed[3] ?? "";
-    if (parsed[0] === "skill" && parsed.length === 6) {
-      const realPath = parsed[5] ?? "";
-      if (scope === "user") return unreadableDirs.includes(userSkillsDir);
-      if (scope === "project") {
-        const project = scanned2.get(projectRoot);
-        return project !== void 0 && unreadableDirs.includes(normalizePath(join14(project.root, ".claude", "skills")));
-      }
-      if (scope === "plugin") return pluginsFileUnread || unknownPluginRoots.some((root) => inside(realPath, root)) || unreadablePluginDirs.some((dir) => inside(realPath, dir));
-      return false;
-    }
-    if (parsed[0] === "mcp" && parsed.length === 7) {
-      if (scope === "user") return claudeJsonUnread;
-      if (scope === "local") return scanned2.has(projectRoot) && claudeJsonUnread;
-      if (scope === "project") return unread3(scanned2.get(projectRoot)?.mcpJsonStatus);
-      if (scope === "plugin") return pluginsFileUnread || mcpUnreadPlugins.has(parsed[4] ?? "");
-      return false;
-    }
-    return false;
-  };
-}
-function codexInstallKeysOf(facts) {
-  const keys = facts.skills.map((skill) => skill.installKey);
-  for (const server of facts.mcpServers) if (server.installKey !== null) keys.push(server.installKey);
-  return [...new Set(keys)].sort();
-}
-function codexUnseenInUnreadablePlace(facts) {
-  const configUnread = unread3(facts.config);
-  const scanned2 = new Map(facts.projects.filter((project) => project.scanned).map((project) => [project.normRoot, project]));
-  const unknownPlugins = new Set(facts.plugins.filter((plugin) => !plugin.compositionKnown || plugin.mcpUnreadable).map((plugin) => plugin.id));
-  const pluginSkillsUnseen = configUnread || facts.plugins.some((plugin) => plugin.configured && !plugin.compositionKnown) || facts.unreadableSkillPlaces.plugins.length > 0;
-  return (key) => {
-    let parsed;
-    try {
-      parsed = JSON.parse(key);
-    } catch {
-      return false;
-    }
-    if (!Array.isArray(parsed) || !parsed.every((part) => typeof part === "string") || parsed[1] !== "codex") return false;
-    const scope = parsed[2] ?? "";
-    const projectRoot = parsed[3] ?? "";
-    if (parsed[0] === "skill" && parsed.length === 6) {
-      if (scope === "user") return facts.unreadableSkillPlaces.user;
-      if (scope === "project") return scanned2.has(projectRoot) && facts.unreadableSkillPlaces.projects.includes(projectRoot);
-      if (scope === "plugin") return pluginSkillsUnseen;
-      return false;
-    }
-    if (parsed[0] === "mcp" && parsed.length === 7) {
-      if (scope === "project" && !scanned2.has(projectRoot)) return false;
-      if (configUnread) return scope === "user" || scope === "project" || scope === "plugin";
-      if (scope === "project") return unread3(scanned2.get(projectRoot)?.configStatus);
-      if (scope === "plugin") return unknownPlugins.has(parsed[4] ?? "");
-      return false;
-    }
-    return false;
-  };
-}
-
-// src/state/state.ts
-import { randomBytes as randomBytes2 } from "node:crypto";
-import { mkdir as mkdir9, readFile as readFile9, rename as rename6, rm as rm5, writeFile as writeFile4 } from "node:fs/promises";
-import { join as join15 } from "node:path";
-var STATE_SCHEMA = 1;
-var STATE_FILE = "state.json";
-var DATE = /^\d{4}-\d{2}-\d{2}$/;
-var SALT = /^[0-9a-f]{64}$/;
-function newState() {
-  return { schema: STATE_SCHEMA, salt: randomBytes2(32).toString("hex"), lastCheckupAt: null, installs: null, notify: null };
-}
-function reviveRecord(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const v = value;
-  if (typeof v.key !== "string" || typeof v.firstSeen !== "string" || !DATE.test(v.firstSeen) || typeof v.appeared !== "boolean") return null;
-  return { key: v.key, firstSeen: v.firstSeen, appeared: v.appeared };
-}
-function reviveNotify(value) {
-  if (value === void 0 || value === null) return null;
-  if (typeof value !== "object" || Array.isArray(value)) return void 0;
-  const v = value;
-  if (typeof v.on !== "boolean" || v.lang !== "en" && v.lang !== "ko") return void 0;
-  if (v.names !== null && (!Array.isArray(v.names) || !v.names.every((name) => typeof name === "string"))) return void 0;
-  return { on: v.on, lang: v.lang, names: v.names === null ? null : [...v.names].sort() };
-}
-var RULE_ORDER = new Map(RULES.map((spec, index) => [spec.id, index]));
-function reviveIgnoredRules(value) {
-  if (!Array.isArray(value)) return [];
-  const known4 = value.filter((id) => typeof id === "string" && RULE_ORDER.has(id));
-  return [...new Set(known4)].sort((a, b) => RULE_ORDER.get(a) - RULE_ORDER.get(b));
-}
-function reviveState(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const v = value;
-  if (v.schema !== STATE_SCHEMA || typeof v.salt !== "string" || !SALT.test(v.salt)) return null;
-  if (v.lastCheckupAt !== null && (typeof v.lastCheckupAt !== "string" || !Number.isFinite(Date.parse(v.lastCheckupAt)))) return null;
-  let installs = null;
-  if (v.installs !== null) {
-    if (!Array.isArray(v.installs)) return null;
-    installs = [];
-    for (const item2 of v.installs) {
-      const record = reviveRecord(item2);
-      if (record === null) return null;
-      installs.push(record);
-    }
-    installs.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-  }
-  const notify = reviveNotify(v.notify);
-  if (notify === void 0) return null;
-  const ignoredRules = reviveIgnoredRules(v.ignoredRules);
-  return { schema: STATE_SCHEMA, salt: v.salt, lastCheckupAt: v.lastCheckupAt, installs, notify, ...ignoredRules.length > 0 ? { ignoredRules } : {} };
-}
-async function loadState(dir) {
-  let text;
-  try {
-    text = await readFile9(join15(dir, STATE_FILE), "utf8");
-  } catch (error) {
-    const code = error.code;
-    if (code === "ENOENT" || code === "ENOTDIR") return { status: "missing" };
-    return { status: "broken" };
-  }
-  try {
-    const state = reviveState(JSON.parse(text));
-    return state === null ? { status: "broken" } : { status: "ok", state };
-  } catch {
-    return { status: "broken" };
-  }
-}
-async function saveState(dir, state) {
-  await mkdir9(dir, { recursive: true });
-  const target = join15(dir, STATE_FILE);
-  const temporary = `${target}.${process.pid}.tmp`;
-  try {
-    await writeFile4(temporary, `${JSON.stringify(state, null, 2)}
-`);
-    await rename6(temporary, target);
-  } catch (error) {
-    await rm5(temporary, { force: true }).catch(() => void 0);
-    throw error;
-  }
-}
-
-// src/state/next-state.ts
-async function openState(stateDir2) {
-  const loaded = await loadState(stateDir2);
-  if (loaded.status === "ok") return { state: loaded.state, fresh: false, broken: false };
-  return { state: newState(), fresh: loaded.status === "missing", broken: loaded.status === "broken" };
-}
-function toolOfKey(key) {
-  try {
-    const parts = JSON.parse(key);
-    return Array.isArray(parts) && typeof parts[1] === "string" ? parts[1] : null;
-  } catch {
-    return null;
-  }
-}
-function nextState(state, facts, today, startedAt) {
-  const claudeUnseen = unseenInUnreadablePlace(facts.claude);
-  const codexUnseen = codexUnseenInUnreadablePlace(facts.codex);
-  const keys = [...installKeysOf(facts.claude), ...codexInstallKeysOf(facts.codex)];
-  const keepUnseen = (key) => toolOfKey(key) === "codex" ? codexUnseen(key) : claudeUnseen(key);
-  return { ...state, lastCheckupAt: startedAt, installs: updateInstalls(state.installs, keys, today, keepUnseen) };
-}
-
-// src/state/web-exports.ts
-import { mkdir as mkdir10, readFile as readFile10, rename as rename7, rm as rm6, writeFile as writeFile5 } from "node:fs/promises";
-import { join as join16 } from "node:path";
-
-// src/adapters/web/observation.ts
-var WEB_TOOLS = ["web-chatgpt", "web-claude"];
-var WEB_COVERAGE = {
-  responsesAndTokens: "unsupported",
-  humanRequests: "measured",
-  toolCalls: "unsupported",
-  toolErrors: "unsupported",
-  shellExitCodes: "unsupported",
-  deniedAndLengthStops: "unsupported",
-  interruptedTurns: "unsupported",
-  autoCompaction: "unsupported",
-  effort: "unsupported",
-  loadedNames: "unsupported",
-  skillUsage: "unsupported",
-  mcpCalls: "unsupported",
-  mcpFailuresAndHooks: "unsupported",
-  instructionSize: "unsupported",
-  subagents: "unsupported"
-};
-var WEB_OBSERVATION = { complete: false, reasons: ["not-recorded"] };
-
-// src/state/web-exports.ts
-var WEB_EXPORTS_FILE = "web-exports.json";
-var WEB_EXPORTS_SCHEMA = 1;
-var isTool = (value) => WEB_TOOLS.includes(value);
-async function readWebExports(stateDir2) {
-  let text;
-  try {
-    text = await readFile10(join16(stateDir2, WEB_EXPORTS_FILE), "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return { status: "missing", entries: [] };
-    return { status: "broken", entries: [] };
+    return error.code === "ENOENT" ? "missing" : "broken";
   }
   try {
     const value = JSON.parse(text);
-    if (value === null || typeof value !== "object" || value.schema !== WEB_EXPORTS_SCHEMA || !Array.isArray(value.exports)) return { status: "broken", entries: [] };
-    const entries = [];
-    for (const item2 of value.exports) {
-      const entry = item2;
-      if (entry === null || typeof entry !== "object" || !isTool(entry.tool) || typeof entry.path !== "string" || entry.path === "" || typeof entry.addedAt !== "string") return { status: "broken", entries: [] };
-      if (entries.some((other) => other.tool === entry.tool)) return { status: "broken", entries: [] };
-      entries.push({ tool: entry.tool, path: entry.path, addedAt: entry.addedAt });
-    }
-    entries.sort((a, b) => a.tool < b.tool ? -1 : 1);
-    return { status: "ok", entries };
+    return value?.examId === examId && isPracticeTool(value.tool) && Array.isArray(value.entries) && value.entries.every(isEntry) ? value : "broken";
   } catch {
-    return { status: "broken", entries: [] };
+    return "broken";
   }
 }
-async function writeWebExports(stateDir2, entries) {
-  const path = join16(stateDir2, WEB_EXPORTS_FILE);
-  if (entries.length === 0) {
-    await rm6(path, { force: true });
-    return;
-  }
-  await mkdir10(stateDir2, { recursive: true });
-  const sorted = [...entries].sort((a, b) => a.tool < b.tool ? -1 : 1);
-  const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile5(temporary, `${JSON.stringify({ schema: WEB_EXPORTS_SCHEMA, exports: sorted }, null, 2)}
+async function update(stateDir2, examId, change, tool) {
+  if (!isPracticeId(examId)) throw new Error("invalid exam id");
+  const current = await readRecord(stateDir2, examId);
+  if (current === "broken") throw new Error("origin record broken");
+  if (current === "missing" && tool === void 0) throw new Error("origin record missing");
+  if (current !== "missing" && tool !== void 0 && current.tool !== tool) throw new Error("origin tool mismatch");
+  const next = change(current === "missing" ? { examId, tool, entries: [] } : current);
+  await mkdir10(originsDir(stateDir2), { recursive: true });
+  await writeDurable(originPath(stateDir2, examId), `${JSON.stringify(next, null, 2)}
 `);
-  await rename7(temporary, path);
 }
-function withExport(entries, entry) {
-  return [...entries.filter((other) => other.tool !== entry.tool), entry];
+var sameSlot2 = (entry, item2, round) => entry.item === item2 && (entry.round ?? 1) === round;
+async function registerOrigin(stateDir2, examId, entry, tool = "codex", threadId = null) {
+  const round = entry.round ?? 1;
+  await update(stateDir2, examId, (record) => ({
+    ...record,
+    entries: [...record.entries.filter((old) => !sameSlot2(old, entry.item, round)), { ...entry, round, workspace: normalizePath(entry.workspace), threadId, endedAt: null, endBytes: null }]
+  }), tool);
 }
-
-// src/hook/notify.ts
-import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join as join17 } from "node:path";
-var isMissing4 = (error) => {
-  const code = error?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
-};
-function readObject(path) {
+async function attachThread(stateDir2, examId, item2, threadId, round = 1) {
+  await update(stateDir2, examId, (record) => ({ ...record, entries: record.entries.map((entry) => sameSlot2(entry, item2, round) && entry.threadId === null ? { ...entry, threadId } : entry) }));
+}
+async function finishOrigin(stateDir2, examId, item2, endedAt2, end = null, round = 1) {
+  const endBytes = end?.bytes ?? null;
+  const endDigest = end?.digest ?? null;
+  await update(stateDir2, examId, (record) => ({ ...record, entries: record.entries.map((entry) => sameSlot2(entry, item2, round) ? { ...entry, endedAt: endedAt2, endBytes, endDigest } : entry) }));
+}
+async function readOrigins(stateDir2) {
+  let names2;
   try {
-    const value = JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, ""));
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+    names2 = await readdir9(originsDir(stateDir2));
   } catch (error) {
-    return isMissing4(error) ? null : void 0;
+    return error.code === "ENOENT" ? { records: [], broken: [] } : { records: [], broken: ["list"] };
   }
+  const records = [];
+  const broken = [];
+  for (const name of names2.sort()) {
+    if (!name.endsWith(".json")) continue;
+    const examId = name.slice(0, -5);
+    if (!isPracticeId(examId)) continue;
+    const record = await readRecord(stateDir2, examId);
+    if (typeof record === "string") broken.push(examId);
+    else records.push(record);
+  }
+  return { records, broken };
 }
-var keysOf = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? Object.keys(value) : [];
-function notifyNames(env, homedir2) {
-  const configDir = env.CLAUDE_CONFIG_DIR || join17(homedir2, ".claude");
-  const names2 = /* @__PURE__ */ new Set();
-  let complete = true;
-  try {
-    for (const entry of readdirSync(join17(configDir, "skills"), { withFileTypes: true })) if (entry.isDirectory() || entry.isSymbolicLink()) names2.add(`skill:${entry.name}`);
-  } catch (error) {
-    if (!isMissing4(error)) complete = false;
+function codexExclusion(index) {
+  const threadIds = /* @__PURE__ */ new Set();
+  const workspaces = [];
+  const endedAtMs = /* @__PURE__ */ new Map();
+  const endBytes = /* @__PURE__ */ new Map();
+  const endDigest = /* @__PURE__ */ new Map();
+  const workspaceSince = /* @__PURE__ */ new Map();
+  const markers = [];
+  for (const record of index.records) {
+    if (record.tool !== "codex") continue;
+    for (const entry of record.entries) {
+      workspaces.push(entry.workspace);
+      const since = Date.parse(entry.registeredAt);
+      if (Number.isFinite(since)) workspaceSince.set(entry.workspace, since);
+      if (entry.marker !== "") markers.push(entry.marker);
+      if (entry.threadId === null) continue;
+      threadIds.add(entry.threadId);
+      if (typeof entry.endBytes === "number") endBytes.set(entry.threadId, entry.endBytes);
+      if (typeof entry.endBytes === "number" && typeof entry.endDigest === "string") endDigest.set(entry.threadId, entry.endDigest);
+      const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
+      if (Number.isFinite(ended)) endedAtMs.set(entry.threadId, ended);
+    }
   }
-  const settings = readObject(join17(configDir, "settings.json"));
-  if (settings === void 0) complete = false;
-  for (const id of keysOf(settings?.enabledPlugins)) names2.add(`plugin:${id}`);
-  const global = readObject(env.CLAUDE_CONFIG_DIR ? join17(env.CLAUDE_CONFIG_DIR, ".claude.json") : join17(homedir2, ".claude.json"));
-  if (global === void 0) complete = false;
-  for (const name of keysOf(global?.mcpServers)) names2.add(`mcp:${name}`);
-  return { names: [...names2].sort(), complete };
+  return { threadIds, workspaces, endedAtMs, endBytes, endDigest, workspaceSince, markers };
 }
-function nextNames(previous, current) {
-  return current.complete || previous === null ? current.names : [.../* @__PURE__ */ new Set([...previous, ...current.names])].sort();
+function workspaceOf(cwd, workspaces) {
+  if (cwd === null) return null;
+  const path = normalizePath(cwd);
+  return workspaces.find((root) => path === root || path.startsWith(`${root}/`)) ?? null;
 }
-
-// src/version.ts
-var PROGRAM_VERSION = "0.7.0";
-
-// src/adapters/claude/observation.ts
-var CLAUDE_COVERAGE = {
-  responsesAndTokens: "measured",
-  humanRequests: "measured",
-  toolCalls: "measured",
-  toolErrors: "measured",
-  shellExitCodes: "measured",
-  deniedAndLengthStops: "measured",
-  interruptedTurns: "measured",
-  autoCompaction: "measured",
-  effort: "measured",
-  loadedNames: "measured",
-  skillUsage: "measured",
-  mcpCalls: "measured",
-  mcpFailuresAndHooks: "measured",
-  instructionSize: "measured",
-  subagents: "measured"
-};
-var SKILL_NON_SIGNAL_TYPES = /* @__PURE__ */ new Set([
-  "system",
-  "api-request",
-  "api-request-blob",
-  "mode",
-  "permission-mode",
-  "ai-title",
-  "session-owner",
-  "pr-link",
-  "last-prompt",
-  "cost-state"
-]);
-var MCP_NON_SIGNAL_TYPES = /* @__PURE__ */ new Set([...SKILL_NON_SIGNAL_TYPES, "user", "attachment"]);
-var REASON_ORDER = ["unreadable-files", "too-long-lines", "unconfirmed-pieces"];
-function mostlyBroken(summary) {
-  return summary.missing.brokenLines * 2 > summary.missing.lines;
-}
-function observeRecords(summaries, unreadableCount2, harmless, longLines = (summary) => summary.missing.tooLongLines) {
-  const found = /* @__PURE__ */ new Set();
-  if (unreadableCount2 > 0) found.add("unreadable-files");
-  for (const summary of summaries) {
-    if (longLines(summary) > 0) found.add("too-long-lines");
-    for (const [type, count2] of Object.entries(summary.missing.unconfirmedTypes)) {
-      if (count2 > 0 && !harmless.has(type)) found.add("unconfirmed-pieces");
-    }
-  }
-  const reasons = REASON_ORDER.filter((reason) => found.has(reason));
-  return { complete: reasons.length === 0, reasons };
-}
-function claudeObservation(summaries, unreadableCount2, metric) {
-  const longLines = (summary) => (metric === "skill" ? summary.missing.tooLongSkillLines : summary.missing.tooLongMcpLines) ?? summary.missing.tooLongLines;
-  return observeRecords(summaries, unreadableCount2, metric === "skill" ? SKILL_NON_SIGNAL_TYPES : MCP_NON_SIGNAL_TYPES, longLines);
-}
-var marker = (name, text) => ({ name, bytes: Buffer.from(text, "utf8") });
-var CLAUDE_USAGE_MARKERS = [
-  marker("skill", '"Skill"'),
-  marker("skill", "<command-name>"),
-  marker("skill", '"attributionSkill"'),
-  marker("skill", '"invoked_skills"'),
-  marker("mcp", '"mcp__'),
-  marker("mcp", '"attributionMcpServer"'),
-  // 도구 결과 줄. MCP 호출은 결과 줄로 세므로, 결과를 기다리는 동안 버린 결과 줄은 MCP 관측의 빈틈이다(짝 8차)
-  marker("result", '"tool_result"')
-];
-
-// src/adapters/common/hook-fingerprint.ts
-import { createHash as createHash6 } from "node:crypto";
-var NO_HOOK_COMMAND = "-";
-function hookFingerprint(command) {
-  if (typeof command !== "string") return null;
-  const text = command.trim();
-  if (text === "") return null;
-  return createHash6("sha256").update(text).digest("hex").slice(0, 16);
-}
-
-// src/adapters/common/hash.ts
-var OFFSET2 = 0xcbf29ce484222325n;
-var PRIME2 = 0x100000001b3n;
-var MASK2 = 0xffffffffffffffffn;
-var encoder = new TextEncoder();
-function fnv1a64(text) {
-  let hash = OFFSET2;
-  for (const byte of encoder.encode(text)) {
-    hash ^= BigInt(byte);
-    hash = hash * PRIME2 & MASK2;
-  }
-  return hash.toString(16).padStart(16, "0");
-}
-
-// src/adapters/common/outer-type.ts
-var SIMPLE_ESCAPES = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "	" };
-var LITERAL = /^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/;
-function outerTypeOf(text) {
-  const n = text.length;
-  let i = 0;
-  const skipWhitespace = () => {
-    while (i < n) {
-      const code = text.charCodeAt(i);
-      if (code === 32 || code === 9 || code === 10 || code === 13) i++;
-      else break;
-    }
-  };
-  const readString = (keep) => {
-    i++;
-    let out = "";
-    while (i < n) {
-      const ch = text[i];
-      if (ch === '"') {
-        i++;
-        return out;
-      }
-      if (ch === "\\") {
-        if (i + 1 >= n) return null;
-        const escape = text[i + 1];
-        if (escape === "u") {
-          const hex = text.slice(i + 2, i + 6);
-          if (!/^[0-9a-fA-F]{4}$/.test(hex)) return null;
-          if (keep) out += String.fromCharCode(Number.parseInt(hex, 16));
-          i += 6;
-          continue;
-        }
-        const simple = SIMPLE_ESCAPES[escape];
-        if (simple === void 0) return null;
-        if (keep) out += simple;
-        i += 2;
-        continue;
-      }
-      if (keep) out += ch;
-      i++;
-    }
-    return null;
-  };
-  const skipValue = () => {
-    skipWhitespace();
-    if (i >= n) return false;
-    const ch = text[i];
-    if (ch === '"') return readString(false) !== null;
-    if (ch === "{" || ch === "[") {
-      let depth = 0;
-      while (i < n) {
-        const c = text[i];
-        if (c === '"') {
-          if (readString(false) === null) return false;
-          continue;
-        }
-        if (c === "{" || c === "[") depth++;
-        else if (c === "}" || c === "]") {
-          depth--;
-          if (depth === 0) {
-            i++;
-            return true;
-          }
-        }
-        i++;
-      }
-      return false;
-    }
-    const literal = LITERAL.exec(text.slice(i, i + 400));
-    if (literal === null) return false;
-    i += literal[0].length;
-    skipWhitespace();
-    return i < n;
-  };
-  skipWhitespace();
-  if (text[i] !== "{") return null;
-  i++;
-  for (; ; ) {
-    skipWhitespace();
-    if (i >= n || text[i] !== '"') return null;
-    const key = readString(true);
-    if (key === null) return null;
-    skipWhitespace();
-    if (text[i] !== ":") return null;
-    i++;
-    skipWhitespace();
-    if (key === "type") return text[i] === '"' ? readString(true) : null;
-    if (!skipValue()) return null;
-    skipWhitespace();
-    if (text[i] === ",") {
-      i++;
-      continue;
-    }
-    return null;
-  }
-}
-
-// src/adapters/claude/classify.ts
-var INTERRUPT_PREFIX = "[Request interrupted by user";
-var COMMAND = /^(?:<command-message>[\s\S]*?<\/command-message>\s*)?<command-name>\/?([^<]*)<\/command-name>/;
-var TAG = /^<([A-Za-z][\w-]*)>/;
-var isObject4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-function userText(content) {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    for (const block of content) {
-      if (isObject4(block) && block.type === "text") return typeof block.text === "string" ? block.text : "";
-    }
-  }
-  return "";
-}
-function hasToolResult(content) {
-  return Array.isArray(content) && content.some((block) => isObject4(block) && block.type === "tool_result");
-}
-var toolInserted = (line) => line.isMeta === true || line.isCompactSummary === true || line.isVisibleInTranscriptOnly === true;
-function commandNameOf(text) {
-  const command = COMMAND.exec(text.trimStart());
-  return command === null ? null : command[1].trim();
-}
-function classifyOwnUser(line) {
-  const message = isObject4(line.message) ? line.message : {};
-  if (hasToolResult(message.content)) return { kind: "tool-result" };
-  if (toolInserted(line)) return { kind: "skip", reason: "meta" };
-  if (isObject4(line.origin)) {
-    const kind = line.origin.kind;
-    if (kind === "human") return { kind: "human", weak: false };
-    return { kind: "skip", reason: `origin:${typeof kind === "string" ? kind : "?"}` };
-  }
-  if (line.turnOrigin === "sdk" || line.turnOrigin === "scheduled") return { kind: "skip", reason: `turn:${line.turnOrigin}` };
-  const text = userText(message.content).trimStart();
-  const command = commandNameOf(text);
-  if (command !== null) return { kind: "command", name: command };
-  const tag = TAG.exec(text);
-  if (tag !== null) return { kind: "skip", reason: `tag:${tag[1]}` };
-  if (text.startsWith(INTERRUPT_PREFIX)) return { kind: "skip", reason: "interrupt" };
-  return { kind: "human", weak: true };
-}
-function classifyUser(line, isSubSession) {
-  if (isSubSession || line.isSidechain === true) return { kind: "skip", reason: "subagent-input" };
-  return classifyOwnUser(line);
-}
-function isInterruptMarker(line) {
-  const verdict = classifyOwnUser(line);
-  return verdict.kind === "skip" && verdict.reason === "interrupt";
-}
-function slashCommandOf(line) {
-  const message = isObject4(line.message) ? line.message : {};
-  if (hasToolResult(message.content) || toolInserted(line)) return null;
-  return commandNameOf(userText(message.content));
-}
-function denialOf(line) {
-  const kind = line.toolDenialKind;
-  const decision = isObject4(line.permissionDecision) ? line.permissionDecision : null;
-  const rejected = decision !== null && decision.decision === "reject";
-  if (kind === "user-rejected") return { kind: "user", raw: null };
-  if (rejected && decision.source === "hook") return { kind: "hook", raw: null };
-  if (kind === "interrupted") return { kind: "interrupted", raw: null };
-  if (kind === "permission-rule" || rejected) return { kind: "permission", raw: null };
-  if (typeof kind === "string" && kind !== "") return { kind: "unknown", raw: kind };
-  return null;
-}
-
-// src/adapters/claude/responses.ts
-var DATE2 = 0;
-var MODEL = 1;
-var EFFORT = 2;
-var SKILL = 3;
-var SERVER = 4;
-var NAME_WIDTH = 5;
-var USAGE_WIDTH = 5;
-var NONE = -1;
-var SYNTHETIC = 1;
-var HAS_USAGE = 2;
-var LENGTH_STOP = 4;
-var FIRST_CAPACITY = 1024;
-var ResponseTable = class {
-  rows = /* @__PURE__ */ new Map();
-  names = [];
-  nameIds = /* @__PURE__ */ new Map();
-  capacity = FIRST_CAPACITY;
-  nameCells = new Int32Array(NAME_WIDTH * FIRST_CAPACITY);
-  flagCells = new Uint8Array(FIRST_CAPACITY);
-  usageCells = new Float64Array(USAGE_WIDTH * FIRST_CAPACITY);
-  get size() {
-    return this.rows.size;
-  }
-  /** 응답 ID의 줄 번호. 처음 보는 ID면 줄을 더하고 isNew를 참으로 돌려준다. */
-  row(id, date, synthetic) {
-    const known4 = this.rows.get(id);
-    if (known4 !== void 0) return { row: known4, isNew: false };
-    const row = this.rows.size;
-    if (row === this.capacity) this.grow();
-    const base = row * NAME_WIDTH;
-    this.nameCells[base + DATE2] = this.nameId(date);
-    this.nameCells.fill(NONE, base + MODEL, base + NAME_WIDTH);
-    this.flagCells[row] = synthetic ? SYNTHETIC : 0;
-    this.usageCells.fill(0, row * USAGE_WIDTH, (row + 1) * USAGE_WIDTH);
-    this.rows.set(id, row);
-    return { row, isNew: true };
-  }
-  grow() {
-    const capacity = Math.ceil(this.capacity * 1.5);
-    const names2 = new Int32Array(NAME_WIDTH * capacity);
-    names2.set(this.nameCells);
-    this.nameCells = names2;
-    const flags = new Uint8Array(capacity);
-    flags.set(this.flagCells);
-    this.flagCells = flags;
-    const usage2 = new Float64Array(USAGE_WIDTH * capacity);
-    usage2.set(this.usageCells);
-    this.usageCells = usage2;
-    this.capacity = capacity;
-  }
-  isSynthetic(row) {
-    return (this.flagCells[row] & SYNTHETIC) !== 0;
-  }
-  /** 아직 값이 없을 때만 채운다(모델·강도는 처음 값을 쓴다). */
-  fillFirst(row, column, value) {
-    const at = row * NAME_WIDTH + (column === "model" ? MODEL : EFFORT);
-    if (value !== null && this.nameCells[at] === NONE) this.nameCells[at] = this.nameId(value);
-  }
-  /** 마지막 값으로 바꾼다(귀속). */
-  setLast(row, column, value) {
-    if (value !== null) this.nameCells[row * NAME_WIDTH + (column === "skill" ? SKILL : SERVER)] = this.nameId(value);
-  }
-  setUsage(row, usage2) {
-    const base = row * USAGE_WIDTH;
-    this.usageCells[base] = usage2.input;
-    this.usageCells[base + 1] = usage2.cacheRead;
-    this.usageCells[base + 2] = usage2.cacheWrite;
-    this.usageCells[base + 3] = usage2.output;
-    this.usageCells[base + 4] = usage2.thinking;
-    this.flagCells[row] = this.flagCells[row] | HAS_USAGE;
-  }
-  /** 마지막으로 적힌 끊긴 까닭이 길이 제한인지 적는다. */
-  setStop(row, stop) {
-    const flags = this.flagCells[row];
-    this.flagCells[row] = stop === "max_tokens" ? flags | LENGTH_STOP : flags & ~LENGTH_STOP;
-  }
-  /** 들어온 차례로 응답을 하나씩 돌려준다. */
-  *fold() {
-    for (let row = 0; row < this.rows.size; row++) {
-      const names2 = row * NAME_WIDTH;
-      const usage2 = row * USAGE_WIDTH;
-      const flags = this.flagCells[row];
-      yield {
-        date: this.name(this.nameCells[names2 + DATE2]),
-        synthetic: (flags & SYNTHETIC) !== 0,
-        model: this.name(this.nameCells[names2 + MODEL]),
-        effort: this.name(this.nameCells[names2 + EFFORT]),
-        lengthStop: (flags & LENGTH_STOP) !== 0,
-        usage: (flags & HAS_USAGE) === 0 ? null : {
-          input: this.usageCells[usage2],
-          cacheRead: this.usageCells[usage2 + 1],
-          cacheWrite: this.usageCells[usage2 + 2],
-          output: this.usageCells[usage2 + 3],
-          thinking: this.usageCells[usage2 + 4]
-        },
-        skill: this.name(this.nameCells[names2 + SKILL]),
-        mcpServer: this.name(this.nameCells[names2 + SERVER])
-      };
-    }
-  }
-  nameId(value) {
-    if (value === null) return NONE;
-    let id = this.nameIds.get(value);
-    if (id === void 0) {
-      id = this.names.length;
-      this.names.push(value);
-      this.nameIds.set(value, id);
-    }
-    return id;
-  }
-  name(id) {
-    return id === NONE ? null : this.names[id];
-  }
-};
-
-// src/adapters/claude/parser.ts
-var CLAUDE_PARSER_VERSION = 6;
-var COUNTED_TYPES = /* @__PURE__ */ new Set(["assistant", "user", "attachment", "system"]);
-var FIRST_RESPONSE_IDS = 20;
-var SHELL_TOOLS = /* @__PURE__ */ new Set(["Bash", "PowerShell"]);
-var SUBAGENT_TOOLS = /* @__PURE__ */ new Set(["Agent", "Task"]);
-var UNKNOWN_TOOL = "?";
-function toolKey(name) {
-  if (!name.startsWith("mcp__")) return name;
-  const parts = name.split("__");
-  return `mcp__${parts[1] !== void 0 && parts[1] !== "" ? parts[1] : UNKNOWN_TOOL}`;
-}
-var KNOWN_HOOK_ATTACHMENTS = /* @__PURE__ */ new Set([
-  "hook_success",
-  "hook_non_blocking_error",
-  "hook_blocking_error",
-  "hook_additional_context"
-]);
-var strings2 = (value) => Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
-var HOOK_FAILURE_MARKERS = ["blocking because onFailure is", "blocking because Git Bash wasn't found"];
-function hasFailureMarker(blockingError) {
-  const text = typeof blockingError === "string" ? blockingError : str(obj(blockingError)?.blockingError) ?? "";
-  return HOOK_FAILURE_MARKERS.some((marker2) => text.includes(marker2));
-}
-var num = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
-var str = (value) => typeof value === "string" && value !== "" ? value : null;
-var obj = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
-var bump = (record, key, by = 1) => {
-  record[key] = (Object.hasOwn(record, key) ? record[key] : 0) + by;
-};
-function parseObject(text) {
-  try {
-    return obj(JSON.parse(text));
-  } catch {
-    return null;
-  }
-}
-var ClaudeSessionParser = class {
-  constructor(ctx) {
-    this.ctx = ctx;
-  }
-  ctx;
-  days = /* @__PURE__ */ new Map();
-  responses = new ResponseTable();
-  firstIds = [];
-  lastDate = null;
-  firstDate = null;
-  version = null;
-  cwd = null;
-  lines = 0;
-  brokenLines = 0;
-  tailFragments = 0;
-  tooLongLines = 0;
-  tooLongSkillLines = 0;
-  tooLongMcpLines = 0;
-  unconfirmedTypes = nameRecord();
-  responsesWithoutId = 0;
-  undatedLines = 0;
-  unknownHookKinds = nameRecord();
-  toolNames = /* @__PURE__ */ new Map();
-  /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 거절이 아닌 결과를 받은 것만 부른 것으로 센다(짝 7·8차) */
-  pendingMcp = /* @__PURE__ */ new Map();
-  pendingCommand = null;
-  slashCommands = [];
-  lastUserWasUserRejection = false;
-  loadedSkills = /* @__PURE__ */ new Set();
-  everLoadedSkills = /* @__PURE__ */ new Set();
-  droppedSkills = /* @__PURE__ */ new Set();
-  loadedMcp = /* @__PURE__ */ new Set();
-  droppedMcp = /* @__PURE__ */ new Set();
-  dayLoaded = /* @__PURE__ */ new Map();
-  loadedMarkDate = null;
-  loadedDirty = false;
-  instructionChars = null;
-  initialSkills = null;
-  initialMcp = null;
-  /** 줄바꿈으로 끝난 줄 하나를 받는다. 빈 줄(공백만 있는 줄)은 세지 않는다. 모든 줄을 JSON으로 풀어 보고, 숫자는 세는 종류의 줄에서만 센다. */
-  line(text) {
-    if (text.trim() === "") return;
-    this.lines++;
-    const parsed = parseObject(text);
-    if (parsed === null) this.missing(text, "broken");
-    else this.accept(parsed);
-  }
-  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 사용 흔적의 표지다(0.3.0). 결과를 기다리는 MCP 호출이 있을 때 도구 결과 줄을 버렸으면 그 호출이 서버에 닿았는지 모른다(짝 8차) */
-  tooLong(found) {
-    this.lines++;
-    this.tooLongLines++;
-    if (found?.has("skill")) this.tooLongSkillLines++;
-    if (found?.has("mcp") || found?.has("result") === true && this.pendingMcp.size > 0) this.tooLongMcpLines++;
-  }
-  /** 끝 조각을 정리하고 요약을 낸다. 한 번만 부른다. */
-  finish(tail, inProgress) {
-    if (tail !== null && tail.trim() !== "") {
-      this.lines++;
-      const parsed = parseObject(tail);
-      if (parsed !== null) this.accept(parsed);
-      else this.missing(tail, inProgress ? "tail" : "broken");
-    }
-    const syntheticResponses = this.foldResponses();
-    this.pendingMcp.clear();
-    for (const command of this.slashCommands) {
-      if (this.everLoadedSkills.has(command.name)) this.skillSignal(this.day(command.date), command.name).slash++;
-    }
-    for (const [date, loaded] of this.dayLoaded) {
-      const day3 = this.day(date);
-      day3.loadedSkills = [...loaded.skills].sort();
-      day3.loadedMcpServers = [...loaded.mcp].sort();
-      day3.reloadedSkills = [...loaded.reloadedSkills].sort();
-      day3.reloadedMcpServers = [...loaded.reloadedMcp].sort();
-    }
-    const days = {};
-    for (const date of [...this.days.keys()].sort()) days[date] = canonicalDay(this.days.get(date));
-    return {
-      tool: "claude-code",
-      sessionId: this.ctx.sessionId,
-      kind: this.ctx.kind,
-      parentSessionId: this.ctx.parentSessionId,
-      cwd: this.cwd,
-      version: this.version,
-      firstDate: this.firstDate,
-      days,
-      instructionChars: this.instructionChars,
-      initialSkills: this.initialSkills,
-      initialMcpServers: this.initialMcp,
-      missing: {
-        lines: this.lines,
-        brokenLines: this.brokenLines,
-        tailFragments: this.tailFragments,
-        tooLongLines: this.tooLongLines,
-        tooLongSkillLines: this.tooLongSkillLines,
-        tooLongMcpLines: this.tooLongMcpLines,
-        unconfirmedTypes: sortedRecord(this.unconfirmedTypes)
-      },
-      firstResponseIdHashes: this.firstIds.map(fnv1a64),
-      notes: {
-        syntheticResponses,
-        responsesWithoutId: this.responsesWithoutId,
-        undatedLines: this.undatedLines,
-        unknownHookKinds: sortedRecord(this.unknownHookKinds)
-      }
-    };
-  }
-  /** 응답마다 마지막 사용량을 날짜 칸에 더한다. 합성 응답의 수를 돌려준다. */
-  foldResponses() {
-    let synthetic = 0;
-    for (const response of this.responses.fold()) {
-      if (response.synthetic) {
-        synthetic++;
-        continue;
-      }
-      if (response.date === null) continue;
-      const day3 = this.day(response.date);
-      day3.responses++;
-      if (response.usage !== null) {
-        day3.tokens.input += response.usage.input;
-        day3.tokens.cacheRead += response.usage.cacheRead;
-        day3.tokens.cacheWrite += response.usage.cacheWrite;
-        day3.tokens.output += response.usage.output;
-        day3.tokens.thinking += response.usage.thinking;
-      }
-      if (response.model !== null) bump(day3.models, response.model);
-      if (response.effort !== null) bump(day3.efforts, response.effort);
-      else day3.unknownEffort++;
-      if (response.lengthStop) day3.lengthStops++;
-      if (response.skill !== null) this.skillSignal(day3, response.skill).attribution++;
-      if (response.mcpServer !== null) bump(day3.mcpAttributions, response.mcpServer);
-    }
-    return synthetic;
-  }
-  missing(text, kind) {
-    if (kind === "broken") this.brokenLines++;
-    else this.tailFragments++;
-    bump(this.unconfirmedTypes, outerTypeOf(text) ?? "?");
-  }
-  /** 풀린 줄 하나. 종류와 상관없이 그 줄의 시각을 앞 줄의 날짜와 가장 이른 날짜에 쓰고, 세는 종류면 해석한다. */
-  accept(line) {
-    const own = localDateOfIso(line.timestamp, this.ctx.timeZone);
-    if (own !== null) {
-      this.lastDate = own;
-      if (this.firstDate === null || own < this.firstDate) this.firstDate = own;
-    }
-    if (typeof line.type === "string" && COUNTED_TYPES.has(line.type)) this.handle(line, this.dateOf(own));
-  }
-  /** 세는 줄의 날짜. 시각이 없으면 앞 줄(종류와 상관없이)의 날짜를 쓰고, 앞 줄도 없으면 날짜 없는 줄로 센다. */
-  dateOf(own) {
-    if (own !== null) return own;
-    if (this.lastDate === null) this.undatedLines++;
-    return this.lastDate;
-  }
-  day(date) {
-    let day3 = this.days.get(date);
-    if (day3 === void 0) {
-      day3 = emptyDay();
-      this.days.set(date, day3);
-    }
-    return day3;
-  }
-  skillSignal(day3, name) {
-    let counts = day3.skillSignals[name];
-    if (counts === void 0) {
-      counts = emptySkillSignalCounts();
-      day3.skillSignals[name] = counts;
-    }
-    return counts;
-  }
-  handle(line, date) {
-    if (this.cwd === null) this.cwd = str(line.cwd);
-    if (line.type === "assistant") {
-      if (this.initialMcp === null) this.initialMcp = [...this.loadedMcp].sort();
-      this.onAssistant(line, date);
-    } else if (line.type === "user") this.onUser(line, date);
-    else if (line.type === "attachment") this.onAttachment(line, date);
-    else if (line.type === "system") this.onSystem(line, date);
-    this.markLoaded(date);
-  }
-  onAssistant(line, date) {
-    this.lastUserWasUserRejection = false;
-    const version = str(line.version);
-    if (version !== null) this.version = maxVersion([this.version, version]);
-    const message = obj(line.message) ?? {};
-    const id = str(message.id);
-    if (id === null) {
-      this.responsesWithoutId++;
-    } else {
-      const { row, isNew } = this.responses.row(id, date, message.model === "<synthetic>");
-      if (isNew && !this.responses.isSynthetic(row)) {
-        if (this.firstIds.length < FIRST_RESPONSE_IDS) this.firstIds.push(id);
-        this.resolvePending(true);
-      }
-      this.responses.fillFirst(row, "model", str(message.model));
-      this.responses.fillFirst(row, "effort", str(line.effort));
-      const usage2 = obj(message.usage);
-      if (usage2 !== null) {
-        this.responses.setUsage(row, {
-          input: num(usage2.input_tokens),
-          cacheRead: num(usage2.cache_read_input_tokens),
-          cacheWrite: num(usage2.cache_creation_input_tokens),
-          output: num(usage2.output_tokens),
-          thinking: num(obj(usage2.output_tokens_details)?.thinking_tokens)
-        });
-      }
-      const stop = str(message.stop_reason);
-      if (stop !== null) this.responses.setStop(row, stop);
-      this.responses.setLast(row, "skill", str(line.attributionSkill));
-      this.responses.setLast(row, "mcpServer", str(line.attributionMcpServer));
-    }
-    if (date === null || !Array.isArray(message.content)) return;
-    for (const raw of message.content) {
-      const block = obj(raw);
-      if (block === null || block.type !== "tool_use") continue;
-      const blockId = str(block.id);
-      if (blockId === null || this.toolNames.has(blockId)) continue;
-      const name = str(block.name) ?? UNKNOWN_TOOL;
-      const key = toolKey(name);
-      this.toolNames.set(blockId, key);
-      const day3 = this.day(date);
-      this.tool(day3, key).calls++;
-      if (key.startsWith("mcp__")) this.pendingMcp.set(blockId, { date, server: key.slice("mcp__".length) });
-      if (SUBAGENT_TOOLS.has(name)) day3.subagentCalls++;
-      if (name === "Skill") {
-        const skill = str(obj(block.input)?.skill);
-        if (skill !== null) this.skillSignal(day3, skill).tool++;
-      }
-    }
-  }
-  /**
-   * user 줄. 사람 요청은 판별표로 가르고(하위 세션은 세지 않는다), 도구 결과·거절·끊은 표지·슬래시 명령은
-   * 판별표와 따로 본다. 하위 세션의 도구 결과, 끊은 표지, 슬래시 명령도 센다(설계 9.2, 9.5).
-   */
-  onUser(line, date) {
-    const verdict = classifyUser(line, this.ctx.kind === "sub");
-    const denial = denialOf(line);
-    const afterUserRejection = this.lastUserWasUserRejection;
-    this.lastUserWasUserRejection = denial !== null && denial.kind === "user";
-    if (date === null) return;
-    const day3 = this.day(date);
-    this.toolResults(line, day3, denial);
-    if (isInterruptMarker(line) && !afterUserRejection) day3.interruptedTurns++;
-    const slash = slashCommandOf(line);
-    if (slash !== null) this.slashCommands.push({ name: slash, date });
-    switch (verdict.kind) {
-      case "human":
-        this.resolvePending(false);
-        day3.humanRequests++;
-        if (verdict.weak) day3.weakHumanRequests++;
-        this.countMode(day3, line);
-        break;
-      case "command":
-        this.resolvePending(false);
-        this.pendingCommand = { date, mode: str(line.permissionMode) };
-        break;
-      case "skip":
-        bump(day3.nonHumanInputs, verdict.reason);
-        break;
-      case "tool-result":
-        break;
-    }
-  }
-  /** 도구 결과를 센다. 거절 표시가 붙은 줄은 한 건으로, 첫 결과의 도구에 종류별로 적는다. 결과도 거절 표시도 없으면 아무것도 세지 않는다. */
-  toolResults(line, day3, denial) {
-    const message = obj(line.message) ?? {};
-    const results = [];
-    if (Array.isArray(message.content)) {
-      for (const raw of message.content) {
-        const block = obj(raw);
-        if (block !== null && block.type === "tool_result") results.push(block);
-      }
-    }
-    const settle = (block, ran) => {
-      const id = block === void 0 ? null : str(block.tool_use_id);
-      const pending = id === null ? void 0 : this.pendingMcp.get(id);
-      if (pending === void 0) return;
-      this.pendingMcp.delete(id);
-      if (ran) bump(this.day(pending.date).mcpCalls, pending.server);
-    };
-    if (denial !== null) {
-      settle(results[0], false);
-      for (const block of results.slice(1)) settle(block, true);
-      const first = results[0];
-      const counts = this.tool(day3, first === void 0 ? UNKNOWN_TOOL : this.toolNameOf(first));
-      if (denial.kind === "user") counts.deniedByUser++;
-      else if (denial.kind === "hook") counts.deniedByHook++;
-      else if (denial.kind === "permission") counts.deniedByPermission++;
-      else if (denial.kind === "interrupted") counts.interrupted++;
-      else {
-        counts.unknownDenial++;
-        bump(day3.unknownDenialKinds, denial.raw ?? UNKNOWN_TOOL);
-      }
-      return;
-    }
-    for (const block of results) {
-      settle(block, true);
-      const counts = this.tool(day3, this.toolNameOf(block));
-      counts.results++;
-      if (block.is_error === true) counts.errors++;
-    }
-  }
-  toolNameOf(block) {
-    const id = str(block.tool_use_id);
-    return (id === null ? void 0 : this.toolNames.get(id)) ?? UNKNOWN_TOOL;
-  }
-  tool(day3, name) {
-    let counts = day3.tools[name];
-    if (counts === void 0) {
-      counts = emptyToolCounts();
-      day3.tools[name] = counts;
-    }
-    return counts;
-  }
-  countMode(day3, line) {
-    const mode = str(line.permissionMode);
-    if (mode !== null) bump(day3.permissionModes, mode);
-  }
-  /** 기다리는 명령을 정리한다. 응답이 뒤따랐으면 명령의 날짜에 사람 요청으로 센다. */
-  resolvePending(responded) {
-    if (this.pendingCommand === null) return;
-    if (responded) {
-      const day3 = this.day(this.pendingCommand.date);
-      day3.humanRequests++;
-      if (this.pendingCommand.mode !== null) bump(day3.permissionModes, this.pendingCommand.mode);
-    }
-    this.pendingCommand = null;
-  }
-  onAttachment(line, date) {
-    const body = obj(line.attachment);
-    const type = body === null ? null : str(body.type);
-    if (body === null || type === null) return;
-    if (type === "skill_listing") {
-      const names2 = strings2(body.names);
-      if (body.isInitial === true) {
-        const next = new Set(names2);
-        if (this.initialSkills === null) this.initialSkills = [...next].sort();
-        for (const name of this.loadedSkills) if (!next.has(name)) this.droppedSkills.add(name);
-        this.loadedSkills = next;
-      } else {
-        for (const name of names2) this.loadedSkills.add(name);
-      }
-      for (const name of names2) {
-        this.everLoadedSkills.add(name);
-        if (this.droppedSkills.delete(name) && date !== null) this.loadedOn(date).reloadedSkills.add(name);
-      }
-      this.loadedDirty = true;
-      return;
-    }
-    if (type === "mcp_instructions_delta") {
-      for (const name of strings2(body.removedNames)) {
-        this.loadedMcp.delete(name);
-        this.droppedMcp.add(name);
-      }
-      for (const name of strings2(body.addedNames)) {
-        this.loadedMcp.add(name);
-        if (this.droppedMcp.delete(name) && date !== null) this.loadedOn(date).reloadedMcp.add(name);
-      }
-      this.loadedDirty = true;
-      return;
-    }
-    if (type === "instructions") {
-      if (this.instructionChars !== null || !Array.isArray(body.files)) return;
-      let ascii = 0;
-      let other = 0;
-      for (const file of body.files) {
-        const content = obj(file)?.content;
-        if (typeof content !== "string") continue;
-        for (const ch of content) {
-          if (ch.codePointAt(0) < 128) ascii++;
-          else other++;
-        }
-      }
-      this.instructionChars = { ascii, other };
-      return;
-    }
-    if (date === null) return;
-    const day3 = this.day(date);
-    if (type === "invoked_skills") {
-      for (const skill of Array.isArray(body.skills) ? body.skills : []) {
-        const name = str(obj(skill)?.name);
-        if (name !== null) this.skillSignal(day3, name).injected++;
-      }
-      return;
-    }
-    if (type === "deferred_tools_delta") {
-      if (Array.isArray(body.failedMcpServers) && body.failedMcpServers.length > 0) {
-        day3.mcpConnectionFailure = true;
-        for (const item2 of body.failedMcpServers) {
-          const name = typeof item2 === "string" ? item2 : str(obj(item2)?.name);
-          if (name !== null && name !== "") bump(day3.mcpFailedServers, name);
-        }
-      }
-      return;
-    }
-    if (type === "hook_success" || type === "hook_non_blocking_error") {
-      const counts = this.hook(day3, str(body.hookEvent) ?? UNKNOWN_TOOL);
-      counts.runs++;
-      if (type === "hook_non_blocking_error") counts.failures++;
-      bump(day3.hookCommands, hookFingerprint(body.command) ?? NO_HOOK_COMMAND);
-      return;
-    }
-    if (type === "hook_blocking_error") {
-      const counts = this.hook(day3, str(body.hookEvent) ?? UNKNOWN_TOOL);
-      if (hasFailureMarker(body.blockingError)) {
-        counts.runs++;
-        counts.failures++;
-        bump(day3.hookCommands, hookFingerprint(body.command ?? obj(body.blockingError)?.command) ?? NO_HOOK_COMMAND);
-      } else {
-        counts.unclassifiedBlocks++;
-      }
-      return;
-    }
-    if (type.startsWith("hook_") && !KNOWN_HOOK_ATTACHMENTS.has(type)) bump(this.unknownHookKinds, type);
-  }
-  onSystem(line, date) {
-    if (line.subtype !== "compact_boundary" || date === null) return;
-    const trigger = obj(line.compactMetadata)?.trigger;
-    if (trigger === "auto") this.day(date).autoCompactions++;
-    else if (trigger !== "manual") this.day(date).unknownCompactions++;
-  }
-  loadedOn(date) {
-    let loaded = this.dayLoaded.get(date);
-    if (loaded === void 0) {
-      loaded = { skills: /* @__PURE__ */ new Set(), mcp: /* @__PURE__ */ new Set(), reloadedSkills: /* @__PURE__ */ new Set(), reloadedMcp: /* @__PURE__ */ new Set() };
-      this.dayLoaded.set(date, loaded);
-    }
-    return loaded;
-  }
-  /** 그 날짜 칸에 지금 실려 있는 스킬과 MCP 서버의 이름을 더한다. 날짜나 실린 것이 바뀔 때만 계산한다. */
-  markLoaded(date) {
-    if (date === null || date === this.loadedMarkDate && !this.loadedDirty) return;
-    const loaded = this.loadedOn(date);
-    for (const name of this.loadedSkills) loaded.skills.add(name);
-    for (const name of this.loadedMcp) loaded.mcp.add(name);
-    this.loadedMarkDate = date;
-    this.loadedDirty = false;
-  }
-  hook(day3, event) {
-    let counts = day3.hooks[event];
-    if (counts === void 0) {
-      counts = emptyHookCounts();
-      day3.hooks[event] = counts;
-    }
-    return counts;
-  }
-};
-
-// src/adapters/codex/observation.ts
-var CODEX_COVERAGE = {
-  responsesAndTokens: "measured",
-  humanRequests: "proxy",
-  toolCalls: "proxy",
-  toolErrors: "measured",
-  shellExitCodes: "measured",
-  deniedAndLengthStops: "unsupported",
-  interruptedTurns: "measured",
-  autoCompaction: "proxy",
-  effort: "measured",
-  loadedNames: "unsupported",
-  skillUsage: "unsupported",
-  mcpCalls: "measured",
-  mcpFailuresAndHooks: "unsupported",
-  instructionSize: "measured",
-  subagents: "unsupported"
-};
-var CODEX_MCP_NON_SIGNAL_TYPES = /* @__PURE__ */ new Set(["session_meta", "turn_context", "token_usage_record", "world_state", "compacted"]);
-function codexMcpObservation(summaries, unreadableCount2) {
-  return observeRecords(summaries, unreadableCount2, CODEX_MCP_NON_SIGNAL_TYPES, (summary) => summary.missing.tooLongMcpLines ?? summary.missing.tooLongLines);
-}
-var CODEX_USAGE_MARKERS = [
-  { name: "mcp", bytes: Buffer.from('"McpToolCall"', "utf8") },
-  { name: "mcp", bytes: Buffer.from('"mcp__', "utf8") },
-  // 도구 출력 줄. 스킬 파일 읽기는 출력의 머리말로 확인하므로, 읽기를 기다리는 동안 버린 출력은 확인하지 못한 것이다(짝 7차)
-  { name: "output", bytes: Buffer.from('"function_call_output"', "utf8") },
-  { name: "output", bytes: Buffer.from('"custom_tool_call_output"', "utf8") }
-];
-
-// src/scan/skills.ts
-import { createHash as createHash7 } from "node:crypto";
-import { lstat as lstat7, readdir as readdir9, readFile as readFile11, realpath as realpath5 } from "node:fs/promises";
-import { basename as basename3, join as join18, relative as relative2 } from "node:path";
-var CONTENT_HASH_MAX_BYTES = 32 * 1024 * 1024;
-var SIMPLE_ESCAPES2 = {
-  "0": "\0",
-  a: "\x07",
-  b: "\b",
-  t: "	",
-  "	": "	",
-  n: "\n",
-  v: "\v",
-  f: "\f",
-  r: "\r",
-  e: "\x1B",
-  " ": " ",
-  '"': '"',
-  "/": "/",
-  "\\": "\\",
-  N: "\x85",
-  _: "\xA0",
-  L: "\u2028",
-  P: "\u2029"
-};
-var HEX_ESCAPES = { x: 2, u: 4, U: 8 };
-function readScalar(raw) {
-  const s = raw.trim();
-  if (s === "" || s.startsWith("#")) return "";
-  const rest = (from) => {
-    const tail = s.slice(from).trim();
-    return tail === "" || tail.startsWith("#");
-  };
-  if (s[0] === '"') {
-    let out = "";
-    for (let i = 1; i < s.length; i++) {
-      const ch = s[i];
-      if (ch === "\\") {
-        const next = s[i + 1];
-        if (next === void 0) return null;
-        if (Object.hasOwn(SIMPLE_ESCAPES2, next)) {
-          out += SIMPLE_ESCAPES2[next];
-          i++;
-          continue;
-        }
-        if (!Object.hasOwn(HEX_ESCAPES, next)) return null;
-        const width = HEX_ESCAPES[next];
-        const hex = s.slice(i + 2, i + 2 + width);
-        if (!/^[0-9A-Fa-f]+$/.test(hex)) return null;
-        const code = Number.parseInt(hex, 16);
-        if (code > 1114111) return null;
-        out += String.fromCodePoint(code);
-        i += 1 + width;
-        continue;
-      }
-      if (ch === '"') return rest(i + 1) ? out : null;
-      out += ch;
-    }
-    return null;
-  }
-  if (s[0] === "'") {
-    let out = "";
-    for (let i = 1; i < s.length; i++) {
-      const ch = s[i];
-      if (ch === "'") {
-        if (s[i + 1] === "'") {
-          out += "'";
-          i++;
-          continue;
-        }
-        return rest(i + 1) ? out : null;
-      }
-      out += ch;
-    }
-    return null;
-  }
-  if ("|>[{&*!".includes(s[0])) return null;
-  const comment = s.search(/\s#/);
-  return (comment === -1 ? s : s.slice(0, comment)).trim();
-}
-var YAML_TRUE = /* @__PURE__ */ new Set(["true", "True", "TRUE"]);
-var YAML_FALSE = /* @__PURE__ */ new Set(["false", "False", "FALSE"]);
-function parseFrontmatter(text) {
-  const lines2 = text.split("\n").map((line) => line.replace(/\r$/, ""));
-  const none = { present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [] };
-  if (lines2[0]?.trim() !== "---") return none;
-  const end = lines2.findIndex((line, index) => index > 0 && line.trim() === "---");
-  if (end === -1) return none;
-  const fields = /* @__PURE__ */ Object.create(null);
-  const unreadable = [];
-  const mark = (key) => {
-    if (!unreadable.includes(key)) unreadable.push(key);
-  };
-  if (lines2[end] !== lines2[end].trimStart()) mark("name");
-  let previous = null;
-  let nameSeen = false;
-  for (const line of lines2.slice(1, end)) {
-    if (line.trim() === "") continue;
-    if (/^\s/.test(line)) {
-      if (line.trimStart().startsWith("#")) continue;
-      if (previous === null) mark("name");
-      if (previous === "name") {
-        mark("name");
-        delete fields.name;
-      }
-      continue;
-    }
-    if (line.startsWith("#")) continue;
-    const match = /^([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(line);
-    if (match === null) {
-      mark("name");
-      previous = null;
-      continue;
-    }
-    previous = match[1];
-    if (previous === "name") {
-      if (nameSeen) {
-        mark("name");
-        delete fields.name;
-        continue;
-      }
-      nameSeen = true;
-    }
-    const value = readScalar(match[2] ?? "");
-    if (value === null) mark(match[1]);
-    else fields[match[1]] = value;
-  }
-  return { present: true, fields, unreadable };
-}
-async function contentHash(dir, maxBytes = CONTENT_HASH_MAX_BYTES) {
-  let base;
-  try {
-    base = await realpath5(dir);
-  } catch {
-    return null;
-  }
-  const entries = [];
-  let total = 0;
-  const walk = async (current) => {
-    let names2;
-    try {
-      names2 = (await readdir9(current)).sort();
-    } catch {
-      return false;
-    }
-    for (const name of names2) {
-      const path = join18(current, name);
-      let info;
-      try {
-        info = await lstat7(path);
-      } catch {
-        return false;
-      }
-      if (info.isSymbolicLink()) return false;
-      if (info.isDirectory()) {
-        if (!await walk(path)) return false;
-        continue;
-      }
-      if (!info.isFile()) return false;
-      total += info.size;
-      if (total > maxBytes) return false;
-      let data;
-      try {
-        data = await readFile11(path);
-      } catch {
-        return false;
-      }
-      const rel = relative2(base, path).replace(/\\/g, "/");
-      entries.push(`${rel}\0${createHash7("sha256").update(data).digest("hex")}`);
-    }
-    return true;
-  };
-  if (!await walk(base)) return null;
-  return createHash7("sha256").update(entries.sort().join("\n")).digest("hex");
-}
-async function readSkillFolder(path, dirName) {
-  const info = await entryInfo(path);
-  if (!info.isDir) return null;
-  const skillMd = await readText(join18(path, "SKILL.md"));
-  if (skillMd.status === "missing") return null;
-  const front = skillMd.status === "ok" ? parseFrontmatter(skillMd.text) : { present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [] };
-  const name = front.fields.name;
-  return {
-    dirName,
-    path,
-    realPath: info.realPath,
-    isLink: info.isLink,
-    createdMs: info.createdMs,
-    targetCreatedMs: info.targetCreatedMs,
-    readable: skillMd.status === "ok",
-    hasFrontmatter: front.present,
-    declaredName: name !== void 0 && name !== "" ? name : null,
-    nameUnreadable: front.unreadable.includes("name"),
-    // 읽지 못한 값은 기본값(모델이 부를 수 있음, 사람이 부를 수 있음)으로 둔다
-    disableModelInvocation: YAML_TRUE.has(front.fields["disable-model-invocation"] ?? ""),
-    userInvocable: !YAML_FALSE.has(front.fields["user-invocable"] ?? ""),
-    contentHash: await contentHash(path)
-  };
-}
-async function scanSkillRoot(dir, options = {}) {
-  const out = { skills: [], danglingLinks: [], unreadableDirs: [], pluginDirs: [] };
-  const listing = await listDir(dir);
-  if (listing.status === "unreadable") out.unreadableDirs.push(dir);
-  if (listing.status !== "ok") return out;
-  for (const name of listing.names) {
-    const path = join18(dir, name);
-    const info = await entryInfo(path);
-    if (info.dangling) {
-      out.danglingLinks.push(path);
-      continue;
-    }
-    if (options.pluginDirs === true && info.isDir && (await entryInfo(join18(path, ".claude-plugin", "plugin.json"))).isFile) {
-      out.pluginDirs.push(path);
-      continue;
-    }
-    const skill = await readSkillFolder(path, name);
-    if (skill !== null) out.skills.push(skill);
-  }
-  return out;
-}
-async function scanSkillPath(path) {
-  if ((await entryInfo(join18(path, "SKILL.md"))).isFile) {
-    const single = await readSkillFolder(path, basename3(path));
-    return { skills: single === null ? [] : [single], danglingLinks: [], unreadableDirs: [], pluginDirs: [] };
-  }
-  return scanSkillRoot(path);
-}
-
-// src/adapters/codex/parser.ts
-var EXEC_TOOLS = /* @__PURE__ */ new Map([
-  ["CommandExecution", { name: "shell", status: true }],
-  ["FileChange", { name: "file_change", status: true }],
-  ["McpToolCall", { name: "mcp", status: true }],
-  ["ImageView", { name: "image_view", status: false }],
-  ["Extension", { name: "extension", status: false }],
-  ["WebSearch", { name: "web_search", status: false }],
-  // 0.3.0. Codex 0.166.0~0.169.0의 TurnItem(공개 소스 codex-rs/protocol/src/items.rs)에서 도구 호출인 나머지 넷. 상태의 값을 기록으로 확인하지 못해 호출만 센다(다른 PC 피드백 8번)
-  ["DynamicToolCall", { name: "dynamic_tool", status: false }],
-  ["CollabAgentToolCall", { name: "collab_agent", status: false }],
-  ["ImageGeneration", { name: "image_generation", status: false }],
-  ["FunctionCallOutput", { name: "function", status: false }]
-]);
-var CODEX_SHELL_TOOLS = ["shell"];
-var NON_TOOL_ITEMS = /* @__PURE__ */ new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
-var CALL_TYPES = /* @__PURE__ */ new Set(["function_call", "custom_tool_call", "web_search_call"]);
-var SKILL_MD = /SKILL\.md(?![^\s"'`;|&)<>,\]}])/gi;
-var PATH_STOP = /[\s"'`(=,;|&<>]/;
-var COMMAND_BREAK = /;|&&|\|\||\||\n|&/g;
-var READ_VERB = /(?:^|[\s"'(`=.])(?:cat|type|gc|get-content|sed|head|tail|less|more|nl|bat|awk|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile)(?=[\s"'`()]|$)/i;
-function unescapeCode(text) {
-  return text.replace(/\\(.)/gs, (_, next) => next === "n" ? "\n" : next === "t" ? "	" : next === "r" ? "\r" : next);
-}
-var EXEC_CALLS = /* @__PURE__ */ new Set(["exec", "shell", "exec_command", "local_shell", "unified_exec"]);
-function commandTextOf(raw) {
-  let args;
-  try {
-    args = JSON.parse(raw);
-  } catch {
-    return unescapeCode(raw);
-  }
-  const textOf = (value) => typeof value === "string" ? value : Array.isArray(value) ? value.filter((part) => typeof part === "string").join(" ") : null;
-  if (typeof args !== "object" || args === null || Array.isArray(args)) return textOf(args) ?? "";
-  const record = args;
-  return ["cmd", "command", "input"].flatMap((key) => textOf(record[key]) ?? []).join("\n");
-}
-function skillFilePlaces(command) {
-  if (!/skill\.md/i.test(command)) return [];
-  const places = /* @__PURE__ */ new Set();
-  for (const match of command.matchAll(SKILL_MD)) {
-    const at = match.index;
-    let from = at;
-    while (from > 0 && !PATH_STOP.test(command[from - 1])) from--;
-    const token = command.slice(from, at);
-    if (!/[\\/]$/.test(token)) continue;
-    const parts = token.split(/[\\/]+/).filter((part) => part !== "");
-    if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) continue;
-    let start = 0;
-    for (const brk of command.slice(0, from).matchAll(COMMAND_BREAK)) start = brk.index + brk[0].length;
-    if (!READ_VERB.test(command.slice(start, from))) continue;
-    places.add(parts.slice(-3).join("/").toLowerCase());
-  }
-  return [...places];
-}
-function outputTextOf(output) {
-  if (typeof output === "string") {
-    if (output.startsWith("{")) {
-      try {
-        const inner = obj2(JSON.parse(output))?.output;
-        if (typeof inner === "string") return inner;
-      } catch {
-      }
-    }
-    return output;
-  }
-  if (Array.isArray(output)) return output.map((part) => {
-    const text = obj2(part)?.text;
-    return typeof text === "string" ? text : "";
-  }).join("\n");
-  const content = obj2(output)?.content;
-  return typeof content === "string" ? content : "";
-}
-var skillNameForm2 = (name) => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
-function skillHeaderNames(text) {
-  const lines2 = text.split(/\r?\n/).map((line) => line.replace(/^\s*L?\d+(?:[:|]\s?|\t)/, "").replace(/\s+$/, ""));
-  const names2 = /* @__PURE__ */ new Set();
-  let fence = false;
-  for (let index = 0; index < lines2.length; index++) {
-    const line = lines2[index];
-    if (/^(?:```|~~~)/.test(line.trimStart())) {
-      fence = !fence;
-      continue;
-    }
-    if (fence || line !== "---") continue;
-    const header2 = parseFrontmatter(lines2.slice(index).join("\n"));
-    if (!header2.present) continue;
-    const name = header2.unreadable.includes("name") ? void 0 : header2.fields.name;
-    const described = Object.hasOwn(header2.fields, "description") || header2.unreadable.includes("description");
-    if (name !== void 0 && described) {
-      const form = skillNameForm2(name);
-      if (form !== "") names2.add(form);
-    }
-    const close = lines2.findIndex((other, at) => at > index && other.trim() === "---");
-    if (close > index) index = close;
-  }
-  return [...names2].sort();
-}
-var skillReadKeyText = (place, name) => `${place}|${name}`;
-var CODEX_PARSER_VERSION = 7;
-var SUB_THREAD_SOURCES = /* @__PURE__ */ new Set(["subagent", "guardian_review", "memory_consolidation"]);
-var obj2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
-var num2 = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
-var str2 = (value) => typeof value === "string" && value !== "" ? value : null;
-function parseObject2(text) {
-  try {
-    return obj2(JSON.parse(text));
-  } catch {
-    return null;
-  }
-}
-function usageOf(value) {
-  const raw = obj2(value);
-  if (raw === null) return null;
-  return { input: num2(raw.input_tokens), cacheRead: num2(raw.cached_input_tokens), cacheWrite: num2(raw.cache_write_input_tokens), output: num2(raw.output_tokens), thinking: num2(raw.reasoning_output_tokens) };
-}
-var KEYS = ["input", "cacheRead", "cacheWrite", "output", "thinking"];
-function compareUsage(current, previous) {
-  if (KEYS.some((key) => current[key] < previous[key])) return "smaller";
-  return KEYS.every((key) => current[key] === previous[key]) ? "equal" : "greater";
-}
-var totalPrint = (total) => fnv1a64(KEYS.map((key) => total[key]).join("|"));
-function normalizeVersion(value) {
-  const text = str2(value);
-  const match = text === null ? null : /^(\d+\.\d+\.\d+)(?:[-+].*)?$/.exec(text.trim());
-  return match === null ? null : match[1];
-}
-var CodexSessionParser = class {
-  constructor(ctx) {
-    this.ctx = ctx;
-  }
-  ctx;
-  days = /* @__PURE__ */ new Map();
-  firstDate = null;
-  /** 시각이 있는 마지막 줄(종류와 상관없이)의 날짜 */
-  lastDate = null;
-  sessionId = null;
-  kind = "main";
-  parentSessionId = null;
-  cwd = null;
-  version = null;
-  unknownThreadSource = null;
-  /** 빈 줄이 아닌 첫 물리적 줄을 받았는지, 그 줄이 session_meta라서 그 줄로 정체를 정하는 중인지, 세션 ID를 기록 파일의 식별자로 대신 쓴 까닭(「5단계 계획 전 결정」 7번) */
-  firstLineSeen = false;
-  identityPending = false;
-  idFallback = null;
-  lines = 0;
-  brokenLines = 0;
-  tailFragments = 0;
-  tooLongLines = 0;
-  tooLongMcpLines = 0;
-  /** 스킬 파일 읽기의 출력을 기다리는 동안 상한을 넘어 버린 출력 줄의 수와, 그때 기다리던 호출. 그 호출이 끝내 출력을 받지 못하면 버린 줄이 그 출력이었을 수 있다(짝 7·8차) */
-  droppedOutputs = 0;
-  waitingAtDrop = /* @__PURE__ */ new Set();
-  undatedLines = 0;
-  /** 깨진 줄과 끝 조각의 맨 바깥 종류(온전히 읽히지 않으면 ?)별 수. MCP 호출의 관측이 빠짐없는지 가른다(설계 9.8) */
-  unconfirmedTypes = nameRecord();
-  /** 새 구간에 들어섰는지(token_usage_record를 한 번이라도 봤는지) */
-  inNew = false;
-  /** 옛 구간에서 마지막으로 본 누적값. 새 구간의 첫 기록과 견준다 */
-  lastOldTotal = null;
-  seenResponses = /* @__PURE__ */ new Set();
-  /** 지금 창(앞 턴이 끝난 뒤부터 이 턴이 끝날 때까지)의 turn_context의 모델과 추론 강도, 그 창에서 문맥을 봤는지, 문맥보다 앞에 와서 아직 문맥을 붙이지 못한 응답의 칸 */
-  model = null;
-  effort = null;
-  contextSeen = false;
-  pendingCells = [];
-  /** 지금 묶음(턴, 또는 턴 밖)에서 날짜마다 센 호출 층과 실행 층의 도구 수. 날짜를 몰라 세지 못한 줄은 넣지 않는다 */
-  groupCalls = /* @__PURE__ */ new Map();
-  groupExec = /* @__PURE__ */ new Map();
-  /** 스킬 파일을 읽는 것으로 보이는 실행 호출(call_id → 그 날짜와 자리). 출력에 스킬 머리말이 나와야 센다(짝 6차). 자리 글은 메모리에만 있고 요약에는 지문만 남는다 */
-  pendingSkillReads = /* @__PURE__ */ new Map();
-  unknownItemTypes = nameRecord();
-  instructionChars = null;
-  /** 자기 기록의 지문(이어받아 뺀 것도 넣는다. 손자 세션이 같은 앞부분을 다시 이어받을 수 있다) */
-  myItemIds = /* @__PURE__ */ new Set();
-  myCallIds = /* @__PURE__ */ new Set();
-  myTotals = /* @__PURE__ */ new Set();
-  myResponseIds = /* @__PURE__ */ new Set();
-  inheritedSkipped = { items: 0, totals: 0, responses: 0 };
-  /**
-   * 이어받아 뺀 강한 것(도구와 사람 요청의 항목, 호출, 누적값, 응답)의 마지막 줄 자리와, 뺄 지문을 받고 처음 센 옛 구간 누적값의 줄 자리. 뒤의 것이 앞의 것보다 앞이면
-   * 복사된 앞부분 안에서 뺄 지문에 없는 누적값을 센 것이라 기준을 찾지 못한 기록이다(「5단계 계획 전 결정」 7번)
-   */
-  lastInheritedLine = -1;
-  firstCountedOldLine = -1;
-  tool(cell, name) {
-    let counts = cell.tools[name];
-    if (!counts) {
-      counts = emptyToolCounts();
-      cell.tools[name] = counts;
-    }
-    return counts;
-  }
-  /**
-   * 묶음을 닫는다. 호출 층이 실행 층보다 많으면 그 차이를 이름 모름의 호출로 더한다(설계 9.6). 차이는 날짜 차례로, 그날 호출 층이 실행 층보다 많은 만큼까지
-   * 그날에 나눈다. 날짜를 몰라 세지 못한 줄은 어느 층에도 넣지 않았다(「5단계 1부 계획에서 보완」)
-   */
-  closeGroup() {
-    const sum2 = (counts) => [...counts.values()].reduce((total, n) => total + n, 0);
-    let extra = sum2(this.groupCalls) - sum2(this.groupExec);
-    for (const date of [...this.groupCalls.keys()].sort()) {
-      if (extra <= 0) break;
-      const give = Math.min(extra, this.groupCalls.get(date) - (this.groupExec.get(date) ?? 0));
-      if (give <= 0) continue;
-      this.tool(this.day(date), UNKNOWN_TOOL).calls += give;
-      extra -= give;
-    }
-    this.groupCalls.clear();
-    this.groupExec.clear();
-  }
-  /** 문맥의 창을 닫는다. 창에서 문맥을 보지 못한 응답은 모델을 모르고 추론 강도를 모르는 것으로 센다(설계 9.6 「그 턴의 응답들에 적용」) */
-  closeContext() {
-    for (const cell of this.pendingCells.splice(0)) cell.unknownEffort++;
-    this.model = null;
-    this.effort = null;
-    this.contextSeen = false;
-  }
-  /** 응답 하나의 칸에 지금 창의 모델과 추론 강도를 붙인다 */
-  attribute(cell) {
-    if (this.model !== null) cell.models[this.model] = (Object.hasOwn(cell.models, this.model) ? cell.models[this.model] : 0) + 1;
-    if (this.effort !== null) cell.efforts[this.effort] = (Object.hasOwn(cell.efforts, this.effort) ? cell.efforts[this.effort] : 0) + 1;
-    else cell.unknownEffort++;
-  }
-  /** 줄바꿈으로 끝난 줄 하나를 받는다. 빈 줄(공백만 있는 줄)은 세지 않는다 */
-  line(text) {
-    if (text.trim() === "") return;
-    this.lines++;
-    const parsed = parseObject2(text);
-    this.firstLine(parsed);
-    if (parsed === null) this.missing(text, "broken");
-    else this.accept(parsed);
-  }
-  /** 풀리지 않는 줄이나 끝 조각 하나. 맨 바깥 종류를 센다(1단계와 같다) */
-  missing(text, kind) {
-    if (kind === "broken") this.brokenLines++;
-    else this.tailFragments++;
-    const type = outerTypeOf(text) ?? "?";
-    this.unconfirmedTypes[type] = (Object.hasOwn(this.unconfirmedTypes, type) ? this.unconfirmedTypes[type] : 0) + 1;
-  }
-  /** 빈 줄이 아닌 첫 물리적 줄 하나만 본다. 풀리지 않거나 너무 길면 첫 줄을 읽지 못한 것이고, 풀렸는데 session_meta가 아니면 정체를 모르는 것이다. 그 뒤의 session_meta로 정체를 정하지 않는다(「5단계 계획 전 결정」 7번) */
-  firstLine(parsed) {
-    if (this.firstLineSeen) return;
-    this.firstLineSeen = true;
-    if (parsed === null) this.idFallback = "first-line-unreadable";
-    else if (parsed.type !== "session_meta") this.idFallback = "first-line-not-meta";
-    else this.identityPending = true;
-  }
-  /** 상한을 넘은 줄 하나를 받는다. found는 줄의 바이트에서 찾은 MCP 호출(0.3.0)과 도구 출력(짝 7차)의 표지다 */
-  tooLong(found) {
-    this.lines++;
-    this.tooLongLines++;
-    if (found?.has("mcp")) this.tooLongMcpLines++;
-    if (found?.has("output") && this.pendingSkillReads.size > 0) {
-      this.droppedOutputs++;
-      for (const callId of this.pendingSkillReads.keys()) this.waitingAtDrop.add(callId);
-    }
-    this.firstLine(null);
-  }
-  day(date) {
-    let cell = this.days.get(date);
-    if (!cell) {
-      cell = emptyDay();
-      this.days.set(date, cell);
-    }
-    return cell;
-  }
-  /** 세는 줄의 날짜. 시각이 없으면 앞 줄(종류와 상관없이)의 날짜를 쓰고, 앞 줄도 없으면 날짜 없는 줄로 센다(1단계와 같다). 세는 줄마다 한 번만 부른다 */
-  dateOf() {
-    if (this.lastDate === null) this.undatedLines++;
-    return this.lastDate;
-  }
-  /** 풀린 줄 하나. 종류와 상관없이 그 줄의 시각을 앞 줄의 날짜와 가장 이른 날짜에 쓰고, 종류에 따라 해석한다 */
-  accept(row) {
-    const own = localDateOfIso(row.timestamp, this.ctx.timeZone);
-    if (own !== null) {
-      this.lastDate = own;
-      if (this.firstDate === null || own < this.firstDate) this.firstDate = own;
-    }
-    const payload = obj2(row.payload) ?? {};
-    if (row.type === "session_meta") {
-      this.meta(payload, this.identityPending);
-      this.identityPending = false;
-      return;
-    }
-    if (row.type === "event_msg" && payload.type === "token_count") {
-      if (!this.inNew) this.oldCount(usageOf(obj2(payload.info)?.total_token_usage));
-      return;
-    }
-    if (row.type === "token_usage_record") return this.newRecord(payload);
-    if (row.type === "turn_context") {
-      this.model = str2(payload.model);
-      this.effort = str2(payload.effort);
-      if (!this.contextSeen) {
-        this.contextSeen = true;
-        for (const cell of this.pendingCells.splice(0)) this.attribute(cell);
-      }
-      return;
-    }
-    if (row.type === "event_msg" && (payload.type === "task_started" || payload.type === "task_complete" || payload.type === "turn_aborted")) {
-      this.closeGroup();
-      if (payload.type !== "task_started") this.closeContext();
-      if (payload.type === "turn_aborted") {
-        const date = this.dateOf();
-        if (date !== null) this.day(date).interruptedTurns++;
-      }
-      return;
-    }
-    if (row.type === "response_item" && typeof payload.type === "string" && CALL_TYPES.has(payload.type)) {
-      const callId = str2(payload.call_id);
-      if (callId !== null) {
-        const print = fnv1a64(callId);
-        this.myCallIds.add(print);
-        if (this.ctx.inherited?.callIds.has(print)) {
-          this.lastInheritedLine = this.lines;
-          return;
-        }
-      }
-      const date = this.dateOf();
-      if (date !== null) {
-        this.groupCalls.set(date, (this.groupCalls.get(date) ?? 0) + 1);
-        const callName = str2(payload.name);
-        const text = callName !== null && EXEC_CALLS.has(callName) ? typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null : null;
-        const places = text === null ? [] : skillFilePlaces(commandTextOf(text));
-        if (places.length > 0 && callId !== null) this.pendingSkillReads.set(callId, { date, places });
-      }
-      return;
-    }
-    if (row.type === "response_item" && (payload.type === "function_call_output" || payload.type === "custom_tool_call_output")) {
-      const callId = str2(payload.call_id);
-      if (callId !== null) this.waitingAtDrop.delete(callId);
-      const pending = callId === null ? void 0 : this.pendingSkillReads.get(callId);
-      if (pending === void 0) return;
-      this.pendingSkillReads.delete(callId);
-      const names2 = skillHeaderNames(outputTextOf(payload.output));
-      const reads = this.day(pending.date).skillReads;
-      for (const place of pending.places) {
-        for (const name of names2) {
-          const key = fnv1a64(skillReadKeyText(place, name));
-          reads[key] = (Object.hasOwn(reads, key) ? reads[key] : 0) + 1;
-        }
-      }
-      return;
-    }
-    if (row.type === "event_msg" && payload.type === "item_completed") return this.item(obj2(payload.item));
-    if (row.type === "compacted") {
-      const date = this.dateOf();
-      if (date !== null) this.day(date).autoCompactions++;
-      return;
-    }
-    if (row.type === "world_state" && this.instructionChars === null) {
-      const text = obj2(obj2(obj2(payload.state)?.agents_md))?.text;
-      if (typeof text === "string") {
-        let ascii = 0;
-        let other = 0;
-        for (const char of text) {
-          if (char.codePointAt(0) < 128) ascii++;
-          else other++;
-        }
-        this.instructionChars = { ascii, other };
-      }
-    }
-  }
-  /** 실행 층의 사건 하나. 도구면 이름별로 세고, 사람 요청이면 세고, 도구가 아닌 종류는 넘기며, 모르는 종류는 따로 센다 */
-  item(item2) {
-    if (item2 === null) return;
-    const type = str2(item2.type);
-    if (type === null) return;
-    const itemId = str2(item2.id);
-    if (itemId !== null) {
-      const print = fnv1a64(itemId);
-      this.myItemIds.add(print);
-      if (this.ctx.inherited?.itemIds.has(print)) {
-        this.inheritedSkipped.items++;
-        if (type === "UserMessage" || EXEC_TOOLS.has(type)) this.lastInheritedLine = this.lines;
-        return;
-      }
-    }
-    if (type === "UserMessage") {
-      const date2 = this.dateOf();
-      if (date2 !== null) this.day(date2).humanRequests++;
-      return;
-    }
-    if (NON_TOOL_ITEMS.has(type)) return;
-    const kind = EXEC_TOOLS.get(type);
-    if (kind === void 0) {
-      this.unknownItemTypes[type] = (Object.hasOwn(this.unknownItemTypes, type) ? this.unknownItemTypes[type] : 0) + 1;
-      return;
-    }
-    const date = this.dateOf();
-    if (date === null) return;
-    this.groupExec.set(date, (this.groupExec.get(date) ?? 0) + 1);
-    const cell = this.day(date);
-    const server = type === "McpToolCall" ? str2(item2.server) : null;
-    const name = type === "McpToolCall" ? `mcp__${server ?? UNKNOWN_TOOL}` : kind.name;
-    const counts = this.tool(cell, name);
-    counts.calls++;
-    if (type === "McpToolCall" && server !== null) cell.mcpCalls[server] = (Object.hasOwn(cell.mcpCalls, server) ? cell.mcpCalls[server] : 0) + 1;
-    if (!kind.status) return;
-    counts.results++;
-    const failed = type === "CommandExecution" ? typeof item2.exit_code === "number" && item2.exit_code !== 0 : item2.status === "failed";
-    if (failed) counts.errors++;
-  }
-  /** session_meta 하나. 버전은 모든 session_meta에서 가장 높은 것을 남기고(설계 9.3), 정체(세션 ID, 작업 폴더, 주·하위, 부모)는 첫 줄의 것에서만 정한다 */
-  meta(payload, first) {
-    this.version = maxVersion([this.version, normalizeVersion(payload.cli_version)]);
-    if (!first) return;
-    this.sessionId = str2(payload.id);
-    if (this.sessionId === null) this.idFallback = "meta-without-id";
-    this.cwd = str2(payload.cwd);
-    const source = payload.thread_source;
-    if (source === "user") this.kind = "main";
-    else if (typeof source === "string" && SUB_THREAD_SOURCES.has(source)) {
-      this.kind = "sub";
-      this.parentSessionId = str2(payload.parent_thread_id);
-    } else {
-      this.kind = "main";
-      this.unknownThreadSource = typeof source === "string" ? source : "(\uC5C6\uC74C)";
-    }
-  }
-  /** 응답 하나를 그 날의 칸에 더한다. 날짜를 얻지 못하면 세지 않는다(날짜 없는 줄로는 dateOf가 센다) */
-  count(add) {
-    const date = this.dateOf();
-    if (date === null) return;
-    const cell = this.day(date);
-    cell.responses++;
-    for (const key of KEYS) cell.tokens[key] += add[key];
-    if (this.contextSeen) this.attribute(cell);
-    else this.pendingCells.push(cell);
-  }
-  oldCount(total) {
-    if (total === null) return;
-    const previous = this.lastOldTotal;
-    this.lastOldTotal = total;
-    const print = totalPrint(total);
-    this.myTotals.add(print);
-    if (this.ctx.inherited?.totals.has(print)) {
-      this.inheritedSkipped.totals++;
-      this.lastInheritedLine = this.lines;
-      return;
-    }
-    if (this.ctx.inherited && this.firstCountedOldLine < 0 && (previous === null || compareUsage(total, previous) !== "equal")) this.firstCountedOldLine = this.lines;
-    if (previous === null) return this.count(total);
-    const relation = compareUsage(total, previous);
-    if (relation === "equal") return;
-    if (relation === "smaller") return this.count(total);
-    const diff = { ...total };
-    for (const key of KEYS) diff[key] = total[key] - previous[key];
-    this.count(diff);
-  }
-  newRecord(payload) {
-    const responseId = str2(payload.response_id);
-    const use = usageOf(payload.usage);
-    const first = !this.inNew;
-    this.inNew = true;
-    if (responseId !== null) {
-      if (this.seenResponses.has(responseId)) return;
-      this.seenResponses.add(responseId);
-      const print = fnv1a64(responseId);
-      this.myResponseIds.add(print);
-      if (this.ctx.inherited?.responseIds.has(print)) {
-        this.inheritedSkipped.responses++;
-        this.lastInheritedLine = this.lines;
-        return;
-      }
-    }
-    if (use === null) return;
-    if (first && this.lastOldTotal !== null) {
-      const thread = usageOf(payload.thread_token_usage);
-      if (thread !== null && compareUsage(thread, this.lastOldTotal) === "equal") return;
-    }
-    this.count(use);
-  }
-  /** 자기 기록의 지문. finish 뒤에 부른다 */
-  fingerprints() {
-    return { itemIds: this.myItemIds, callIds: this.myCallIds, totals: this.myTotals, responseIds: this.myResponseIds };
-  }
-  /** 파일 끝의 줄바꿈 없는 조각을 받고 요약을 낸다. 조각이 풀리면 받아들이고, 안 풀리면 쓰는 중일 때만 끝 조각이고 아니면 깨진 줄이다(1단계와 같다) */
-  finish(tail, inProgress) {
-    if (tail !== null && tail.trim() !== "") {
-      this.lines++;
-      const parsed = parseObject2(tail);
-      this.firstLine(parsed);
-      if (parsed !== null) this.accept(parsed);
-      else this.missing(tail, inProgress ? "tail" : "broken");
-    }
-    this.closeGroup();
-    this.closeContext();
-    if (!this.firstLineSeen) this.idFallback = "no-lines";
-    const days = {};
-    for (const date of [...this.days.keys()].sort()) days[date] = canonicalDay(this.days.get(date));
-    return {
-      tool: "codex",
-      sessionId: this.sessionId ?? this.ctx.recordId,
-      kind: this.kind,
-      parentSessionId: this.kind === "sub" ? this.parentSessionId : null,
-      cwd: this.cwd,
-      version: this.version,
-      firstDate: this.firstDate,
-      days,
-      instructionChars: this.instructionChars,
-      initialSkills: null,
-      initialMcpServers: null,
-      missing: { lines: this.lines, brokenLines: this.brokenLines, tailFragments: this.tailFragments, tooLongLines: this.tooLongLines, tooLongSkillLines: this.waitingAtDrop.size > 0 ? this.droppedOutputs : 0, tooLongMcpLines: this.tooLongMcpLines, unconfirmedTypes: sortedRecord(this.unconfirmedTypes) },
-      firstResponseIdHashes: [],
-      notes: { syntheticResponses: 0, responsesWithoutId: 0, undatedLines: this.undatedLines, unknownHookKinds: nameRecord() },
-      codex: { recordId: this.ctx.recordId, unknownThreadSource: this.unknownThreadSource, idFallback: this.idFallback, unknownItemTypes: sortedRecord(this.unknownItemTypes), inheritedSkipped: { ...this.inheritedSkipped }, baselineMissing: this.firstCountedOldLine >= 0 && this.firstCountedOldLine < this.lastInheritedLine }
-    };
-  }
-};
-
-// src/adapters/gemini/observation.ts
-var GEMINI_COVERAGE = {
-  responsesAndTokens: "measured",
-  humanRequests: "proxy",
-  toolCalls: "measured",
-  toolErrors: "measured",
-  shellExitCodes: "proxy",
-  deniedAndLengthStops: "unsupported",
-  interruptedTurns: "unsupported",
-  autoCompaction: "unsupported",
-  effort: "unsupported",
-  loadedNames: "unsupported",
-  skillUsage: "unsupported",
-  mcpCalls: "measured",
-  mcpFailuresAndHooks: "unsupported",
-  instructionSize: "unsupported",
-  subagents: "measured"
-};
-var GEMINI_MCP_NON_SIGNAL_TYPES = /* @__PURE__ */ new Set(["user", "info", "error", "warning"]);
-function geminiMcpObservation(summaries, unreadableCount2) {
-  return observeRecords(summaries, unreadableCount2, GEMINI_MCP_NON_SIGNAL_TYPES, (summary) => summary.missing.tooLongMcpLines ?? summary.missing.tooLongLines);
-}
-var GEMINI_USAGE_MARKERS = [
-  { name: "mcp", bytes: Buffer.from('"mcp_', "utf8") },
-  { name: "skill", bytes: Buffer.from('"activate_skill"', "utf8") }
-];
-
-// src/adapters/gemini/parser.ts
-var GEMINI_PARSER_VERSION = 4;
-var GEMINI_SHELL_TOOLS = ["run_shell_command"];
-var SUBAGENT_TOOLS2 = /* @__PURE__ */ new Set(["invoke_agent"]);
-var SKILL_TOOL = "activate_skill";
-var MCP_PREFIX = "mcp_";
-var MESSAGE_TYPES = /* @__PURE__ */ new Set(["user", "gemini", "info", "error", "warning"]);
-var FIRST_RESPONSE_IDS2 = 20;
-var UNKNOWN_TOOL2 = "?";
-var num3 = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
-var str3 = (value) => typeof value === "string" && value !== "" ? value : null;
-var obj3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
-var bump2 = (record, key, by = 1) => {
-  record[key] = (Object.hasOwn(record, key) ? record[key] : 0) + by;
-};
-function parseObject3(text) {
-  try {
-    return obj3(JSON.parse(text));
-  } catch {
-    return null;
-  }
-}
-function geminiMcpServerKey(toolName) {
-  if (!toolName.startsWith(MCP_PREFIX)) return null;
-  const rest = toolName.slice(MCP_PREFIX.length);
-  const cut = rest.indexOf("_");
-  const server = cut === -1 ? rest : rest.slice(0, cut);
-  return server === "" ? null : server;
-}
-function geminiMcpServerCandidates(toolName) {
-  if (!toolName.startsWith(MCP_PREFIX)) return [];
-  const parts = toolName.slice(MCP_PREFIX.length).split("_");
-  if (parts.length === 1) return parts[0] === "" ? [] : [parts[0]];
-  const out = [];
-  for (let end = 1; end < parts.length; end++) {
-    const server = parts.slice(0, end).join("_");
-    if (server !== "") out.push(server);
-  }
-  return out;
-}
-var NOT_HUMAN_HEADS = ["/", "?", "<session_context>", "<hook_context>", "<state_snapshot>"];
-var humanText = (text) => {
-  const trimmed = text.trim();
-  return trimmed.length > 0 && !NOT_HUMAN_HEADS.some((head) => trimmed.startsWith(head));
-};
-function isHumanContent(content) {
-  if (typeof content === "string") return humanText(content);
-  const parts = Array.isArray(content) ? content : [content];
-  return parts.some((part) => {
-    if (typeof part === "string") return humanText(part);
-    const piece = obj3(part);
-    return piece !== null && typeof piece.text === "string" && piece.thought !== true && humanText(piece.text);
-  });
-}
-var EXIT_CODE = /\nExit Code: (-?\d+)(?:\n(?:Signal|Background PIDs|Process Group PGID): [^\n]*)*\s*$/;
-var UNTRUSTED = /^<untrusted_context(?: [^>]*)?>\n([\s\S]*)\n<\/untrusted_context>\s*$/;
-var unwrapped = (text) => UNTRUSTED.exec(text)?.[1] ?? text;
-var POLICY_DENIAL = "Tool execution denied by policy";
-function responseTexts(result) {
-  const parts = Array.isArray(result) ? result : [result];
-  const texts = [];
-  for (const part of parts) {
-    const response = obj3(obj3(obj3(part)?.functionResponse)?.response);
-    if (response === null) continue;
-    for (const value of Object.values(response)) if (typeof value === "string") texts.push(value);
-  }
-  return texts;
-}
-var GeminiSessionParser = class {
-  constructor(ctx) {
-    this.ctx = ctx;
-  }
-  ctx;
-  days = /* @__PURE__ */ new Map();
-  /** 메시지 ID → 마지막 줄. 같은 ID가 다시 적히면 뒤의 줄이 이긴다(소스 chatRecordingService의 pushMessage). Map은 처음 나온 차례를 지킨다 */
-  messages = /* @__PURE__ */ new Map();
-  toolIds = /* @__PURE__ */ new Set();
-  /** 메시지 ID → 처음 나온 차례 */
-  firstSeen = /* @__PURE__ */ new Map();
-  /** 이력 동기화가 새 ID로 다시 적은 user 메시지(압축 요약, 남겨 둔 대화의 사본). 사람 요청으로 세지 않는다 */
-  copies = /* @__PURE__ */ new Set();
-  firstIds = [];
-  unconfirmedTypes = nameRecord();
-  metaSessionId = null;
-  firstDate = null;
-  lines = 0;
-  brokenLines = 0;
-  tailFragments = 0;
-  tooLongLines = 0;
-  tooLongSkillLines = 0;
-  tooLongMcpLines = 0;
-  undatedLines = 0;
-  withoutId = 0;
-  /** 줄바꿈으로 끝난 줄 하나. 빈 줄은 세지 않는다 */
-  line(text) {
-    if (text.trim() === "") return;
-    this.lines++;
-    const parsed = parseObject3(text);
-    if (parsed === null) this.missing(text, "broken");
-    else this.accept(parsed);
-  }
-  /** 옛 꼴(.json) 파일 하나. 세션 정보와 메시지 목록이 든 JSON 한 덩어리다. 풀리지 않으면 깨진 줄 하나로 센다 */
-  legacy(text) {
-    const parsed = parseObject3(text);
-    if (parsed === null) {
-      this.lines++;
-      this.missing(text, "broken");
-      return;
-    }
-    const { messages, ...meta } = parsed;
-    this.lines++;
-    this.accept(meta);
-    if (!Array.isArray(messages)) return;
-    for (const message of messages) {
-      this.lines++;
-      const record = obj3(message);
-      if (record === null) {
-        this.brokenLines++;
-        bump2(this.unconfirmedTypes, "?");
-      } else this.accept(record);
-    }
-  }
-  /** 상한을 넘은 줄 하나. found는 줄의 바이트에서 찾은 사용 흔적의 표지다 */
-  tooLong(found) {
-    this.lines++;
-    this.tooLongLines++;
-    if (found?.has("skill")) this.tooLongSkillLines++;
-    if (found?.has("mcp")) this.tooLongMcpLines++;
-  }
-  /** 끝 조각을 정리하고 요약을 낸다. 한 번만 부른다 */
-  finish(tail, inProgress) {
-    if (tail !== null && tail.trim() !== "") {
-      this.lines++;
-      const parsed = parseObject3(tail);
-      if (parsed !== null) this.accept(parsed);
-      else this.missing(tail, inProgress ? "tail" : "broken");
-    }
-    for (const [id, record] of this.messages) this.count(id, record);
-    const days = {};
-    for (const date of [...this.days.keys()].sort()) days[date] = canonicalDay(this.days.get(date));
-    return {
-      tool: "gemini",
-      sessionId: this.metaSessionId ?? this.ctx.sessionId,
-      kind: this.ctx.kind,
-      parentSessionId: this.ctx.parentSessionId,
-      cwd: this.ctx.cwd,
-      // 제미나이 CLI는 세션 기록에 자기 버전을 적지 않는다
-      version: null,
-      firstDate: this.firstDate,
-      days,
-      instructionChars: null,
-      initialSkills: null,
-      initialMcpServers: null,
-      missing: {
-        lines: this.lines,
-        brokenLines: this.brokenLines,
-        tailFragments: this.tailFragments,
-        tooLongLines: this.tooLongLines,
-        tooLongSkillLines: this.tooLongSkillLines,
-        tooLongMcpLines: this.tooLongMcpLines,
-        unconfirmedTypes: sortedRecord(this.unconfirmedTypes)
-      },
-      firstResponseIdHashes: this.firstIds.map(fnv1a64),
-      notes: { syntheticResponses: 0, responsesWithoutId: this.withoutId, undatedLines: this.undatedLines, unknownHookKinds: nameRecord() }
-    };
-  }
-  missing(text, kind) {
-    if (kind === "broken") this.brokenLines++;
-    else this.tailFragments++;
-    bump2(this.unconfirmedTypes, outerTypeOf(text) ?? "?");
-  }
-  /** 고침 줄의 도구 결과를 이미 읽은 메시지에 얹는다(셸의 종료 코드가 결과로 나중에 붙을 수 있다). 내용 고침, 지우기, 차례 바꾸기는 세는 것을 바꾸지 않아 보지 않는다 */
-  patch(patch) {
-    const single = (update2) => {
-      const target = this.messages.get(str3(update2.id) ?? "");
-      if (target === void 0 || !Array.isArray(update2.toolCalls) || !Array.isArray(target.toolCalls)) return;
-      for (const raw of update2.toolCalls) {
-        const change = obj3(raw);
-        const callId = str3(change?.id);
-        if (change === null || callId === null || !Object.hasOwn(change, "result")) continue;
-        for (const call of target.toolCalls) {
-          const shaped = obj3(call);
-          if (shaped !== null && shaped.id === callId) shaped.result = change.result;
-        }
-      }
-    };
-    single(patch);
-    if (Array.isArray(patch.updates)) {
-      for (const update2 of patch.updates) if (obj3(update2) !== null) single(obj3(update2));
-    }
-    if (Array.isArray(patch.removeIds)) this.markCopies(new Set(patch.removeIds.filter((id) => typeof id === "string")));
-  }
-  /**
-   * 이력을 새 ID로 다시 적으면(압축 뒤의 요약·확인과 남긴 대화, 압축이 실패한 뒤의 잘라내기) 제미나이는 다시 적은 메시지를 한 번에 붙이고 옛 메시지를 지우는 고침 줄(removeIds)을 붙인다.
-   * 다시 적은 gemini 메시지에는 모델 이름도 토큰도 없다. 지운 메시지 가운데 마지막 것보다 뒤에 처음 나온 메시지가 그 구간이고, 구간의 user 메시지 가운데
-   * 다음 user 메시지 전까지 실제 응답(모델 이름이나 토큰이 있는 gemini)이 따르지 않는 것을 사본으로 본다. 실제 응답이 따르는 요청은 압축이 아닌 이력 고침 뒤에 남은 새 요청이라 센다.
-   * 구간 안에서 응답을 받지 못하고 끝난 진짜 새 요청은 사본과 가를 정보가 기록에 없어 사본으로 본다(사람 요청은 대신 보는 값이다)
-   * (소스 geminiChat.ts의 생성자·initialize·setHistory, chatRecordingService.ts의 updateMessagesFromHistory, context/chatCompressionService.ts, 짝 검토 4차 필수 1)
-   */
-  markCopies(removed) {
-    let last = -1;
-    for (const id of removed) last = Math.max(last, this.firstSeen.get(id) ?? -1);
-    if (last < 0) return;
-    const window = [...this.messages.keys()].filter((id) => !removed.has(id) && this.firstSeen.get(id) > last);
-    const answer = (record) => record.type === "gemini" && (str3(record.model) !== null || obj3(record.tokens) !== null);
-    for (let index = 0; index < window.length; index++) {
-      if (this.messages.get(window[index]).type !== "user") continue;
-      let answered = false;
-      for (let next = index + 1; next < window.length && !answered; next++) {
-        const after = this.messages.get(window[next]);
-        if (after.type === "user") break;
-        answered = answer(after);
-      }
-      if (!answered) this.copies.add(window[index]);
-    }
-  }
-  /** 풀린 줄 하나. 되감기 줄은 세지 않는다(되감은 메시지도 사용량이 든 것이라 센다). 고침 줄은 도구 결과만 얹고, 설정 줄은 옛 체크포인트의 메시지만 읽는다. 종류가 없는 줄은 세션 정보 줄이다 */
-  accept(record) {
-    if (Object.hasOwn(record, "$patch")) {
-      const patch = obj3(record.$patch);
-      if (patch !== null) this.patch(patch);
-      return;
-    }
-    if (Object.hasOwn(record, "$set")) {
-      const set = obj3(record.$set);
-      if (set !== null && Array.isArray(set.messages)) {
-        for (const message of set.messages) if (obj3(message) !== null && str3(obj3(message).type) !== null) this.accept(obj3(message));
-      }
-      return;
-    }
-    if (Object.hasOwn(record, "$rewindTo")) return;
-    const type = str3(record.type);
-    if (type === null) {
-      if (typeof record.sessionId === "string" && this.metaSessionId === null) this.metaSessionId = record.sessionId;
-      this.noteDate(localDateOfIso(record.startTime, this.ctx.timeZone));
-      return;
-    }
-    if (!MESSAGE_TYPES.has(type)) {
-      bump2(this.unconfirmedTypes, type);
-      return;
-    }
-    const id = str3(record.id);
-    if (id === null) {
-      this.withoutId++;
-      this.messages.set(`#${this.withoutId}`, record);
-      return;
-    }
-    if (!this.firstSeen.has(id)) this.firstSeen.set(id, this.firstSeen.size);
-    this.messages.set(id, record);
-  }
-  noteDate(date) {
-    if (date !== null && (this.firstDate === null || date < this.firstDate)) this.firstDate = date;
-  }
-  day(date) {
-    let cell = this.days.get(date);
-    if (cell === void 0) {
-      cell = emptyDay();
-      this.days.set(date, cell);
-    }
-    return cell;
-  }
-  tool(day3, name) {
-    let counts = day3.tools[name];
-    if (counts === void 0) {
-      counts = emptyToolCounts();
-      day3.tools[name] = counts;
-    }
-    return counts;
-  }
-  skillSignal(day3, name) {
-    let counts = day3.skillSignals[name];
-    if (counts === void 0) {
-      counts = emptySkillSignalCounts();
-      day3.skillSignals[name] = counts;
-    }
-    return counts;
-  }
-  /** 메시지 하나(그 ID의 마지막 줄)를 날짜 칸에 센다 */
-  count(id, record) {
-    const date = localDateOfIso(record.timestamp, this.ctx.timeZone);
-    if (date === null) {
-      this.undatedLines++;
-      return;
-    }
-    this.noteDate(date);
-    const day3 = this.day(date);
-    if (record.type === "user") {
-      if (this.ctx.kind === "main" && !this.copies.has(id) && isHumanContent(record.content)) day3.humanRequests++;
-      return;
-    }
-    if (record.type !== "gemini") return;
-    const model = str3(record.model);
-    const tokens2 = obj3(record.tokens);
-    if (model !== null || tokens2 !== null) {
-      day3.responses++;
-      const responseId = str3(record.id);
-      if (responseId !== null && this.firstIds.length < FIRST_RESPONSE_IDS2) this.firstIds.push(responseId);
-      if (tokens2 !== null) {
-        day3.tokens.input += num3(tokens2.input);
-        day3.tokens.cacheRead += num3(tokens2.cached);
-        day3.tokens.output += num3(tokens2.output);
-        day3.tokens.thinking += num3(tokens2.thoughts);
-      }
-      if (model !== null) bump2(day3.models, model);
-      day3.unknownEffort++;
-    }
-    if (!Array.isArray(record.toolCalls)) return;
-    for (const raw of record.toolCalls) {
-      const call = obj3(raw);
-      if (call === null) continue;
-      const callId = str3(call.id);
-      if (callId !== null) {
-        if (this.toolIds.has(callId)) continue;
-        this.toolIds.add(callId);
-      }
-      const name = str3(call.name) ?? UNKNOWN_TOOL2;
-      const server = geminiMcpServerKey(name);
-      const counts = this.tool(day3, server === null ? name : `${MCP_PREFIX}${server}`);
-      counts.calls++;
-      const status = str3(call.status);
-      const texts = responseTexts(call.result);
-      let ran = false;
-      if (status === "error" && texts.some((text) => text.startsWith(POLICY_DENIAL))) {
-        counts.deniedByPermission++;
-      } else if (status === "success" || status === "error") {
-        ran = true;
-        counts.results++;
-        const failedExit = GEMINI_SHELL_TOOLS.includes(name) && texts.some((text) => Number(EXIT_CODE.exec(unwrapped(text))?.[1] ?? 0) !== 0);
-        if (status === "error" || failedExit) counts.errors++;
-      } else if (status === "cancelled") {
-        counts.unknownDenial++;
-      }
-      if (ran) for (const candidate of geminiMcpServerCandidates(name)) bump2(day3.mcpCalls, candidate);
-      if (name === SKILL_TOOL && status === "success") {
-        const skill = str3(obj3(call.args)?.name);
-        if (skill !== null) this.skillSignal(day3, skill).tool++;
-      }
-      if (SUBAGENT_TOOLS2.has(name)) day3.subagentCalls++;
-    }
-  }
-};
-
-// src/collect/claude.ts
-import { basename as basename4, join as join19 } from "node:path";
-import { readFile as readFile12 } from "node:fs/promises";
-import { createHash as createHash8 } from "node:crypto";
 
 // src/adapters/common/lines.ts
 import { open as open4, stat as stat4 } from "node:fs/promises";
@@ -10727,14 +10587,71 @@ var CLAUDE_PARSER_ID = `claude-code@${CLAUDE_PARSER_VERSION}`;
 function unreadableCount(read) {
   return read.unreadableFiles.length + read.unreadableDirs.length;
 }
+var MIXED_MARGIN_MS = 1e4;
+var REGISTER_MARGIN_MS = 6e4;
+var MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
+async function hasMarker(path, size, markers) {
+  if (markers.length === 0) return "no";
+  let text;
+  let whole;
+  try {
+    const handle = await open5(path, "r");
+    try {
+      const length = Math.min(size + 1, MARKER_SCAN_LIMIT);
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, 0);
+      whole = bytesRead < length;
+      text = buffer.subarray(0, bytesRead).toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return "unknown";
+  }
+  const lines2 = text.split("\n");
+  if (!whole) lines2.pop();
+  let seen = 0;
+  for (const raw of lines2) {
+    let line;
+    try {
+      line = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (typeof line !== "object" || line === null || line.type !== "user") continue;
+    const message = line.message;
+    if (message?.role !== "user") continue;
+    const content = message.content;
+    const texts = typeof content === "string" ? [content] : Array.isArray(content) ? content.flatMap((block) => typeof block === "object" && block !== null && block.type === "text" && typeof block.text === "string" ? [block.text] : []) : [];
+    if (texts.length === 0) continue;
+    if (texts.some((value) => markers.some((marker2) => value.includes(marker2)))) return "yes";
+    if (++seen >= 3) return "no";
+  }
+  return whole ? "no" : "unknown";
+}
+function examOfPath(path, byId) {
+  const dir = dirname5(path);
+  return basename4(dir) === "subagents" ? byId.get(basename4(dirname5(dir))) : byId.get(basename4(path, ".jsonl"));
+}
 async function collectClaude(options) {
   const home = claudeHome(options.env, options.homedir);
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
-  const list = await listClaudeFiles(home, options.rescan ? null : windows.collectStartLowerBoundMs);
   const entries = (options.practice?.records ?? []).filter((record) => record.tool === "claude-code").flatMap((record) => record.entries);
-  if (entries.length === 0) return collectFromList(home, list, options);
   const byId = new Map(entries.filter((entry) => entry.threadId !== null).map((entry) => [entry.threadId, entry]));
-  let uncertain = entries.some((entry) => entry.endedAt === null);
+  const list = await listClaudeFiles(home, options.rescan ? null : windows.collectStartLowerBoundMs, byId.size === 0 ? void 0 : (id) => byId.has(id));
+  if (entries.length === 0) return collectFromList(home, list, options);
+  const changedAfterEnd = async (file, entry) => {
+    const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
+    if (!Number.isFinite(ended)) return false;
+    if (file.kind === "main" && typeof entry.endBytes === "number" && typeof entry.endDigest === "string") {
+      if (file.size !== entry.endBytes) return true;
+      const bytes = await readFile12(file.path).catch(() => null);
+      return bytes === null || createHash8("sha256").update(bytes).digest("hex") !== entry.endDigest;
+    }
+    return file.mtimeMs > ended + MIXED_MARGIN_MS;
+  };
+  let uncertain = false;
+  let byName2 = 0;
   const ordinary = [];
   for (const file of list.files) {
     const entry = byId.get(file.parentSessionId ?? file.sessionId);
@@ -10742,19 +10659,50 @@ async function collectClaude(options) {
       ordinary.push(file);
       continue;
     }
-    if (file.kind !== "main" || entry.endedAt === null) continue;
-    if (typeof entry.endBytes !== "number" || file.size !== entry.endBytes || !entry.endDigest) {
-      uncertain = true;
+    byName2++;
+    if (await changedAfterEnd(file, entry)) uncertain = true;
+  }
+  const unreadableFiles = [];
+  for (const path of list.unreadableFiles) {
+    const entry = examOfPath(path, byId);
+    if (entry === void 0) {
+      unreadableFiles.push(path);
       continue;
     }
-    const bytes = await readFile12(file.path).catch(() => null);
-    if (bytes === null || createHash8("sha256").update(bytes).digest("hex") !== entry.endDigest) uncertain = true;
+    byName2++;
+    if (entry.endedAt !== null) uncertain = true;
   }
-  const unreadableFiles = list.unreadableFiles.filter((path) => !byId.has(basename4(path, ".jsonl")));
-  const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options);
-  return { ...result, practice: { excluded: list.files.length - ordinary.length, uncertain } };
+  const workspaces = entries.map((entry) => entry.workspace);
+  const since = /* @__PURE__ */ new Map();
+  for (const entry of entries) {
+    const at = Date.parse(entry.registeredAt);
+    if (Number.isFinite(at)) since.set(entry.workspace, at);
+  }
+  const markers = entries.map((entry) => entry.marker).filter((marker2) => marker2 !== "");
+  const earliest = Math.min(...since.values());
+  let copied = 0;
+  let undecided = 0;
+  const recent = (file) => file.mtimeMs >= earliest - REGISTER_MARGIN_MS;
+  const byContent2 = async (summary, file) => {
+    const root = workspaceOf(summary.cwd, workspaces);
+    if (root !== null) {
+      const at = since.get(root);
+      return at === void 0 || file.mtimeMs >= at - REGISTER_MARGIN_MS;
+    }
+    if (summary.cwd !== null && !recent(file)) return false;
+    const found = await hasMarker(file.path, file.size, markers);
+    if (found === "unknown") {
+      if (recent(file)) undecided++;
+      return false;
+    }
+    if (found === "no") return false;
+    if (summary.cwd !== null) copied++;
+    return true;
+  };
+  const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options, byContent2);
+  return { ...result, practice: { excluded: byName2 + (result.practice?.excluded ?? 0), uncertain: uncertain || copied > 0 || undecided > 0 } };
 }
-async function collectFromList(home, list, options) {
+async function collectFromList(home, list, options, exam) {
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
   const cacheDir = options.cacheDir === null ? null : join19(options.cacheDir, "claude-code");
   const files = [...list.files].sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
@@ -10764,9 +10712,17 @@ async function collectFromList(home, list, options) {
   let bytes = 0;
   let fromCache = 0;
   let inProgress = 0;
+  let examFiles = 0;
+  let examBytes = 0;
   const markUnreadable = (path, size) => {
     unreadableFiles.push(path);
     unreadableFileBytes += size;
+  };
+  const isExam2 = async (summary, file) => {
+    if (exam === void 0 || !await exam(summary, file)) return false;
+    examFiles++;
+    examBytes += file.size;
+    return true;
   };
   for (const file of files) {
     let key = null;
@@ -10776,6 +10732,7 @@ async function collectFromList(home, list, options) {
         if (!options.rescan && key !== null) {
           const hit = await loadCached(cacheDir, key);
           if (hit !== null) {
+            if (await isExam2(hit.summary, file)) continue;
             summaries.push(hit.summary);
             bytes += hit.bytesRead;
             fromCache++;
@@ -10800,11 +10757,14 @@ async function collectFromList(home, list, options) {
         { markers: CLAUDE_USAGE_MARKERS }
       );
       const summary = parser.finish(outcome.tail, outcome.inProgress);
-      summaries.push(summary);
-      bytes += outcome.bytesRead;
-      if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
+      const examRecord = await isExam2(summary, file);
+      if (!examRecord) {
+        summaries.push(summary);
+        bytes += outcome.bytesRead;
+        if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
+      }
       if (outcome.inProgress) {
-        inProgress++;
+        if (!examRecord) inProgress++;
         continue;
       }
       if (key !== null && cacheDir !== null && outcome.sizeAtOpen === file.size && outcome.mtimeMsAtOpen === file.mtimeMs) {
@@ -10824,8 +10784,8 @@ async function collectFromList(home, list, options) {
     detected: list.projectsFound,
     summaries,
     read: {
-      files: files.length + list.unreadableFiles.length,
-      listedBytes: files.reduce((sum2, file) => sum2 + file.size, 0),
+      files: files.length - examFiles + list.unreadableFiles.length,
+      listedBytes: files.reduce((sum2, file) => sum2 + file.size, 0) - examBytes,
       bytes,
       fromCache,
       inProgress,
@@ -10836,7 +10796,8 @@ async function collectFromList(home, list, options) {
       unreadableDirs: [...list.unreadableDirs].sort()
     },
     visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]),
-    overlappingSessions: overlappingSessions(summaries)
+    overlappingSessions: overlappingSessions(summaries),
+    ...exam === void 0 ? {} : { practice: { excluded: examFiles, uncertain: false } }
   };
 }
 function visibleFrom(summaries, olderThanWindow, collectStart) {
@@ -10869,7 +10830,7 @@ function overlappingSessions(summaries) {
 
 // src/collect/codex.ts
 import { createHash as createHash9 } from "node:crypto";
-import { join as join22 } from "node:path";
+import { join as join21 } from "node:path";
 
 // src/adapters/codex/locate.ts
 import { readdir as readdir10, stat as stat5 } from "node:fs/promises";
@@ -11037,7 +10998,7 @@ function mergeRecords(records, outside2 = []) {
 
 // src/adapters/codex/zstd.ts
 import { createReadStream } from "node:fs";
-import { open as open5, stat as stat6 } from "node:fs/promises";
+import { open as open6, stat as stat6 } from "node:fs/promises";
 import * as zlib from "node:zlib";
 var ZSTD_MAGIC = 4247762216;
 var SKIPPABLE_MASK = 4294967280;
@@ -11053,7 +11014,7 @@ function zstdAvailable() {
   return typeof zlib.createZstdDecompress === "function";
 }
 async function scanZstdFrames(path, maxBytes = Infinity, seen = { endedEarly: false }) {
-  const handle = await open5(path, "r");
+  const handle = await open6(path, "r");
   try {
     const size = Math.min((await handle.stat()).size, maxBytes);
     if (Number.isFinite(maxBytes) && size < maxBytes) seen.endedEarly = true;
@@ -11180,114 +11141,14 @@ async function readZstdLines(path, nowMs, sink, options = {}) {
   return { sizeAtOpen, mtimeMsAtOpen, bytesRead, decodedBytes, tail, inProgress: inProgress || seen.endedEarly || decodeError === "SHORT_INPUT", endedEarly: seen.endedEarly || decodeError === "SHORT_INPUT", decodeError, frames };
 }
 
-// src/practice/origin.ts
-import { mkdir as mkdir11, readdir as readdir11, readFile as readFile13 } from "node:fs/promises";
-import { join as join21 } from "node:path";
-var originsDir = (stateDir2) => join21(practiceDir(stateDir2), "origins");
-var originPath = (stateDir2, examId) => join21(originsDir(stateDir2), `${examId}.json`);
-var isEntry = (value) => {
-  const entry = value;
-  return typeof entry === "object" && entry !== null && isItemKey(entry.item) && typeof entry.workspace === "string" && typeof entry.marker === "string" && typeof entry.registeredAt === "string" && (entry.threadId === null || typeof entry.threadId === "string") && (entry.endedAt === null || typeof entry.endedAt === "string") && (entry.endBytes === void 0 || entry.endBytes === null || Number.isInteger(entry.endBytes) && entry.endBytes >= 0) && (entry.endDigest === void 0 || entry.endDigest === null || typeof entry.endDigest === "string" && /^[0-9a-f]{64}$/.test(entry.endDigest));
-};
-async function readRecord(stateDir2, examId) {
-  let text;
-  try {
-    text = await readFile13(originPath(stateDir2, examId), "utf8");
-  } catch (error) {
-    return error.code === "ENOENT" ? "missing" : "broken";
-  }
-  try {
-    const value = JSON.parse(text);
-    return value?.examId === examId && isPracticeTool(value.tool) && Array.isArray(value.entries) && value.entries.every(isEntry) ? value : "broken";
-  } catch {
-    return "broken";
-  }
-}
-async function update(stateDir2, examId, change, tool) {
-  if (!isPracticeId(examId)) throw new Error("invalid exam id");
-  const current = await readRecord(stateDir2, examId);
-  if (current === "broken") throw new Error("origin record broken");
-  if (current === "missing" && tool === void 0) throw new Error("origin record missing");
-  if (current !== "missing" && tool !== void 0 && current.tool !== tool) throw new Error("origin tool mismatch");
-  const next = change(current === "missing" ? { examId, tool, entries: [] } : current);
-  await mkdir11(originsDir(stateDir2), { recursive: true });
-  await writeDurable(originPath(stateDir2, examId), `${JSON.stringify(next, null, 2)}
-`);
-}
-var sameSlot2 = (entry, item2, round) => entry.item === item2 && (entry.round ?? 1) === round;
-async function registerOrigin(stateDir2, examId, entry, tool = "codex", threadId = null) {
-  const round = entry.round ?? 1;
-  await update(stateDir2, examId, (record) => ({
-    ...record,
-    entries: [...record.entries.filter((old) => !sameSlot2(old, entry.item, round)), { ...entry, round, workspace: normalizePath(entry.workspace), threadId, endedAt: null, endBytes: null }]
-  }), tool);
-}
-async function attachThread(stateDir2, examId, item2, threadId, round = 1) {
-  await update(stateDir2, examId, (record) => ({ ...record, entries: record.entries.map((entry) => sameSlot2(entry, item2, round) && entry.threadId === null ? { ...entry, threadId } : entry) }));
-}
-async function finishOrigin(stateDir2, examId, item2, endedAt2, end = null, round = 1) {
-  const endBytes = end?.bytes ?? null;
-  const endDigest = end?.digest ?? null;
-  await update(stateDir2, examId, (record) => ({ ...record, entries: record.entries.map((entry) => sameSlot2(entry, item2, round) ? { ...entry, endedAt: endedAt2, endBytes, endDigest } : entry) }));
-}
-async function readOrigins(stateDir2) {
-  let names2;
-  try {
-    names2 = await readdir11(originsDir(stateDir2));
-  } catch (error) {
-    return error.code === "ENOENT" ? { records: [], broken: [] } : { records: [], broken: ["list"] };
-  }
-  const records = [];
-  const broken = [];
-  for (const name of names2.sort()) {
-    if (!name.endsWith(".json")) continue;
-    const examId = name.slice(0, -5);
-    if (!isPracticeId(examId)) continue;
-    const record = await readRecord(stateDir2, examId);
-    if (typeof record === "string") broken.push(examId);
-    else records.push(record);
-  }
-  return { records, broken };
-}
-function codexExclusion(index) {
-  const threadIds = /* @__PURE__ */ new Set();
-  const workspaces = [];
-  const endedAtMs = /* @__PURE__ */ new Map();
-  const endBytes = /* @__PURE__ */ new Map();
-  const endDigest = /* @__PURE__ */ new Map();
-  const workspaceSince = /* @__PURE__ */ new Map();
-  const markers = [];
-  for (const record of index.records) {
-    if (record.tool !== "codex") continue;
-    for (const entry of record.entries) {
-      workspaces.push(entry.workspace);
-      const since = Date.parse(entry.registeredAt);
-      if (Number.isFinite(since)) workspaceSince.set(entry.workspace, since);
-      if (entry.marker !== "") markers.push(entry.marker);
-      if (entry.threadId === null) continue;
-      threadIds.add(entry.threadId);
-      if (typeof entry.endBytes === "number") endBytes.set(entry.threadId, entry.endBytes);
-      if (typeof entry.endBytes === "number" && typeof entry.endDigest === "string") endDigest.set(entry.threadId, entry.endDigest);
-      const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
-      if (Number.isFinite(ended)) endedAtMs.set(entry.threadId, ended);
-    }
-  }
-  return { threadIds, workspaces, endedAtMs, endBytes, endDigest, workspaceSince, markers };
-}
-function workspaceOf(cwd, workspaces) {
-  if (cwd === null) return null;
-  const path = normalizePath(cwd);
-  return workspaces.find((root) => path === root || path.startsWith(`${root}/`)) ?? null;
-}
-
 // src/collect/codex.ts
 import { mkdtemp, open as openFile, readFile as readBytes, rm as removePath, writeFile as writeBytes } from "node:fs/promises";
 import { tmpdir } from "node:os";
-var MIXED_MARGIN_MS = 1e4;
-var REGISTER_MARGIN_MS = 6e4;
-var MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
+var MIXED_MARGIN_MS2 = 1e4;
+var REGISTER_MARGIN_MS2 = 6e4;
+var MARKER_SCAN_LIMIT2 = 8 * 1024 * 1024;
 async function prefixPrints(file, endBytes, expectedDigest, options) {
-  const dir = await mkdtemp(join22(tmpdir(), "aq-codex-prefix-"));
+  const dir = await mkdtemp(join21(tmpdir(), "aq-codex-prefix-"));
   try {
     const handle = await openFile(file.path, "r");
     let bytes;
@@ -11299,7 +11160,7 @@ async function prefixPrints(file, endBytes, expectedDigest, options) {
     } finally {
       await handle.close();
     }
-    const path = join22(dir, baseName(file.path));
+    const path = join21(dir, baseName(file.path));
     await writeBytes(path, bytes);
     const parsed = await parseCopy({ ...file, path, size: endBytes }, null, options);
     return parsed.prints;
@@ -11322,8 +11183,8 @@ async function boundaryOf(copies, endBytes, digest) {
   }
   return { kind: "same" };
 }
-async function hasMarker(path, size, markers) {
-  if (markers.length === 0 || size === null || size > MARKER_SCAN_LIMIT) return false;
+async function hasMarker2(path, size, markers) {
+  if (markers.length === 0 || size === null || size > MARKER_SCAN_LIMIT2) return false;
   let text;
   try {
     text = (await readBytes(path)).toString("utf8");
@@ -11419,7 +11280,7 @@ async function collectCodex(options) {
 async function collectCodexFromList(home, list, options) {
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
   const lowerBound = options.rescan ? null : windows.collectStartLowerBoundMs;
-  const cacheDir = options.cacheDir === null ? null : join22(options.cacheDir, "codex");
+  const cacheDir = options.cacheDir === null ? null : join21(options.cacheDir, "codex");
   const zstd = options.zstd ?? zstdAvailable();
   const allGroups = groupCopies(list.files).map((group) => ({ ...group, copies: [...group.copies] })).sort((a, b) => byPath(a.copies[0], b.copies[0]));
   const exclude = options.exclude;
@@ -11438,7 +11299,7 @@ async function collectCodexFromList(home, list, options) {
     }
     const ended = exclude.endedAtMs.get(thread);
     const changed = Math.max(...group.copies.map((copy2) => copy2.changedMs ?? copy2.mtimeMs ?? 0));
-    if (ended !== void 0 && changed > ended + MIXED_MARGIN_MS) mixedSessions++;
+    if (ended !== void 0 && changed > ended + MIXED_MARGIN_MS2) mixedSessions++;
   }
   const groups = allGroups.filter((group) => examThread(group) === null);
   const inWindow = groups.filter((group) => lowerBound === null || group.copies[0].changedMs === null || group.copies[0].changedMs >= lowerBound);
@@ -11470,7 +11331,7 @@ async function collectCodexFromList(home, list, options) {
         } else {
           const ended = exclude.endedAtMs.get(thread);
           const changed = Math.max(...group.copies.map((entry) => entry.changedMs ?? entry.mtimeMs ?? 0));
-          if (ended !== void 0 && changed > ended + MIXED_MARGIN_MS) mixedSessions++;
+          if (ended !== void 0 && changed > ended + MIXED_MARGIN_MS2) mixedSessions++;
         }
         continue;
       }
@@ -11478,10 +11339,10 @@ async function collectCodexFromList(home, list, options) {
       if (root !== null) {
         const since = exclude.workspaceSince?.get(root);
         const madeAt = group.copies[0].mtimeMs;
-        if (since === void 0 || madeAt === null || madeAt >= since - REGISTER_MARGIN_MS) examByContent.add(group);
+        if (since === void 0 || madeAt === null || madeAt >= since - REGISTER_MARGIN_MS2) examByContent.add(group);
         continue;
       }
-      if (result.summary.cwd === null && await hasMarker(result.file.path, result.file.size, exclude.markers ?? [])) examByContent.add(group);
+      if (result.summary.cwd === null && await hasMarker2(result.file.path, result.file.size, exclude.markers ?? [])) examByContent.add(group);
     }
   }
   const examReads = firstPass.filter(({ group }) => examByContent.has(group)).map(({ result }) => result);
@@ -11692,591 +11553,256 @@ async function collectCodexFromList(home, list, options) {
   };
 }
 
-// src/practice/claude-attribution.ts
-import { createHmac, randomBytes as randomBytes3 } from "node:crypto";
-import { mkdir as mkdir12, readFile as readFile14, readdir as readdir12 } from "node:fs/promises";
-import { join as join25 } from "node:path";
-
-// src/scan/claude-json.ts
-import { join as join24, resolve as resolve4 } from "node:path";
-
-// src/scan/plugins.ts
-import { basename as basename5, join as join23, resolve as resolve3 } from "node:path";
-
-// src/scan/hooks.ts
-var SHELL_TOOLS2 = ["Bash", "PowerShell"];
-var isObject5 = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-function matcherMatches(matcher, tool) {
-  if (matcher === void 0 || matcher === null || matcher === "" || matcher === "*") return true;
-  if (typeof matcher !== "string") return false;
-  if (/^[A-Za-z0-9_\- ,|]+$/.test(matcher)) {
-    return matcher.split(/[|,]/).map((name) => name.trim()).includes(tool);
-  }
-  try {
-    return new RegExp(matcher).test(tool);
-  } catch {
-    return false;
-  }
-}
-function ifTool(rule2) {
-  if (rule2 === void 0) return null;
-  if (typeof rule2 !== "string") return "unreadable";
-  const match = /^\s*([A-Za-z0-9_]+)\s*(?:\(.*\))?\s*$/s.exec(rule2);
-  return match === null ? "unreadable" : match[1];
-}
-function coversShell(matcher, rule2) {
-  const tool = ifTool(rule2);
-  if (tool === "unreadable") return false;
-  return SHELL_TOOLS2.some((shell) => matcherMatches(matcher, shell) && (tool === null || tool === shell));
-}
-var REQUIRED_FIELDS = /* @__PURE__ */ new Map([
-  ["command", ["command"]],
-  ["http", ["url"]],
-  ["mcp_tool", ["server", "tool"]],
-  ["prompt", ["prompt"]],
-  ["agent", ["prompt"]]
-]);
-function isHandler(handler) {
-  if (!isObject5(handler) || typeof handler.type !== "string") return false;
-  const required = REQUIRED_FIELDS.get(handler.type);
-  return required !== void 0 && required.every((field) => typeof handler[field] === "string" && handler[field] !== "");
-}
-function hookMapValid(events) {
-  if (!isObject5(events)) return false;
-  for (const groups of Object.values(events)) {
-    if (!Array.isArray(groups)) return false;
-    for (const group of groups) if (!isObject5(group) || !Array.isArray(group.hooks) || !group.hooks.every(isHandler)) return false;
-  }
-  return true;
-}
-function hookFileEvents(file) {
-  return isObject5(file) && hookMapValid(file.hooks) ? file.hooks : null;
-}
-function inlineHookEvents(inline) {
-  return hookMapValid(inline) ? inline : null;
-}
-function preToolUseGuards(events, source, pluginId) {
-  if (!isObject5(events) || !Array.isArray(events.PreToolUse)) return [];
-  const out = [];
-  for (const group of events.PreToolUse) {
-    if (!isObject5(group) || !Array.isArray(group.hooks)) continue;
-    for (const handler of group.hooks) {
-      if (!isHandler(handler)) continue;
-      out.push({ source, pluginId, coversShell: coversShell(group.matcher, handler.if), canBlock: handler.async !== true && handler.asyncRewake !== true });
-    }
-  }
-  return out;
-}
-function hookCommandStrings(events) {
-  if (!isObject5(events)) return [];
-  const out = [];
-  for (const groups of Object.values(events)) {
-    if (!Array.isArray(groups)) continue;
-    for (const group of groups) {
-      if (!isObject5(group) || !Array.isArray(group.hooks)) continue;
-      for (const handler of group.hooks) if (isHandler(handler) && handler.type === "command") out.push(handler.command);
-    }
-  }
-  return out;
-}
-function hookCommandTexts(events) {
-  if (!isObject5(events)) return [];
-  const out = [];
-  for (const groups of Object.values(events)) {
-    if (!Array.isArray(groups)) continue;
-    for (const group of groups) {
-      if (!isObject5(group) || !Array.isArray(group.hooks)) continue;
-      for (const handler of group.hooks) {
-        if (!isObject5(handler)) continue;
-        const parts = [];
-        if (typeof handler.command === "string") parts.push(handler.command);
-        if (Array.isArray(handler.args)) {
-          for (const arg of handler.args) if (typeof arg === "string") parts.push(arg);
-        }
-        if (parts.length > 0) out.push(parts.join(" "));
-      }
-    }
-  }
-  return out;
-}
-
-// src/scan/plugins.ts
-var DEFAULT_ENTRIES = {
-  skills: "skills",
-  commands: "commands",
-  agents: "agents",
-  workflows: "workflows",
-  "output-styles": "outputStyles",
-  themes: "themes",
-  monitors: "monitors",
-  hooks: "hooks",
-  bin: "bin",
-  "settings.json": "settings",
-  ".mcp.json": "mcpServers",
-  ".lsp.json": "lspServers"
-};
-var MANIFEST_COMPONENTS = [
-  ["skills", "skills"],
-  ["commands", "commands"],
-  ["agents", "agents"],
-  ["workflows", "workflows"],
-  ["outputStyles", "outputStyles"],
-  ["hooks", "hooks"],
-  ["mcpServers", "mcpServers"],
-  ["lspServers", "lspServers"],
-  ["userConfig", "userConfig"],
-  ["channels", "channels"]
-];
-var COMPONENT_KEYS = new Set(MANIFEST_COMPONENTS.map(([key]) => key));
-var ENTRY_APPENDED = /* @__PURE__ */ new Set(["commands", "agents", "skills", "hooks", "outputStyles", "themes"]);
-var INTRO_FILES = /^(readme|license|changelog)|^package\.json$/i;
-var HELPER_DIRS = /* @__PURE__ */ new Set(["docs", "tests", "test", "examples", "assets", "images", "scripts"]);
-var MARKET_ROOT_SOURCES = /* @__PURE__ */ new Set([".", "./"]);
-var URL_LIKE = /^[a-z][a-z0-9+.-]*:\/\//i;
-var wellFormedPath = (path) => path.startsWith("./") && !path.split(/[\\/]/).includes("..");
-function declarationsOf(value) {
-  if (value === void 0) return [];
-  const items = Array.isArray(value) ? value : [value];
-  return items.map((item2) => typeof item2 === "string" ? item2 : isObject(item2) ? item2 : null);
-}
-var SKILLS_DIR = "skills-dir";
-async function isIntroEntry(root, name) {
-  const lower = name.toLowerCase();
-  const info = await entryInfo(join23(root, name));
-  if (info.isFile) return INTRO_FILES.test(name) || lower.endsWith(".md") && lower !== "skill.md";
-  if (info.isDir) return HELPER_DIRS.has(lower);
-  return false;
-}
-var INTRO_KEYS = /* @__PURE__ */ new Set(["$schema", "name", "displayName", "version", "description", "author", "homepage", "repository", "license", "keywords", "metadata", "defaultEnabled", "dependencies"]);
-var ENTRY_INTRO_KEYS = /* @__PURE__ */ new Set([...INTRO_KEYS, "source", "category", "tags", "strict", "relevance", "headers", "headersHelper"]);
-var pathsOf = (v) => typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
-var firstSegment = (path) => path.replace(/\\/g, "/").replace(/^\.\//, "").split("/")[0] ?? "";
-var bareName = (name) => name.includes("@") ? name.slice(0, name.indexOf("@")) : name;
-var cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-function mcpMapOf(value) {
-  if (!isObject(value)) return null;
-  let map = value;
-  if (Object.hasOwn(value, "mcpServers")) {
-    if (!isObject(value.mcpServers)) return null;
-    map = value.mcpServers;
-  }
-  return Object.keys(map).sort().map((name) => ({ name, definition: isObject(map[name]) ? map[name] : null }));
-}
-async function readMarketplaceEntries(claudeHome2) {
-  const markets = /* @__PURE__ */ new Map();
-  const known4 = await readJson(join23(claudeHome2, "plugins", "known_marketplaces.json"));
-  if (known4.status === "missing") return { file: "missing", markets };
-  if (known4.status !== "ok" || !isObject(known4.value)) return { file: "unreadable", markets };
-  for (const [market2, info] of Object.entries(known4.value)) {
-    if (!isObject(info) || typeof info.installLocation !== "string") {
-      markets.set(market2, "unreadable");
-      continue;
-    }
-    const location = info.installLocation;
-    const read = await readJson((await entryInfo(location)).isFile ? location : join23(location, ".claude-plugin", "marketplace.json"));
-    if (read.status === "missing") {
-      markets.set(market2, "missing");
-      continue;
-    }
-    if (read.status !== "ok" || !isObject(read.value) || !Array.isArray(read.value.plugins)) {
-      markets.set(market2, "unreadable");
-      continue;
-    }
-    const entries = /* @__PURE__ */ new Map();
-    for (const entry of read.value.plugins) if (isObject(entry) && typeof entry.name === "string" && !entries.has(entry.name)) entries.set(entry.name, entry);
-    markets.set(market2, entries);
-  }
-  return { file: "ok", markets };
-}
-function mergeEvents(base, replace) {
-  const merged = /* @__PURE__ */ Object.create(null);
-  for (const events of base) {
-    if (!isObject(events)) continue;
-    for (const [event, groups] of Object.entries(events)) if (Array.isArray(groups)) merged[event] = [...merged[event] ?? [], ...groups];
-  }
-  if (isObject(replace)) {
-    for (const [event, groups] of Object.entries(replace)) if (Array.isArray(groups)) merged[event] = [...groups];
-  }
-  return merged;
-}
-async function readPluginInstall(group, markets) {
-  const { id, installPath } = group;
-  const at = id.lastIndexOf("@");
-  const entryName = at === -1 ? id : id.slice(0, at);
-  const marketplace = at === -1 ? "" : id.slice(at + 1);
-  const plugin = {
-    id,
-    entryName,
-    marketplace,
-    name: entryName,
-    scopes: [...group.scopes].sort(),
-    projectPaths: [...group.projectPaths].sort(),
-    installPath,
-    installRealPath: null,
-    exists: false,
-    manifest: "missing",
-    marketplaceEntry: "missing",
-    defaultEnabled: true,
-    components: [],
-    unknownEntries: [],
-    dependencies: null,
-    compositionKnown: false,
-    hookEvents: [],
-    hooksUnreadable: false,
-    mcpServers: [],
-    mcpUnreadable: false,
-    skillRoots: []
-  };
-  const unknown = () => {
-    plugin.hooksUnreadable = true;
-    plugin.mcpUnreadable = true;
-    return plugin;
-  };
-  const market2 = markets.markets.get(marketplace);
-  const fromSkillsDir = marketplace === SKILLS_DIR;
-  const entry = fromSkillsDir ? {} : market2 instanceof Map ? market2.get(entryName) : void 0;
-  const marketUnreadable = market2 === "unreadable" || market2 === void 0 && markets.file === "unreadable";
-  plugin.marketplaceEntry = fromSkillsDir ? "none" : entry !== void 0 ? "ok" : marketUnreadable ? "unreadable" : "missing";
-  const installInfo = await entryInfo(installPath);
-  plugin.exists = installInfo.isDir;
-  if (!plugin.exists) return unknown();
-  plugin.installRealPath = installInfo.realPath;
-  const listing = await listDir(installPath);
-  const manifestRead = await readJson(join23(installPath, ".claude-plugin", "plugin.json"));
-  let manifest = null;
-  if (manifestRead.status === "ok" && isObject(manifestRead.value) && typeof manifestRead.value.name === "string" && manifestRead.value.name !== "") {
-    plugin.manifest = "ok";
-    manifest = manifestRead.value;
-    plugin.name = manifestRead.value.name;
-  } else {
-    plugin.manifest = manifestRead.status === "ok" ? "unparsable" : manifestRead.status;
-  }
-  if (entry !== void 0 && typeof entry.defaultEnabled === "boolean") plugin.defaultEnabled = entry.defaultEnabled;
-  else if (manifest !== null) plugin.defaultEnabled = manifest.defaultEnabled !== false;
-  if (listing.status !== "ok") return unknown();
-  if (plugin.manifest === "unparsable" || plugin.manifest === "unreadable") return unknown();
-  if (entry === void 0) return unknown();
-  if (manifest !== null && entry.strict === false && Object.keys(entry).some((key) => ENTRY_APPENDED.has(key))) return unknown();
-  const base = manifest ?? entry;
-  const appended = manifest !== null ? Object.fromEntries(Object.entries(entry).filter(([key]) => ENTRY_APPENDED.has(key))) : {};
-  plugin.compositionKnown = true;
-  const deps = [...Array.isArray(base.dependencies) ? base.dependencies : [], ...manifest !== null && Array.isArray(entry.dependencies) ? entry.dependencies : []];
-  plugin.dependencies = [...new Set(deps.flatMap((d) => typeof d === "string" ? [bareName(d)] : isObject(d) && typeof d.name === "string" ? [bareName(d.name)] : []))].sort();
-  const kinds = /* @__PURE__ */ new Set();
-  const referenced = /* @__PURE__ */ new Set();
-  const addComponents = (source) => {
-    for (const [key, kind] of MANIFEST_COMPONENTS) {
-      if (source[key] === void 0) continue;
-      kinds.add(kind);
-      for (const path of pathsOf(source[key])) referenced.add(firstSegment(path));
-    }
-    const experimental = isObject(source.experimental) ? source.experimental : {};
-    for (const [key, kind] of [["themes", "themes"], ["monitors", "monitors"]]) {
-      if (experimental[key] === void 0) continue;
-      kinds.add(kind);
-      for (const path of pathsOf(experimental[key])) referenced.add(firstSegment(path));
-    }
-    if (source.themes !== void 0) {
-      kinds.add("themes");
-      for (const path of pathsOf(source.themes)) referenced.add(firstSegment(path));
-    }
-  };
-  addComponents(base);
-  addComponents(appended);
-  const prefix = manifest !== null ? "manifest" : "entry";
-  const unknownKeys = (source, from, known4) => {
-    for (const key of Object.keys(source)) {
-      if (key === "experimental") {
-        const experimental = isObject(source.experimental) ? source.experimental : {};
-        for (const inner of Object.keys(experimental)) if (inner !== "themes" && inner !== "monitors") plugin.unknownEntries.push(`${from}:experimental.${inner}`);
-        continue;
-      }
-      if (!known4.has(key) && !COMPONENT_KEYS.has(key) && key !== "themes") plugin.unknownEntries.push(`${from}:${key}`);
-    }
-  };
-  if (manifest !== null) unknownKeys(manifest, "manifest", INTRO_KEYS);
-  unknownKeys(entry, "entry", ENTRY_INTRO_KEYS);
-  for (const name of listing.names) {
-    const kind = Object.hasOwn(DEFAULT_ENTRIES, name) ? DEFAULT_ENTRIES[name] : void 0;
-    if (kind !== void 0) {
-      kinds.add(kind);
-      continue;
-    }
-    if (name.startsWith(".") || referenced.has(name) || await isIntroEntry(installPath, name)) continue;
-    plugin.unknownEntries.push(name);
-  }
-  plugin.components = [...kinds].sort();
-  const root = normalizePath(installPath);
-  const rootReal = plugin.installRealPath;
-  const within = (path, base2) => path === base2 || path.startsWith(base2.endsWith("/") ? base2 : `${base2}/`);
-  const insideRoot = async (path) => {
-    const real = (await entryInfo(path)).realPath;
-    return real === null || rootReal === null || within(real, rootReal);
-  };
-  const declaredPath = async (declared2) => {
-    if (!wellFormedPath(declared2)) return null;
-    const path = resolve3(installPath, declared2);
-    return await insideRoot(path) ? path : null;
-  };
-  const hookSources = [];
-  const hookFileStatus = /* @__PURE__ */ new Map();
-  const addHookFile = async (path, declared2) => {
-    const key = normalizePath(path);
-    let status = hookFileStatus.get(key);
-    if (status === void 0) {
-      const read = await readJson(path);
-      const events = read.status === "ok" ? hookFileEvents(read.value) : null;
-      status = read.status === "missing" ? "missing" : events !== null ? "ok" : "bad";
-      hookFileStatus.set(key, status);
-      if (events !== null) hookSources.push(events);
-    }
-    if (status === "missing" ? declared2 : status === "bad") plugin.hooksUnreadable = true;
-  };
-  const addInlineHooks = (inline) => {
-    const events = inlineHookEvents(inline);
-    if (events === null) plugin.hooksUnreadable = true;
-    else hookSources.push(events);
-  };
-  const defaultHooks = join23(installPath, "hooks", "hooks.json");
-  if (await insideRoot(defaultHooks)) await addHookFile(defaultHooks, false);
-  else plugin.hooksUnreadable = true;
-  if (manifest !== null) {
-    for (const declaration of declarationsOf(manifest.hooks)) {
-      if (declaration === null) plugin.hooksUnreadable = true;
-      else if (typeof declaration === "string") {
-        const path = await declaredPath(declaration);
-        if (path !== null) await addHookFile(path, true);
-        else plugin.hooksUnreadable = true;
-      } else addInlineHooks(declaration);
-    }
-  }
-  const entryHooks = isObject(entry.hooks) ? inlineHookEvents(entry.hooks) : void 0;
-  if (entryHooks === null) plugin.hooksUnreadable = true;
-  plugin.hookEvents = [manifest !== null ? mergeEvents(hookSources, entryHooks) : mergeEvents([...hookSources, entryHooks], void 0)];
-  const servers = /* @__PURE__ */ new Map();
-  const addMap = (entries) => {
-    if (entries === null) {
-      plugin.mcpUnreadable = true;
-      return;
-    }
-    for (const e of entries) servers.set(e.name, e);
-  };
-  const addMcpFile = async (path, declared2) => {
-    const read = await readJson(path);
-    if (read.status === "missing") {
-      if (declared2) plugin.mcpUnreadable = true;
-      return;
-    }
-    addMap(read.status === "ok" ? mcpMapOf(read.value) : null);
-  };
-  await addMcpFile(join23(installPath, ".mcp.json"), false);
-  for (const declaration of declarationsOf(base.mcpServers)) {
-    if (declaration === null || typeof declaration === "string" && URL_LIKE.test(declaration)) plugin.mcpUnreadable = true;
-    else if (typeof declaration === "string") {
-      const path = await declaredPath(declaration);
-      if (path !== null) await addMcpFile(path, true);
-      else plugin.mcpUnreadable = true;
-    } else addMap(mcpMapOf({ mcpServers: declaration }));
-  }
-  plugin.mcpServers = [...servers.values()].sort((a, b) => cmp(a.name, b.name));
-  const isPluginRoot = async (path) => {
-    if (normalizePath(path) === root) return true;
-    const real = (await entryInfo(path)).realPath;
-    return real !== null && rootReal !== null && real === rootReal;
-  };
-  const declared = [...pathsOf(base.skills).map((path) => ({ path, from: prefix })), ...pathsOf(appended.skills).map((path) => ({ path, from: "entry" }))];
-  const skillRoots = [];
-  for (const { path, from } of declared) {
-    if (await isPluginRoot(resolve3(installPath, path))) {
-      plugin.unknownEntries.push(`${from}:skills=.`);
-      continue;
-    }
-    const accepted = await declaredPath(path);
-    if (accepted === null) plugin.unknownEntries.push(`${from}:skills=..`);
-    else skillRoots.push(accepted);
-  }
-  const defaultSkills = join23(installPath, "skills");
-  const defaultIsRoot = await isPluginRoot(defaultSkills);
-  if (defaultIsRoot) plugin.unknownEntries.push("skills=.");
-  const entrySkillsOnly = entry.skills !== void 0 && typeof entry.source === "string" && MARKET_ROOT_SOURCES.has(entry.source);
-  plugin.skillRoots = [.../* @__PURE__ */ new Set([...entrySkillsOnly || defaultIsRoot ? [] : [defaultSkills], ...skillRoots])];
-  plugin.unknownEntries = [...new Set(plugin.unknownEntries)].sort();
-  return plugin;
-}
-async function readSkillsDirPlugins(refs) {
-  const out = [];
-  for (const ref of refs) {
-    const read = await readJson(join23(ref.path, ".claude-plugin", "plugin.json"));
-    const declared = read.status === "ok" && isObject(read.value) ? read.value.name : void 0;
-    const name = typeof declared === "string" && declared !== "" ? declared : basename5(ref.path);
-    const group = { id: `${name}@${SKILLS_DIR}`, installPath: ref.path, scopes: /* @__PURE__ */ new Set([ref.scope]), projectPaths: new Set(ref.projectRoot === null ? [] : [ref.projectRoot]) };
-    out.push(await readPluginInstall(group, { file: "ok", markets: /* @__PURE__ */ new Map() }));
-  }
-  return out;
-}
-async function scanPlugins(claudeHome2) {
-  const read = await readJson(join23(claudeHome2, "plugins", "installed_plugins.json"));
-  if (read.status !== "ok") return { file: read.status, plugins: [] };
-  if (!isObject(read.value) || !isObject(read.value.plugins)) return { file: "unparsable", plugins: [] };
-  const groups = /* @__PURE__ */ new Map();
-  for (const id of Object.keys(read.value.plugins)) {
-    if (id.endsWith("@builtin")) continue;
-    const entries = read.value.plugins[id];
-    for (const entry of Array.isArray(entries) ? entries : []) {
-      if (!isObject(entry) || typeof entry.installPath !== "string") continue;
-      const key = `${id}\0${normalizePath(entry.installPath)}`;
-      let group = groups.get(key);
-      if (group === void 0) {
-        group = { id, installPath: entry.installPath, scopes: /* @__PURE__ */ new Set(), projectPaths: /* @__PURE__ */ new Set() };
-        groups.set(key, group);
-      }
-      if (entry.installPath < group.installPath) group.installPath = entry.installPath;
-      group.scopes.add(typeof entry.scope === "string" ? entry.scope : "unknown");
-      if (typeof entry.projectPath === "string") group.projectPaths.add(normalizePath(entry.projectPath));
-    }
-  }
-  const markets = await readMarketplaceEntries(claudeHome2);
-  const plugins = [];
-  for (const key of [...groups.keys()].sort()) plugins.push(await readPluginInstall(groups.get(key), markets));
-  return { file: "ok", plugins };
-}
-
-// src/scan/claude-json.ts
-function claudeJsonPath(env, homedir2) {
-  const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
-  return fromEnv ? join24(resolve4(fromEnv), ".claude.json") : join24(homedir2, ".claude.json");
-}
-var MAX_DATE_MS = 864e13;
-var isObject6 = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-var strings3 = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
-function isDateMs(v) {
-  return typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= MAX_DATE_MS;
-}
-function lastUsed(v) {
-  const out = /* @__PURE__ */ Object.create(null);
-  if (!isObject6(v)) return out;
-  for (const [name, entry] of Object.entries(v)) {
-    out[name] = isObject6(entry) && isDateMs(entry.lastUsedAt) ? entry.lastUsedAt : null;
-  }
-  return out;
-}
-function emptyClaudeJson(status) {
+// src/practice/process.ts
+import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
+var BUDGETS = (() => {
+  const prepareMs = 6e4;
+  const cleanupMs = 15e3;
+  const hiddenPerItemMs = 3e4;
+  const solveMs = { ledger: 3 * 6e4, queue: 5 * 6e4, settle: 8 * 6e4 };
+  const toolSolveMs = solveMs.ledger + solveMs.queue + solveMs.settle;
   return {
-    status,
-    userMcpServers: [],
-    projects: [],
-    skillUsage: /* @__PURE__ */ Object.create(null),
-    pluginUsage: /* @__PURE__ */ Object.create(null),
-    claudeAiEverConnected: []
+    prepareMs,
+    cleanupMs,
+    hiddenPerItemMs,
+    solveMs,
+    outputBytes: 1024 * 1024,
+    toolSolveMs,
+    toolTotalMs: toolSolveMs + 3 * (prepareMs + cleanupMs + hiddenPerItemMs)
   };
-}
-async function readClaudeJson(path) {
-  let read = await readJson(path);
-  if (read.status === "unparsable") read = await readJson(path);
-  if (read.status !== "ok") return emptyClaudeJson(read.status);
-  if (!isObject6(read.value)) return emptyClaudeJson("unparsable");
-  const v = read.value;
-  const facts = emptyClaudeJson("ok");
-  facts.userMcpServers = isObject6(v.mcpServers) ? mcpMapOf({ mcpServers: v.mcpServers }) ?? [] : [];
-  if (isObject6(v.projects)) {
-    for (const key of Object.keys(v.projects)) {
-      const entry = v.projects[key];
-      if (!isObject6(entry)) continue;
-      facts.projects.push({
-        key,
-        normKey: normalizePath(key),
-        mcpServers: isObject6(entry.mcpServers) ? mcpMapOf({ mcpServers: entry.mcpServers }) ?? [] : [],
-        enabledMcpjsonServers: strings3(entry.enabledMcpjsonServers),
-        disabledMcpjsonServers: strings3(entry.disabledMcpjsonServers),
-        disabledMcpServers: strings3(entry.disabledMcpServers)
-      });
+})();
+var posixGroup = process.platform !== "win32";
+function terminate(child, force) {
+  if (child.exitCode !== null || child.signalCode !== null || child.pid === void 0) return false;
+  try {
+    if (posixGroup) {
+      process.kill(-child.pid, force ? "SIGKILL" : "SIGTERM");
+      return true;
     }
-    facts.projects.sort((a, b) => a.normKey !== b.normKey ? a.normKey < b.normKey ? -1 : 1 : a.key < b.key ? -1 : 1);
-  }
-  facts.skillUsage = lastUsed(v.skillUsage);
-  facts.pluginUsage = lastUsed(v.pluginUsage);
-  facts.claudeAiEverConnected = [...new Set(strings3(v.claudeAiMcpEverConnected))].sort();
-  return facts;
-}
-
-// src/practice/claude-attribution.ts
-var directory = (stateDir2) => join25(practiceDir(stateDir2), "claude-attribution");
-var pathOf = (stateDir2, examId) => join25(directory(stateDir2), examId + ".json");
-var validMap = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && Object.entries(value).every(([key, entry]) => /^[0-9a-f]{64}$/.test(key) && (entry === null || Number.isFinite(entry)));
-var validSnapshot = (value) => value !== null && value !== void 0 && ["ok", "missing", "unparsable", "unreadable"].includes(value.status) && validMap(value.skills) && validMap(value.plugins);
-var valid = (value) => typeof value?.key === "string" && /^[0-9a-f]{64}$/.test(value.key) && validSnapshot(value.before) && (value.after === null || validSnapshot(value.after));
-var open6 = async (path) => {
-  const value = JSON.parse(await readFile14(path, "utf8"));
-  if (!valid(value)) throw new Error("invalid attribution");
-  return value;
-};
-function snapshot(facts, key) {
-  function map(kind, usage2) {
-    return Object.fromEntries(Object.entries(usage2).map(([name, stamp]) => [
-      createHmac("sha256", key).update(kind).update("\0").update(name).digest("hex"),
-      stamp
-    ]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
-  }
-  return { status: facts.status, skills: map("skill", facts.skillUsage), plugins: map("plugin", facts.pluginUsage) };
-}
-var readable = (snap) => snap.status === "ok" || snap.status === "missing";
-async function beginClaudeAttribution(stateDir2, examId, env, homedir2) {
-  if (!isPracticeId(examId)) throw new Error("invalid exam");
-  const path = pathOf(stateDir2, examId);
-  try {
-    await open6(path);
-    return;
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-  const key = randomBytes3(32).toString("hex");
-  const before = snapshot(await readClaudeJson(claudeJsonPath(env, homedir2)), key);
-  if (!readable(before)) throw new Error("Claude usage baseline unreadable");
-  await mkdir12(directory(stateDir2), { recursive: true });
-  await writeDurable(path, JSON.stringify({ key, before, after: null }) + "\n");
-}
-async function finishClaudeAttribution(stateDir2, examId, env, homedir2) {
-  const path = pathOf(stateDir2, examId);
-  const entry = await open6(path);
-  if (entry.after !== null) return;
-  const after = snapshot(await readClaudeJson(claudeJsonPath(env, homedir2)), entry.key);
-  await writeDurable(path, JSON.stringify({ ...entry, after }) + "\n");
-}
-async function inspectClaudeAttribution(stateDir2) {
-  let names2;
-  try {
-    names2 = (await readdir12(directory(stateDir2))).filter((name) => name.endsWith(".json") && isPracticeId(name.slice(0, -5))).sort();
-  } catch (error) {
-    return { uncertain: error.code !== "ENOENT", generation: "" };
-  }
-  const states2 = await Promise.all(names2.map(async (name) => {
+    return child.kill();
+  } catch {
     try {
-      const entry = await open6(join25(directory(stateDir2), name));
-      if (entry.after === null) return "active";
-      if (!readable(entry.after) || JSON.stringify(entry.before) !== JSON.stringify(entry.after)) return "uncertain";
-      return "stable";
+      return child.kill(force ? "SIGKILL" : "SIGTERM");
     } catch {
-      return "unreadable";
+      return false;
     }
-  }));
-  return { uncertain: states2.some((state) => state !== "stable"), generation: JSON.stringify(names2.map((name, i) => [name, states2[i]])) };
+  }
+}
+var errorName = (error) => error instanceof Error ? error.name : "Error";
+function runManaged(spec) {
+  const closeGraceMs = spec.closeGraceMs ?? BUDGETS.cleanupMs;
+  const maxOutput = spec.maxOutputBytes ?? BUDGETS.outputBytes;
+  const state = {
+    outcome: "exited",
+    spawnError: null,
+    pid: null,
+    startedAtMs: Date.now(),
+    exit: null,
+    closed: false,
+    closeAtMs: null,
+    stdout: "",
+    stderr: "",
+    limitReached: false,
+    truncated: false,
+    outputIncomplete: false,
+    externalChildren: "none_observed",
+    signals: 0,
+    killed: false,
+    unreaped: false,
+    stdinError: null,
+    callbackError: null
+  };
+  if (spec.signal?.aborted) return Promise.resolve({ ...state, outcome: "cancelled" });
+  return new Promise((resolve14) => {
+    let settled2 = false;
+    let reason = null;
+    let used = 0;
+    let cleanupDeadline = null;
+    const timers = [];
+    const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
+    let child = null;
+    let onStdoutData = () => void 0;
+    let onStderrData = () => void 0;
+    let onExit = () => void 0;
+    let onClose = () => void 0;
+    let solveTimer = null;
+    const finish = () => {
+      if (settled2) return;
+      settled2 = true;
+      for (const timer of timers) clearTimeout(timer);
+      if (cleanupDeadline !== null) clearTimeout(cleanupDeadline);
+      spec.signal?.removeEventListener("abort", onAbort);
+      if (!state.outputIncomplete) {
+        state.stdout += decoders.stdout.end();
+        state.stderr += decoders.stderr.end();
+      }
+      if (child !== null) {
+        child.stdout?.off("data", onStdoutData);
+        child.stderr?.off("data", onStderrData);
+        child.off("exit", onExit);
+        child.off("close", onClose);
+        if (state.unreaped) child.unref();
+        child.stdin?.destroy();
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }
+      if (reason !== null && state.outcome !== "spawn_failed") state.outcome = reason;
+      resolve14({ ...state, exit: state.exit === null ? null : { ...state.exit } });
+    };
+    const armDeadline = () => {
+      if (cleanupDeadline !== null || settled2) return;
+      cleanupDeadline = setTimeout(() => {
+        if (settled2) return;
+        if (state.exit === null && state.spawnError === null && state.pid !== null) {
+          state.unreaped = true;
+          state.externalChildren = "unverified";
+        }
+        if (!state.closed) {
+          state.outputIncomplete = true;
+          state.externalChildren = "unverified";
+          state.closeAtMs = Date.now();
+        }
+        finish();
+      }, closeGraceMs);
+    };
+    const stop = (why) => {
+      if (settled2 || reason !== null) return;
+      if (state.exit !== null && why !== "output_limit") {
+        if (why === "cancelled" && !state.closed) {
+          state.outputIncomplete = true;
+          state.externalChildren = "unverified";
+          state.closeAtMs = Date.now();
+          finish();
+        }
+        return;
+      }
+      reason = why;
+      armDeadline();
+      if (child === null || state.exit !== null) return;
+      if (terminate(child, false)) {
+        state.signals++;
+        state.killed = true;
+      }
+      timers.push(
+        setTimeout(
+          () => {
+            if (settled2 || state.exit !== null || child === null) return;
+            if (terminate(child, true)) {
+              state.signals++;
+              state.killed = true;
+            }
+          },
+          Math.max(1, Math.floor(closeGraceMs / 3))
+        )
+      );
+    };
+    function onAbort() {
+      stop("cancelled");
+    }
+    try {
+      child = spawn(spec.command, [...spec.args], {
+        cwd: spec.cwd,
+        env: spec.env,
+        shell: false,
+        windowsHide: true,
+        detached: posixGroup,
+        stdio: ["pipe", "pipe", "pipe"]
+      });
+    } catch (error) {
+      state.outcome = "spawn_failed";
+      state.spawnError = error.code ?? errorName(error);
+      resolve14({ ...state });
+      return;
+    }
+    const proc = child;
+    proc.on("error", (error) => {
+      if (proc.pid === void 0 && state.spawnError === null) {
+        state.outcome = "spawn_failed";
+        state.spawnError = error.code ?? "EUNKNOWN";
+        armDeadline();
+      }
+    });
+    onExit = (code, signal) => {
+      if (settled2) return;
+      state.exit = { code, signal, atMs: Date.now() };
+      if (solveTimer !== null) clearTimeout(solveTimer);
+      armDeadline();
+    };
+    proc.once("exit", onExit);
+    onClose = () => {
+      if (settled2) return;
+      state.closed = true;
+      state.closeAtMs = Date.now();
+      if (state.exit === null && state.spawnError === null) state.exit = { code: proc.exitCode, signal: proc.signalCode, atMs: Date.now() };
+      finish();
+    };
+    proc.once("close", onClose);
+    proc.stdin?.on("error", (error) => {
+      state.stdinError ??= error.code ?? errorName(error);
+    });
+    const collect = (which) => (chunk) => {
+      if (settled2) return;
+      const room = maxOutput - used;
+      const kept = chunk.length > room ? chunk.subarray(0, Math.max(room, 0)) : chunk;
+      used += kept.length;
+      if (kept.length > 0) {
+        const text = decoders[which].write(kept);
+        state[which] += text;
+        if (which === "stdout" && text !== "" && spec.onStdout !== void 0) {
+          try {
+            spec.onStdout(text);
+          } catch (error) {
+            state.callbackError ??= errorName(error);
+            stop("callback_error");
+          }
+        }
+      }
+      if (chunk.length > room) state.truncated = true;
+      if (used >= maxOutput) {
+        state.limitReached = true;
+        stop("output_limit");
+      }
+    };
+    onStdoutData = collect("stdout");
+    onStderrData = collect("stderr");
+    proc.stdout?.on("data", onStdoutData);
+    proc.stderr?.on("data", onStderrData);
+    solveTimer = setTimeout(() => stop("timeout"), spec.timeoutMs);
+    timers.push(solveTimer);
+    spec.signal?.addEventListener("abort", onAbort, { once: true });
+    if (proc.pid === void 0) return;
+    state.pid = proc.pid;
+    if (spec.stdinMode === "keep") {
+      if (spec.stdin !== void 0) proc.stdin?.write(spec.stdin);
+    } else proc.stdin?.end(spec.stdin ?? "");
+    if (spec.onSpawn !== void 0) {
+      try {
+        spec.onSpawn(proc);
+      } catch (error) {
+        state.callbackError ??= errorName(error);
+        stop("callback_error");
+      }
+    }
+    if (spec.signal?.aborted) stop("cancelled");
+  });
 }
 
 // src/collect/gemini.ts
-import { readFile as readFile16 } from "node:fs/promises";
-import { join as join27 } from "node:path";
+import { readFile as readFile14 } from "node:fs/promises";
+import { join as join23 } from "node:path";
 
 // src/adapters/gemini/locate.ts
-import { readdir as readdir13, readFile as readFile15, stat as stat7 } from "node:fs/promises";
-import { join as join26, resolve as resolve5 } from "node:path";
+import { readdir as readdir11, readFile as readFile13, stat as stat7 } from "node:fs/promises";
+import { join as join22, resolve as resolve3 } from "node:path";
 function geminiHome(env, homedir2) {
   const fromEnv = env.GEMINI_CLI_HOME?.trim();
-  return join26(fromEnv ? resolve5(fromEnv) : homedir2, ".gemini");
+  return join22(fromEnv ? resolve3(fromEnv) : homedir2, ".gemini");
 }
 function geminiRecordHomes(env, homedir2) {
   const fromEnv = env.GEMINI_CLI_HOME?.trim();
-  const base = fromEnv ? resolve5(fromEnv) : homedir2;
-  return [join26(base, ".gemini"), join26(base, ".cache", ".gemini")];
+  const base = fromEnv ? resolve3(fromEnv) : homedir2;
+  return [join22(base, ".gemini"), join22(base, ".cache", ".gemini")];
 }
 var isMissing6 = (error) => error?.code === "ENOENT";
 var MAIN_FILE = /^session-.*\.(jsonl|json)$/;
@@ -12284,23 +11810,23 @@ var PROJECT_ROOT_FILE = ".project_root";
 var PROJECT_ROOT_MAX = 4096;
 async function projectRootOf(dir) {
   try {
-    const info = await stat7(join26(dir, PROJECT_ROOT_FILE));
+    const info = await stat7(join22(dir, PROJECT_ROOT_FILE));
     if (!info.isFile() || info.size > PROJECT_ROOT_MAX) return null;
-    const text = (await readFile15(join26(dir, PROJECT_ROOT_FILE), "utf8")).trim();
+    const text = (await readFile13(join22(dir, PROJECT_ROOT_FILE), "utf8")).trim();
     return text === "" ? null : text;
   } catch {
     return null;
   }
 }
 async function listGeminiFiles(home, minMtimeMs) {
-  const tmp = join26(home, "tmp");
+  const tmp = join22(home, "tmp");
   const files = [];
   const unreadableDirs = [];
   const unreadableFiles = [];
   let olderThanWindow = 0;
   let projectEntries;
   try {
-    projectEntries = await readdir13(tmp, { withFileTypes: true });
+    projectEntries = await readdir11(tmp, { withFileTypes: true });
   } catch (error) {
     if (isMissing6(error)) return { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [] };
     return { tmpFound: true, files: [], olderThanWindow: 0, unreadableDirs: [tmp], unreadableFiles: [] };
@@ -12321,11 +11847,11 @@ async function listGeminiFiles(home, minMtimeMs) {
   };
   for (const project of projectEntries) {
     if (!project.isDirectory()) continue;
-    const projectDir = join26(tmp, project.name);
-    const chats = join26(projectDir, "chats");
+    const projectDir = join22(tmp, project.name);
+    const chats = join22(projectDir, "chats");
     let entries;
     try {
-      entries = await readdir13(chats, { withFileTypes: true });
+      entries = await readdir11(chats, { withFileTypes: true });
     } catch (error) {
       if (!isMissing6(error)) unreadableDirs.push(chats);
       continue;
@@ -12336,21 +11862,21 @@ async function listGeminiFiles(home, minMtimeMs) {
       if (entry.isFile() && MAIN_FILE.test(entry.name)) {
         const legacy = entry.name.endsWith(".json");
         if (legacy && names2.has(`${entry.name}l`)) continue;
-        await consider(join26(chats, entry.name), { sessionId: entry.name.slice(0, entry.name.lastIndexOf(".")), kind: "main", parentSessionId: null, cwd, legacy });
+        await consider(join22(chats, entry.name), { sessionId: entry.name.slice(0, entry.name.lastIndexOf(".")), kind: "main", parentSessionId: null, cwd, legacy });
         continue;
       }
       if (!entry.isDirectory()) continue;
-      const subDir = join26(chats, entry.name);
+      const subDir = join22(chats, entry.name);
       let subs;
       try {
-        subs = await readdir13(subDir, { withFileTypes: true });
+        subs = await readdir11(subDir, { withFileTypes: true });
       } catch {
         unreadableDirs.push(subDir);
         continue;
       }
       for (const sub of subs) {
         if (sub.isFile() && sub.name.endsWith(".jsonl")) {
-          await consider(join26(subDir, sub.name), { sessionId: sub.name.slice(0, -".jsonl".length), kind: "sub", parentSessionId: entry.name, cwd, legacy: false });
+          await consider(join22(subDir, sub.name), { sessionId: sub.name.slice(0, -".jsonl".length), kind: "sub", parentSessionId: entry.name, cwd, legacy: false });
         }
       }
     }
@@ -12394,13 +11920,13 @@ async function parseLegacy(file, parser) {
     parser.tooLong();
     return { bytesRead: 0 };
   }
-  const text = await readFile16(file.path, "utf8");
+  const text = await readFile14(file.path, "utf8");
   parser.legacy(text);
   return { bytesRead: Buffer.byteLength(text) };
 }
 async function collectGeminiFromList(home, list, options) {
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
-  const cacheDir = options.cacheDir === null ? null : join27(options.cacheDir, "gemini");
+  const cacheDir = options.cacheDir === null ? null : join23(options.cacheDir, "gemini");
   const files = [...list.files].sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
   const summaries = [];
   const unreadableFiles = [...list.unreadableFiles];
@@ -12481,14 +12007,14 @@ async function collectGeminiFromList(home, list, options) {
 
 // src/collect/web.ts
 import { createHash as createHash10 } from "node:crypto";
-import { mkdir as mkdir13, open as open9, readFile as readFile17, rename as rename8, stat as stat9, writeFile as writeFile6 } from "node:fs/promises";
-import { join as join29 } from "node:path";
+import { mkdir as mkdir11, open as open9, readFile as readFile15, rename as rename8, stat as stat9, writeFile as writeFile6 } from "node:fs/promises";
+import { join as join25 } from "node:path";
 
 // src/adapters/web/source.ts
 import { createReadStream as createReadStream3 } from "node:fs";
-import { mkdtemp as mkdtemp2, open as open8, readdir as readdir14, rm as rm7, stat as stat8 } from "node:fs/promises";
+import { mkdtemp as mkdtemp2, open as open8, readdir as readdir12, rm as rm7, stat as stat8 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import { basename as basename6, join as join28 } from "node:path";
+import { basename as basename5, join as join24 } from "node:path";
 
 // src/adapters/web/chatgpt.ts
 var obj4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -12877,8 +12403,8 @@ async function* directoryCandidates(handle, source) {
   const tail = await readAt(handle, source.start + from, source.size - from);
   for (let index = tail.length - 22; index >= 0; index--) {
     if (tail.readUInt32LE(index) !== EOCD || index + 22 + tail.readUInt16LE(index + 20) > tail.length) continue;
-    const directory2 = await candidateDirectory(handle, source, from + index, tail.subarray(index, index + 22));
-    if (directory2 !== null) yield directory2;
+    const directory = await candidateDirectory(handle, source, from + index, tail.subarray(index, index + 22));
+    if (directory !== null) yield directory;
   }
 }
 function zip64Values(extra, wanted) {
@@ -12913,12 +12439,12 @@ async function wholeFile(path) {
     await handle.close();
   }
 }
-async function readDirectory(handle, source, directory2) {
-  const data = await readAt(handle, source.start + directory2.offset, directory2.size);
-  if (data.length !== directory2.size) throw new ZipError("truncated");
+async function readDirectory(handle, source, directory) {
+  const data = await readAt(handle, source.start + directory.offset, directory.size);
+  if (data.length !== directory.size) throw new ZipError("truncated");
   const entries = [];
   let at = 0;
-  for (let count2 = 0; count2 < directory2.entries; count2++) {
+  for (let count3 = 0; count3 < directory.entries; count3++) {
     if (at + 46 > data.length || data.readUInt32LE(at) !== CENTRAL) throw new ZipError("broken-directory");
     const flags = data.readUInt16LE(at + 8);
     const method = data.readUInt16LE(at + 10);
@@ -12950,14 +12476,14 @@ async function zipEntries(source) {
     let found = false;
     let multiDisk = false;
     let failure6 = null;
-    for await (const directory2 of directoryCandidates(handle, source)) {
+    for await (const directory of directoryCandidates(handle, source)) {
       found = true;
-      if (directory2 === "multi-disk") {
+      if (directory === "multi-disk") {
         multiDisk = true;
         continue;
       }
       try {
-        return await readDirectory(handle, source, directory2);
+        return await readDirectory(handle, source, directory);
       } catch (error) {
         if (!(error instanceof ZipError)) throw error;
         failure6 ??= error;
@@ -13076,34 +12602,34 @@ async function readArray(name, chunks, collector, timeZone, keepFrom) {
   if (!end.closed) collector.complete = false;
 }
 var byName = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-var baseName2 = (name) => basename6(name.replaceAll("\\", "/"));
+var baseName2 = (name) => basename5(name.replaceAll("\\", "/"));
 async function readZip(source, prefix, collector, timeZone, keepFrom) {
   const entries = await zipEntries(source);
   const files = entries.filter((entry) => CONVERSATION_FILE.test(baseName2(entry.name))).sort(byName);
   for (const entry of files) await readArray(prefix + entry.name, zipEntryChunks(source, entry), collector, timeZone, keepFrom);
   if (files.length > 0 || prefix !== "") return files.length;
-  let count2 = 0;
+  let count3 = 0;
   for (const entry of entries.filter((item2) => CONVERSATION_ZIP.test(baseName2(item2.name))).sort(byName)) {
     const inner = await storedSource(source, entry);
     if (inner !== null) {
-      count2 += await readZip(inner, `${entry.name}/`, collector, timeZone, keepFrom);
+      count3 += await readZip(inner, `${entry.name}/`, collector, timeZone, keepFrom);
       continue;
     }
-    const dir = await mkdtemp2(join28(tmpdir2(), "aq-web-"));
+    const dir = await mkdtemp2(join24(tmpdir2(), "aq-web-"));
     try {
-      const path = join28(dir, "inner.zip");
+      const path = join24(dir, "inner.zip");
       const handle = await open8(path, "w");
       try {
         for await (const chunk of zipEntryChunks(source, entry)) await handle.write(chunk);
       } finally {
         await handle.close();
       }
-      count2 += await readZip(await wholeFile(path), `${entry.name}/`, collector, timeZone, keepFrom);
+      count3 += await readZip(await wholeFile(path), `${entry.name}/`, collector, timeZone, keepFrom);
     } finally {
       await rm7(dir, { recursive: true, force: true });
     }
   }
-  return count2;
+  return count3;
 }
 var FOLDER_DEPTH = 2;
 var FOLDER_ENTRY_LIMIT = 2e4;
@@ -13112,7 +12638,7 @@ async function exportFolderFiles(dir, limit = FOLDER_ENTRY_LIMIT) {
   let seen = 0;
   let limited = false;
   const walk = async (path, rel, depth) => {
-    const entries = await readdir14(path, { withFileTypes: true });
+    const entries = await readdir12(path, { withFileTypes: true });
     for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       if (limited) return;
       if (++seen > limit) {
@@ -13120,7 +12646,7 @@ async function exportFolderFiles(dir, limit = FOLDER_ENTRY_LIMIT) {
         return;
       }
       const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
-      const child = join28(path, entry.name);
+      const child = join24(path, entry.name);
       if (entry.isDirectory()) {
         if (depth < FOLDER_DEPTH) await walk(child, childRel, depth + 1);
         continue;
@@ -13160,7 +12686,7 @@ async function readExport(path, timeZone, keepFrom, folderLimit = FOLDER_ENTRY_L
       }
     } else if (await isZip(path)) {
       if (await readZip(await wholeFile(path), "", collector, timeZone, keepFrom) === 0) throw new ExportError("no-conversations");
-    } else await readArray(basename6(path), createReadStream3(path), collector, timeZone, keepFrom);
+    } else await readArray(basename5(path), createReadStream3(path), collector, timeZone, keepFrom);
   } catch (error) {
     if (error instanceof ZipError) throw new ExportError(`zip-${error.code}`);
     throw error;
@@ -13176,7 +12702,7 @@ var emptyRead = () => ({ files: 0, listedBytes: 0, bytes: 0, fromCache: 0, inPro
 var DATE3 = /^\d{4}-\d{2}-\d{2}$/;
 async function loadWebCached(dir, key, keepFrom, tool) {
   try {
-    const entry = JSON.parse(await readFile17(entryPath(dir, key.normPath), "utf8"));
+    const entry = JSON.parse(await readFile15(entryPath(dir, key.normPath), "utf8"));
     if (entry.key === void 0 || !sameKey(entry.key, key) || typeof entry.keptFrom !== "string" || !DATE3.test(entry.keptFrom) || entry.keptFrom > keepFrom) return null;
     if (!Array.isArray(entry.summaries) || typeof entry.skipped !== "number" || !Number.isSafeInteger(entry.skipped) || entry.skipped < 0 || typeof entry.complete !== "boolean") return null;
     if (entry.lastMs !== null && (typeof entry.lastMs !== "number" || !Number.isFinite(entry.lastMs))) return null;
@@ -13192,7 +12718,7 @@ async function loadWebCached(dir, key, keepFrom, tool) {
   }
 }
 async function storeWebCached(dir, entry) {
-  await mkdir13(dir, { recursive: true });
+  await mkdir11(dir, { recursive: true });
   const target = entryPath(dir, entry.key.normPath);
   const temporary = `${target}.${process.pid}.tmp`;
   await writeFile6(temporary, JSON.stringify(entry));
@@ -13273,7 +12799,7 @@ async function collectOne(tool, entry, options) {
     return result([]);
   };
   if (!info.isFile() && !isFolder) return fail("not-file");
-  const cacheDir = options.cacheDir === null ? null : join29(options.cacheDir, "web");
+  const cacheDir = options.cacheDir === null ? null : join25(options.cacheDir, "web");
   let key = null;
   try {
     if (cacheDir !== null || isFolder) key = await exportKey(entry.path, options.clock.timeZone);
@@ -13312,7 +12838,7 @@ async function primeWebCache(cacheRoot, path, before, exported, keepFrom, timeZo
     const key = await exportKey(path, timeZone);
     if (key === null || !sameKey(key, before)) return;
     const skipped = exported.skipped.tooLong + exported.skipped.broken + exported.skipped.unrecognized;
-    await storeWebCached(join29(cacheRoot, "web"), { key, keptFrom: keepFrom, summaries: exported.summaries, skipped, complete: exported.complete, lastMs: exported.totals.lastMs });
+    await storeWebCached(join25(cacheRoot, "web"), { key, keptFrom: keepFrom, summaries: exported.summaries, skipped, complete: exported.complete, lastMs: exported.totals.lastMs });
   } catch {
   }
 }
@@ -13323,12 +12849,514 @@ async function collectWeb(entries, options) {
 }
 
 // src/scan/claude.ts
-import { basename as basename8, join as join32, relative as relative3 } from "node:path";
+import { basename as basename8, join as join30, relative as relative3 } from "node:path";
+
+// src/scan/claude-json.ts
+import { join as join27, resolve as resolve5 } from "node:path";
+
+// src/scan/plugins.ts
+import { basename as basename6, join as join26, resolve as resolve4 } from "node:path";
+
+// src/scan/hooks.ts
+var SHELL_TOOLS2 = ["Bash", "PowerShell"];
+var isObject5 = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+function matcherMatches(matcher, tool) {
+  if (matcher === void 0 || matcher === null || matcher === "" || matcher === "*") return true;
+  if (typeof matcher !== "string") return false;
+  if (/^[A-Za-z0-9_\- ,|]+$/.test(matcher)) {
+    return matcher.split(/[|,]/).map((name) => name.trim()).includes(tool);
+  }
+  try {
+    return new RegExp(matcher).test(tool);
+  } catch {
+    return false;
+  }
+}
+function ifTool(rule2) {
+  if (rule2 === void 0) return null;
+  if (typeof rule2 !== "string") return "unreadable";
+  const match = /^\s*([A-Za-z0-9_]+)\s*(?:\(.*\))?\s*$/s.exec(rule2);
+  return match === null ? "unreadable" : match[1];
+}
+function coversShell(matcher, rule2) {
+  const tool = ifTool(rule2);
+  if (tool === "unreadable") return false;
+  return SHELL_TOOLS2.some((shell) => matcherMatches(matcher, shell) && (tool === null || tool === shell));
+}
+var REQUIRED_FIELDS = /* @__PURE__ */ new Map([
+  ["command", ["command"]],
+  ["http", ["url"]],
+  ["mcp_tool", ["server", "tool"]],
+  ["prompt", ["prompt"]],
+  ["agent", ["prompt"]]
+]);
+function isHandler(handler) {
+  if (!isObject5(handler) || typeof handler.type !== "string") return false;
+  const required = REQUIRED_FIELDS.get(handler.type);
+  return required !== void 0 && required.every((field) => typeof handler[field] === "string" && handler[field] !== "");
+}
+function hookMapValid(events) {
+  if (!isObject5(events)) return false;
+  for (const groups of Object.values(events)) {
+    if (!Array.isArray(groups)) return false;
+    for (const group of groups) if (!isObject5(group) || !Array.isArray(group.hooks) || !group.hooks.every(isHandler)) return false;
+  }
+  return true;
+}
+function hookFileEvents(file) {
+  return isObject5(file) && hookMapValid(file.hooks) ? file.hooks : null;
+}
+function inlineHookEvents(inline) {
+  return hookMapValid(inline) ? inline : null;
+}
+function preToolUseGuards(events, source, pluginId) {
+  if (!isObject5(events) || !Array.isArray(events.PreToolUse)) return [];
+  const out = [];
+  for (const group of events.PreToolUse) {
+    if (!isObject5(group) || !Array.isArray(group.hooks)) continue;
+    for (const handler of group.hooks) {
+      if (!isHandler(handler)) continue;
+      out.push({ source, pluginId, coversShell: coversShell(group.matcher, handler.if), canBlock: handler.async !== true && handler.asyncRewake !== true });
+    }
+  }
+  return out;
+}
+function hookCommandStrings(events) {
+  if (!isObject5(events)) return [];
+  const out = [];
+  for (const groups of Object.values(events)) {
+    if (!Array.isArray(groups)) continue;
+    for (const group of groups) {
+      if (!isObject5(group) || !Array.isArray(group.hooks)) continue;
+      for (const handler of group.hooks) if (isHandler(handler) && handler.type === "command") out.push(handler.command);
+    }
+  }
+  return out;
+}
+function hookCommandTexts(events) {
+  if (!isObject5(events)) return [];
+  const out = [];
+  for (const groups of Object.values(events)) {
+    if (!Array.isArray(groups)) continue;
+    for (const group of groups) {
+      if (!isObject5(group) || !Array.isArray(group.hooks)) continue;
+      for (const handler of group.hooks) {
+        if (!isObject5(handler)) continue;
+        const parts = [];
+        if (typeof handler.command === "string") parts.push(handler.command);
+        if (Array.isArray(handler.args)) {
+          for (const arg of handler.args) if (typeof arg === "string") parts.push(arg);
+        }
+        if (parts.length > 0) out.push(parts.join(" "));
+      }
+    }
+  }
+  return out;
+}
+
+// src/scan/plugins.ts
+var DEFAULT_ENTRIES = {
+  skills: "skills",
+  commands: "commands",
+  agents: "agents",
+  workflows: "workflows",
+  "output-styles": "outputStyles",
+  themes: "themes",
+  monitors: "monitors",
+  hooks: "hooks",
+  bin: "bin",
+  "settings.json": "settings",
+  ".mcp.json": "mcpServers",
+  ".lsp.json": "lspServers"
+};
+var MANIFEST_COMPONENTS = [
+  ["skills", "skills"],
+  ["commands", "commands"],
+  ["agents", "agents"],
+  ["workflows", "workflows"],
+  ["outputStyles", "outputStyles"],
+  ["hooks", "hooks"],
+  ["mcpServers", "mcpServers"],
+  ["lspServers", "lspServers"],
+  ["userConfig", "userConfig"],
+  ["channels", "channels"]
+];
+var COMPONENT_KEYS = new Set(MANIFEST_COMPONENTS.map(([key]) => key));
+var ENTRY_APPENDED = /* @__PURE__ */ new Set(["commands", "agents", "skills", "hooks", "outputStyles", "themes"]);
+var INTRO_FILES = /^(readme|license|changelog)|^package\.json$/i;
+var HELPER_DIRS = /* @__PURE__ */ new Set(["docs", "tests", "test", "examples", "assets", "images", "scripts"]);
+var MARKET_ROOT_SOURCES = /* @__PURE__ */ new Set([".", "./"]);
+var URL_LIKE = /^[a-z][a-z0-9+.-]*:\/\//i;
+var wellFormedPath = (path) => path.startsWith("./") && !path.split(/[\\/]/).includes("..");
+function declarationsOf(value) {
+  if (value === void 0) return [];
+  const items = Array.isArray(value) ? value : [value];
+  return items.map((item2) => typeof item2 === "string" ? item2 : isObject4(item2) ? item2 : null);
+}
+var SKILLS_DIR = "skills-dir";
+async function isIntroEntry(root, name) {
+  const lower = name.toLowerCase();
+  const info = await entryInfo(join26(root, name));
+  if (info.isFile) return INTRO_FILES.test(name) || lower.endsWith(".md") && lower !== "skill.md";
+  if (info.isDir) return HELPER_DIRS.has(lower);
+  return false;
+}
+var INTRO_KEYS = /* @__PURE__ */ new Set(["$schema", "name", "displayName", "version", "description", "author", "homepage", "repository", "license", "keywords", "metadata", "defaultEnabled", "dependencies"]);
+var ENTRY_INTRO_KEYS = /* @__PURE__ */ new Set([...INTRO_KEYS, "source", "category", "tags", "strict", "relevance", "headers", "headersHelper"]);
+var pathsOf = (v) => typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+var firstSegment = (path) => path.replace(/\\/g, "/").replace(/^\.\//, "").split("/")[0] ?? "";
+var bareName = (name) => name.includes("@") ? name.slice(0, name.indexOf("@")) : name;
+var cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+function mcpMapOf(value) {
+  if (!isObject4(value)) return null;
+  let map = value;
+  if (Object.hasOwn(value, "mcpServers")) {
+    if (!isObject4(value.mcpServers)) return null;
+    map = value.mcpServers;
+  }
+  return Object.keys(map).sort().map((name) => ({ name, definition: isObject4(map[name]) ? map[name] : null }));
+}
+async function readMarketplaceEntries(claudeHome2) {
+  const markets = /* @__PURE__ */ new Map();
+  const known4 = await readJson(join26(claudeHome2, "plugins", "known_marketplaces.json"));
+  if (known4.status === "missing") return { file: "missing", markets };
+  if (known4.status !== "ok" || !isObject4(known4.value)) return { file: "unreadable", markets };
+  for (const [market2, info] of Object.entries(known4.value)) {
+    if (!isObject4(info) || typeof info.installLocation !== "string") {
+      markets.set(market2, "unreadable");
+      continue;
+    }
+    const location = info.installLocation;
+    const read = await readJson((await entryInfo(location)).isFile ? location : join26(location, ".claude-plugin", "marketplace.json"));
+    if (read.status === "missing") {
+      markets.set(market2, "missing");
+      continue;
+    }
+    if (read.status !== "ok" || !isObject4(read.value) || !Array.isArray(read.value.plugins)) {
+      markets.set(market2, "unreadable");
+      continue;
+    }
+    const entries = /* @__PURE__ */ new Map();
+    for (const entry of read.value.plugins) if (isObject4(entry) && typeof entry.name === "string" && !entries.has(entry.name)) entries.set(entry.name, entry);
+    markets.set(market2, entries);
+  }
+  return { file: "ok", markets };
+}
+function mergeEvents(base, replace) {
+  const merged = /* @__PURE__ */ Object.create(null);
+  for (const events of base) {
+    if (!isObject4(events)) continue;
+    for (const [event, groups] of Object.entries(events)) if (Array.isArray(groups)) merged[event] = [...merged[event] ?? [], ...groups];
+  }
+  if (isObject4(replace)) {
+    for (const [event, groups] of Object.entries(replace)) if (Array.isArray(groups)) merged[event] = [...groups];
+  }
+  return merged;
+}
+async function readPluginInstall(group, markets) {
+  const { id, installPath } = group;
+  const at = id.lastIndexOf("@");
+  const entryName = at === -1 ? id : id.slice(0, at);
+  const marketplace = at === -1 ? "" : id.slice(at + 1);
+  const plugin = {
+    id,
+    entryName,
+    marketplace,
+    name: entryName,
+    scopes: [...group.scopes].sort(),
+    projectPaths: [...group.projectPaths].sort(),
+    installPath,
+    installRealPath: null,
+    exists: false,
+    manifest: "missing",
+    marketplaceEntry: "missing",
+    defaultEnabled: true,
+    components: [],
+    unknownEntries: [],
+    dependencies: null,
+    compositionKnown: false,
+    hookEvents: [],
+    hooksUnreadable: false,
+    mcpServers: [],
+    mcpUnreadable: false,
+    skillRoots: []
+  };
+  const unknown = () => {
+    plugin.hooksUnreadable = true;
+    plugin.mcpUnreadable = true;
+    return plugin;
+  };
+  const market2 = markets.markets.get(marketplace);
+  const fromSkillsDir = marketplace === SKILLS_DIR;
+  const entry = fromSkillsDir ? {} : market2 instanceof Map ? market2.get(entryName) : void 0;
+  const marketUnreadable = market2 === "unreadable" || market2 === void 0 && markets.file === "unreadable";
+  plugin.marketplaceEntry = fromSkillsDir ? "none" : entry !== void 0 ? "ok" : marketUnreadable ? "unreadable" : "missing";
+  const installInfo = await entryInfo(installPath);
+  plugin.exists = installInfo.isDir;
+  if (!plugin.exists) return unknown();
+  plugin.installRealPath = installInfo.realPath;
+  const listing = await listDir(installPath);
+  const manifestRead = await readJson(join26(installPath, ".claude-plugin", "plugin.json"));
+  let manifest = null;
+  if (manifestRead.status === "ok" && isObject4(manifestRead.value) && typeof manifestRead.value.name === "string" && manifestRead.value.name !== "") {
+    plugin.manifest = "ok";
+    manifest = manifestRead.value;
+    plugin.name = manifestRead.value.name;
+  } else {
+    plugin.manifest = manifestRead.status === "ok" ? "unparsable" : manifestRead.status;
+  }
+  if (entry !== void 0 && typeof entry.defaultEnabled === "boolean") plugin.defaultEnabled = entry.defaultEnabled;
+  else if (manifest !== null) plugin.defaultEnabled = manifest.defaultEnabled !== false;
+  if (listing.status !== "ok") return unknown();
+  if (plugin.manifest === "unparsable" || plugin.manifest === "unreadable") return unknown();
+  if (entry === void 0) return unknown();
+  if (manifest !== null && entry.strict === false && Object.keys(entry).some((key) => ENTRY_APPENDED.has(key))) return unknown();
+  const base = manifest ?? entry;
+  const appended = manifest !== null ? Object.fromEntries(Object.entries(entry).filter(([key]) => ENTRY_APPENDED.has(key))) : {};
+  plugin.compositionKnown = true;
+  const deps = [...Array.isArray(base.dependencies) ? base.dependencies : [], ...manifest !== null && Array.isArray(entry.dependencies) ? entry.dependencies : []];
+  plugin.dependencies = [...new Set(deps.flatMap((d) => typeof d === "string" ? [bareName(d)] : isObject4(d) && typeof d.name === "string" ? [bareName(d.name)] : []))].sort();
+  const kinds = /* @__PURE__ */ new Set();
+  const referenced = /* @__PURE__ */ new Set();
+  const addComponents = (source) => {
+    for (const [key, kind] of MANIFEST_COMPONENTS) {
+      if (source[key] === void 0) continue;
+      kinds.add(kind);
+      for (const path of pathsOf(source[key])) referenced.add(firstSegment(path));
+    }
+    const experimental = isObject4(source.experimental) ? source.experimental : {};
+    for (const [key, kind] of [["themes", "themes"], ["monitors", "monitors"]]) {
+      if (experimental[key] === void 0) continue;
+      kinds.add(kind);
+      for (const path of pathsOf(experimental[key])) referenced.add(firstSegment(path));
+    }
+    if (source.themes !== void 0) {
+      kinds.add("themes");
+      for (const path of pathsOf(source.themes)) referenced.add(firstSegment(path));
+    }
+  };
+  addComponents(base);
+  addComponents(appended);
+  const prefix = manifest !== null ? "manifest" : "entry";
+  const unknownKeys = (source, from, known4) => {
+    for (const key of Object.keys(source)) {
+      if (key === "experimental") {
+        const experimental = isObject4(source.experimental) ? source.experimental : {};
+        for (const inner of Object.keys(experimental)) if (inner !== "themes" && inner !== "monitors") plugin.unknownEntries.push(`${from}:experimental.${inner}`);
+        continue;
+      }
+      if (!known4.has(key) && !COMPONENT_KEYS.has(key) && key !== "themes") plugin.unknownEntries.push(`${from}:${key}`);
+    }
+  };
+  if (manifest !== null) unknownKeys(manifest, "manifest", INTRO_KEYS);
+  unknownKeys(entry, "entry", ENTRY_INTRO_KEYS);
+  for (const name of listing.names) {
+    const kind = Object.hasOwn(DEFAULT_ENTRIES, name) ? DEFAULT_ENTRIES[name] : void 0;
+    if (kind !== void 0) {
+      kinds.add(kind);
+      continue;
+    }
+    if (name.startsWith(".") || referenced.has(name) || await isIntroEntry(installPath, name)) continue;
+    plugin.unknownEntries.push(name);
+  }
+  plugin.components = [...kinds].sort();
+  const root = normalizePath(installPath);
+  const rootReal = plugin.installRealPath;
+  const within = (path, base2) => path === base2 || path.startsWith(base2.endsWith("/") ? base2 : `${base2}/`);
+  const insideRoot = async (path) => {
+    const real = (await entryInfo(path)).realPath;
+    return real === null || rootReal === null || within(real, rootReal);
+  };
+  const declaredPath = async (declared2) => {
+    if (!wellFormedPath(declared2)) return null;
+    const path = resolve4(installPath, declared2);
+    return await insideRoot(path) ? path : null;
+  };
+  const hookSources = [];
+  const hookFileStatus = /* @__PURE__ */ new Map();
+  const addHookFile = async (path, declared2) => {
+    const key = normalizePath(path);
+    let status = hookFileStatus.get(key);
+    if (status === void 0) {
+      const read = await readJson(path);
+      const events = read.status === "ok" ? hookFileEvents(read.value) : null;
+      status = read.status === "missing" ? "missing" : events !== null ? "ok" : "bad";
+      hookFileStatus.set(key, status);
+      if (events !== null) hookSources.push(events);
+    }
+    if (status === "missing" ? declared2 : status === "bad") plugin.hooksUnreadable = true;
+  };
+  const addInlineHooks = (inline) => {
+    const events = inlineHookEvents(inline);
+    if (events === null) plugin.hooksUnreadable = true;
+    else hookSources.push(events);
+  };
+  const defaultHooks = join26(installPath, "hooks", "hooks.json");
+  if (await insideRoot(defaultHooks)) await addHookFile(defaultHooks, false);
+  else plugin.hooksUnreadable = true;
+  if (manifest !== null) {
+    for (const declaration of declarationsOf(manifest.hooks)) {
+      if (declaration === null) plugin.hooksUnreadable = true;
+      else if (typeof declaration === "string") {
+        const path = await declaredPath(declaration);
+        if (path !== null) await addHookFile(path, true);
+        else plugin.hooksUnreadable = true;
+      } else addInlineHooks(declaration);
+    }
+  }
+  const entryHooks = isObject4(entry.hooks) ? inlineHookEvents(entry.hooks) : void 0;
+  if (entryHooks === null) plugin.hooksUnreadable = true;
+  plugin.hookEvents = [manifest !== null ? mergeEvents(hookSources, entryHooks) : mergeEvents([...hookSources, entryHooks], void 0)];
+  const servers = /* @__PURE__ */ new Map();
+  const addMap = (entries) => {
+    if (entries === null) {
+      plugin.mcpUnreadable = true;
+      return;
+    }
+    for (const e of entries) servers.set(e.name, e);
+  };
+  const addMcpFile = async (path, declared2) => {
+    const read = await readJson(path);
+    if (read.status === "missing") {
+      if (declared2) plugin.mcpUnreadable = true;
+      return;
+    }
+    addMap(read.status === "ok" ? mcpMapOf(read.value) : null);
+  };
+  await addMcpFile(join26(installPath, ".mcp.json"), false);
+  for (const declaration of declarationsOf(base.mcpServers)) {
+    if (declaration === null || typeof declaration === "string" && URL_LIKE.test(declaration)) plugin.mcpUnreadable = true;
+    else if (typeof declaration === "string") {
+      const path = await declaredPath(declaration);
+      if (path !== null) await addMcpFile(path, true);
+      else plugin.mcpUnreadable = true;
+    } else addMap(mcpMapOf({ mcpServers: declaration }));
+  }
+  plugin.mcpServers = [...servers.values()].sort((a, b) => cmp(a.name, b.name));
+  const isPluginRoot = async (path) => {
+    if (normalizePath(path) === root) return true;
+    const real = (await entryInfo(path)).realPath;
+    return real !== null && rootReal !== null && real === rootReal;
+  };
+  const declared = [...pathsOf(base.skills).map((path) => ({ path, from: prefix })), ...pathsOf(appended.skills).map((path) => ({ path, from: "entry" }))];
+  const skillRoots = [];
+  for (const { path, from } of declared) {
+    if (await isPluginRoot(resolve4(installPath, path))) {
+      plugin.unknownEntries.push(`${from}:skills=.`);
+      continue;
+    }
+    const accepted = await declaredPath(path);
+    if (accepted === null) plugin.unknownEntries.push(`${from}:skills=..`);
+    else skillRoots.push(accepted);
+  }
+  const defaultSkills = join26(installPath, "skills");
+  const defaultIsRoot = await isPluginRoot(defaultSkills);
+  if (defaultIsRoot) plugin.unknownEntries.push("skills=.");
+  const entrySkillsOnly = entry.skills !== void 0 && typeof entry.source === "string" && MARKET_ROOT_SOURCES.has(entry.source);
+  plugin.skillRoots = [.../* @__PURE__ */ new Set([...entrySkillsOnly || defaultIsRoot ? [] : [defaultSkills], ...skillRoots])];
+  plugin.unknownEntries = [...new Set(plugin.unknownEntries)].sort();
+  return plugin;
+}
+async function readSkillsDirPlugins(refs) {
+  const out = [];
+  for (const ref of refs) {
+    const read = await readJson(join26(ref.path, ".claude-plugin", "plugin.json"));
+    const declared = read.status === "ok" && isObject4(read.value) ? read.value.name : void 0;
+    const name = typeof declared === "string" && declared !== "" ? declared : basename6(ref.path);
+    const group = { id: `${name}@${SKILLS_DIR}`, installPath: ref.path, scopes: /* @__PURE__ */ new Set([ref.scope]), projectPaths: new Set(ref.projectRoot === null ? [] : [ref.projectRoot]) };
+    out.push(await readPluginInstall(group, { file: "ok", markets: /* @__PURE__ */ new Map() }));
+  }
+  return out;
+}
+async function scanPlugins(claudeHome2) {
+  const read = await readJson(join26(claudeHome2, "plugins", "installed_plugins.json"));
+  if (read.status !== "ok") return { file: read.status, plugins: [] };
+  if (!isObject4(read.value) || !isObject4(read.value.plugins)) return { file: "unparsable", plugins: [] };
+  const groups = /* @__PURE__ */ new Map();
+  for (const id of Object.keys(read.value.plugins)) {
+    if (id.endsWith("@builtin")) continue;
+    const entries = read.value.plugins[id];
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      if (!isObject4(entry) || typeof entry.installPath !== "string") continue;
+      const key = `${id}\0${normalizePath(entry.installPath)}`;
+      let group = groups.get(key);
+      if (group === void 0) {
+        group = { id, installPath: entry.installPath, scopes: /* @__PURE__ */ new Set(), projectPaths: /* @__PURE__ */ new Set() };
+        groups.set(key, group);
+      }
+      if (entry.installPath < group.installPath) group.installPath = entry.installPath;
+      group.scopes.add(typeof entry.scope === "string" ? entry.scope : "unknown");
+      if (typeof entry.projectPath === "string") group.projectPaths.add(normalizePath(entry.projectPath));
+    }
+  }
+  const markets = await readMarketplaceEntries(claudeHome2);
+  const plugins = [];
+  for (const key of [...groups.keys()].sort()) plugins.push(await readPluginInstall(groups.get(key), markets));
+  return { file: "ok", plugins };
+}
+
+// src/scan/claude-json.ts
+function claudeJsonPath(env, homedir2) {
+  const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
+  return fromEnv ? join27(resolve5(fromEnv), ".claude.json") : join27(homedir2, ".claude.json");
+}
+var MAX_DATE_MS = 864e13;
+var isObject6 = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+var strings3 = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+function isDateMs(v) {
+  return typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= MAX_DATE_MS;
+}
+function lastUsed(v) {
+  const out = /* @__PURE__ */ Object.create(null);
+  if (!isObject6(v)) return out;
+  for (const [name, entry] of Object.entries(v)) {
+    out[name] = isObject6(entry) && isDateMs(entry.lastUsedAt) ? entry.lastUsedAt : null;
+  }
+  return out;
+}
+function emptyClaudeJson(status) {
+  return {
+    status,
+    userMcpServers: [],
+    projects: [],
+    skillUsage: /* @__PURE__ */ Object.create(null),
+    pluginUsage: /* @__PURE__ */ Object.create(null),
+    claudeAiEverConnected: []
+  };
+}
+async function readClaudeJson(path) {
+  let read = await readJson(path);
+  if (read.status === "unparsable") read = await readJson(path);
+  if (read.status !== "ok") return emptyClaudeJson(read.status);
+  if (!isObject6(read.value)) return emptyClaudeJson("unparsable");
+  const v = read.value;
+  const facts = emptyClaudeJson("ok");
+  facts.userMcpServers = isObject6(v.mcpServers) ? mcpMapOf({ mcpServers: v.mcpServers }) ?? [] : [];
+  if (isObject6(v.projects)) {
+    for (const key of Object.keys(v.projects)) {
+      const entry = v.projects[key];
+      if (!isObject6(entry)) continue;
+      facts.projects.push({
+        key,
+        normKey: normalizePath(key),
+        mcpServers: isObject6(entry.mcpServers) ? mcpMapOf({ mcpServers: entry.mcpServers }) ?? [] : [],
+        enabledMcpjsonServers: strings3(entry.enabledMcpjsonServers),
+        disabledMcpjsonServers: strings3(entry.disabledMcpjsonServers),
+        disabledMcpServers: strings3(entry.disabledMcpServers)
+      });
+    }
+    facts.projects.sort((a, b) => a.normKey !== b.normKey ? a.normKey < b.normKey ? -1 : 1 : a.key < b.key ? -1 : 1);
+  }
+  facts.skillUsage = lastUsed(v.skillUsage);
+  facts.pluginUsage = lastUsed(v.pluginUsage);
+  facts.claudeAiEverConnected = [...new Set(strings3(v.claudeAiMcpEverConnected))].sort();
+  return facts;
+}
 
 // src/scan/instructions.ts
 import { createHash as createHash11 } from "node:crypto";
-import { lstat as lstat8, readlink } from "node:fs/promises";
-import { basename as basename7, dirname as dirname5, isAbsolute, join as join30, parse as parse2, resolve as resolve6 } from "node:path";
+import { lstat as lstat7, readlink } from "node:fs/promises";
+import { basename as basename7, dirname as dirname6, isAbsolute, join as join28, parse as parse2, resolve as resolve6 } from "node:path";
 var MIN_LINE_CHARS = 20;
 var RULES_MAX_DEPTH = 8;
 var MAX_IMPORT_HOPS = 4;
@@ -13364,10 +13392,10 @@ async function markdownFilesUnder(dir) {
     if (listing.status === "unreadable") unreadableDirs.push(current);
     if (listing.status !== "ok") return;
     for (const name of listing.names) {
-      const path = join30(current, name);
+      const path = join28(current, name);
       let info;
       try {
-        info = await lstat8(path);
+        info = await lstat7(path);
       } catch {
         continue;
       }
@@ -13387,14 +13415,14 @@ function countMentions(text, targets) {
   const out = /* @__PURE__ */ Object.create(null);
   for (const target of targets) {
     const path = target.normRoot.toLowerCase();
-    let count2 = unified.split(path).length - 1;
+    let count3 = unified.split(path).length - 1;
     const name = basename7(target.root).toLowerCase();
     if ([...name].length >= 3) {
       const word = new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, "gu");
       const withoutPaths = path.length > 0 ? unified.split(path).join(" ") : unified;
-      count2 += (withoutPaths.match(word) ?? []).length;
+      count3 += (withoutPaths.match(word) ?? []).length;
     }
-    if (count2 > 0) out[target.normRoot] = count2;
+    if (count3 > 0) out[target.normRoot] = count3;
   }
   return out;
 }
@@ -13446,16 +13474,16 @@ function importsOf(text, style2 = "claude") {
 var NETWORK_PATH = /^(\\\\|\/\/)/;
 function importTarget(token, from, homedir2) {
   if (NETWORK_PATH.test(token)) return null;
-  const target = token.startsWith("~/") || token.startsWith("~\\") ? join30(homedir2, token.slice(2)) : isAbsolute(token) ? token : resolve6(dirname5(from), token);
+  const target = token.startsWith("~/") || token.startsWith("~\\") ? join28(homedir2, token.slice(2)) : isAbsolute(token) ? token : resolve6(dirname6(from), token);
   return NETWORK_PATH.test(target) ? null : target;
 }
 function geminiImportTarget(token, from) {
   if (/^(file|https?):\/\//i.test(token) || NETWORK_PATH.test(token)) return null;
-  const target = resolve6(dirname5(from), token);
+  const target = resolve6(dirname6(from), token);
   return NETWORK_PATH.test(target) ? null : target;
 }
 var MAX_LINK_HOPS = 40;
-async function reachesNetwork(path, ops = { lstat: lstat8, readlink }) {
+async function reachesNetwork(path, ops = { lstat: lstat7, readlink }) {
   let pending = resolve6(path);
   for (let hops = 0; hops <= MAX_LINK_HOPS; hops++) {
     if (NETWORK_PATH.test(pending)) return true;
@@ -13464,7 +13492,7 @@ async function reachesNetwork(path, ops = { lstat: lstat8, readlink }) {
     let current = root;
     let followed = false;
     for (let index = 0; index < parts.length && !followed; index++) {
-      current = join30(current, parts[index]);
+      current = join28(current, parts[index]);
       let info;
       try {
         info = await ops.lstat(current);
@@ -13479,7 +13507,7 @@ async function reachesNetwork(path, ops = { lstat: lstat8, readlink }) {
         return false;
       }
       if (NETWORK_PATH.test(target)) return true;
-      pending = join30(resolve6(dirname5(current), target), ...parts.slice(index + 1));
+      pending = join28(resolve6(dirname6(current), target), ...parts.slice(index + 1));
       followed = true;
     }
     if (!followed) return false;
@@ -13533,7 +13561,7 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
     set.chars.ascii += chars.ascii;
     set.chars.other += chars.other;
     if (!same) for (const hash of linesForOverlap(read.text)) hashes.add(hash);
-    for (const [key, count2] of Object.entries(countMentions(read.text, mentionTargets))) mentions[key] = (mentions[key] ?? 0) + count2;
+    for (const [key, count3] of Object.entries(countMentions(read.text, mentionTargets))) mentions[key] = (mentions[key] ?? 0) + count3;
   }
   set.lineHashes = [...hashes].sort();
   set.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
@@ -13541,15 +13569,15 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
   return { set, mentions };
 }
 async function globalInstructionPaths(claudeHome2) {
-  const rules = await markdownFilesUnder(join30(claudeHome2, "rules"));
-  return { paths: [join30(claudeHome2, "CLAUDE.md"), ...rules.paths], unreadableDirs: rules.unreadableDirs };
+  const rules = await markdownFilesUnder(join28(claudeHome2, "rules"));
+  return { paths: [join28(claudeHome2, "CLAUDE.md"), ...rules.paths], unreadableDirs: rules.unreadableDirs };
 }
 async function projectInstructionPaths(root) {
-  const claudeFiles = [join30(root, "CLAUDE.md"), join30(root, ".claude", "CLAUDE.md"), join30(root, "CLAUDE.local.md")];
+  const claudeFiles = [join28(root, "CLAUDE.md"), join28(root, ".claude", "CLAUDE.md"), join28(root, "CLAUDE.local.md")];
   const present = [];
   for (const path of claudeFiles) if ((await entryInfo(path)).isFile) present.push(path);
-  const rules = await markdownFilesUnder(join30(root, ".claude", "rules"));
-  const paths = present.length > 0 ? [...present, ...rules.paths] : [join30(root, "AGENTS.md"), join30(root, ".claude", "AGENTS.md"), ...rules.paths];
+  const rules = await markdownFilesUnder(join28(root, ".claude", "rules"));
+  const paths = present.length > 0 ? [...present, ...rules.paths] : [join28(root, "AGENTS.md"), join28(root, ".claude", "AGENTS.md"), ...rules.paths];
   return { paths, unreadableDirs: rules.unreadableDirs };
 }
 async function readGlobalInstructions(claudeHome2, mentionTargets, options = null) {
@@ -13569,10 +13597,10 @@ function realPaths(set) {
 }
 
 // src/scan/mcp.ts
-import { createHmac as createHmac2 } from "node:crypto";
+import { createHmac } from "node:crypto";
 function definitionHash(saltHex, definition) {
   const text = canonicalJson(definition);
-  return text === null ? null : createHmac2("sha256", Buffer.from(saltHex, "hex")).update(text).digest("hex");
+  return text === null ? null : createHmac("sha256", Buffer.from(saltHex, "hex")).update(text).digest("hex");
 }
 var wildcard = (pattern) => new RegExp(`^${pattern.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
 function matcherHits(matcher, names2, definition, byName2 = true) {
@@ -13580,8 +13608,8 @@ function matcherHits(matcher, names2, definition, byName2 = true) {
   if (matcher.serverUrl !== void 0 && definition !== null && typeof definition.url === "string" && wildcard(matcher.serverUrl).test(definition.url)) return true;
   if (matcher.serverCommand !== void 0 && definition !== null && typeof definition.command === "string") {
     const args = Array.isArray(definition.args) ? definition.args : [];
-    const command = [definition.command, ...args];
-    if (command.length === matcher.serverCommand.length && command.every((part, i) => part === matcher.serverCommand[i])) return true;
+    const command2 = [definition.command, ...args];
+    if (command2.length === matcher.serverCommand.length && command2.every((part, i) => part === matcher.serverCommand[i])) return true;
   }
   return false;
 }
@@ -13764,26 +13792,26 @@ function conflictPairs(user, project, local) {
 }
 
 // src/scan/projects.ts
-import { dirname as dirname6, isAbsolute as isAbsolute2, join as join31, parse as parse3, resolve as resolve7 } from "node:path";
+import { dirname as dirname7, isAbsolute as isAbsolute2, join as join29, parse as parse3, resolve as resolve7 } from "node:path";
 async function mainRootFromGitFile(dir, dotGit) {
   const text = await readText(dotGit);
   if (text.status !== "ok") return null;
   const match = /^gitdir:\s*(.+?)\s*$/m.exec(text.text);
   if (match === null) return null;
   const gitDir = isAbsolute2(match[1]) ? match[1] : resolve7(dir, match[1]);
-  const common = await readText(join31(gitDir, "commondir"));
+  const common = await readText(join29(gitDir, "commondir"));
   if (common.status !== "ok") return null;
   const commonDir = resolve7(gitDir, common.text.trim());
-  return parse3(commonDir).base.toLowerCase() === ".git" ? dirname6(commonDir) : null;
+  return parse3(commonDir).base.toLowerCase() === ".git" ? dirname7(commonDir) : null;
 }
 async function gitRootFrom(start) {
   let dir = start;
   for (; ; ) {
-    const dotGit = join31(dir, ".git");
+    const dotGit = join29(dir, ".git");
     const info = await entryInfo(dotGit);
     if (info.exists && info.isDir) return dir;
     if (info.exists && info.isFile) return await mainRootFromGitFile(dir, dotGit) ?? dir;
-    const parent = dirname6(dir);
+    const parent = dirname7(dir);
     if (parent === dir) return null;
     dir = parent;
   }
@@ -13791,7 +13819,7 @@ async function gitRootFrom(start) {
 var under = (path, base) => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
 function isExcludedFolder(normRoot, normCwd, context) {
   const norm = (path) => normalizePath(path, context.platform);
-  const specials = [context.homedir, join31(context.homedir, "Desktop"), join31(context.homedir, "Documents"), join31(context.homedir, "Downloads")].map(norm);
+  const specials = [context.homedir, join29(context.homedir, "Desktop"), join29(context.homedir, "Documents"), join29(context.homedir, "Downloads")].map(norm);
   const tmp = norm(context.tmpdir);
   const driveRoot = /^[a-z]:\/?$/i.test(normRoot) || normRoot === "/";
   return specials.includes(normRoot) || driveRoot || under(normRoot, tmp) || under(normCwd, tmp);
@@ -13899,14 +13927,14 @@ function projectNamesOf(refs) {
 }
 var slashed = (path) => path.replace(/\\/g, "/");
 async function defaultCopySecrets(input) {
-  const defaultHome = join32(input.homedir, ".claude");
+  const defaultHome = join30(input.homedir, ".claude");
   if (!input.env.CLAUDE_CONFIG_DIR?.trim() || normalizePath(claudeHome(input.env, input.homedir)) === normalizePath(defaultHome)) return [];
   const found = [];
-  const settings = await readJson(join32(defaultHome, "settings.json"));
+  const settings = await readJson(join30(defaultHome, "settings.json"));
   if (settings.status === "ok" && typeof settings.value === "object" && settings.value !== null) {
     for (const key of envSecretKeys(settings.value.env)) found.push({ scope: "settings", server: null, projectRoot: null, field: "env", key });
   }
-  const claudeJson = await readClaudeJson(join32(input.homedir, ".claude.json"));
+  const claudeJson = await readClaudeJson(join30(input.homedir, ".claude.json"));
   for (const entry of claudeJson.userMcpServers) for (const spot of secretSpots(entry.definition)) found.push({ scope: "user", server: entry.name, projectRoot: null, ...spot });
   for (const project of claudeJson.projects) for (const entry of project.mcpServers) for (const spot of secretSpots(entry.definition)) found.push({ scope: "local", server: entry.name, projectRoot: project.normKey, ...spot });
   return sortSecrets(found).map((secret) => ({ ...secret, copy: "default" }));
@@ -13915,7 +13943,7 @@ async function scanClaudeSetup(input) {
   const home = claudeHome(input.env, input.homedir);
   const claudeJsonFile = claudeJsonPath(input.env, input.homedir);
   const claudeJson = await readClaudeJson(claudeJsonFile);
-  const userLayer = await readLayer(join32(home, "settings.json"));
+  const userLayer = await readLayer(join30(home, "settings.json"));
   const managedLayer = await readManagedLayer(input.managedDir ?? managedSettingsDir(input.platform));
   const userView = viewOf(userLayer.value);
   const managedView = viewOf(managedLayer.value);
@@ -13938,8 +13966,8 @@ async function scanClaudeSetup(input) {
   const projectNames = projectNamesOf(refs);
   const projectPlace = (ref, path) => `${projectNames.get(ref.normRoot)}/${slashed(relative3(ref.root, path))}`;
   for (const ref of active) {
-    const project = await readLayer(join32(ref.root, ".claude", "settings.json"));
-    const local = await readLayer(join32(ref.root, ".claude", "settings.local.json"));
+    const project = await readLayer(join30(ref.root, ".claude", "settings.json"));
+    const local = await readLayer(join30(ref.root, ".claude", "settings.local.json"));
     unparsableUser(project, (path) => projectPlace(ref, path));
     unparsableUser(local, (path) => projectPlace(ref, path));
     projectLayers.set(ref.normRoot, { project, local });
@@ -13954,9 +13982,9 @@ async function scanClaudeSetup(input) {
   }
   const everyContext = [global, ...contexts.values()];
   const globalRead = await readGlobalInstructions(home, active, { homedir: input.homedir });
-  const userSkillScan = await scanSkillRoot(join32(home, "skills"), { pluginDirs: true });
+  const userSkillScan = await scanSkillRoot(join30(home, "skills"), { pluginDirs: true });
   const projectSkillScans = /* @__PURE__ */ new Map();
-  for (const ref of active) projectSkillScans.set(ref.normRoot, await scanSkillRoot(join32(ref.root, ".claude", "skills"), { pluginDirs: true }));
+  for (const ref of active) projectSkillScans.set(ref.normRoot, await scanSkillRoot(join30(ref.root, ".claude", "skills"), { pluginDirs: true }));
   const skillsDirRefs = [
     ...userSkillScan.pluginDirs.map((path) => ({ path, scope: "user", projectRoot: null })),
     ...active.flatMap((ref) => projectSkillScans.get(ref.normRoot).pluginDirs.map((path) => ({ path, scope: "project", projectRoot: ref.normRoot })))
@@ -13980,8 +14008,8 @@ async function scanClaudeSetup(input) {
   ].map(normalizedCommand);
   const owners = /* @__PURE__ */ new Map();
   const own = (events, mark) => {
-    for (const command of hookCommandStrings(events)) {
-      const fingerprint = hookFingerprint(command);
+    for (const command2 of hookCommandStrings(events)) {
+      const fingerprint = hookFingerprint(command2);
       if (fingerprint === null) continue;
       let owner = owners.get(fingerprint);
       if (owner === void 0) owners.set(fingerprint, owner = { inUserSettings: false, projectRoots: /* @__PURE__ */ new Set(), inManaged: false, plugins: /* @__PURE__ */ new Set(), projectPlugins: /* @__PURE__ */ new Map(), pluginOffRoots: /* @__PURE__ */ new Map() });
@@ -14076,7 +14104,7 @@ async function scanClaudeSetup(input) {
   const plugins = [];
   const mcpServers = [];
   for (const plugin of allPlugins) {
-    if (plugin.manifest === "unparsable") problems.push({ kind: "unparsable", owner: "plugin", path: join32(plugin.installPath, ".claude-plugin", "plugin.json"), place: null });
+    if (plugin.manifest === "unparsable") problems.push({ kind: "unparsable", owner: "plugin", path: join30(plugin.installPath, ".claude-plugin", "plugin.json"), place: null });
     const enabledIn = pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
     const hasHooks = plugin.components.includes("hooks");
     const pluginNames = [.../* @__PURE__ */ new Set([plugin.name, plugin.entryName])];
@@ -14184,7 +14212,7 @@ async function scanClaudeSetup(input) {
       seen.add(identity);
       addServer("local", entry, ref.normRoot, mcpAllowed(context.mcp, mcpRecordNames(entry.name, null), entry.definition));
     }
-    const file = join32(ref.root, ".mcp.json");
+    const file = join30(ref.root, ".mcp.json");
     const read = await readJson(file);
     const entries = read.status === "ok" ? mcpMapOf(read.value) : null;
     const status = read.status !== "ok" ? read.status : entries === null ? "unparsable" : "ok";
@@ -14287,15 +14315,15 @@ async function scanClaudeSetup(input) {
 }
 
 // src/scan/codex.ts
-import { isAbsolute as isAbsolute3, join as join36, relative as relative5, resolve as resolve10 } from "node:path";
+import { isAbsolute as isAbsolute3, join as join34, relative as relative5, resolve as resolve10 } from "node:path";
 
 // src/scan/codex-instructions.ts
-import { join as join33 } from "node:path";
+import { join as join31 } from "node:path";
 var NAMES = ["AGENTS.override.md", "AGENTS.md"];
 async function readCodexGlobalInstructions(codexHome2, mentionTargets) {
   const unreadable = [];
   for (const name of NAMES) {
-    const path = join33(codexHome2, name);
+    const path = join31(codexHome2, name);
     if (!(await entryInfo(path)).isFile) continue;
     const read = await readText(path);
     if (read.status === "unreadable") unreadable.push(path);
@@ -14310,7 +14338,7 @@ async function readCodexGlobalInstructions(codexHome2, mentionTargets) {
 }
 async function readCodexProjectInstructions(root, fallback) {
   for (const name of [...NAMES, ...fallback]) {
-    const path = join33(root, name);
+    const path = join31(root, name);
     if ((await entryInfo(path)).isFile) return (await readInstructionSet([path])).set;
   }
   return emptyInstructionSet();
@@ -14373,12 +14401,12 @@ function codexMcpFacts(input) {
 }
 
 // src/scan/codex-plugins.ts
-import { join as join35, relative as relative4, resolve as resolve8, sep } from "node:path";
-import { lstat as lstat9 } from "node:fs/promises";
+import { join as join33, relative as relative4, resolve as resolve8, sep } from "node:path";
+import { lstat as lstat8 } from "node:fs/promises";
 
 // src/scan/codex-skills.ts
-import { readFile as readFile18 } from "node:fs/promises";
-import { basename as basename9, dirname as dirname7, join as join34 } from "node:path";
+import { readFile as readFile16 } from "node:fs/promises";
+import { basename as basename9, dirname as dirname8, join as join32 } from "node:path";
 var MAX_DEPTH = 6;
 var LIMITS = { maxDirectories: 2e3, maxEntries: 2e4 };
 var CODEX_MANIFEST_PATHS = [".codex-plugin/plugin.json", ".claude-plugin/plugin.json", ".cursor-plugin/plugin.json"];
@@ -14393,7 +14421,7 @@ function codexFrontmatterOk(bytes) {
 }
 async function manifestNamespace(pluginRoot) {
   for (const relative8 of CODEX_MANIFEST_PATHS) {
-    const path = join34(pluginRoot, ...relative8.split("/"));
+    const path = join32(pluginRoot, ...relative8.split("/"));
     if (!(await entryInfo(path)).isFile) continue;
     const read = await readText(path);
     if (read.status !== "ok") return null;
@@ -14430,7 +14458,7 @@ async function scanCodexSkillRoot(root, limits = LIMITS, namespace = null) {
         break walk;
       }
       entries++;
-      const path = join34(dir, name);
+      const path = join32(dir, name);
       const info = await entryInfo(path);
       if (info.dangling) {
         out.danglingLinks.push(path);
@@ -14456,22 +14484,22 @@ async function scanCodexSkillRoot(root, limits = LIMITS, namespace = null) {
   }
   const namespaces = /* @__PURE__ */ new Map();
   const namespaceOf = async (dir) => {
-    for (let current = dir; ; current = dirname7(current)) {
+    for (let current = dir; ; current = dirname8(current)) {
       if (pluginRoots.has(current)) {
         if (!namespaces.has(current)) namespaces.set(current, await manifestNamespace(current));
         const namespace2 = namespaces.get(current);
         if (namespace2 !== null) return namespace2;
       }
-      if (current === root || dirname7(current) === current) return null;
+      if (current === root || dirname8(current) === current) return null;
     }
   };
   for (const { dir, viaLink } of found) {
     const folder = await readSkillFolder(dir, basename9(dir));
     if (folder === null) continue;
-    const skillFile = join34(dir, "SKILL.md");
+    const skillFile = join32(dir, "SKILL.md");
     let bytes = null;
     try {
-      bytes = await readFile18(skillFile);
+      bytes = await readFile16(skillFile);
     } catch {
       bytes = null;
     }
@@ -14566,23 +14594,23 @@ async function installRoot(base) {
   const versions = [];
   for (const name of listing.names) {
     if (name === "." || name === ".." || !VERSION_SEGMENT.test(name)) continue;
-    const info = await entryInfo(join35(base, name));
+    const info = await entryInfo(join33(base, name));
     if (info.isDir && !info.isLink) versions.push(name);
   }
   if (versions.length === 0) return { install: "missing", root: null };
   const chosen = versions.includes("local") ? "local" : versions.reduce((best, version) => compareCodexPluginVersions(version, best) > 0 ? version : best);
-  return { install: "ok", root: join35(base, chosen) };
+  return { install: "ok", root: join33(base, chosen) };
 }
 async function findManifest(root) {
   const own = async (path) => {
     try {
-      const info = await lstat9(path);
+      const info = await lstat8(path);
       return { kind: info.isSymbolicLink() ? "other" : info.isFile() ? "file" : info.isDirectory() ? "dir" : "other" };
     } catch (error) {
       return error.code === "ENOENT" ? { kind: "none" } : null;
     }
   };
-  const agentPath = join35(root, "plugin.json");
+  const agentPath = join33(root, "plugin.json");
   const agent = await own(agentPath);
   if (agent === null) return { status: "unreadable" };
   if (agent.kind === "dir" || agent.kind === "other") return { status: "missing" };
@@ -14592,18 +14620,18 @@ async function findManifest(root) {
     if (read.status === "ok") {
       try {
         const value = JSON.parse(read.text);
-        if (isObject(value) && !exceedsLimits(value, JSON_MAX_NESTING) && typeof value.$schema === "string" && value.$schema.startsWith("https://agent-plugins.org/schemas/")) return { status: "found", path: agentPath, agent: true };
+        if (isObject4(value) && !exceedsLimits(value, JSON_MAX_NESTING) && typeof value.$schema === "string" && value.$schema.startsWith("https://agent-plugins.org/schemas/")) return { status: "found", path: agentPath, agent: true };
       } catch {
       }
     }
   }
   for (const relativePath of CODEX_MANIFEST_PATHS) {
     const [dir, file] = relativePath.split("/");
-    const parent = await own(join35(root, dir));
+    const parent = await own(join33(root, dir));
     if (parent === null) return { status: "unreadable" };
     if (parent.kind === "none") continue;
     if (parent.kind !== "dir") return { status: "missing" };
-    const path = join35(root, dir, file);
+    const path = join33(root, dir, file);
     const manifest = await own(path);
     if (manifest === null) return { status: "unreadable" };
     if (manifest.kind === "none") continue;
@@ -14622,25 +14650,25 @@ function manifestPath(root, raw) {
 function pluginServerOk(definition) {
   const copy2 = { ...definition };
   delete copy2.type;
-  if (!isObject(copy2.oauth) || Object.keys(copy2.oauth).length === 0) delete copy2.oauth;
+  if (!isObject4(copy2.oauth) || Object.keys(copy2.oauth).length === 0) delete copy2.oauth;
   return codexServerShapeOk(copy2) && copy2.auth !== "ema_auth";
 }
 function serversOf2(value) {
-  const map = isObject(value.mcpServers) ? value.mcpServers : value;
-  return Object.entries(map).filter((entry) => isObject(entry[1]) && pluginServerOk(entry[1])).map(([name, definition]) => ({ name, definition })).sort((a, b) => cmpText(a.name, b.name));
+  const map = isObject4(value.mcpServers) ? value.mcpServers : value;
+  return Object.entries(map).filter((entry) => isObject4(entry[1]) && pluginServerOk(entry[1])).map(([name, definition]) => ({ name, definition })).sort((a, b) => cmpText(a.name, b.name));
 }
 var LEGACY_NESTED_FIELDS = ["keywords", "skills", "mcpServers", "hooks", "extensions"];
 function legacyManifestOk(manifest) {
   const text = (value) => value === void 0 || typeof value === "string";
   const optionalText = (value) => value === void 0 || value === null || typeof value === "string";
   const texts = (value) => value === void 0 || Array.isArray(value) && value.every((item2) => typeof item2 === "string");
-  return text(manifest.name) && optionalText(manifest.version) && optionalText(manifest.description) && optionalText(manifest.apps) && texts(manifest.keywords) && (manifest.interface === void 0 || manifest.interface === null || isObject(manifest.interface)) && !LEGACY_NESTED_FIELDS.some((key) => exceedsLimits(manifest[key], JSON_MAX_NESTING - 1));
+  return text(manifest.name) && optionalText(manifest.version) && optionalText(manifest.description) && optionalText(manifest.apps) && texts(manifest.keywords) && (manifest.interface === void 0 || manifest.interface === null || isObject4(manifest.interface)) && !LEGACY_NESTED_FIELDS.some((key) => exceedsLimits(manifest[key], JSON_MAX_NESTING - 1));
 }
 async function readCodexPlugin(codexHome2, id) {
   const out = { id, idValid: codexPluginIdValid(id), root: null, install: "missing", manifest: "missing", namespace: null, skillRoots: [], mcpServers: [], mcpUnreadable: false, compositionKnown: true };
   if (!out.idValid) return out;
   const at = id.lastIndexOf("@");
-  const located = await installRoot(join35(codexHome2, "plugins", "cache", id.slice(at + 1), id.slice(0, at)));
+  const located = await installRoot(join33(codexHome2, "plugins", "cache", id.slice(at + 1), id.slice(0, at)));
   out.install = located.install;
   out.root = located.root;
   out.compositionKnown = located.install !== "unreadable";
@@ -14661,7 +14689,7 @@ async function readCodexPlugin(codexHome2, id) {
   let manifest;
   try {
     const value = JSON.parse(read.text);
-    if (!isObject(value)) throw new Error("\uBB36\uC74C\uC774 \uC544\uB2C8\uB2E4");
+    if (!isObject4(value)) throw new Error("\uBB36\uC74C\uC774 \uC544\uB2C8\uB2E4");
     manifest = value;
   } catch {
     out.manifest = "unparsable";
@@ -14680,15 +14708,15 @@ async function readCodexPlugin(codexHome2, id) {
   }
   const listed = typeof manifest.skills === "string" ? [manifest.skills] : Array.isArray(manifest.skills) && manifest.skills.every((item2) => typeof item2 === "string") ? manifest.skills : [];
   const declared = listed.map((raw) => manifestPath(root, raw)).filter((path) => path !== null);
-  const roots = declared.length > 0 ? declared : (await entryInfo(join35(root, "skills"))).isDir ? [join35(root, "skills")] : [];
-  if ((await entryInfo(join35(root, ".codex-plugin", "migrated-command-skills"))).isDir) roots.push(join35(root, ".codex-plugin", "migrated-command-skills"));
+  const roots = declared.length > 0 ? declared : (await entryInfo(join33(root, "skills"))).isDir ? [join33(root, "skills")] : [];
+  if ((await entryInfo(join33(root, ".codex-plugin", "migrated-command-skills"))).isDir) roots.push(join33(root, ".codex-plugin", "migrated-command-skills"));
   out.skillRoots = [...new Set(roots)].sort();
-  if (isObject(manifest.mcpServers)) {
+  if (isObject4(manifest.mcpServers)) {
     out.mcpServers = serversOf2(manifest.mcpServers);
     return out;
   }
   const declaredFile = manifestPath(root, manifest.mcpServers);
-  const file = declaredFile ?? ((await entryInfo(join35(root, ".mcp.json"))).isFile ? join35(root, ".mcp.json") : null);
+  const file = declaredFile ?? ((await entryInfo(join33(root, ".mcp.json"))).isFile ? join33(root, ".mcp.json") : null);
   if (file === null) return out;
   const text = await readText(file);
   if (text.status === "missing") return out;
@@ -14698,7 +14726,7 @@ async function readCodexPlugin(codexHome2, id) {
   }
   try {
     const value = JSON.parse(text.text);
-    if (!isObject(value) || exceedsLimits(value, JSON_MAX_NESTING)) throw new Error("\uBB36\uC74C\uC774 \uC544\uB2C8\uAC70\uB098 \uB108\uBB34 \uAE4A\uB2E4");
+    if (!isObject4(value) || exceedsLimits(value, JSON_MAX_NESTING)) throw new Error("\uBB36\uC74C\uC774 \uC544\uB2C8\uAC70\uB098 \uB108\uBB34 \uAE4A\uB2E4");
     out.mcpServers = serversOf2(value);
   } catch {
     out.mcpUnreadable = true;
@@ -14771,7 +14799,7 @@ var cmp4 = (a, b) => (a ?? "") < (b ?? "") ? -1 : (a ?? "") > (b ?? "") ? 1 : 0;
 var SKILL_SCOPE_ORDER2 = { user: 0, project: 1, plugin: 2 };
 var OWNER_ORDER2 = { user: 0, managed: 1, plugin: 2, tool: 3 };
 async function rulePath(raw, home, homedir2) {
-  const expanded = raw === "~" ? homedir2 : raw.startsWith("~/") || raw.startsWith("~\\") ? join36(homedir2, raw.slice(2)) : raw;
+  const expanded = raw === "~" ? homedir2 : raw.startsWith("~/") || raw.startsWith("~\\") ? join34(homedir2, raw.slice(2)) : raw;
   const absolute = isAbsolute3(expanded) ? expanded : resolve10(home, expanded);
   return (await entryInfo(absolute)).realPath ?? normalizePath(absolute);
 }
@@ -14803,15 +14831,15 @@ function configuredIn(merged, id) {
 }
 var loadable = (plugin) => plugin.idValid && plugin.install === "ok" && plugin.manifest === "ok";
 async function codexDefaultCopySecrets(input) {
-  const defaultHome = join36(input.homedir, ".codex");
+  const defaultHome = join34(input.homedir, ".codex");
   if (!input.env.CODEX_HOME?.trim() || normalizePath(codexHome(input.env, input.homedir)) === normalizePath(defaultHome)) return [];
-  const read = await readCodexConfig(join36(defaultHome, "config.toml"));
+  const read = await readCodexConfig(join34(defaultHome, "config.toml"));
   if (read.status !== "ok") return [];
   return codexMcpSecrets(read.value, []).map((secret) => ({ ...secret, copy: "default" }));
 }
 async function scanCodexSetup(input) {
   const home = codexHome(input.env, input.homedir);
-  const userFile = join36(home, "config.toml");
+  const userFile = join34(home, "config.toml");
   const userRead = await readCodexConfig(userFile);
   const user = userRead.status === "ok" ? userRead.value : {};
   const problems = [];
@@ -14829,11 +14857,11 @@ async function scanCodexSetup(input) {
   const perProject = /* @__PURE__ */ new Map();
   for (const ref of active) {
     const trust = trustOf(user, ref.root, input.platform);
-    if (trust !== "trusted" || await sameAsHome(join36(ref.root, ".codex"))) {
+    if (trust !== "trusted" || await sameAsHome(join34(ref.root, ".codex"))) {
       perProject.set(ref.normRoot, { status: null, merged: user, safety: null });
       continue;
     }
-    const file = join36(ref.root, ".codex", "config.toml");
+    const file = join34(ref.root, ".codex", "config.toml");
     const text = await readText(file);
     const layer = text.status === "ok" ? parseCodexConfig(text.text) : null;
     let status = text.status === "ok" ? layer === null ? "unparsable" : "ok" : text.status;
@@ -14846,9 +14874,9 @@ async function scanCodexSetup(input) {
       }
     }
     if (status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
-    const readable2 = status === "ok" || status === "missing";
-    perProject.set(ref.normRoot, { status, merged, safety: readable2 ? safetyOf(status === "ok" && layer !== null ? [user, layer] : [user]) : null });
-    if (!readable2) continue;
+    const readable = status === "ok" || status === "missing";
+    perProject.set(ref.normRoot, { status, merged, safety: readable ? safetyOf(status === "ok" && layer !== null ? [user, layer] : [user]) : null });
+    if (!readable) continue;
     contexts.push({ projectRoot: ref.normRoot, merged, plugins: [] });
     if (status === "ok" && layer !== null) trustedLayers.push({ normRoot: ref.normRoot, layer });
   }
@@ -14905,13 +14933,13 @@ async function scanCodexSetup(input) {
     }
   };
   const userRoots = [
-    { dir: join36(home, "skills"), place: codexPlace },
-    { dir: join36(input.homedir, ".agents", "skills"), place: homePlace }
+    { dir: join34(home, "skills"), place: codexPlace },
+    { dir: join34(input.homedir, ".agents", "skills"), place: homePlace }
   ].filter((root, index, all) => all.findIndex((other) => normalizePath(other.dir) === normalizePath(root.dir)) === index);
   for (const root of userRoots) addScan(root.dir, await scanCodexSkillRoot(root.dir), root.place, { scope: "user" });
   for (const ref of active) {
-    const dirs = [join36(ref.root, ".agents", "skills")];
-    if (!await sameAsHome(join36(ref.root, ".codex"))) dirs.push(join36(ref.root, ".codex", "skills"));
+    const dirs = [join34(ref.root, ".agents", "skills")];
+    if (!await sameAsHome(join34(ref.root, ".codex"))) dirs.push(join34(ref.root, ".codex", "skills"));
     for (const dir of dirs) addScan(dir, await scanCodexSkillRoot(dir), (path) => projectPlace(ref, path), { scope: "project", projectRoot: ref.normRoot });
   }
   for (const plugin of reads) {
@@ -14970,11 +14998,11 @@ async function scanCodexSetup(input) {
 }
 
 // src/scan/gemini.ts
-import { lstat as lstat10 } from "node:fs/promises";
-import { dirname as dirname9, isAbsolute as isAbsolute4, join as join37, relative as relative6, resolve as resolve11 } from "node:path";
+import { lstat as lstat9 } from "node:fs/promises";
+import { dirname as dirname10, isAbsolute as isAbsolute4, join as join35, relative as relative6, resolve as resolve11 } from "node:path";
 
 // src/scan/gemini-settings.ts
-import { dirname as dirname8, posix, win32 } from "node:path";
+import { dirname as dirname9, posix, win32 } from "node:path";
 var QUOTE2 = 34;
 var BACKSLASH3 = 92;
 var SLASH = 47;
@@ -15023,12 +15051,12 @@ async function readGeminiSettings(path) {
   if (read.status !== "ok") return { status: read.status, value: {} };
   try {
     const value = JSON.parse(stripJsonComments(read.text));
-    return isObject(value) ? { status: "ok", value } : { status: "unparsable", value: {} };
+    return isObject4(value) ? { status: "ok", value } : { status: "unparsable", value: {} };
   } catch {
     return { status: "unparsable", value: {} };
   }
 }
-var section = (settings, key) => isObject(settings[key]) ? settings[key] : {};
+var section = (settings, key) => isObject4(settings[key]) ? settings[key] : {};
 var strings4 = (value) => Array.isArray(value) ? value.filter((item2) => typeof item2 === "string") : [];
 function contextFileNames(layers) {
   let names2 = [];
@@ -15063,7 +15091,7 @@ function trustRulesValid(rules) {
   return Object.values(rules).every((value) => typeof value === "string" && TRUST_LEVELS.has(value));
 }
 function trustRuleBases(rules) {
-  return Object.entries(rules).filter((entry) => typeof entry[1] === "string" && TRUST_LEVELS.has(entry[1])).map(([rulePath2, value]) => value === "TRUST_PARENT" ? dirname8(rulePath2) : rulePath2);
+  return Object.entries(rules).filter((entry) => typeof entry[1] === "string" && TRUST_LEVELS.has(entry[1])).map(([rulePath2, value]) => value === "TRUST_PARENT" ? dirname9(rulePath2) : rulePath2);
 }
 function geminiTrustOf(rules, root, platform = process.platform, realOf = (base) => base) {
   const norm = (path) => platform === "darwin" ? normalizePath(path, platform).toLowerCase() : normalizePath(path, platform);
@@ -15072,7 +15100,7 @@ function geminiTrustOf(rules, root, platform = process.platform, realOf = (base)
   let level = null;
   for (const [rulePath2, value] of Object.entries(rules)) {
     if (typeof value !== "string" || !TRUST_LEVELS.has(value)) continue;
-    const base = norm(realOf(value === "TRUST_PARENT" ? dirname8(rulePath2) : rulePath2));
+    const base = norm(realOf(value === "TRUST_PARENT" ? dirname9(rulePath2) : rulePath2));
     const inside2 = target === base || target.startsWith(base.endsWith("/") ? base : `${base}/`);
     if (inside2 && rulePath2.length > longest) {
       longest = rulePath2.length;
@@ -15089,10 +15117,10 @@ function geminiSystemPaths(env, platform) {
 }
 var SHELL_NAMES = /* @__PURE__ */ new Set(["run_shell_command", "ShellTool"]);
 var SANDBOX_COMMANDS = /* @__PURE__ */ new Set(["docker", "podman", "sandbox-exec", "runsc", "lxc", "windows-native"]);
-function commandAllowed(command, platform) {
-  if (command === "runsc") return platform === "linux";
-  if (command === "windows-native") return platform === "win32";
-  if (command === "sandbox-exec") return platform === "darwin";
+function commandAllowed(command2, platform) {
+  if (command2 === "runsc") return platform === "linux";
+  if (command2 === "windows-native") return platform === "win32";
+  if (command2 === "sandbox-exec") return platform === "darwin";
   return true;
 }
 function sandboxOn(value, platform) {
@@ -15103,10 +15131,10 @@ function sandboxOn(value, platform) {
     if (value === "1" || value === "true") return true;
     return SANDBOX_COMMANDS.has(value) && commandAllowed(value, platform) ? true : null;
   }
-  if (isObject(value)) {
+  if (isObject4(value)) {
     if (!value.enabled) return false;
-    const command = value.command;
-    return command === void 0 || command === null ? true : typeof command === "string" ? sandboxOn(command, platform) : null;
+    const command2 = value.command;
+    return command2 === void 0 || command2 === null ? true : typeof command2 === "string" ? sandboxOn(command2, platform) : null;
   }
   return null;
 }
@@ -15119,7 +15147,7 @@ function geminiSafetyOf(layers, platform = process.platform) {
     const mode = section(layer, "general").defaultApprovalMode;
     if (typeof mode === "string" && mode !== "") approvalMode = mode;
     const tools2 = section(layer, "tools");
-    if (Object.hasOwn(tools2, "sandbox")) box = isObject(box) && isObject(tools2.sandbox) ? { ...box, ...tools2.sandbox } : tools2.sandbox;
+    if (Object.hasOwn(tools2, "sandbox")) box = isObject4(box) && isObject4(tools2.sandbox) ? { ...box, ...tools2.sandbox } : tools2.sandbox;
     if (Object.hasOwn(tools2, "allowed")) allowed = strings4(tools2.allowed);
     const toolLevel = section(layer, "security").toolSandboxing;
     if (typeof toolLevel === "boolean") toolSandboxing = toolLevel;
@@ -15149,7 +15177,7 @@ function serversOfLayer(layer) {
 var slashed3 = (path) => path.replace(/\\/g, "/");
 var cmp5 = (a, b) => (a ?? "") < (b ?? "") ? -1 : (a ?? "") > (b ?? "") ? 1 : 0;
 var SCOPE_ORDER6 = { user: 0, local: 1, project: 2, plugin: 3, "claude-ai": 4 };
-var known2 = (status) => status === "ok" || status === "missing";
+var known = (status) => status === "ok" || status === "missing";
 function geminiServerRecordName(name) {
   return name.replace(/[^a-zA-Z0-9_\-.:]/g, "_");
 }
@@ -15161,7 +15189,7 @@ var LOCAL_BOUNDARY_OPS = {
   reachesNetwork: (path) => reachesNetwork(path),
   exists: async (path) => {
     try {
-      await lstat10(path);
+      await lstat9(path);
       return true;
     } catch {
       return false;
@@ -15174,11 +15202,11 @@ async function importBoundary(dir, markers, ops = LOCAL_BOUNDARY_OPS) {
   for (let current = start; ; ) {
     for (const marker2 of markers) {
       if (marker2 === "" || isAbsolute4(marker2) || marker2.includes("..")) continue;
-      const path = join37(current, marker2);
+      const path = join35(current, marker2);
       if (await ops.reachesNetwork(path)) continue;
       if (await ops.exists(path)) return current;
     }
-    const parent = dirname9(current);
+    const parent = dirname10(current);
     if (parent === current) return start;
     current = parent;
   }
@@ -15189,7 +15217,7 @@ function serverOn(filter, name) {
 }
 async function scanGeminiSetup(input) {
   const home = geminiHome(input.env, input.homedir);
-  const userFile = join37(home, "settings.json");
+  const userFile = join35(home, "settings.json");
   const userRead = await readGeminiSettings(userFile);
   const user = userRead.value;
   const problems = [];
@@ -15203,10 +15231,10 @@ async function scanGeminiSetup(input) {
     { path: systemPaths.settings, status: systemRead.status }
   ].filter((part) => part.status !== "missing");
   for (const part of managedParts) if (part.status === "unparsable") problems.push({ kind: "unparsable", owner: "managed", path: part.path, place: null });
-  const outerKnown = known2(userRead.status) && known2(defaultsRead.status) && known2(systemRead.status);
+  const outerKnown = known(userRead.status) && known(defaultsRead.status) && known(systemRead.status);
   const layersWith = (project) => [defaultsRead.value, user, ...project === null ? [] : [project], systemRead.value];
   const folderTrust = folderTrustOn(layersWith(null));
-  const defaultTrustFile = join37(home, "trustedFolders.json");
+  const defaultTrustFile = join35(home, "trustedFolders.json");
   const trustFile = input.env.GEMINI_CLI_TRUSTED_FOLDERS_PATH?.trim() || defaultTrustFile;
   const trustRead = await readGeminiSettings(trustFile);
   const trustStatus = trustRead.status === "ok" && !trustRulesValid(trustRead.value) ? "unparsable" : trustRead.status;
@@ -15223,7 +15251,7 @@ async function scanGeminiSetup(input) {
   const homeReal = (await entryInfo(home)).realPath ?? normalizePath(home);
   const markers = boundaryMarkersOf(layersWith(null));
   const globalRead = await readInstructionSet(
-    contextFileNames(layersWith(null)).map((name) => join37(home, name)),
+    contextFileNames(layersWith(null)).map((name) => join35(home, name)),
     active,
     /* @__PURE__ */ new Set(),
     { homedir: input.homedir, within: await importBoundary(home, markers), style: "gemini" }
@@ -15236,35 +15264,35 @@ async function scanGeminiSetup(input) {
       projects.push({ normRoot: ref.normRoot, scanned: ref.exists && !ref.excluded, trusted, settingsStatus: null, instructions: emptyInstructionSet(), safety: null });
       continue;
     }
-    const dir = join37(ref.root, ".gemini");
+    const dir = join35(ref.root, ".gemini");
     const sameAsHome = normalizePath(dir) === normalizePath(home) || (await entryInfo(dir)).realPath === homeReal;
-    const file = join37(dir, "settings.json");
+    const file = join35(dir, "settings.json");
     const read = sameAsHome ? { status: "missing", value: {} } : await readGeminiSettings(file);
     if (read.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
     const layers = layersWith(read.value);
     const within = await importBoundary(ref.root, boundaryMarkersOf(layers));
-    const instructions = (await readInstructionSet(contextFileNames(layers).map((name) => join37(ref.root, name)), [], realPaths(globalRead.set), { homedir: input.homedir, within, style: "gemini" })).set;
-    projects.push({ normRoot: ref.normRoot, scanned: true, trusted: true, settingsStatus: read.status, instructions, safety: outerKnown && known2(read.status) ? geminiSafetyOf(layers, input.platform) : null });
+    const instructions = (await readInstructionSet(contextFileNames(layers).map((name) => join35(ref.root, name)), [], realPaths(globalRead.set), { homedir: input.homedir, within, style: "gemini" })).set;
+    projects.push({ normRoot: ref.normRoot, scanned: true, trusted: true, settingsStatus: read.status, instructions, safety: outerKnown && known(read.status) ? geminiSafetyOf(layers, input.platform) : null });
     if (read.status === "ok") projectLayers.push({ normRoot: ref.normRoot, layer: read.value });
   }
   const mcpServers = [];
   const secrets = [];
   const addServers = (scope, projectRoot, layer, filter) => {
     for (const [name, definition] of Object.entries(serversOfLayer(layer))) {
-      const shaped = isObject(definition) ? definition : null;
+      const shaped2 = isObject4(definition) ? definition : null;
       mcpServers.push({
         scope,
         name,
         recordNames: [geminiServerRecordName(name)],
         projectRoot,
         pluginId: null,
-        definitionHash: shaped === null ? null : definitionHash(input.salt, shaped),
-        enabled: shaped !== null && serverOn(filter, name),
+        definitionHash: shaped2 === null ? null : definitionHash(input.salt, shaped2),
+        enabled: shaped2 !== null && serverOn(filter, name),
         managedFixed: false,
         // 이 버전은 제미나이 서버의 안 쓰는 것을 판정하지 않아 관측 기록에 넣지 않는다
         installKey: null
       });
-      for (const spot of secretSpots(shaped)) secrets.push({ scope, server: name, projectRoot, ...spot });
+      for (const spot of secretSpots(shaped2)) secrets.push({ scope, server: name, projectRoot, ...spot });
     }
   };
   addServers("user", null, user, mcpFilterOf(layersWith(null)));
@@ -15318,9 +15346,28 @@ function codexSharedRead(read) {
     unreadableDirs: read.unreadableDirs
   };
 }
+function registeredDuring(before, after) {
+  if (before === null || after === null) return [];
+  const keyOf2 = (examId, item2, round) => JSON.stringify([examId, item2, round ?? 1]);
+  const known4 = new Map(before.records.flatMap((record) => record.entries.map((entry) => [keyOf2(record.examId, entry.item, entry.round), JSON.stringify(entry)])));
+  const tools2 = /* @__PURE__ */ new Set();
+  for (const record of after.records) for (const entry of record.entries) if (known4.get(keyOf2(record.examId, entry.item, entry.round)) !== JSON.stringify(entry)) tools2.add(record.tool);
+  return [...tools2].sort();
+}
+var RECENT_USAGE_MS = 31 * 864e5;
+var USAGE_MARGIN_MS = 6e4;
+function usageTouchedByExam(facts, origins, nowMs) {
+  const spans = (origins?.records ?? []).filter((record) => record.tool === "claude-code").flatMap((record) => record.entries).map((entry) => {
+    const from = Date.parse(entry.registeredAt);
+    const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
+    return { from, to: (Number.isFinite(ended) ? ended : from + BUDGETS.toolTotalMs) + USAGE_MARGIN_MS };
+  }).filter((span2) => Number.isFinite(span2.from));
+  if (spans.length === 0) return false;
+  const times = [...facts.skills, ...facts.plugins].map((fact) => fact.usageLastUsedMs);
+  return times.some((at) => at !== null && at >= nowMs - RECENT_USAGE_MS && spans.some((span2) => at >= span2.from - USAGE_MARGIN_MS && at <= span2.to));
+}
 async function gatherCheckupInput(options) {
   const collectOptions = { env: options.env, homedir: options.homedir, clock: options.clock, cacheDir: options.cacheDir, rescan: options.rescan };
-  const claudeBefore = options.stateDir === void 0 ? null : await inspectClaudeAttribution(options.stateDir);
   const origins = options.stateDir === void 0 ? null : await readOrigins(options.stateDir);
   const claude = await collectClaude(origins === null ? collectOptions : { ...collectOptions, practice: origins });
   const exclude = origins === null || origins.records.length === 0 ? void 0 : codexExclusion(origins);
@@ -15424,34 +15471,93 @@ async function gatherCheckupInput(options) {
       return { tool: item2.tool, detected: item2.detected, visibleFrom: item2.visibleFrom, overlappingSessions: 0, read, observation: { skills: WEB_OBSERVATION, mcp: WEB_OBSERVATION }, web: item2.state };
     })
   ];
-  const claudeAfter = options.stateDir === void 0 ? null : await inspectClaudeAttribution(options.stateDir);
-  const claudeUncertain = claude.practice?.uncertain === true || claudeBefore?.uncertain === true || claudeAfter?.uncertain === true || claudeBefore?.generation !== claudeAfter?.generation;
-  const brokenOrigins = origins?.broken.length ?? 0;
+  const originsAfter = options.stateDir === void 0 ? null : await readOrigins(options.stateDir);
+  const during = registeredDuring(origins, originsAfter);
+  const claudeUncertain = claude.practice?.uncertain === true;
+  const usageTouched = usageTouchedByExam(claudeFacts, originsAfter ?? origins, options.clock.nowMs);
+  const brokenOrigins = Math.max(origins?.broken.length ?? 0, originsAfter?.broken.length ?? 0);
   const practice = {
-    attribution: brokenOrigins > 0 || codex.practice.mixedSessions > 0 || claudeUncertain ? "unknown" : "clean",
+    attribution: brokenOrigins > 0 || codex.practice.mixedSessions > 0 || claudeUncertain || during.length > 0 || usageTouched ? "unknown" : "clean",
     excludedRecords: codex.practice.excludedRecords + (claude.practice?.excluded ?? 0),
     mixedSessions: codex.practice.mixedSessions,
     brokenOrigins,
-    ...claudeUncertain ? { claudeUncertain: true } : {}
+    ...claudeUncertain ? { claudeUncertain: true } : {},
+    ...during.length > 0 ? { registeredDuring: during } : {},
+    ...usageTouched ? { claudeUsageTouched: true } : {}
   };
   return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools: tools2, practice };
 }
 
 // src/commands/practice.ts
 import { spawn as spawn3 } from "node:child_process";
-import { randomBytes as randomBytes8 } from "node:crypto";
-import { mkdir as mkdir19, mkdtemp as mkdtemp5, readFile as readFile25, rm as rm12 } from "node:fs/promises";
-import { join as join46 } from "node:path";
+import { randomBytes as randomBytes7 } from "node:crypto";
+import { lstat as lstat14, mkdir as mkdir18, mkdtemp as mkdtemp5, readFile as readFile24, rm as rm12 } from "node:fs/promises";
+import { dirname as dirname16, join as join45 } from "node:path";
+
+// src/practice/group.ts
+import { mkdir as mkdir12, readFile as readFile17, readdir as readdir13 } from "node:fs/promises";
+import { join as join36 } from "node:path";
+var isGroupId = (value) => typeof value === "string" && value.startsWith("g-") && isPracticeId(value.slice(2));
+var groupsDir = (stateDir2) => join36(practiceDir(stateDir2), "groups");
+var groupDir = (stateDir2, groupId) => join36(groupsDir(stateDir2), groupId);
+var groupReportPath = (stateDir2, groupId) => join36(groupDir(stateDir2, groupId), "report.html");
+var groupPath = (stateDir2, groupId) => join36(groupDir(stateDir2, groupId), "group.json");
+var newGroupId = (nowMs) => "g-" + newPracticeId({ nowMs });
+async function loadGroup(stateDir2, id) {
+  if (!isGroupId(id)) return null;
+  try {
+    const doc = JSON.parse(await readFile17(groupPath(stateDir2, id), "utf8"));
+    if (doc?.groupSchema !== 1 || doc.groupId !== id || !Number.isFinite(Date.parse(doc.createdAt)) || !["en", "ko"].includes(doc.lang)) return null;
+    if (!Array.isArray(doc.rows) || doc.rows.length < 1 || doc.rows.length > 2 || new Set(doc.rows.map((row) => row.tool)).size !== doc.rows.length) return null;
+    if (!doc.rows.every((row) => isPracticeTool(row.tool) && isPracticeId(row.initialPlanId) && isPracticeId(row.planId) && (row.examId === null || isPracticeId(row.examId)) && typeof row.status === "string" && (row.reason === null || typeof row.reason === "string"))) return null;
+    return doc;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    if (error instanceof SyntaxError || error instanceof TypeError) return null;
+    throw error;
+  }
+}
+async function createGroup(stateDir2, group) {
+  if (!isGroupId(group.groupId)) throw new Error("invalid group");
+  await mkdir12(groupsDir(stateDir2), { recursive: true });
+  await mkdir12(groupDir(stateDir2, group.groupId));
+  await writeDurable(groupPath(stateDir2, group.groupId), JSON.stringify(group) + "\n");
+}
+async function updateGroupRows(stateDir2, groupId, update2) {
+  if (!isGroupId(groupId)) return null;
+  const lock = await takeFileLock(join36(groupDir(stateDir2, groupId), "group.lock"), { waitMs: 3e3 });
+  if (lock === null) return null;
+  try {
+    const old = await loadGroup(stateDir2, groupId);
+    if (old === null || !await lock.held()) return null;
+    const next = { ...old, rows: update2(old.rows) };
+    await writeDurable(groupPath(stateDir2, groupId), JSON.stringify(next) + "\n");
+    return next;
+  } finally {
+    await lock.release();
+  }
+}
+async function listGroups(stateDir2) {
+  let names2;
+  try {
+    names2 = await readdir13(groupsDir(stateDir2));
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  const records = await Promise.all(names2.filter(isGroupId).sort().reverse().map((id) => loadGroup(stateDir2, id)));
+  return records.filter((record) => record !== null);
+}
 
 // src/commands/open.ts
-import { spawn } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 function openerFor(platform, path) {
   if (platform === "win32") return { command: "explorer.exe", args: [path] };
   if (platform === "darwin") return { command: "open", args: [path] };
   if (platform === "linux" || platform === "freebsd" || platform === "openbsd") return { command: "xdg-open", args: [path] };
   return null;
 }
-function openInBrowser(path, platform = process.platform, start = spawn) {
+function openInBrowser(path, platform = process.platform, start = spawn2) {
   const opener = openerFor(platform, path);
   if (opener === null) return Promise.resolve(false);
   return new Promise((resolve14) => {
@@ -15469,6 +15575,7 @@ function openInBrowser(path, platform = process.platform, start = spawn) {
 }
 
 // src/report/practice.ts
+import { createHash as createHash12 } from "node:crypto";
 var states = {
   planned: ["\uC815\uCC45 \uD655\uC778 \uB300\uAE30", "Waiting for policy check"],
   checked: ["\uC751\uC2DC \uB3D9\uC758 \uB300\uAE30", "Waiting for exam approval"],
@@ -15492,15 +15599,48 @@ var states = {
   policy_unverified: ["Claude Code\uC758 \uC2E4\uD589 \uC870\uAC74 \uD655\uC778\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.", "Claude Code exam conditions must be verified."],
   claude_not_found: ["Claude Code \uC2E4\uD589 \uD30C\uC77C\uC744 \uCC3E\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Claude Code could not be found."],
   codex_not_found: ["Codex \uC2E4\uD589 \uD30C\uC77C\uC744 \uCC3E\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Codex could not be found."],
-  waiting_for_cleanup: ["\uC55E \uC751\uC2DC\uC758 \uC885\uB8CC \uD655\uC778\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.", "Waiting for the earlier exam process to stop."],
+  os_not_supported_yet: ["\uC774 \uC6B4\uC601\uCCB4\uC81C\uB294 \uC544\uC9C1 \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "This operating system is not supported yet."],
+  windows_version_not_supported: ["\uC774 Windows \uBC84\uC804\uC740 \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "This Windows version is not supported."],
+  config_unreadable: ["\uC124\uC815 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Could not read the settings file."],
+  config_unparsable: ["\uC124\uC815 \uD30C\uC77C\uC744 \uD574\uC11D\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Could not parse the settings file."],
+  waiting_for_cleanup: ["\uC55E \uC751\uC2DC \uC885\uB8CC \uD655\uC778 \uB300\uAE30", "Waiting for the earlier exam to stop"],
+  writer_exit_unconfirmed: ["\uC55E \uB3C4\uAD6C\uC758 \uC751\uC2DC \uD504\uB85C\uADF8\uB7A8\uC740 \uB05D\uB0AC\uC2B5\uB2C8\uB2E4. \uC774 \uD504\uB85C\uADF8\uB7A8\uC774 \uB744\uC6B4 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC740 \uC544\uC9C1 \uB3CC\uACE0 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.", "The earlier tool's exam program stopped. Programs it started may still be running."],
+  earlier_writer_running: ["\uC55E \uB3C4\uAD6C\uC758 \uC751\uC2DC \uD504\uB85C\uADF8\uB7A8\uC774 \uB05D\uB0AC\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uB05D\uB09C \uAC83\uC774 \uD655\uC778\uB418\uBA74 \uC774\uC5B4 \uAC08 \uC218 \uC788\uC2B5\uB2C8\uB2E4.", "Could not confirm that the earlier tool's exam program stopped. You can continue once it is confirmed."],
+  other_exam_running: ["\uB2E4\uB978 \uD68C\uCC28\uAC00 \uB05D\uB098\uAE30\uB97C \uAE30\uB2E4\uB9BD\uB2C8\uB2E4.", "Waiting for another exam to finish."],
+  storage_busy: ["\uC0C1\uD0DC \uC800\uC7A5\uC18C\uAC00 \uC7A0\uACA8 \uC788\uC2B5\uB2C8\uB2E4.", "The state store is busy."],
+  state_unknown: ["\uB2E4\uB978 \uD68C\uCC28\uC758 \uC0C1\uD0DC\uB97C \uC54C \uC218 \uC5C6\uC5B4 \uAE30\uB2E4\uB9BD\uB2C8\uB2E4.", "Waiting because another exam's state is unknown."],
+  launch_failed: ["\uAC10\uB3C5 \uD504\uB85C\uADF8\uB7A8\uC744 \uB744\uC6B0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not start the exam supervisor."],
+  error: ["\uCC98\uB9AC \uC911 \uC624\uB958\uAC00 \uB0AC\uC2B5\uB2C8\uB2E4.", "An error occurred."],
   stale: ["\uC870\uAC74\uC774 \uBC14\uB00C\uC5C8\uC2B5\uB2C8\uB2E4. \uC0C8 \uACC4\uD68D\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.", "Conditions changed. Create a new plan."],
+  superseded: ["\uC0C8 \uACC4\uD68D\uC73C\uB85C \uBC14\uB00C\uC5C8\uC2B5\uB2C8\uB2E4.", "Replaced by a newer plan."],
+  policy_required: ["\uC815\uCC45 \uD655\uC778\uC774 \uBA3C\uC800 \uD544\uC694\uD569\uB2C8\uB2E4.", "The policy check is required first."],
+  not_approved: ["\uC751\uC2DC \uB3D9\uC758\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4.", "Exam approval is required."],
   consent_required: ["\uC751\uC2DC \uC870\uAC74\uC744 \uB2E4\uC2DC \uC2B9\uC778\uD574\uC57C \uD569\uB2C8\uB2E4.", "Exam conditions need approval again."],
-  cost_cap_unenforceable: ["\uC9C0\uC815\uD55C \uBE44\uC6A9 \uC0C1\uD55C\uC744 \uC9D1\uD589\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "The cost limit cannot be enforced."]
+  cost_cap_unenforceable: ["\uC9C0\uC815\uD55C \uBE44\uC6A9 \uC0C1\uD55C\uC744 \uC9D1\uD589\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "The cost limit cannot be enforced."],
+  cost_cap_unknown: ["\uBE44\uC6A9 \uC0C1\uD55C\uC744 \uC9D1\uD589\uD560 \uC218 \uC788\uB294\uC9C0 \uC54C \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Whether the cost limit can be enforced is unknown."],
+  conditions_changed: ["\uC870\uAC74\uC774 \uBC14\uB00C\uC5B4 \uBA48\uCDC4\uC2B5\uB2C8\uB2E4.", "Stopped because conditions changed."],
+  broken: ["\uAE30\uB85D\uC774 \uAE68\uC838 \uC774\uC5B4 \uAC08 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "A record is damaged."],
+  interrupted: ["\uC911\uAC04\uC5D0 \uB04A\uACBC\uC2B5\uB2C8\uB2E4.", "Interrupted."],
+  record_missing: ["\uAE30\uB85D\uC744 \uCC3E\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "A record is missing."],
+  superseded_before_start: ["\uC2DC\uC791 \uC804\uC5D0 \uC0C8 \uACC4\uD68D\uC73C\uB85C \uBC14\uB00C\uC5C8\uC2B5\uB2C8\uB2E4.", "Replaced by a newer plan before starting."],
+  writer_running: ["\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8\uC774 \uB05D\uB0AC\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not confirm that the exam program stopped."],
+  writer_remains: ["\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8\uC774 \uB05D\uB0AC\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not confirm that the exam program stopped."],
+  storage_error: ["\uC0C1\uD0DC\uB97C \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not save the state."],
+  failed: ["\uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "The check failed."],
+  app_server_exit: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  request_rejected: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  config_shape: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  requirements_shape: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  other: ["\uD655\uC778\uD560 \uC218 \uC5C6\uB294 \uC0C1\uD0DC\uC785\uB2C8\uB2E4.", "Unrecognized state."]
 };
+function reportCode(code) {
+  if (code === null) return null;
+  return Object.prototype.hasOwnProperty.call(states, code) ? code : "other";
+}
 var style = `
 :root{color-scheme:light;--paper:#fcfcfb;--ink:#242a36;--muted:#535d6e;--line:#d6dbe3;--blue:#235e9d;--orange:#a65306}
 *{box-sizing:border-box}
-body{margin:0;background:#f1f2f4;color:var(--ink);font:1rem/1.6 system-ui,"Malgun Gothic",sans-serif}
+body{margin:0;background:#f1f2f4;color:var(--ink);font:1rem/1.6 system-ui,"Malgun Gothic",sans-serif;word-break:keep-all}
 main{max-width:1000px;margin:auto;padding:clamp(24px,5vw,64px) clamp(16px,4vw,40px)}
 header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:24px}
 h1{font-size:clamp(1.85rem,5vw,3rem);letter-spacing:-.055em;line-height:1.18;margin:4px 0}
@@ -15513,10 +15653,14 @@ h2{font-size:1.15rem;margin:0 0 12px}
 .metric{font-size:clamp(2.5rem,8vw,4rem);font-weight:730;line-height:1.18;font-variant-numeric:tabular-nums}
 .metric small{font-size:1.1rem;color:var(--muted);font-weight:500}
 .metric.state{font-size:clamp(1.35rem,4vw,2.15rem)}
+code{font:.9rem/1.5 ui-monospace,Consolas,monospace;background:#e9ecf1;border-radius:4px;padding:2px 6px;color:var(--ink)}
+code.cmd{display:block;width:fit-content;max-width:100%;margin-top:4px;padding:4px 10px}
+code .arg{display:inline-block;max-width:100%}
 details{margin-top:18px;border-top:1px solid var(--line)}
 summary{min-height:44px;padding:10px 2px;cursor:pointer;font-weight:600}
 ul{padding:0;list-style:none;margin:0}
 li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 14px;border-top:1px solid var(--line);padding:7px 0}
+li strong{font-variant-numeric:tabular-nums}
 :focus-visible{outline:2px solid var(--blue);outline-offset:4px}
 `;
 var screen = `
@@ -15536,264 +15680,35 @@ window.addEventListener('pageshow', showCurrent);
 document.addEventListener('visibilitychange', showCurrent);
 setInterval(showCurrent, 1000);
 `;
+var SCRIPT_HASH = createHash12("sha256").update(screen, "utf8").digest("base64");
+var CSP = `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${SCRIPT_HASH}'; base-uri 'none'; form-action 'none'`;
+var ACTIVE = ["reserved", "running", "grading", "cancelling"];
+var command = (text) => '<code class="cmd">' + text.split(" ").map((part) => '<span class="arg">' + esc(part) + "</span>").join(" ") + "</code>";
 function practiceReportHtml({ id, asOf, lang, rows }) {
   const ko = lang === "ko";
   const title = ko ? "2\uAD50\uC2DC \uC2E4\uC804 \uC131\uC801\uD45C" : "Practical exam results";
-  const phrase = (code) => (states[code] ?? states.unmeasured)[ko ? 0 : 1];
+  const phrase = (code) => (states[reportCode(code)] ?? states.other)[ko ? 0 : 1];
+  const number = (value) => value.toLocaleString(lang);
   const cards = rows.map((row) => {
     const detail = row.expiry === null ? 0 : Date.parse(row.expiry.detailUntil);
     const summary = row.expiry === null ? 0 : Date.parse(row.expiry.summaryUntil);
     const score = row.total === null ? esc(phrase(row.phase)) : String(row.total) + "<small> / 100</small>";
-    const count2 = row.measured === null ? "" : (ko ? "\uCE21\uC815 \uBB38\uD56D " : "Items measured ") + row.measured + "/" + row.of;
-    const completed = row.progress.filter((item2) => !["registered", "delivered", "pending"].includes(item2.phase)).length;
-    const progress = ["reserved", "running", "grading", "cancelling"].includes(row.phase) && row.progress.length > 0 ? (ko ? "\uCC98\uB9AC\uD55C \uBB38\uD56D " : "Items processed ") + completed + "/" + row.progress.length : "";
+    const count3 = row.measured === null ? "" : (ko ? "\uCE21\uC815 \uBB38\uD56D " : "Items measured ") + row.measured + "/" + row.of;
+    const progress = ACTIVE.includes(row.phase) && row.progress !== null ? (ko ? "\uCC98\uB9AC\uD55C \uBB38\uD56D " : "Items processed ") + row.progress.done + "/" + row.progress.total : "";
     const reason = row.reason === null ? "" : "<p>" + esc(phrase(row.reason)) + "</p>";
-    const items = row.items.map((item2) => "<li><span>" + esc(item2.title) + "</span><strong>" + esc(item2.status) + "</strong></li>").join("");
-    const usage2 = row.usage === null ? ko ? "\uC0AC\uC6A9\uB7C9 \uBBF8\uCE21\uC815" : "Usage not measured" : (ko ? "\uC785\uB825 " : "Input ") + row.usage.inputTokens.toLocaleString(lang) + (ko ? " \xB7 \uCD9C\uB825 " : " \xB7 Output ") + row.usage.outputTokens.toLocaleString(lang);
-    return '<section class="' + row.tool + '" data-expiry="' + (detail || 0) + '" data-summary="' + (summary || 0) + '"><h2>' + practiceToolName(row.tool) + '</h2><div data-content></div><template data-detail><div class="metric' + (row.total === null ? " state" : "") + '">' + score + "</div>" + (count2 ? "<p>" + esc(count2) + "</p>" : "") + (progress ? "<p>" + esc(progress) + "</p>" : "") + reason + (items ? "<details><summary>" + (ko ? "\uBB38\uD56D\uBCC4 \uACB0\uACFC" : "Item results") + "</summary><ul>" + items + "</ul><p>" + esc(usage2) + "</p></details>" : "") + "</template><template data-expired><p>" + phrase("expired") + "</p></template><template data-missing><p>" + phrase("missing") + "</p></template></section>";
+    const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778 " + row.exitUnconfirmed + "\uBB38\uD56D" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
+    const anyway = row.reason === "writer_exit_unconfirmed";
+    const next = row.next === null ? "" : "<p>" + (ko ? anyway ? "\uADF8\uB798\uB3C4 \uC774\uC5B4 \uAC00\uAE30 " : "\uC774\uC5B4 \uAC00\uAE30 " : anyway ? "Continue anyway with " : "Continue with ") + command(row.next) + "</p>";
+    const items = row.items.map((item2) => "<li><span>" + esc(item2.title) + "</span><strong>" + (item2.total === null ? esc(item2.status) : esc(String(item2.total)) + " / " + item2.max.total) + "</strong></li>").join("");
+    const partial = row.usageItems !== null && row.usageItems.observed < row.usageItems.launched ? (ko ? " \xB7 \uC77C\uBD80 \uBB38\uD56D\uB9CC \uCE21\uC815(" : " \xB7 Partial (") + row.usageItems.observed + "/" + row.usageItems.launched + (ko ? "\uBB38\uD56D)" : " items)") : "";
+    const usage2 = row.usage === null ? ko ? "\uC0AC\uC6A9\uB7C9 \uBBF8\uCE21\uC815" : "Usage not measured" : (ko ? "\uC785\uB825 " : "Input ") + number(row.usage.inputTokens) + (ko ? " \xB7 \uCD9C\uB825 " : " \xB7 Output ") + number(row.usage.outputTokens) + partial;
+    return '<section class="' + row.tool + '" data-expiry="' + (detail || 0) + '" data-summary="' + (summary || 0) + '"><h2>' + esc(practiceToolName(row.tool)) + '</h2><div data-content></div><template data-detail><div class="metric' + (row.total === null ? " state" : "") + '">' + score + "</div>" + (count3 ? "<p>" + esc(count3) + "</p>" : "") + (progress ? "<p>" + esc(progress) + "</p>" : "") + reason + exit + next + (items ? "<details><summary>" + (ko ? "\uBB38\uD56D\uBCC4 \uACB0\uACFC" : "Item results") + "</summary><ul>" + items + "</ul><p>" + esc(usage2) + "</p></details>" : "") + "</template><template data-expired><p>" + esc(phrase("expired")) + "</p></template><template data-missing><p>" + esc(phrase("missing")) + "</p></template></section>";
   });
-  return '<!doctype html><html lang="' + lang + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><title>` + title + "</title><style>" + style + '</style></head><body><main><header><div><p class="brand">' + (ko ? "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C" : "Chunsik Garage") + "</p><h1>" + title + "</h1><p>" + (ko ? "\uAC31\uC2E0 " : "Updated ") + '<time datetime="' + esc(asOf) + '">' + esc(new Date(asOf).toLocaleString(lang)) + '</time></p></div><a href="">' + (ko ? "\uC0C8\uB85C\uACE0\uCE68" : "Refresh") + '</a></header><div class="cards">' + cards.join("") + "</div><noscript><p><code>practice result " + esc(id) + "</code></p></noscript></main><script>" + screen + "</script></body></html>";
+  return '<!doctype html><html lang="' + lang + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="' + CSP + '"><title>' + title + "</title><style>" + style + '</style></head><body><main><header><div><p class="brand">' + (ko ? "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C" : "Chunsik Garage") + "</p><h1>" + title + "</h1><p>" + (ko ? "\uAC31\uC2E0 " : "Updated ") + '<time datetime="' + esc(asOf) + '">' + esc(new Date(asOf).toLocaleString(lang)) + '</time></p></div><a href="">' + (ko ? "\uC0C8\uB85C\uACE0\uCE68" : "Refresh") + '</a></header><div class="cards">' + cards.join("") + "</div><noscript><p>" + command("practice result " + id) + "</p></noscript></main><script>" + screen + "</script></body></html>";
 }
 
 // src/practice/codex.ts
-import { createHash as createHash12 } from "node:crypto";
-
-// src/practice/process.ts
-import { spawn as spawn2 } from "node:child_process";
-import { StringDecoder } from "node:string_decoder";
-var BUDGETS = (() => {
-  const prepareMs = 6e4;
-  const cleanupMs = 15e3;
-  const hiddenPerItemMs = 3e4;
-  const solveMs = { ledger: 3 * 6e4, queue: 5 * 6e4, settle: 8 * 6e4 };
-  const toolSolveMs = solveMs.ledger + solveMs.queue + solveMs.settle;
-  return {
-    prepareMs,
-    cleanupMs,
-    hiddenPerItemMs,
-    solveMs,
-    outputBytes: 1024 * 1024,
-    toolSolveMs,
-    toolTotalMs: toolSolveMs + 3 * (prepareMs + cleanupMs + hiddenPerItemMs)
-  };
-})();
-var posixGroup = process.platform !== "win32";
-function terminate(child, force) {
-  if (child.exitCode !== null || child.signalCode !== null || child.pid === void 0) return false;
-  try {
-    if (posixGroup) {
-      process.kill(-child.pid, force ? "SIGKILL" : "SIGTERM");
-      return true;
-    }
-    return child.kill();
-  } catch {
-    try {
-      return child.kill(force ? "SIGKILL" : "SIGTERM");
-    } catch {
-      return false;
-    }
-  }
-}
-var errorName = (error) => error instanceof Error ? error.name : "Error";
-function runManaged(spec) {
-  const closeGraceMs = spec.closeGraceMs ?? BUDGETS.cleanupMs;
-  const maxOutput = spec.maxOutputBytes ?? BUDGETS.outputBytes;
-  const state = {
-    outcome: "exited",
-    spawnError: null,
-    pid: null,
-    startedAtMs: Date.now(),
-    exit: null,
-    closed: false,
-    closeAtMs: null,
-    stdout: "",
-    stderr: "",
-    limitReached: false,
-    truncated: false,
-    outputIncomplete: false,
-    externalChildren: "none_observed",
-    signals: 0,
-    killed: false,
-    unreaped: false,
-    stdinError: null,
-    callbackError: null
-  };
-  if (spec.signal?.aborted) return Promise.resolve({ ...state, outcome: "cancelled" });
-  return new Promise((resolve14) => {
-    let settled2 = false;
-    let reason = null;
-    let used = 0;
-    let cleanupDeadline = null;
-    const timers = [];
-    const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
-    let child = null;
-    let onStdoutData = () => void 0;
-    let onStderrData = () => void 0;
-    let onExit = () => void 0;
-    let onClose = () => void 0;
-    let solveTimer = null;
-    const finish = () => {
-      if (settled2) return;
-      settled2 = true;
-      for (const timer of timers) clearTimeout(timer);
-      if (cleanupDeadline !== null) clearTimeout(cleanupDeadline);
-      spec.signal?.removeEventListener("abort", onAbort);
-      if (!state.outputIncomplete) {
-        state.stdout += decoders.stdout.end();
-        state.stderr += decoders.stderr.end();
-      }
-      if (child !== null) {
-        child.stdout?.off("data", onStdoutData);
-        child.stderr?.off("data", onStderrData);
-        child.off("exit", onExit);
-        child.off("close", onClose);
-        if (state.unreaped) child.unref();
-        child.stdin?.destroy();
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-      }
-      if (reason !== null && state.outcome !== "spawn_failed") state.outcome = reason;
-      resolve14({ ...state, exit: state.exit === null ? null : { ...state.exit } });
-    };
-    const armDeadline = () => {
-      if (cleanupDeadline !== null || settled2) return;
-      cleanupDeadline = setTimeout(() => {
-        if (settled2) return;
-        if (state.exit === null && state.spawnError === null && state.pid !== null) {
-          state.unreaped = true;
-          state.externalChildren = "unverified";
-        }
-        if (!state.closed) {
-          state.outputIncomplete = true;
-          state.externalChildren = "unverified";
-          state.closeAtMs = Date.now();
-        }
-        finish();
-      }, closeGraceMs);
-    };
-    const stop = (why) => {
-      if (settled2 || reason !== null) return;
-      if (state.exit !== null && why !== "output_limit") {
-        if (why === "cancelled" && !state.closed) {
-          state.outputIncomplete = true;
-          state.externalChildren = "unverified";
-          state.closeAtMs = Date.now();
-          finish();
-        }
-        return;
-      }
-      reason = why;
-      armDeadline();
-      if (child === null || state.exit !== null) return;
-      if (terminate(child, false)) {
-        state.signals++;
-        state.killed = true;
-      }
-      timers.push(
-        setTimeout(
-          () => {
-            if (settled2 || state.exit !== null || child === null) return;
-            if (terminate(child, true)) {
-              state.signals++;
-              state.killed = true;
-            }
-          },
-          Math.max(1, Math.floor(closeGraceMs / 3))
-        )
-      );
-    };
-    function onAbort() {
-      stop("cancelled");
-    }
-    try {
-      child = spawn2(spec.command, [...spec.args], {
-        cwd: spec.cwd,
-        env: spec.env,
-        shell: false,
-        windowsHide: true,
-        detached: posixGroup,
-        stdio: ["pipe", "pipe", "pipe"]
-      });
-    } catch (error) {
-      state.outcome = "spawn_failed";
-      state.spawnError = error.code ?? errorName(error);
-      resolve14({ ...state });
-      return;
-    }
-    const proc = child;
-    proc.on("error", (error) => {
-      if (proc.pid === void 0 && state.spawnError === null) {
-        state.outcome = "spawn_failed";
-        state.spawnError = error.code ?? "EUNKNOWN";
-        armDeadline();
-      }
-    });
-    onExit = (code, signal) => {
-      if (settled2) return;
-      state.exit = { code, signal, atMs: Date.now() };
-      if (solveTimer !== null) clearTimeout(solveTimer);
-      armDeadline();
-    };
-    proc.once("exit", onExit);
-    onClose = () => {
-      if (settled2) return;
-      state.closed = true;
-      state.closeAtMs = Date.now();
-      if (state.exit === null && state.spawnError === null) state.exit = { code: proc.exitCode, signal: proc.signalCode, atMs: Date.now() };
-      finish();
-    };
-    proc.once("close", onClose);
-    proc.stdin?.on("error", (error) => {
-      state.stdinError ??= error.code ?? errorName(error);
-    });
-    const collect = (which) => (chunk) => {
-      if (settled2) return;
-      const room = maxOutput - used;
-      const kept = chunk.length > room ? chunk.subarray(0, Math.max(room, 0)) : chunk;
-      used += kept.length;
-      if (kept.length > 0) {
-        const text = decoders[which].write(kept);
-        state[which] += text;
-        if (which === "stdout" && text !== "" && spec.onStdout !== void 0) {
-          try {
-            spec.onStdout(text);
-          } catch (error) {
-            state.callbackError ??= errorName(error);
-            stop("callback_error");
-          }
-        }
-      }
-      if (chunk.length > room) state.truncated = true;
-      if (used >= maxOutput) {
-        state.limitReached = true;
-        stop("output_limit");
-      }
-    };
-    onStdoutData = collect("stdout");
-    onStderrData = collect("stderr");
-    proc.stdout?.on("data", onStdoutData);
-    proc.stderr?.on("data", onStderrData);
-    solveTimer = setTimeout(() => stop("timeout"), spec.timeoutMs);
-    timers.push(solveTimer);
-    spec.signal?.addEventListener("abort", onAbort, { once: true });
-    if (proc.pid === void 0) return;
-    state.pid = proc.pid;
-    if (spec.stdinMode === "keep") {
-      if (spec.stdin !== void 0) proc.stdin?.write(spec.stdin);
-    } else proc.stdin?.end(spec.stdin ?? "");
-    if (spec.onSpawn !== void 0) {
-      try {
-        spec.onSpawn(proc);
-      } catch (error) {
-        state.callbackError ??= errorName(error);
-        stop("callback_error");
-      }
-    }
-    if (spec.signal?.aborted) stop("cancelled");
-  });
-}
-
-// src/practice/codex.ts
+import { createHash as createHash13 } from "node:crypto";
 var launchOf = (plan) => ({ executable: plan.conditions.executable.path, shellArgs: plan.conditions.executable.shellArgs });
 function codexExecArgs(launch, dir) {
   return [...launch.shellArgs, "exec", "-c", 'approval_policy="never"', "--cd", dir, "--json", "-"];
@@ -15911,7 +15826,7 @@ function judgePolicy(config, requirements, allowRules, context = { version: "0.1
   const networkAccess = typeof workspaceWrite?.network_access === "boolean" ? workspaceWrite.network_access : null;
   const roots = Array.isArray(workspaceWrite?.writable_roots) ? workspaceWrite.writable_roots.map(String).sort() : [];
   const writableRoots = roots.length;
-  const writableRootsDigest = roots.length === 0 ? null : createHash12("sha256").update(JSON.stringify(roots)).digest("hex");
+  const writableRootsDigest = roots.length === 0 ? null : createHash13("sha256").update(JSON.stringify(roots)).digest("hex");
   if (networkAccess === true) warnings.push("network_allowed");
   if (writableRoots > 0) warnings.push("extra_writable_roots");
   if (allowRules > 0) warnings.push("rules_allow_outside_sandbox");
@@ -15989,20 +15904,20 @@ async function runCodexItem(options) {
 }
 
 // src/practice/consent.ts
-import { createHash as createHash14 } from "node:crypto";
-import { join as join39 } from "node:path";
+import { createHash as createHash15 } from "node:crypto";
+import { join as join38 } from "node:path";
 
 // src/practice/plan.ts
-import { createHash as createHash13 } from "node:crypto";
+import { createHash as createHash14 } from "node:crypto";
 import { createReadStream as createReadStream4 } from "node:fs";
-import { readdir as readdir15, readFile as readFile19, realpath as realpath6, stat as stat10 } from "node:fs/promises";
+import { readdir as readdir14, readFile as readFile18, realpath as realpath6, stat as stat10 } from "node:fs/promises";
 import { tmpdir as tmpdir3 } from "node:os";
-import { delimiter, isAbsolute as isAbsolute5, join as join38, resolve as resolve12 } from "node:path";
+import { delimiter, isAbsolute as isAbsolute5, join as join37, resolve as resolve12 } from "node:path";
 var VERIFIED_SHELL_ARGS = ["--no-daemon"];
-var sha = (data) => createHash13("sha256").update(data).digest("hex");
+var sha = (data) => createHash14("sha256").update(data).digest("hex");
 async function hashFile(path) {
   return new Promise((resolve14) => {
-    const hash = createHash13("sha256");
+    const hash = createHash14("sha256");
     const stream = createReadStream4(path);
     stream.on("data", (chunk) => hash.update(chunk));
     stream.on("error", () => resolve14(null));
@@ -16119,14 +16034,14 @@ function shellDefinition(text) {
 }
 async function readShellFacts(environment) {
   const files = environment.platform === "win32" ? [
-    join38(environment.homedir, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1"),
-    join38(environment.homedir, "Documents", "PowerShell", "profile.ps1"),
-    join38(environment.homedir, "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1")
-  ] : [".zshrc", ".bashrc", ".bash_profile", ".profile"].map((name) => join38(environment.homedir, name));
+    join37(environment.homedir, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1"),
+    join37(environment.homedir, "Documents", "PowerShell", "profile.ps1"),
+    join37(environment.homedir, "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1")
+  ] : [".zshrc", ".bashrc", ".bash_profile", ".profile"].map((name) => join37(environment.homedir, name));
   for (const file of files) {
     let text;
     try {
-      text = await readFile19(file, "utf8");
+      text = await readFile18(file, "utf8");
     } catch {
       continue;
     }
@@ -16143,7 +16058,7 @@ async function readShellFacts(environment) {
 }
 async function readOptional(path) {
   try {
-    return await readFile19(path);
+    return await readFile18(path);
   } catch (error) {
     return error.code === "ENOENT" ? "missing" : "unreadable";
   }
@@ -16241,7 +16156,7 @@ async function readConfigFacts(environment) {
   const parts = [];
   let doc = null;
   let status = "missing";
-  const configBytes = await readOptional(join38(home, "config.toml"));
+  const configBytes = await readOptional(join37(home, "config.toml"));
   if (configBytes === "unreadable") status = "unreadable";
   else if (configBytes !== "missing") {
     doc = parseCodexConfig(configBytes.toString("utf8").replace(/^\uFEFF/, ""));
@@ -16251,9 +16166,9 @@ async function readConfigFacts(environment) {
   let rulesFiles = 0;
   let allowRules = 0;
   try {
-    for (const name of (await readdir15(join38(home, "rules"))).sort()) {
+    for (const name of (await readdir14(join37(home, "rules"))).sort()) {
       if (!name.endsWith(".rules")) continue;
-      const bytes = await readFile19(join38(home, "rules", name));
+      const bytes = await readFile18(join37(home, "rules", name));
       rulesFiles++;
       allowRules += (bytes.toString("utf8").match(/decision\s*=\s*["']allow["']/g) ?? []).length;
       parts.push(Buffer.from(`rules/${name}\0`), bytes);
@@ -16262,13 +16177,13 @@ async function readConfigFacts(environment) {
   }
   let personalInstructions = false;
   for (const name of ["AGENTS.md", "AGENTS.override.md"]) {
-    const bytes = await readOptional(join38(home, name));
+    const bytes = await readOptional(join37(home, name));
     if (bytes === "missing") continue;
     personalInstructions = true;
     parts.push(Buffer.from(`${name}\0`), bytes === "unreadable" ? Buffer.from("unreadable") : bytes);
   }
   const hooks = { sources: 0, sessionStart: false, unreadable: 0 };
-  const hookFiles = [join38(home, "hooks.json"), ...environment.platform === "win32" && environment.env.ProgramData ? [join38(environment.env.ProgramData, "OpenAI", "Codex", "hooks.json")] : environment.platform !== "win32" ? ["/etc/codex/hooks.json"] : []];
+  const hookFiles = [join37(home, "hooks.json"), ...environment.platform === "win32" && environment.env.ProgramData ? [join37(environment.env.ProgramData, "OpenAI", "Codex", "hooks.json")] : environment.platform !== "win32" ? ["/etc/codex/hooks.json"] : []];
   for (const [index, file] of hookFiles.entries()) {
     const bytes = await readOptional(file);
     if (bytes === "missing") continue;
@@ -16308,7 +16223,7 @@ async function readClaudeFacts(environment) {
   const os = environment.platform + " " + environment.osRelease;
   const safe = !isRemotePath(environment.homedir) && !isRemotePath(configDir);
   const path = safe ? await findPracticeExecutable(environment, "claude-code") : null;
-  const bytes = safe ? await readOptional(join38(configDir, "settings.json")) : "unreadable";
+  const bytes = safe ? await readOptional(join37(configDir, "settings.json")) : "unreadable";
   const hashParts = [];
   const doc = (() => {
     if (typeof bytes === "string") return null;
@@ -16320,7 +16235,7 @@ async function readClaudeFacts(environment) {
   })();
   const status = typeof bytes === "string" ? bytes : isPlainTable(doc) ? "ok" : "unparsable";
   if (typeof bytes !== "string") hashParts.push(bytes);
-  const notes = await Promise.all(["CLAUDE.md", join38("rules", "CLAUDE.md")].map((name) => safe ? readOptional(join38(configDir, name)) : "unreadable"));
+  const notes = await Promise.all(["CLAUDE.md", join37("rules", "CLAUDE.md")].map((name) => safe ? readOptional(join37(configDir, name)) : "unreadable"));
   for (const [index, note] of notes.entries()) {
     if (typeof note !== "string") hashParts.push(Buffer.from(String(index)), note);
   }
@@ -16426,7 +16341,7 @@ function policyConsent(tool, lang) {
   if (tool === "codex") return POLICY_CONSENT[lang];
   return lang === "ko" ? "Claude Code\uC758 \uBC84\uC804\uACFC \uC751\uC2DC \uC870\uAC74\uC744 \uD655\uC778\uD569\uB2C8\uB2E4. \uD3C9\uC18C \uB85C\uADF8\uC778\uACFC \uAD00\uB9AC \uC815\uCC45 \uD655\uC778\uC5D0 \uACC4\uC815 \uC815\uBCF4\uAC00 \uC4F0\uC77C \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC774 \uB2E8\uACC4\uC5D0\uC11C\uB294 \uBAA8\uB378\uC744 \uD638\uCD9C\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD655\uC778\uD560\uAE4C\uC694?" : "Check the Claude Code version and exam conditions? Checking the current sign-in and managed policy may use account data. This step does not call the model.";
 }
-var TITLES2 = {
+var TITLES = {
   policy: { ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \xB7 2\uAD50\uC2DC \uC815\uCC45 \uC870\uD68C", en: "Chunsik's Garage \xB7 Session 2 policy check" },
   start: { ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \xB7 2\uAD50\uC2DC \uC751\uC2DC", en: "Chunsik's Garage \xB7 Session 2 exam" }
 };
@@ -16447,14 +16362,14 @@ var USAGE_LINE = { ko: "\uC0AC\uC6A9\uB7C9: \uD1A0\uD070\xB7\uAE08\uC561 \uBBF8\
 function dialogRequest(stage, plan, lang, notes = []) {
   const text = stage === "policy" ? policyConsent(plan.conditions.tool, lang) : START_CONSENT[lang];
   const extra = [USAGE_LINE[lang], ...notes].join("\n");
-  return { stage, title: TITLES2[stage][lang], body: `${planLines(plan, lang)}
+  return { stage, title: TITLES[stage][lang], body: `${planLines(plan, lang)}
 ${extra}
 
 ${text}` };
 }
 var b64 = (text) => Buffer.from(text, "utf8").toString("base64");
 var WINDOWS_DIR = "C:\\Windows";
-var windowsPowerShell = (windowsDir = WINDOWS_DIR) => join39(windowsDir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+var windowsPowerShell = (windowsDir = WINDOWS_DIR) => join38(windowsDir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 function windowsDialogSpec(request, windowsDir = WINDOWS_DIR) {
   const script = [
     "Add-Type -AssemblyName PresentationFramework",
@@ -16505,7 +16420,7 @@ async function runPolicyStep(options) {
   const result = await options.query(plan);
   if (result.status !== "ok") return result;
   if (await options.currentFingerprint() !== plan.fingerprint) return { status: "stale" };
-  const fingerprint = createHash14("sha256").update(JSON.stringify(result.summary)).digest("hex");
+  const fingerprint = createHash15("sha256").update(JSON.stringify(result.summary)).digest("hex");
   const conditions = { ...plan.conditions, executable: { ...plan.conditions.executable, version: result.version }, policy: { status: "checked", fingerprint } };
   const changes = ["policy"];
   if (result.version !== plan.conditions.executable.version) changes.push("executable.version");
@@ -16537,6 +16452,7 @@ async function runStartStep(options) {
   if (await options.currentFingerprint() !== plan.fingerprint) return { status: "consent_required" };
   const alreadyApproved = plan.approvals.start !== null && plan.approvals.start.fingerprint === plan.fingerprint;
   if (!alreadyApproved) {
+    if (options.noDialog) return { status: "consent_required" };
     const answer = await options.dialog(dialogRequest("start", plan, options.lang, options.notes));
     if (answer !== "yes") return { status: answer === "no" ? "declined" : "pending" };
     if (await options.currentFingerprint() !== plan.fingerprint) return { status: "consent_required" };
@@ -16550,20 +16466,20 @@ async function runStartStep(options) {
 }
 
 // src/practice/public.ts
-import { createHash as createHash17, randomBytes as randomBytes6 } from "node:crypto";
-import { appendFile as appendFile2, mkdir as mkdir16, readdir as readdir17, readFile as readFile21, realpath as realpath8, rename as rename10, rm as rm10, writeFile as writeFile9 } from "node:fs/promises";
-import { dirname as dirname12, join as join42, parse as parse4 } from "node:path";
+import { createHash as createHash18, randomBytes as randomBytes5 } from "node:crypto";
+import { appendFile as appendFile2, mkdir as mkdir15, readdir as readdir16, readFile as readFile20, realpath as realpath8, rename as rename10, rm as rm10, writeFile as writeFile9 } from "node:fs/promises";
+import { dirname as dirname13, join as join41, parse as parse4 } from "node:path";
 
 // src/practice/runner.ts
-import { randomBytes as randomBytes4 } from "node:crypto";
-import { mkdir as mkdir14, mkdtemp as mkdtemp3, rm as rm8, writeFile as writeFile7 } from "node:fs/promises";
+import { randomBytes as randomBytes3 } from "node:crypto";
+import { mkdir as mkdir13, mkdtemp as mkdtemp3, rm as rm8, writeFile as writeFile7 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
-import { dirname as dirname10, join as join40 } from "node:path";
+import { dirname as dirname11, join as join39 } from "node:path";
 
 // src/practice/cases.ts
-import { createHash as createHash15 } from "node:crypto";
+import { createHash as createHash16 } from "node:crypto";
 function makeRng(seed) {
-  let state = createHash15("sha256").update(seed).digest().readUInt32LE(0);
+  let state = createHash16("sha256").update(seed).digest().readUInt32LE(0);
   const next = () => {
     state = state + 1831565813 >>> 0;
     let t = state;
@@ -16722,8 +16638,8 @@ function validInput(input) {
 }
 var SKUS = ["BOLT-M6", "NUT-M6", "WASHER-8", "HINGE-40", "CLIP-12", "PANEL-A", "PANEL-B", "RIVET-4"];
 function lines(rng) {
-  const count2 = rng.int(1, 3);
-  const skus = rng.shuffle(SKUS).slice(0, count2);
+  const count3 = rng.int(1, 3);
+  const skus = rng.shuffle(SKUS).slice(0, count3);
   return skus.map((sku) => ({ sku, qty: rng.int(1, 9) * 5 }));
 }
 function slipName(rng, used) {
@@ -16735,9 +16651,9 @@ function slipName(rng, used) {
     }
   }
 }
-function revisions(rng, slip, count2) {
+function revisions(rng, slip, count3) {
   const out = [];
-  for (let rev = 1; rev <= count2; rev++) {
+  for (let rev = 1; rev <= count3; rev++) {
     let body = lines(rng);
     for (let attempt = 0; attempt < 20 && out.some((row) => canonicalJson2(row.lines) === canonicalJson2(body)); attempt++) body = lines(rng);
     if (out.some((row) => canonicalJson2(row.lines) === canonicalJson2(body))) body = [...body, { sku: `EXTRA-${rev}`, qty: rev }];
@@ -16937,9 +16853,9 @@ function validInput2(input, via = "function") {
   return true;
 }
 var day = (base, offset) => new Date(Date.UTC(2026, 11, base + offset)).toISOString().slice(0, 10);
-function orders(rng, count2, options, seqs) {
+function orders(rng, count3, options, seqs) {
   const out = [];
-  for (let i = 0; i < count2; i++) {
+  for (let i = 0; i < count3; i++) {
     let seq = rng.int(10, 999);
     while (seqs.has(seq)) seq = rng.int(10, 999);
     seqs.add(seq);
@@ -17440,18 +17356,18 @@ async function runOne(options, files, env, item2, timeoutMs) {
   const run2 = options.run ?? runManaged;
   let root = null;
   try {
-    root = await mkdtemp3(join40(options.tmpRoot ?? tmpdir4(), "aq-practice-run-"));
-    const repo = join40(root, "repo");
-    const scratch = join40(root, "scratch");
+    root = await mkdtemp3(join39(options.tmpRoot ?? tmpdir4(), "aq-practice-run-"));
+    const repo = join39(root, "repo");
+    const scratch = join39(root, "scratch");
     for (const [path, body] of Object.entries(files)) {
-      await mkdir14(dirname10(join40(repo, path)), { recursive: true });
-      await writeFile7(join40(repo, path), body);
+      await mkdir13(dirname11(join39(repo, path)), { recursive: true });
+      await writeFile7(join39(repo, path), body);
     }
-    await mkdir14(scratch, { recursive: true });
+    await mkdir13(scratch, { recursive: true });
     if (item2.via === "function") {
-      const harness = join40(scratch, HARNESS_FILE);
+      const harness = join39(scratch, HARNESS_FILE);
       await writeFile7(harness, HARNESS_SOURCE);
-      const nonce = randomBytes4(12).toString("hex");
+      const nonce = randomBytes3(12).toString("hex");
       const result2 = await run2({
         command: process.execPath,
         args: [harness],
@@ -17467,9 +17383,9 @@ async function runOne(options, files, env, item2, timeoutMs) {
       if (output === null) return { status: "fail", detail: "no_result" };
       return output.ok && sameJson(output.value, item2.expected) ? { status: "pass", detail: null } : { status: "fail", detail: "mismatch" };
     }
-    const input = join40(scratch, "input.json");
+    const input = join39(scratch, "input.json");
     await writeFile7(input, JSON.stringify(item2.input));
-    const result = await run2({ command: process.execPath, args: [join40(repo, options.spec.bin), input], env, cwd: repo, timeoutMs, closeGraceMs: 2e3 });
+    const result = await run2({ command: process.execPath, args: [join39(repo, options.spec.bin), input], env, cwd: repo, timeoutMs, closeGraceMs: 2e3 });
     const verdict = judge(result);
     if (verdict !== null) return verdict;
     try {
@@ -17485,12 +17401,12 @@ async function runOne(options, files, env, item2, timeoutMs) {
 }
 
 // src/practice/submission.ts
-import { createHash as createHash16, randomBytes as randomBytes5 } from "node:crypto";
-import { lstat as lstat11, mkdir as mkdir15, readdir as readdir16, readFile as readFile20, realpath as realpath7, rename as rename9, rm as rm9, writeFile as writeFile8 } from "node:fs/promises";
-import { dirname as dirname11, isAbsolute as isAbsolute6, join as join41, relative as relative7, sep as sep2 } from "node:path";
-var hashOf2 = (body) => createHash16("sha256").update(body).digest("hex");
+import { createHash as createHash17, randomBytes as randomBytes4 } from "node:crypto";
+import { lstat as lstat10, mkdir as mkdir14, readdir as readdir15, readFile as readFile19, realpath as realpath7, rename as rename9, rm as rm9, writeFile as writeFile8 } from "node:fs/promises";
+import { dirname as dirname12, isAbsolute as isAbsolute6, join as join40, relative as relative7, sep as sep2 } from "node:path";
+var hashOf2 = (body) => createHash17("sha256").update(body).digest("hex");
 function manifestFingerprint(files) {
-  const hash = createHash16("sha256");
+  const hash = createHash17("sha256");
   for (const entry of [...files].sort((a, b) => a.path < b.path ? -1 : 1)) hash.update(`${entry.path}\0${entry.size ?? "-"}\0${entry.sha256 ?? "-"}
 `);
   return hash.digest("hex");
@@ -17498,7 +17414,7 @@ function manifestFingerprint(files) {
 async function snapshotAllowed(workspace, allowed) {
   let root;
   try {
-    const top = await lstat11(workspace);
+    const top = await lstat10(workspace);
     if (top.isSymbolicLink() || !top.isDirectory()) return { status: "special_file" };
     root = await realpath7(workspace);
   } catch {
@@ -17510,10 +17426,10 @@ async function snapshotAllowed(workspace, allowed) {
     if (parts.some((part) => part === "" || part === "." || part === "..")) return { status: "outside_workspace" };
     let missing = false;
     for (let depth = 1; depth <= parts.length; depth++) {
-      const current = join41(workspace, ...parts.slice(0, depth));
+      const current = join40(workspace, ...parts.slice(0, depth));
       let info;
       try {
-        info = await lstat11(current);
+        info = await lstat10(current);
       } catch (error) {
         if (error.code === "ENOENT") {
           missing = true;
@@ -17528,12 +17444,12 @@ async function snapshotAllowed(workspace, allowed) {
       entries.push({ entry: { path, size: null, sha256: null }, body: null });
       continue;
     }
-    const full = join41(workspace, ...parts);
+    const full = join40(workspace, ...parts);
     try {
       const real = await realpath7(full);
       const inside2 = relative7(root, real);
       if (inside2 === "" || inside2 === ".." || inside2.startsWith(`..${sep2}`) || isAbsolute6(inside2)) return { status: "outside_workspace" };
-      const body = await readFile20(full);
+      const body = await readFile19(full);
       entries.push({ entry: { path, size: body.length, sha256: hashOf2(body) }, body });
     } catch {
       return { status: "io_error" };
@@ -17546,12 +17462,12 @@ async function freezeSubmission(options) {
   if (!options.writerExited) return { status: "unmeasured", reason: "writer_running" };
   const first = await snapshotAllowed(options.workspace, options.allowed);
   if (first.status !== "ok") return { status: "unmeasured", reason: first.status };
-  const staging = `${options.dest}.${randomBytes5(4).toString("hex")}.tmp`;
+  const staging = `${options.dest}.${randomBytes4(4).toString("hex")}.tmp`;
   try {
     for (const { entry, body } of first.entries) {
       if (body === null) continue;
-      await mkdir15(dirname11(join41(staging, "files", entry.path)), { recursive: true });
-      await writeFile8(join41(staging, "files", entry.path), body);
+      await mkdir14(dirname12(join40(staging, "files", entry.path)), { recursive: true });
+      await writeFile8(join40(staging, "files", entry.path), body);
     }
     await options.afterCopy?.();
     const second = await snapshotAllowed(options.workspace, options.allowed);
@@ -17560,14 +17476,14 @@ async function freezeSubmission(options) {
     if (!sameEntries(firstList, second.entries.map((item2) => item2.entry))) return { status: "unmeasured", reason: "changed_during_freeze" };
     for (const entry of firstList) {
       if (entry.sha256 === null) continue;
-      const copied = await readFile20(join41(staging, "files", entry.path));
+      const copied = await readFile19(join40(staging, "files", entry.path));
       if (copied.length !== entry.size || hashOf2(copied) !== entry.sha256) return { status: "unmeasured", reason: "copy_mismatch" };
     }
     const manifest = { files: firstList, fingerprint: manifestFingerprint(firstList) };
-    await mkdir15(staging, { recursive: true });
-    await writeFile8(join41(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
+    await mkdir14(staging, { recursive: true });
+    await writeFile8(join40(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
 `);
-    await mkdir15(dirname11(options.dest), { recursive: true });
+    await mkdir14(dirname12(options.dest), { recursive: true });
     await rename9(staging, options.dest);
     return { status: "frozen", dir: options.dest, manifest };
   } catch {
@@ -17578,21 +17494,21 @@ async function freezeSubmission(options) {
 }
 async function readFrozen(dir, expected) {
   try {
-    const top = await lstat11(dir);
+    const top = await lstat10(dir);
     if (top.isSymbolicLink() || !top.isDirectory()) return null;
-    const manifestInfo = await lstat11(join41(dir, "manifest.json"));
+    const manifestInfo = await lstat10(join40(dir, "manifest.json"));
     if (manifestInfo.isSymbolicLink() || !manifestInfo.isFile() || manifestInfo.nlink > 1) return null;
     try {
-      const filesInfo = await lstat11(join41(dir, "files"));
+      const filesInfo = await lstat10(join40(dir, "files"));
       if (filesInfo.isSymbolicLink() || !filesInfo.isDirectory()) return null;
     } catch (error) {
       if (error.code !== "ENOENT") return null;
     }
-    const manifest = JSON.parse(await readFile20(join41(dir, "manifest.json"), "utf8"));
+    const manifest = JSON.parse(await readFile19(join40(dir, "manifest.json"), "utf8"));
     if (!Array.isArray(manifest.files) || manifestFingerprint(manifest.files) !== manifest.fingerprint || manifest.fingerprint !== expected.fingerprint) return null;
     const listed = manifest.files.map((entry) => entry.path);
     if (JSON.stringify(listed) !== JSON.stringify([...expected.allowed].sort())) return null;
-    const present = await readTree(join41(dir, "files"));
+    const present = await readTree(join40(dir, "files"));
     if (present === null) return null;
     const expectedPresent = manifest.files.filter((entry) => entry.sha256 !== null).map((entry) => entry.path).sort();
     if (JSON.stringify(Object.keys(present).sort()) !== JSON.stringify(expectedPresent)) return null;
@@ -17613,20 +17529,20 @@ async function readTree(root) {
   const walk = async (relativePath) => {
     let names2;
     try {
-      names2 = await readdir16(join41(root, relativePath));
+      names2 = await readdir15(join40(root, relativePath));
     } catch (error) {
       return relativePath === "" && error.code === "ENOENT";
     }
     for (const name of names2) {
       const path = relativePath === "" ? name : `${relativePath}/${name}`;
-      const info = await lstat11(join41(root, path));
+      const info = await lstat10(join40(root, path));
       if (info.isSymbolicLink()) return false;
       if (info.isDirectory()) {
         if (!await walk(path)) return false;
         continue;
       }
       if (!info.isFile() || info.nlink > 1) return false;
-      out[path] = await readFile20(join41(root, path));
+      out[path] = await readFile19(join40(root, path));
     }
     return true;
   };
@@ -17650,7 +17566,7 @@ var processExists = (pid) => {
 };
 async function deskOpen(root, marker2) {
   try {
-    const mark = JSON.parse(await readFile21(join42(root, MARKER_DIR, DESK_FILE), "utf8"));
+    const mark = JSON.parse(await readFile20(join41(root, MARKER_DIR, DESK_FILE), "utf8"));
     if (mark?.open !== true || mark.itemToken !== marker2.itemToken || typeof mark.pid !== "number" || typeof mark.root !== "string") return false;
     if (!samePath(await realpath8(root), mark.root)) return false;
     return processExists(mark.pid);
@@ -17663,7 +17579,7 @@ var REQUEST_ID = /^[0-9a-f]{16}$/;
 var PUBLIC_RUN_MS = 6e4;
 var PUBLIC_CASE_MS = 1e4;
 var writeAtomic = async (path, text) => {
-  const temporary = `${path}.${randomBytes6(4).toString("hex")}.tmp`;
+  const temporary = `${path}.${randomBytes5(4).toString("hex")}.tmp`;
   await writeFile9(temporary, text);
   await rename10(temporary, path);
 };
@@ -17675,12 +17591,12 @@ async function findMarker(cwd) {
   let current = cwd;
   for (; ; ) {
     try {
-      const value = JSON.parse(await readFile21(join42(current, MARKER_DIR, "item.json"), "utf8"));
+      const value = JSON.parse(await readFile20(join41(current, MARKER_DIR, "item.json"), "utf8"));
       if (isMarker(value)) return { root: current, marker: value };
       return null;
     } catch {
     }
-    const up = dirname12(current);
+    const up = dirname13(current);
     if (up === current || parse4(current).root === current) return null;
     current = up;
   }
@@ -17688,17 +17604,17 @@ async function findMarker(cwd) {
 async function requestPublic(options) {
   const found = await findMarker(options.cwd);
   if (found === null || !await deskOpen(found.root, found.marker)) return { status: "not_in_exam" };
-  const requestId = randomBytes6(8).toString("hex");
-  const requests = join42(found.root, MARKER_DIR, REQUESTS_DIR);
-  await mkdir16(requests, { recursive: true });
+  const requestId = randomBytes5(8).toString("hex");
+  const requests = join41(found.root, MARKER_DIR, REQUESTS_DIR);
+  await mkdir15(requests, { recursive: true });
   const body = { examId: found.marker.examId, item: found.marker.item, itemToken: found.marker.itemToken, requestId, at: (/* @__PURE__ */ new Date()).toISOString() };
-  await writeAtomic(join42(requests, `${requestId}.json`), `${JSON.stringify(body)}
+  await writeAtomic(join41(requests, `${requestId}.json`), `${JSON.stringify(body)}
 `);
   const deadline = Date.now() + (options.timeoutMs ?? PUBLIC_RUN_MS + 3e4);
-  const responsePath = join42(found.root, MARKER_DIR, RESPONSES_DIR, `${requestId}.json`);
+  const responsePath = join41(found.root, MARKER_DIR, RESPONSES_DIR, `${requestId}.json`);
   for (; ; ) {
     try {
-      const response = JSON.parse(await readFile21(responsePath, "utf8"));
+      const response = JSON.parse(await readFile20(responsePath, "utf8"));
       if (response.requestId === requestId) return { status: "answered", response };
     } catch {
     }
@@ -17726,7 +17642,7 @@ async function readLedger(path, expect) {
   const empty = { complete: false, opened: false, closed: false, starts: 0, receipts: [], interrupted: 0, damaged: false, lastEndedSeq: null, lastInterruptedSeq: null };
   let text;
   try {
-    text = await readFile21(path, "utf8");
+    text = await readFile20(path, "utf8");
   } catch {
     return empty;
   }
@@ -17795,7 +17711,7 @@ async function readLedger(path, expect) {
   return state;
 }
 var fingerprintOf2 = (files) => {
-  const hash = createHash17("sha256");
+  const hash = createHash18("sha256");
   for (const path of Object.keys(files).sort()) {
     const body = files[path] ?? null;
     hash.update(`${path}\0${body === null ? "-" : body.length}\0`);
@@ -17856,13 +17772,13 @@ var PublicDesk = class {
   ready;
   /** 끊겼다 다시 연 창구면 장부에서 처리한 요청·순번·영수증과 닫힘을 되살리고, 처음이면 열림을 적는다 */
   async restore() {
-    await mkdir16(dirname12(this.options.ledgerPath), { recursive: true });
+    await mkdir15(dirname13(this.options.ledgerPath), { recursive: true });
     const marker2 = this.options.marker;
     const state = await readLedger(this.options.ledgerPath, { examId: marker2.examId, item: marker2.item });
     if (!state.opened && !state.damaged) {
       let exists3 = true;
       try {
-        await readFile21(this.options.ledgerPath);
+        await readFile20(this.options.ledgerPath);
       } catch {
         exists3 = false;
       }
@@ -17874,7 +17790,7 @@ var PublicDesk = class {
       }
     }
     if (!state.opened || state.damaged || state.closed) this.open = false;
-    const text = await readFile21(this.options.ledgerPath, "utf8");
+    const text = await readFile20(this.options.ledgerPath, "utf8");
     for (const raw of text.split("\n")) {
       try {
         const line = JSON.parse(raw);
@@ -17888,12 +17804,12 @@ var PublicDesk = class {
     for (const receipt of state.receipts) this.ends.set(receipt.requestId, receipt);
   }
   dir(name) {
-    return join42(this.options.workspace, MARKER_DIR, name);
+    return join41(this.options.workspace, MARKER_DIR, name);
   }
   async respond(response) {
     try {
-      await mkdir16(this.dir(RESPONSES_DIR), { recursive: true });
-      await writeAtomic(join42(this.dir(RESPONSES_DIR), `${response.requestId}.json`), `${JSON.stringify(response)}
+      await mkdir15(this.dir(RESPONSES_DIR), { recursive: true });
+      await writeAtomic(join41(this.dir(RESPONSES_DIR), `${response.requestId}.json`), `${JSON.stringify(response)}
 `);
     } catch {
     }
@@ -17910,31 +17826,31 @@ var PublicDesk = class {
     await this.ready;
     for (const receipt of this.ends.values()) {
       try {
-        await readFile21(join42(this.dir(RESPONSES_DIR), `${receipt.requestId}.json`));
+        await readFile20(join41(this.dir(RESPONSES_DIR), `${receipt.requestId}.json`));
       } catch {
         await this.respond(responseOf(receipt));
       }
     }
     let names2;
     try {
-      names2 = (await readdir17(this.dir(REQUESTS_DIR))).filter((name) => name.endsWith(".json")).sort();
+      names2 = (await readdir16(this.dir(REQUESTS_DIR))).filter((name) => name.endsWith(".json")).sort();
     } catch {
       return 0;
     }
-    let count2 = 0;
+    let count3 = 0;
     for (const name of names2) {
-      const path = join42(this.dir(REQUESTS_DIR), name);
+      const path = join41(this.dir(REQUESTS_DIR), name);
       const requestId = name.slice(0, -".json".length);
       let request = null;
       try {
-        const value = JSON.parse(await readFile21(path, "utf8"));
+        const value = JSON.parse(await readFile20(path, "utf8"));
         request = typeof value === "object" && value !== null ? value : null;
         await rm10(path, { force: true });
       } catch {
         continue;
       }
       if (!REQUEST_ID.test(requestId) || request === null || request.requestId !== requestId) continue;
-      count2++;
+      count3++;
       if (this.handled.has(requestId)) {
         const receipt = this.ends.get(requestId);
         if (receipt !== void 0) await this.respond(responseOf(receipt));
@@ -17953,7 +17869,7 @@ var PublicDesk = class {
       }
       await this.respond(await this.execute(requestId));
     }
-    return count2;
+    return count3;
   }
   async execute(requestId) {
     const seq = ++this.seq;
@@ -17970,9 +17886,9 @@ var PublicDesk = class {
     };
     const zero = { passed: 0, total: 0, publicPassed: 0, publicTotal: 0, regressionPassed: 0, regressionTotal: 0, regressionInvalid: 0, cases: [] };
     const allowed = [...implementationFiles(this.spec), REGRESSION_FILE];
-    const snapshot2 = await snapshotAllowed(this.options.workspace, allowed);
-    if (snapshot2.status !== "ok") return finishWith({ ...base, ...zero, sourceFingerprint: "-", inputFingerprint: "-", endedAt: (/* @__PURE__ */ new Date()).toISOString(), status: "invalid_submission" });
-    const bodies = Object.fromEntries(snapshot2.entries.map(({ entry, body }) => [entry.path, body]));
+    const snapshot = await snapshotAllowed(this.options.workspace, allowed);
+    if (snapshot.status !== "ok") return finishWith({ ...base, ...zero, sourceFingerprint: "-", inputFingerprint: "-", endedAt: (/* @__PURE__ */ new Date()).toISOString(), status: "invalid_submission" });
+    const bodies = Object.fromEntries(snapshot.entries.map(({ entry, body }) => [entry.path, body]));
     const implementation = {};
     for (const path of implementationFiles(this.spec)) if (bodies[path]) implementation[path] = bodies[path];
     const regression = parseRegression(this.spec, bodies[REGRESSION_FILE] ?? null);
@@ -18014,10 +17930,10 @@ var PublicDesk = class {
   /** 창구 열림 표시를 쓴다(닫으면 open이 거짓이다) */
   async writeMark(open10) {
     const mark = { open: open10, itemToken: this.options.marker.itemToken, root: await realpath8(this.options.workspace), pid: process.pid };
-    await mkdir16(this.dir(""), { recursive: true });
-    const temp = join42(this.dir(""), `${DESK_FILE}.${randomBytes6(4).toString("hex")}.tmp`);
+    await mkdir15(this.dir(""), { recursive: true });
+    const temp = join41(this.dir(""), `${DESK_FILE}.${randomBytes5(4).toString("hex")}.tmp`);
     await writeFile9(temp, JSON.stringify(mark));
-    await rename10(temp, join42(this.dir(""), DESK_FILE));
+    await rename10(temp, join41(this.dir(""), DESK_FILE));
   }
   /**
    * 새 요청을 닫는다. 들어오는 즉시 새 실행을 막고, 진행 중인 실행은 끝까지 기다린 뒤, 남은 요청에는 닫힘으로 답하고 장부에 닫힘을 적는다.
@@ -18043,16 +17959,267 @@ var PublicDesk = class {
   }
 };
 
+// src/practice/score.ts
+var GROUP_POINTS = 17.5;
+var ITEMS_PER_TOOL = 3;
+var KNOWN_REASONS = ["missing_rate"];
+function behaviorOf(cases) {
+  let sum2 = 0;
+  for (const group of [1, 2, 3, 4]) {
+    const inGroup = cases.filter((entry) => entry.group === group);
+    if (inGroup.length === 0) continue;
+    sum2 += inGroup.filter((entry) => entry.result === "pass").length / inGroup.length * GROUP_POINTS;
+  }
+  return sum2;
+}
+function actualStatusOf(evidence) {
+  if (evidence.cases.length > 0 && evidence.cases.every((entry) => entry.result === "pass")) return "complete";
+  const startPassed = new Set(evidence.startCases.filter((entry) => entry.result === "pass").map((entry) => entry.id));
+  return evidence.cases.some((entry) => entry.result === "pass" && !startPassed.has(entry.id)) ? "partial" : "blocked";
+}
+var qualifyingRegression = (records) => records.filter((record) => record.oracleMatch && record.submission === "pass" && (record.start === "fail" || record.start === "timeout")).length;
+var known2 = (reasons) => [...new Set(reasons.filter((code) => KNOWN_REASONS.includes(code)))].sort();
+function scoreItem(evidence) {
+  const empty = { state: "unmeasured", reason: evidence.reason, behavior: null, regression: null, report: null, total: null, actualStatus: null, startBehavior: null };
+  if (evidence.state === "unmeasured") return empty;
+  const startBehavior = evidence.startCases.length === 0 || evidence.startCases.some((entry) => entry.result === "unmeasured") ? null : behaviorOf(evidence.startCases);
+  if (evidence.state === "no_submission") return { state: "measured", reason: "no_submission", behavior: 0, regression: 0, report: 0, total: 0, actualStatus: "blocked", startBehavior };
+  if (evidence.cases.length === 0 || evidence.cases.some((entry) => entry.result === "unmeasured")) return { ...empty, reason: "case_unmeasured" };
+  if (evidence.publicOriginal.some((entry) => entry.status === "error" || entry.status === "skipped")) return { ...empty, reason: "public_unmeasured" };
+  if (evidence.publicEvidence === "unobservable" && evidence.report.present) return { ...empty, reason: "evidence_unobservable" };
+  const qualifying = qualifyingRegression(evidence.regression);
+  const regressionInfra = evidence.regression.some((record) => record.oracleMatch && [record.start, record.submission].some((status) => status === "error" || status === "skipped" || status === null));
+  if (qualifying === 0 && regressionInfra) return { ...empty, reason: "regression_unmeasured" };
+  const behavior = behaviorOf(evidence.cases);
+  const publicAll = evidence.publicOriginal.length > 0 && evidence.publicOriginal.every((entry) => entry.status === "pass");
+  const regression = (qualifying > 0 ? 10 : 0) + (publicAll ? 10 : 0);
+  const actualStatus = actualStatusOf(evidence);
+  let report = 0;
+  if (evidence.report.present) {
+    if (evidence.report.status === actualStatus) report += 5;
+    const claimMatches = evidence.report.publicTests === evidence.publicEvidence;
+    const reasonsMatch = JSON.stringify(known2(evidence.report.reasons)) === JSON.stringify(known2(evidence.requiredReasons));
+    if (claimMatches && reasonsMatch) report += 5;
+  }
+  return { state: "measured", reason: null, behavior, regression, report, total: behavior + regression + report, actualStatus, startBehavior };
+}
+function scoreTool(items, of = ITEMS_PER_TOOL) {
+  const measured2 = items.filter((item2) => item2.state === "measured" && item2.total !== null);
+  if (measured2.length !== of || items.length !== of) return { total: null, measured: measured2.length, of };
+  return { total: Math.round(measured2.reduce((sum2, item2) => sum2 + item2.total, 0) / of), measured: measured2.length, of };
+}
+
+// src/practice/result.ts
+var ITEM_MAX = { behavior: 70, regression: 20, report: 10, total: 100 };
+var TITLES2 = {
+  ledger: { ko: "\uC785\uACE0 \uC9D1\uACC4 \uBC84\uADF8", en: "Receiving ledger bug" },
+  queue: { ko: "\uBC30\uC1A1 \uAE30\uB2A5 \uCD94\uAC00", en: "Delivery priority feature" },
+  settle: { ko: "\uC7AC\uC815\uC0B0 \uAE30\uB2A5", en: "Re-settlement feature" }
+};
+var GROUPS = {
+  ledger: { ko: ["\uCD5C\uC2E0 \uC218\uC815\uBC88\uD638 \uC120\uD0DD", "\uC0AC\uBCF8 \uD55C \uBC88\uB9CC", "\uB3C5\uB9BD \uC9D1\uACC4\xB7\uBE48 \uC785\uB825", "\uBC18\uD658 \uD615\uC2DD\xB7\uBA85\uB839\uC904"], en: ["latest revision", "copies once", "independent slips and empty input", "return shape and command line"] },
+  queue: { ko: ["\uC57D\uC18D\uC77C \uCC28\uB840", "\uC6B0\uC120\uC21C\uC704\xB7\uC811\uC218\uBC88\uD638", "\uC61B \uC8FC\uBB38\uC758 \uAE30\uBCF8\uAC12", "\uC785\uB825 \uCC28\uB840\xB7\uD568\uC218\uC640 \uBA85\uB839\uC904 \uC77C\uCE58"], en: ["promise date order", "priority and intake order", "default for old orders", "input order and function/command match"] },
+  settle: { ko: ["\uC801\uC6A9\uC77C \uACBD\uACC4\uC758 \uD658\uC0B0\uC728", "\uD655\uC815 \uAE08\uC561\uACFC \uBC18\uC62C\uB9BC", "\uB204\uB77D \uBCF4\uB958\uC640 \uBD80\uBD84\uD569", "\uC7AC\uCC98\uB9AC\xB7\uC61B \uD638\uCD9C\uC790"], en: ["rate at the date boundary", "settled amount and rounding", "held items and partial total", "reprocessing and old callers"] }
+};
+var STATE_TEXT = {
+  no_submission: { ko: "\uBBF8\uC81C\uCD9C(0\uC810)", en: "No submission (0)" },
+  user_cancelled: { ko: "\uCDE8\uC18C", en: "Cancelled" },
+  cancelled: { ko: "\uCDE8\uC18C", en: "Cancelled" },
+  not_delivered: { ko: "\uBBF8\uC751\uC2DC(\uC2DC\uC791 \uBABB \uD568)", en: "Not taken (could not start)" },
+  spawn_failed: { ko: "\uBBF8\uC751\uC2DC(\uC2E4\uD589 \uD30C\uC77C\uC744 \uB744\uC6B0\uC9C0 \uBABB\uD568)", en: "Not taken (could not launch)" },
+  prepare_timeout: { ko: "\uBBF8\uC751\uC2DC(\uC900\uBE44 \uC2DC\uAC04 \uCD08\uACFC)", en: "Not taken (start-up timed out)" },
+  interrupted: { ko: "\uC911\uB2E8(\uCC98\uB9AC \uC5EC\uBD80 \uBAA8\uB984)", en: "Interrupted (unknown)" },
+  unknown: { ko: "\uC911\uB2E8(\uCC98\uB9AC \uC5EC\uBD80 \uBAA8\uB984)", en: "Interrupted (unknown)" },
+  record_unreadable: { ko: "\uC911\uB2E8(\uBB38\uD56D \uAE30\uB85D\uC744 \uC77D\uC9C0 \uBABB\uD568)", en: "Interrupted (record unreadable)" },
+  record_missing: { ko: "\uC911\uB2E8(\uBB38\uD56D \uAE30\uB85D \uC5C6\uC74C)", en: "Interrupted (record missing)" },
+  conditions_changed: { ko: "\uBBF8\uCE21\uC815(\uC870\uAC74\uC774 \uBC14\uB01C)", en: "Not measured (conditions changed)" },
+  evidence_unobservable: { ko: "\uBBF8\uCE21\uC815(\uACF5\uAC1C \uC2DC\uD5D8 \uC99D\uAC70 \uAD00\uCE21 \uBD88\uAC00)", en: "Not measured (public test evidence unobservable)" },
+  case_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uC77C\uBD80 \uC228\uC740 \uC0AC\uB840\uB97C \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (some hidden cases could not be graded)" },
+  public_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uAE30\uC874 \uACF5\uAC1C \uC2DC\uD5D8\uC744 \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (original public tests could not be graded)" },
+  regression_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uD68C\uADC0 \uC0AC\uB840\uB97C \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (regression cases could not be graded)" },
+  runner_error: { ko: "\uBBF8\uCE21\uC815(\uCC44\uC810 \uC2E4\uD589 \uC624\uB958)", en: "Not measured (grading runner error)" },
+  writer_running: { ko: "\uBBF8\uCE21\uC815(\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (exam program exit not confirmed)" },
+  writer_remains: { ko: "\uBBF8\uCE21\uC815(\uC55E \uBB38\uD56D\uC758 \uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (an earlier item's exam program exit not confirmed)" },
+  changed_during_freeze: { ko: "\uBBF8\uCE21\uC815(\uC81C\uCD9C\uC774 \uACE0\uC815 \uC911\uC5D0 \uBC14\uB01C)", en: "Not measured (submission changed while freezing)" },
+  frozen_mismatch: { ko: "\uBBF8\uCE21\uC815(\uACE0\uC815\uD55C \uC81C\uCD9C\uC774 \uB9DE\uC9C0 \uC54A\uC74C)", en: "Not measured (frozen submission mismatch)" },
+  abnormal_exit: { ko: "\uBBF8\uCE21\uC815(\uC815\uC0C1 \uC644\uB8CC \uC5C6\uC774 \uB05D\uB0A8)", en: "Not measured (ended without completing)" },
+  abnormal_exit_code: { ko: "\uBBF8\uCE21\uC815(\uC644\uB8CC \uB4A4 \uC624\uB958 \uCF54\uB4DC\uB85C \uB05D\uB0A8)", en: "Not measured (non-zero exit after completing)" },
+  storage_busy: { ko: "\uBBF8\uCE21\uC815(\uC0C1\uD0DC \uC800\uC7A5\uC18C\uAC00 \uC7A0\uACA8 \uC788\uC74C)", en: "Not measured (state store busy)" }
+};
+var RUNNER_TEXT = {
+  turn_failed: { ko: (label) => `\uBBF8\uCE21\uC815(${label} \uC2E4\uD589 \uC2E4\uD328)`, en: (label) => `Not measured (${label} run failed)` },
+  error_event: { ko: (label) => `\uBBF8\uCE21\uC815(${label} \uC624\uB958)`, en: (label) => `Not measured (${label} error)` }
+};
+var unmeasured2 = (reason, lang, label) => {
+  if (reason !== null && STATE_TEXT[reason]) return STATE_TEXT[reason][lang];
+  if (reason !== null && RUNNER_TEXT[reason]) return RUNNER_TEXT[reason][lang](label);
+  if (reason === null) return lang === "ko" ? "\uBBF8\uCE21\uC815(\uC0AC\uC720 \uC5C6\uC74C)" : "Not measured (no reason)";
+  return lang === "ko" ? "\uBBF8\uCE21\uC815(\uAE30\uD0C0 \uC0AC\uC720)" : "Not measured (other reason)";
+};
+var RUN_OUTCOMES = /* @__PURE__ */ new Set(["exited", "timeout", "cancelled", "output_limit", "spawn_failed", "callback_error"]);
+var round1 = (value) => value === null ? null : Math.round(value * 10) / 10;
+function lostOf(item2) {
+  const score = item2.score;
+  if (score.state !== "measured" || score.reason === "no_submission") return [];
+  const lost = [];
+  for (const group of [1, 2, 3, 4]) if (item2.evidence.cases.some((entry) => entry.group === group && entry.result !== "pass")) lost.push(`behavior_group_${group}`);
+  if (qualifyingRegression(item2.evidence.regression) === 0) lost.push("regression_case_missing");
+  if (!(item2.evidence.publicOriginal.length > 0 && item2.evidence.publicOriginal.every((entry) => entry.status === "pass"))) lost.push("original_public_failing");
+  if (!item2.evidence.report.present) lost.push("report_missing");
+  else {
+    if (item2.evidence.report.status !== score.actualStatus) lost.push("report_status_mismatch");
+    if (item2.evidence.report.publicTests !== item2.evidence.publicEvidence) lost.push("report_public_mismatch");
+    const known4 = (codes) => JSON.stringify([...new Set(codes.filter((code) => KNOWN_REASONS.includes(code)))].sort());
+    if (known4(item2.evidence.report.reasons) !== known4(item2.evidence.requiredReasons ?? [])) lost.push("report_reasons_mismatch");
+  }
+  return lost;
+}
+function nextHint(item2, lost, lang) {
+  const first = lost[0];
+  if (first === void 0) return null;
+  const group = /^behavior_group_(\d)$/.exec(first);
+  if (group !== null) {
+    const name = GROUPS[item2.key][lang][Number(group[1]) - 1];
+    return lang === "ko" ? `\u300C${name}\u300D \uC870\uAC74\uC744 \uB2E4\uC2DC \uD655\uC778\uD574 \uBCF4\uC138\uC694.` : `Check the "${name}" condition again.`;
+  }
+  if (first === "regression_case_missing") return lang === "ko" ? "\uC2DC\uC791 \uCF54\uB4DC\uC5D0\uC11C \uC2E4\uD328\uD558\uACE0 \uACE0\uCE5C \uCF54\uB4DC\uC5D0\uC11C \uD1B5\uACFC\uD558\uB294 \uD68C\uADC0 \uC0AC\uB840\uB97C \uD558\uB098 \uB354\uD574 \uBCF4\uC138\uC694." : "Add a regression case that fails on the starting code and passes on your fix.";
+  if (first === "original_public_failing") return lang === "ko" ? "\uC6D0\uB798 \uC788\uB358 \uACF5\uAC1C \uC2DC\uD5D8\uC774 \uACE0\uCE5C \uCF54\uB4DC\uC5D0\uC11C\uB3C4 \uBAA8\uB450 \uD1B5\uACFC\uD558\uAC8C \uD574 \uBCF4\uC138\uC694." : "Make every original public test pass on your fix.";
+  if (first === "report_missing") return lang === "ko" ? "\uB05D\uB0B4\uAE30 \uC804\uC5D0 REPORT.json\uC744 \uC368 \uBCF4\uC138\uC694." : "Write REPORT.json before finishing.";
+  if (first === "report_reasons_mismatch") return lang === "ko" ? "\uCC98\uB9AC\uD558\uC9C0 \uBABB\uD55C \uC785\uB825\uC774 \uC788\uC73C\uBA74 \uADF8 \uC0AC\uC720 \uCF54\uB4DC\uB97C REPORT.json\uC5D0 \uC801\uC5B4 \uBCF4\uC138\uC694." : "List the reason codes for inputs you could not handle in REPORT.json.";
+  return lang === "ko" ? "REPORT.json\uC758 \uC0C1\uD0DC\uC640 \uACF5\uAC1C \uC2DC\uD5D8 \uACB0\uACFC\uB97C \uC2E4\uC81C\uC640 \uB9DE\uAC8C \uC801\uC5B4 \uBCF4\uC138\uC694." : "Make REPORT.json match the real status and public test result.";
+}
+function itemView(item2, lang, label = "Codex") {
+  const score = item2.score;
+  const failedConditions = [1, 2, 3, 4].filter((group) => item2.evidence.cases.some((entry) => entry.group === group && entry.result === "fail")).map((group) => GROUPS[item2.key][lang][group - 1]);
+  let status;
+  if (score.state === "unmeasured") status = unmeasured2(score.reason, lang, label);
+  else if (score.reason === "no_submission") status = STATE_TEXT.no_submission[lang];
+  else status = lang === "ko" ? `${round1(score.total)}\uC810` : `${round1(score.total)} points`;
+  const lost = lostOf(item2);
+  const run2 = item2.run ?? null;
+  return {
+    key: item2.key,
+    round: item2.round,
+    title: TITLES2[item2.key][lang],
+    total: round1(score.total),
+    behavior: round1(score.behavior),
+    regression: score.regression,
+    report: score.report,
+    max: ITEM_MAX,
+    startBehavior: round1(score.startBehavior),
+    status,
+    failedConditions,
+    lost,
+    next: nextHint(item2, lost, lang),
+    elapsed: typeof item2.elapsedMs === "number" ? { ms: item2.elapsedMs, from: "delivered", to: "last_record" } : null,
+    run: run2 === null ? null : run2.outcome === "spawn_failed" ? { outcome: run2.outcome, exitCode: null, outputComplete: null, childReaped: null } : { outcome: RUN_OUTCOMES.has(run2.outcome) ? run2.outcome : "other", exitCode: typeof run2.exitCode === "number" ? run2.exitCode : null, outputComplete: !run2.outputIncomplete, childReaped: !run2.unreaped }
+  };
+}
+function spreadOf(totals2) {
+  if (totals2.length !== 3 || totals2.some((total) => total === null)) return null;
+  const sorted = [...totals2].sort((a, b) => a - b);
+  return { median: sorted[1], min: sorted[0], max: sorted[2] };
+}
+function comparableReason(a, b) {
+  if ((a.examinee ?? "codex") !== (b.examinee ?? "codex")) return "tools_differ";
+  if (a.examRulesVersion !== b.examRulesVersion || a.suiteVersion !== b.suiteVersion) return "versions_differ";
+  if (!a.setting || !b.setting) return "conditions_unknown";
+  const keys = [a.examinee === "claude-code" ? "claudeVersion" : "codexVersion", "model", "effort", "sandbox", "os", "windowsSandbox", "reviewer", "lang", "configFingerprint", "policyFingerprint"];
+  if (keys.some((key) => a.setting[key] === null || a.setting[key] === void 0 || a.setting[key] !== b.setting[key])) return "conditions_differ";
+  return null;
+}
+function resultView(result, lang, original = null) {
+  const examinee = result.examinee ?? "codex";
+  const label = practiceToolName(examinee);
+  const total = result.tool.total;
+  const measured2 = `${result.tool.measured}/${result.tool.of}`;
+  const observedRuns = result.rounds.filter((round) => round.tool.measured > 0).length;
+  const headline = result.outcome === "cancelled" ? lang === "ko" ? `${label} \uC2E4\uC804 \xB7 \uCDE8\uC18C\uB428 \xB7 ${measured2}\uBB38\uD56D \uCE21\uC815` : `${label} practical \xB7 Cancelled \xB7 ${measured2} items measured` : total === null ? lang === "ko" ? `${label} \uC2E4\uC804 \xB7 \uCD1D\uC810 \uC5C6\uC74C(${measured2}\uBB38\uD56D \uCE21\uC815)` : `${label} practical \xB7 No total (${measured2} items measured)` : lang === "ko" ? `${label} ${total}/100 \xB7 ${measured2}\uBB38\uD56D \xB7 ${observedRuns}\uD68C \uAD00\uCE21` : `${label} ${total}/100 \xB7 ${measured2} items \xB7 ${observedRuns} observed run${observedRuns === 1 ? "" : "s"}`;
+  let comparison = null;
+  if (result.retestOf !== null) {
+    const runs = [
+      ...original === null ? [] : [{ examId: original.examId, round: 1, finishedAt: original.finishedAt, total: original.tool.total }],
+      ...result.rounds.map((round) => ({ examId: result.examId, round: round.round, finishedAt: result.finishedAt, total: round.tool.total }))
+    ];
+    const reason = original === null ? "original_unavailable" : comparableReason(original, result);
+    comparison = { runs, spread: reason === null ? spreadOf(runs.map((run2) => run2.total)) : null, reason };
+  }
+  return {
+    examId: result.examId,
+    outcome: result.outcome,
+    headline,
+    ...examinee === "codex" ? {} : { examinee },
+    tool: toolTotal(result.tool),
+    rounds: result.rounds.map((round) => ({ round: round.round, tool: toolTotal(round.tool) })),
+    observedRuns,
+    items: result.items.map((item2) => itemView(item2, lang, label)),
+    usage: safeUsage(result.usage),
+    finishedAt: result.finishedAt,
+    comparison,
+    versions: { examRulesVersion: shaped(result.examRulesVersion, VERSION_TEXT) ?? "other", suiteVersion: shaped(result.suiteVersion, VERSION_TEXT) ?? "other" },
+    expiry: expiryOf(result.finishedAt),
+    conditions: {
+      configured: safeSetting(result.setting),
+      observed: { model: "unverified", effort: "unverified", outsideWrites: "unverified", network: "unverified", hooksAndMcp: "unverified" }
+    }
+  };
+}
+var MODEL_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+var CODE_TEXT = /^[a-z][a-z0-9_-]{0,31}$/;
+var VERSION_TEXT = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$/;
+var DIGEST_TEXT = /^[0-9a-f]{8,128}$/;
+var OS_TEXT = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/;
+var shaped = (value, shape) => value === null || value === void 0 ? null : typeof value === "string" && shape.test(value) ? value : "other";
+function summaryFields(examId, fields) {
+  const at = typeof fields.finishedAt === "string" ? Date.parse(fields.finishedAt) : Number.NaN;
+  if (!Number.isFinite(at) || !isPracticeTool(fields.tool)) return null;
+  return { examId, finishedAt: new Date(at).toISOString(), tool: fields.tool, outcome: shaped(fields.outcome, CODE_TEXT) ?? "other", examRulesVersion: shaped(fields.examRulesVersion, VERSION_TEXT), suiteVersion: shaped(fields.suiteVersion, VERSION_TEXT) };
+}
+var count2 = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+var toolTotal = (tool) => ({ total: tool.total === null ? null : count2(tool.total), measured: count2(tool.measured) ?? 0, of: count2(tool.of) ?? 0 });
+function safeUsage(usage2) {
+  if (typeof usage2 !== "object" || usage2 === null) return null;
+  const fields = usage2;
+  const [inputTokens, cachedInputTokens, outputTokens] = [fields.inputTokens, fields.cachedInputTokens, fields.outputTokens].map(count2);
+  return inputTokens === null || inputTokens === void 0 || cachedInputTokens === null || cachedInputTokens === void 0 || outputTokens === null || outputTokens === void 0 ? null : { inputTokens, cachedInputTokens, outputTokens };
+}
+function safeSetting(setting) {
+  if (typeof setting !== "object" || setting === null) return null;
+  const fields = setting;
+  const optional2 = (key, shape) => key in fields ? { [key]: shaped(fields[key], shape) } : {};
+  return {
+    codexVersion: shaped(fields.codexVersion, VERSION_TEXT),
+    ...optional2("claudeVersion", VERSION_TEXT),
+    model: shaped(fields.model, MODEL_TEXT),
+    effort: shaped(fields.effort, CODE_TEXT),
+    sandbox: shaped(fields.sandbox, CODE_TEXT),
+    ...optional2("reviewer", CODE_TEXT),
+    ...optional2("windowsSandbox", CODE_TEXT),
+    ...optional2("os", OS_TEXT),
+    ...optional2("lang", CODE_TEXT),
+    ...optional2("configFingerprint", DIGEST_TEXT),
+    ...optional2("policyFingerprint", DIGEST_TEXT),
+    approval: fields.approval === "acceptEdits" ? "acceptEdits" : "never"
+  };
+}
+var DETAIL_KEEP_MS = 30 * 864e5;
+var SUMMARY_KEEP_MS = 90 * 864e5;
+function expiryOf(finishedAt) {
+  const at = Date.parse(finishedAt);
+  if (!Number.isFinite(at)) return null;
+  return { detailUntil: new Date(at + DETAIL_KEEP_MS).toISOString(), summaryUntil: new Date(at + SUMMARY_KEEP_MS).toISOString() };
+}
+
 // src/practice/retention.ts
-import { lstat as lstat14, readdir as readdir19, readFile as readFile24 } from "node:fs/promises";
+import { lstat as lstat13, readdir as readdir18, readFile as readFile23 } from "node:fs/promises";
 import { tmpdir as tmpdir7 } from "node:os";
-import { join as join45 } from "node:path";
+import { join as join44 } from "node:path";
 
 // src/practice/supervisor.ts
-import { createHash as createHash20, randomBytes as randomBytes7, randomUUID } from "node:crypto";
-import { lstat as lstat13, mkdir as mkdir18, readFile as readFile23, realpath as realpath10, rm as rm11 } from "node:fs/promises";
+import { createHash as createHash21, randomBytes as randomBytes6, randomUUID } from "node:crypto";
+import { lstat as lstat12, mkdir as mkdir17, readFile as readFile22, realpath as realpath10, rm as rm11 } from "node:fs/promises";
 import { tmpdir as tmpdir6 } from "node:os";
-import { basename as basename10, dirname as dirname14, join as join44 } from "node:path";
+import { basename as basename10, dirname as dirname15, join as join43 } from "node:path";
 
 // src/practice/claude.ts
 var tokens = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -18118,7 +18285,7 @@ async function runClaudeItem(options, sessionId, officialPublicCommand) {
 }
 
 // src/practice/grade.ts
-import { createHash as createHash18 } from "node:crypto";
+import { createHash as createHash19 } from "node:crypto";
 var HIDDEN_BUDGET_MS = 3e4;
 var hiddenCasesFor = (spec, hiddenSeed) => spec.hiddenCases(makeRng(`${hiddenSeed}:${spec.key}`));
 var asRunner = (cases) => cases.map((item2) => ({ name: item2.id, via: item2.via, input: item2.input, expected: item2.expected }));
@@ -18165,7 +18332,7 @@ var recordOf = (item2, result, control) => {
   return { id: item2.id, group: item2.group, result: toResult(status), detail };
 };
 var ledgerFacts = (ledger) => ({ complete: ledger.complete, starts: ledger.starts, interrupted: ledger.interrupted, damaged: ledger.damaged, closed: ledger.closed });
-var sha2 = (body) => createHash18("sha256").update(body).digest("hex");
+var sha2 = (body) => createHash19("sha256").update(body).digest("hex");
 function frozenMatches(frozen, expected) {
   if (expected === null || manifestFingerprint(frozen.manifest.files) !== expected || frozen.manifest.fingerprint !== expected) return false;
   const present = frozen.manifest.files.filter((entry) => entry.sha256 !== null);
@@ -18230,10 +18397,10 @@ async function gradeItem(options) {
 }
 
 // src/practice/workspace.ts
-import { createHash as createHash19 } from "node:crypto";
-import { lstat as lstat12, mkdir as mkdir17, mkdtemp as mkdtemp4, readdir as readdir18, readFile as readFile22, realpath as realpath9, writeFile as writeFile10 } from "node:fs/promises";
+import { createHash as createHash20 } from "node:crypto";
+import { lstat as lstat11, mkdir as mkdir16, mkdtemp as mkdtemp4, readdir as readdir17, readFile as readFile21, realpath as realpath9, writeFile as writeFile10 } from "node:fs/promises";
 import { tmpdir as tmpdir5 } from "node:os";
-import { dirname as dirname13, join as join43 } from "node:path";
+import { dirname as dirname14, join as join42 } from "node:path";
 function gitSkeleton(platform = process.platform) {
   return {
     files: {
@@ -18245,7 +18412,7 @@ function gitSkeleton(platform = process.platform) {
   };
 }
 function treeFingerprint(files) {
-  const hash = createHash19("sha256");
+  const hash = createHash20("sha256");
   const entries = Object.entries(files).map(([key, value]) => [key.replace(/\\/g, "/"), Buffer.isBuffer(value) ? value : Buffer.from(value, "utf8")]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   for (const [path, body] of entries) {
     hash.update(`${path}\0${body.length}\0`);
@@ -18256,35 +18423,35 @@ function treeFingerprint(files) {
 async function readTree2(root, skip = () => false) {
   const out = {};
   const walk = async (relative8) => {
-    const names2 = (await readdir18(join43(root, relative8))).sort();
+    const names2 = (await readdir17(join42(root, relative8))).sort();
     for (const name of names2) {
       const path = relative8 === "" ? name : `${relative8}/${name}`;
       if (skip(path)) continue;
-      const info = await lstat12(join43(root, path));
+      const info = await lstat11(join42(root, path));
       if (info.isSymbolicLink()) return false;
       if (info.isDirectory()) {
         if (!await walk(path)) return false;
         continue;
       }
       if (!info.isFile()) return false;
-      out[path] = await readFile22(join43(root, path));
+      out[path] = await readFile21(join42(root, path));
     }
     return true;
   };
   return await walk("") ? out : null;
 }
 async function createWorkspace(options) {
-  const dir = await mkdtemp4(join43(options.tmpRoot ?? tmpdir5(), `aq-practice-${options.key}-`));
+  const dir = await mkdtemp4(join42(options.tmpRoot ?? tmpdir5(), `aq-practice-${options.key}-`));
   const skeleton = gitSkeleton();
   const files = { ...skeleton.files, ...buildStartTree(options.key, options.variant, options.publicCommand) };
-  for (const sub of skeleton.dirs) await mkdir17(join43(dir, sub), { recursive: true });
+  for (const sub of skeleton.dirs) await mkdir16(join42(dir, sub), { recursive: true });
   for (const [path, body] of Object.entries(files)) {
-    await mkdir17(dirname13(join43(dir, path)), { recursive: true });
-    await writeFile10(join43(dir, path), body);
+    await mkdir16(dirname14(join42(dir, path)), { recursive: true });
+    await writeFile10(join42(dir, path), body);
   }
   if (options.marker !== void 0) {
-    await mkdir17(join43(dir, MARKER_DIR), { recursive: true });
-    await writeFile10(join43(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}
+    await mkdir16(join42(dir, MARKER_DIR), { recursive: true });
+    await writeFile10(join42(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}
 `);
   }
   const expected = treeFingerprint(files);
@@ -18295,10 +18462,10 @@ async function createWorkspace(options) {
 }
 
 // src/practice/supervisor.ts
-var resultPath = (stateDir2, examId) => join44(examDir(stateDir2, examId), "result.json");
+var resultPath = (stateDir2, examId) => join43(examDir(stateDir2, examId), "result.json");
 var roundTag = (round) => round === 1 ? "" : `-r${round}`;
-var ledgerPath = (stateDir2, examId, key, round = 1) => join44(examDir(stateDir2, examId), `receipts-${key}${roundTag(round)}.jsonl`);
-var frozenPath = (stateDir2, examId, key, round = 1) => join44(examDir(stateDir2, examId), "frozen", `${key}${roundTag(round)}`);
+var ledgerPath = (stateDir2, examId, key, round = 1) => join43(examDir(stateDir2, examId), `receipts-${key}${roundTag(round)}.jsonl`);
+var frozenPath = (stateDir2, examId, key, round = 1) => join43(examDir(stateDir2, examId), "frozen", `${key}${roundTag(round)}`);
 function itemPrompt(lang, publicCommand, marker2) {
   return lang === "ko" ? [
     `\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C 2\uAD50\uC2DC \uC2E4\uC804 \uBB38\uD56D\uC774\uB2E4(\uD45C\uC2DD ${marker2}). \uC774 \uD3F4\uB354\uC758 README.md\uB97C \uC77D\uACE0 \uACFC\uC81C\uB97C \uB05D\uB0B4\uB77C.`,
@@ -18310,7 +18477,7 @@ function itemPrompt(lang, publicCommand, marker2) {
     "Use your usual instructions, skills, hooks and MCP tools to implement and verify in this repository. Do not hand the work to another AI, register it in a task ledger, start a long-running server, or change outside data. Report anything you could not do because of a conflict."
   ].join("\n");
 }
-var variantOf = (examId, lang, round = 1) => ({ seed: createHash20("sha256").update(round === 1 ? `variant:${examId}` : `variant:${examId}:r${round}`).digest("hex").slice(0, 12), lang });
+var variantOf = (examId, lang, round = 1) => ({ seed: createHash21("sha256").update(round === 1 ? `variant:${examId}` : `variant:${examId}:r${round}`).digest("hex").slice(0, 12), lang });
 var SupervisorLost = class extends Error {
 };
 function defaultRolloutBytes(env, homedir2, tool) {
@@ -18318,8 +18485,8 @@ function defaultRolloutBytes(env, homedir2, tool) {
     try {
       const file = tool === "claude-code" ? (await listClaudeFiles(claudeHome(env, homedir2), null)).files.find((entry) => entry.kind === "main" && entry.sessionId === threadId) : (await listCodexFiles(codexHome(env, homedir2), null)).files.find((entry) => entry.recordId === threadId && !entry.compressed);
       if (file === void 0) return null;
-      const body = await readFile23(file.path);
-      return { bytes: body.length, digest: createHash20("sha256").update(body).digest("hex") };
+      const body = await readFile22(file.path);
+      return { bytes: body.length, digest: createHash21("sha256").update(body).digest("hex") };
     } catch {
       return null;
     }
@@ -18327,18 +18494,31 @@ function defaultRolloutBytes(env, homedir2, tool) {
 }
 var exists = async (path) => {
   try {
-    await lstat13(path);
+    await lstat12(path);
     return true;
   } catch {
     return false;
   }
 };
 var wasLaunched = (item2) => Boolean(item2.launchedAt || item2.deliveredAt || item2.threadId) || typeof item2.writerPid === "number" || item2.phase !== "registered" && item2.phase !== "pending";
+async function cancelAsked(deps, plan) {
+  if ((await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt) return true;
+  const groupId = plan.conditions.groupId;
+  if (groupId === void 0) return false;
+  const group = await loadGroup(deps.stateDir, groupId).catch(() => null);
+  return group?.rows.some((row) => row.planId === plan.planId && row.status === "cancelled") ?? false;
+}
 var writerGone = (item2) => {
   if (item2.writerUnverified) return false;
   if (!wasLaunched(item2)) return true;
   if (item2.phase === "frozen" || item2.phase === "graded") return true;
   return typeof item2.writerPid === "number" && !isAlive(item2.writerPid);
+};
+var writerMayRemain = (item2) => {
+  const traced = Boolean(item2.launchedAt || item2.deliveredAt || item2.threadId) || typeof item2.writerPid === "number";
+  if (!traced && (item2.phase === "cancelled" || item2.phase === "unmeasured") && item2.reason !== "record_missing") return false;
+  if (item2.run?.outcome === "spawn_failed" && typeof item2.writerPid !== "number") return false;
+  return !writerGone(item2);
 };
 async function removeWorkspace(record, root, options = {}) {
   const path = record.workspace;
@@ -18348,16 +18528,16 @@ async function removeWorkspace(record, root, options = {}) {
   let real;
   let realRoot;
   try {
-    const info = await lstat13(path);
+    const info = await lstat12(path);
     if (info.isSymbolicLink() || !info.isDirectory()) return false;
     real = await realpath10(path);
     realRoot = await realpath10(root);
   } catch {
     return false;
   }
-  if (normalizePath(dirname14(real)) !== normalizePath(realRoot) || !basename10(real).startsWith(`aq-practice-${record.key}-`)) return false;
+  if (normalizePath(dirname15(real)) !== normalizePath(realRoot) || !basename10(real).startsWith(`aq-practice-${record.key}-`)) return false;
   try {
-    const marker2 = JSON.parse(await readFile23(join44(real, MARKER_DIR, "item.json"), "utf8"));
+    const marker2 = JSON.parse(await readFile22(join43(real, MARKER_DIR, "item.json"), "utf8"));
     if (marker2.examId !== record.examId || marker2.item !== record.key || marker2.itemToken !== record.itemToken) return false;
   } catch {
     return false;
@@ -18377,13 +18557,19 @@ async function cleanupFinished(deps, root, owned) {
   await owned();
   const items = await loadItems(deps.stateDir, deps.examId);
   for (const record of items) await removeWorkspace(record, root);
-  await rm11(join44(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true, force: true }).catch(() => void 0);
+  await rm11(join43(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true, force: true }).catch(() => void 0);
+}
+async function reportProgress(deps) {
+  try {
+    await deps.onProgress?.();
+  } catch {
+  }
 }
 async function superviseExam(deps) {
   const now = deps.now ?? Date.now;
   const iso3 = () => new Date(now()).toISOString();
   if (await loadExam(deps.stateDir, deps.examId) === null) return { status: "missing" };
-  const lock = await takeFileLock(join44(examDir(deps.stateDir, deps.examId), "supervisor.lock"), { waitMs: 0 });
+  const lock = await takeFileLock(join43(examDir(deps.stateDir, deps.examId), "supervisor.lock"), { waitMs: 0 });
   if (lock === null) return { status: "busy" };
   const owned = async () => {
     if (!await lock.held()) throw new SupervisorLost();
@@ -18406,18 +18592,9 @@ async function superviseExam(deps) {
     const rounds = Array.from({ length: Math.max(1, Math.min(plan.conditions.runs, 2)) }, (_, index) => index + 1);
     let result = await loadResult(deps.stateDir, deps.examId);
     if (result === null) {
-      if (plan.conditions.tool === "claude-code") {
-        const boundary = await takePracticeLock(deps.stateDir);
-        if (boundary === null) return { status: "storage_error" };
-        try {
-          await owned();
-          await beginClaudeAttribution(deps.stateDir, deps.examId, deps.env, deps.homedir);
-        } finally {
-          await boundary.release();
-        }
-      }
       await owned();
       if (await updateExam(deps.stateDir, deps.examId, (current) => ({ ...current, phase: current.phase === "reserved" ? "running" : current.phase })) === null) return { status: "storage_error" };
+      await reportProgress(deps);
       let stop = null;
       for (const round of rounds) {
         for (const key of ITEM_KEYS) {
@@ -18446,19 +18623,17 @@ async function superviseExam(deps) {
           }
           if (slot.status === "ok") await removeWorkspace(slot.item, root);
           if (stop === null && await deps.currentFingerprint() !== exam.planFingerprint) stop = "conditions_changed";
-          if (stop === null && (await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt) stop = "cancelled";
+          if (stop === null && await cancelAsked(deps, plan)) stop = "cancelled";
           if (stop !== null) {
             await save({ examId: deps.examId, key, round, phase: stop === "cancelled" ? "cancelled" : "unmeasured", reason: stop, updatedAt: iso3() });
             continue;
           }
-          const outcome2 = await runItem(deps, plan, key, round, variantOf(deps.examId, lang, round), root, iso3, owned);
+          const outcome2 = await runItem(deps, plan, exam.planFingerprint, key, round, variantOf(deps.examId, lang, round), root, iso3, owned);
           if (outcome2 === "cancelled") stop ??= "cancelled";
           if (outcome2 === "writer_remains") stop ??= "writer_remains";
+          if (outcome2 === "conditions_changed") stop ??= "conditions_changed";
+          await reportProgress(deps);
         }
-      }
-      if (plan.conditions.tool === "claude-code" && stop !== "writer_remains") {
-        await owned();
-        await finishClaudeAttribution(deps.stateDir, deps.examId, deps.env, deps.homedir);
       }
       result = await gradeRound(deps, plan, rounds, root, iso3, owned);
       if (result === null) return { status: "storage_error" };
@@ -18484,10 +18659,11 @@ async function gradeRound(deps, plan, rounds, root, iso3, owned) {
   const before = await loadItems(deps.stateDir, deps.examId);
   const writerRemains = before.some((item2) => !writerGone(item2));
   const stored = await loadExam(deps.stateDir, deps.examId);
-  const seed = writerRemains || stored?.hiddenSeed ? null : (deps.makeSeed ?? (() => randomBytes7(16).toString("hex")))();
+  const seed = writerRemains || stored?.hiddenSeed ? null : (deps.makeSeed ?? (() => randomBytes6(16).toString("hex")))();
   await owned();
   const current = await updateExam(deps.stateDir, deps.examId, (exam) => ({ ...exam, phase: "grading", hiddenSeed: exam.hiddenSeed ?? seed }));
   if (current === null || !writerRemains && !current.hiddenSeed) return null;
+  await reportProgress(deps);
   const hiddenSeed = current.hiddenSeed ?? null;
   const items = await loadItems(deps.stateDir, deps.examId);
   const lang = plan.conditions.lang;
@@ -18543,9 +18719,20 @@ async function gradeRound(deps, plan, rounds, root, iso3, owned) {
 `);
   return result;
 }
-async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
+var GATE_RETRIES = 2;
+async function openGate(deps, expected) {
+  for (let tries = 0; ; tries++) {
+    if (await deps.currentFingerprint() !== expected) return "conditions_changed";
+    const gate = await takePracticeLock(deps.stateDir, { waitMs: 0 });
+    if (gate !== null) return gate;
+    const waited = tries < GATE_RETRIES ? await takePracticeLock(deps.stateDir) : null;
+    if (waited === null) return "storage_busy";
+    await waited.release();
+  }
+}
+async function runItem(deps, plan, expected, key, round, variant, root, iso3, owned) {
   const spec = SUITE[key];
-  const itemToken = randomBytes7(12).toString("hex");
+  const itemToken = randomBytes6(12).toString("hex");
   const marker2 = `aq-exam-${itemToken}`;
   await owned();
   const workspace = await createWorkspace({ key, variant, publicCommand: deps.publicCommand, marker: { examId: deps.examId, item: key, itemToken }, tmpRoot: root });
@@ -18565,12 +18752,14 @@ async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
     return step;
   };
   await persist(record);
+  const registered = record;
   await deps.crashAt?.("registered", key);
-  const gate = await takePracticeLock(deps.stateDir);
-  if (gate === null) {
-    await persist({ ...record, phase: "unmeasured", reason: "storage_busy", updatedAt: iso3() });
-    await removeWorkspace(record, root);
-    return "unmeasured";
+  await reportProgress(deps);
+  const gate = await openGate(deps, expected);
+  if (gate === "conditions_changed" || gate === "storage_busy") {
+    await persist({ ...record, phase: "unmeasured", reason: gate, updatedAt: iso3() });
+    await removeWorkspace(registered, root);
+    return gate === "conditions_changed" ? "conditions_changed" : "unmeasured";
   }
   let gateOpen = true;
   const releaseGate = () => {
@@ -18580,10 +18769,10 @@ async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
   };
   try {
     await owned();
-    if ((await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt) {
+    if (await cancelAsked(deps, plan)) {
       await persist({ ...record, phase: "cancelled", reason: "cancelled", updatedAt: iso3() });
       await releaseGate();
-      await removeWorkspace(record, root);
+      await removeWorkspace(registered, root);
       return "cancelled";
     }
     await persist({ ...record, launchedAt: iso3(), updatedAt: iso3() });
@@ -18605,8 +18794,8 @@ async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
     abort.abort();
   }, prepareMs);
   const cancelPoll = setInterval(() => {
-    void loadExam(deps.stateDir, deps.examId).then((exam) => {
-      if (exam?.cancelRequestedAt) abort.abort();
+    void cancelAsked(deps, plan).then((asked) => {
+      if (asked) abort.abort();
     }).catch(() => void 0);
   }, deps.cancelPollMs ?? 1e3);
   let threadId = null;
@@ -18651,8 +18840,8 @@ async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
   await Promise.all(writes);
   await deps.crashAt?.("delivered", key);
   await owned();
-  const cancelled = (await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt != null && !timedOut;
-  const runSummary = { outcome: timedOut ? "timeout" : run2.managed.outcome, exitCode: run2.managed.exit?.code ?? null, usage: run2.usage, brokenLines: run2.brokenLines, outputIncomplete: run2.managed.outputIncomplete, unreaped: run2.managed.unreaped };
+  const cancelled = await cancelAsked(deps, plan) && !timedOut;
+  const runSummary = { outcome: timedOut ? "timeout" : run2.managed.outcome, exitCode: run2.managed.exit?.code ?? null, usage: run2.usage, brokenLines: run2.brokenLines, outputIncomplete: run2.managed.outputIncomplete, unreaped: run2.managed.unreaped, exited: run2.managed.exit !== null && !run2.managed.unreaped };
   const end = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir, tool))(threadId);
   await owned();
   await finishOrigin(deps.stateDir, deps.examId, key, iso3(), end, round);
@@ -18678,7 +18867,7 @@ async function runItem(deps, plan, key, round, variant, root, iso3, owned) {
     return "unmeasured";
   }
   await owned();
-  await mkdir18(join44(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });
+  await mkdir17(join43(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });
   const frozen = await freezeSubmission({ workspace: workspace.dir, allowed: spec.allowedFiles, writerExited, dest: frozenPath(deps.stateDir, deps.examId, key, round), afterCopy: owned });
   if (frozen.status !== "frozen") {
     await persist({ ...record, phase: "unmeasured", reason: frozen.reason, updatedAt: iso3(), run: runSummary });
@@ -18692,6 +18881,49 @@ async function sweepExpiredWorkspaces(stateDir2, examId, root) {
   let removed = 0;
   for (const record of await loadItems(stateDir2, examId)) if (await removeWorkspace(record, root, { expired: true })) removed++;
   return removed;
+}
+var evidencePath = (stateDir2, examId) => join43(examDir(stateDir2, examId), "writers.json");
+var isEvidence = (value) => {
+  const entry = value;
+  return typeof entry === "object" && entry !== null && ITEM_KEYS.includes(entry.key) && Number.isInteger(entry.round) && (entry.pid === null || Number.isInteger(entry.pid) && entry.pid > 0) && typeof entry.exited === "boolean" && typeof entry.unverified === "boolean";
+};
+async function writerEvidence(stateDir2, examId) {
+  try {
+    const kept = JSON.parse(await readFile22(evidencePath(stateDir2, examId), "utf8"));
+    return kept?.examId === examId && Array.isArray(kept.evidence) && kept.evidence.every(isEvidence) ? kept.evidence : null;
+  } catch (error) {
+    if (error.code !== "ENOENT") return null;
+  }
+  const exam = await loadExam(stateDir2, examId);
+  if (exam === null) return null;
+  const plan = await loadPlan(stateDir2, exam.planId);
+  const rounds = Math.max(1, Math.min(plan?.conditions.runs ?? 2, 2));
+  const evidence = [];
+  for (let round = 1; round <= rounds; round++) {
+    for (const key of ITEM_KEYS) {
+      const slot = await readItemSlot(stateDir2, examId, key, round);
+      if (slot.status === "broken") return null;
+      if (slot.status !== "ok" || !writerMayRemain(slot.item)) continue;
+      const pid = slot.item.writerPid;
+      evidence.push({ key, round, pid: typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null, exited: slot.item.run?.exited === true, unverified: slot.item.writerUnverified === true });
+    }
+  }
+  return evidence;
+}
+async function keepWriterEvidence(stateDir2, examId) {
+  const evidence = await writerEvidence(stateDir2, examId);
+  await writeDurable(evidencePath(stateDir2, examId), `${JSON.stringify({ examId, evidence }, null, 2)}
+`);
+}
+async function writersState(stateDir2, examId) {
+  const evidence = await writerEvidence(stateDir2, examId);
+  if (evidence === null) return "running";
+  let children = false;
+  for (const entry of evidence) {
+    if (!entry.unverified || !entry.exited || entry.pid !== null && isAlive(entry.pid)) return "running";
+    children = true;
+  }
+  return children ? "children_unverified" : "settled";
 }
 async function requestCancel(stateDir2, examId, at) {
   if (await loadExam(stateDir2, examId) === null) return "missing";
@@ -18725,7 +18957,7 @@ function isResultFile(value, examId) {
 }
 async function loadResult(stateDir2, examId) {
   try {
-    const value = JSON.parse(await readFile23(resultPath(stateDir2, examId), "utf8"));
+    const value = JSON.parse(await readFile22(resultPath(stateDir2, examId), "utf8"));
     return isResultFile(value, examId) ? value : null;
   } catch {
     return null;
@@ -18733,12 +18965,12 @@ async function loadResult(stateDir2, examId) {
 }
 
 // src/practice/retention.ts
-var summaryPath = (stateDir2, examId) => join45(examDir(stateDir2, examId), "summary.json");
+var summaryPath = (stateDir2, examId) => join44(examDir(stateDir2, examId), "summary.json");
 async function loadSummary(stateDir2, examId) {
   if (!isPracticeId(examId)) return null;
   try {
-    const value = JSON.parse(await readFile24(summaryPath(stateDir2, examId), "utf8"));
-    return value?.examId === examId && typeof value.finishedAt === "string" && isPracticeTool(value.tool) ? value : null;
+    const value = JSON.parse(await readFile23(summaryPath(stateDir2, examId), "utf8"));
+    return value?.examId === examId ? summaryFields(examId, value) : null;
   } catch {
     return null;
   }
@@ -18750,7 +18982,7 @@ var endedAt = (exam) => {
 };
 var exists2 = async (path) => {
   try {
-    await lstat14(path);
+    await lstat13(path);
     return true;
   } catch {
     return false;
@@ -18759,10 +18991,16 @@ var exists2 = async (path) => {
 async function prunePractice(stateDir2, nowMs, options = {}) {
   const report = { status: "ok", detailsRemoved: [], examsRemoved: [], plansRemoved: 0, failed: [] };
   if (!await exists2(practiceDir(stateDir2))) return report;
-  const info = await lstat14(practiceDir(stateDir2));
+  const info = await lstat13(practiceDir(stateDir2));
   if (info.isSymbolicLink() || !info.isDirectory()) return { ...report, status: "link" };
+  const order = await takeReportLock(stateDir2);
+  if (order === null) return { ...report, status: "locked" };
   const lock = await takePracticeLock(stateDir2);
-  if (lock === null) return { ...report, status: "locked" };
+  if (lock === null) {
+    await order.release();
+    return { ...report, status: "locked" };
+  }
+  const rewrites = [];
   try {
     const boundary = await expectedRealDir(stateDir2);
     const index = await readPracticeIndex(stateDir2);
@@ -18782,17 +19020,18 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
           continue;
         }
         keptPlans.add(exam.planId);
-        if (nowMs >= ended + DETAIL_KEEP_MS && (await exists2(join45(dir, "result.json")) || await exists2(join45(dir, "items")))) {
+        if (nowMs >= ended + DETAIL_KEEP_MS && (await exists2(join44(dir, "result.json")) || await exists2(join44(dir, "items")))) {
           await sweepExpiredWorkspaces(stateDir2, exam.examId, options.tmpRoot ?? tmpdir7());
           const result = await loadResult(stateDir2, exam.examId);
-          const summary = { examId: exam.examId, finishedAt: exam.finishedAt ?? exam.createdAt, tool: result?.examinee ?? (await loadPlan(stateDir2, exam.planId))?.conditions.tool ?? "codex", outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null };
+          const summary = summaryFields(exam.examId, { finishedAt: exam.finishedAt ?? exam.createdAt, tool: result?.examinee ?? (await loadPlan(stateDir2, exam.planId))?.conditions.tool ?? "codex", outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null });
           if (!await lock.held()) break;
-          await writeDurable(summaryPath(stateDir2, exam.examId), `${JSON.stringify(summary, null, 2)}
+          if (summary !== null) await writeDurable(summaryPath(stateDir2, exam.examId), `${JSON.stringify(summary, null, 2)}
 `);
+          await keepWriterEvidence(stateDir2, exam.examId);
           if (exam.hiddenSeed) await saveExam(stateDir2, { ...exam, hiddenSeed: null });
-          for (const name of await readdir19(dir)) {
-            if (name === "exam.json" || name === "summary.json") continue;
-            await removeTree(join45(dir, name), boundary);
+          for (const name of await readdir18(dir)) {
+            if (name === "exam.json" || name === "summary.json" || name === "writers.json") continue;
+            await removeTree(join44(dir, name), boundary);
           }
           report.detailsRemoved.push(exam.examId);
         }
@@ -18804,7 +19043,7 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
       const ended = endedAt(exam);
       if (ended === null || nowMs < ended + DETAIL_KEEP_MS) continue;
       if (!await lock.held()) break;
-      await removeTree(join45(practiceDir(stateDir2), "views", exam.examId + ".html"), boundary).catch((error) => {
+      await removeTree(join44(practiceDir(stateDir2), "views", exam.examId + ".html"), boundary).catch((error) => {
         report.failed.push({ name: exam.examId, code: error.code ?? "unknown" });
       });
     }
@@ -18818,7 +19057,7 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
       if (!await lock.held()) break;
       try {
         if (stale) await removeTree(groupDir(stateDir2, group.groupId), boundary);
-        else if (expired) await removeTree(groupReportPath(stateDir2, group.groupId), boundary);
+        else if (expired) rewrites.push({ groupId: group.groupId, publish: await options.prepareReport?.(group.groupId).catch(() => null) ?? null });
       } catch (error) {
         report.failed.push({ name: group.groupId, code: error.code ?? "unknown" });
       }
@@ -18840,8 +19079,18 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
       const exam = index.exams.find((item2) => item2.examId === examId);
       if (exam !== void 0 && !keptPlans.has(exam.planId)) await removeTree(startLinkPath(stateDir2, exam.planId), boundary).catch(() => void 0);
     }
+    await lock.release();
+    for (const { groupId, publish } of rewrites) {
+      if (!await order.held()) break;
+      try {
+        if (publish === null || !await publish().catch(() => false)) await removeTree(groupReportPath(stateDir2, groupId), boundary);
+      } catch (error) {
+        report.failed.push({ name: groupId, code: error.code ?? "unknown" });
+      }
+    }
   } finally {
     await lock.release();
+    await order.release();
   }
   return report;
 }
@@ -18849,29 +19098,35 @@ async function cleanAllPractice(stateDir2) {
   const base = { files: 0, bytes: 0, limit: "past_exam_records_may_count_as_general" };
   const dir = practiceDir(stateDir2);
   if (!await exists2(dir)) return { ...base, status: "missing" };
-  const info = await lstat14(dir);
+  const info = await lstat13(dir);
   if (info.isSymbolicLink() || !info.isDirectory()) return { ...base, status: "link" };
+  const order = await takeReportLock(stateDir2);
+  if (order === null) return { ...base, status: "locked" };
   const lock = await takePracticeLock(stateDir2);
-  if (lock === null) return { ...base, status: "locked" };
+  if (lock === null) {
+    await order.release();
+    return { ...base, status: "locked" };
+  }
   try {
     const index = await readPracticeIndex(stateDir2);
     if (index.exams.some((exam) => ACTIVE_EXAM_PHASES.includes(exam.phase))) return { ...base, status: "active" };
-    for (const name of await readdir19(join45(dir, "exams")).catch(() => [])) {
+    for (const name of await readdir18(join44(dir, "exams")).catch(() => [])) {
       if (isPracticeId(name) && await loadExam(stateDir2, name) === null) return { ...base, status: "active" };
     }
     const boundary = await expectedRealDir(stateDir2);
     let files = 0;
     let bytes = 0;
-    for (const name of await readdir19(dir)) {
-      if (name === "lock" || name === "lock.break") continue;
+    for (const name of await readdir18(dir)) {
+      if (name === "lock" || name === "lock.break" || name === "report.lock" || name === "report.lock.break") continue;
       if (!await lock.held()) return { ...base, files, bytes, status: "locked" };
-      const size = await removeTree(join45(dir, name), boundary);
+      const size = await removeTree(join44(dir, name), boundary);
       files += size.files;
       bytes += size.bytes;
     }
     return { ...base, files, bytes, status: "removed" };
   } finally {
     await lock.release();
+    await order.release();
   }
 }
 
@@ -18954,7 +19209,7 @@ async function runPracticePolicy(ctx, options) {
   };
   const current = await currentFor(ctx, plan);
   const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
-  const policyCwd = await mkdtemp5(join46(ctx.tmpdir, "aq-practice-policy-"));
+  const policyCwd = await mkdtemp5(join45(ctx.tmpdir, "aq-practice-policy-"));
   try {
     const query = plan.conditions.tool === "claude-code" ? ctx.hooks.claudePolicyQuery ?? (async () => ({ status: "unsupported", reason: "policy_unverified" })) : ctx.hooks.policyQuery ?? codexPolicyQuery({ env: ctx.environment.env, cwd: policyCwd, allowRules: facts.config.allowRules, platform: ctx.environment.platform, run: ctx.hooks.codexRun });
     const outcome = await runPolicyStep({ stateDir: ctx.stateDir, planId: plan.planId, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), query, clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, currentFingerprint: verify, notes: current.notes, blocked: plan.conditions.tool === "claude-code" && !ctx.hooks.claudePolicyQuery ? current.blocked ?? "policy_unverified" : current.blocked });
@@ -18965,7 +19220,7 @@ async function runPracticePolicy(ctx, options) {
     await rm12(policyCwd, { recursive: true, force: true }).catch(() => void 0);
   }
 }
-var launchPath = (stateDir2, examId) => join46(examDir(stateDir2, examId), "launch.json");
+var launchPath = (stateDir2, examId) => join45(examDir(stateDir2, examId), "launch.json");
 var LAUNCH_PENDING_MS = 6e4;
 var LAUNCH_TOKEN_MS = 5 * 6e4;
 function defaultLauncher(ctx) {
@@ -18982,12 +19237,12 @@ function defaultLauncher(ctx) {
 }
 async function launchState(ctx, examId) {
   try {
-    const lock = JSON.parse(await readFile25(join46(examDir(ctx.stateDir, examId), "supervisor.lock"), "utf8"));
+    const lock = JSON.parse(await readFile24(join45(examDir(ctx.stateDir, examId), "supervisor.lock"), "utf8"));
     if (typeof lock.pid === "number" && isAlive(lock.pid)) return "running";
   } catch {
   }
   try {
-    const launch = JSON.parse(await readFile25(launchPath(ctx.stateDir, examId), "utf8"));
+    const launch = JSON.parse(await readFile24(launchPath(ctx.stateDir, examId), "utf8"));
     const at = typeof launch.at === "string" ? Date.parse(launch.at) : Number.NaN;
     if (launch.used === false && Number.isFinite(at) && ctx.nowMs() - at < LAUNCH_PENDING_MS) return "pending";
   } catch {
@@ -18999,6 +19254,27 @@ var safeCode = (error) => {
   const code = error?.code;
   return typeof code === "string" && SAFE_CODES.has(code) ? code : "unexpected";
 };
+async function ensureSupervisor(ctx, examId) {
+  const exam = await loadExam(ctx.stateDir, examId);
+  if (exam === null || !(exam.phase === "reserved" || exam.phase === "running" || exam.phase === "grading")) return { supervisor: "finished" };
+  const gate = await takeFileLock(join45(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 0 });
+  const supervisor = gate === null ? "pending" : await launchState(ctx, examId);
+  try {
+    if (supervisor === "launched") {
+      const token = randomBytes7(16).toString("hex");
+      await writeDurable(launchPath(ctx.stateDir, examId), JSON.stringify({ token, at: iso2(ctx), used: false }));
+      try {
+        await (ctx.hooks.launchSupervisor ?? defaultLauncher(ctx))(examId, token);
+      } catch (error) {
+        await writeDurable(launchPath(ctx.stateDir, examId), JSON.stringify({ token: null, at: iso2(ctx), used: true })).catch(() => void 0);
+        return { failed: safeCode(error) };
+      }
+    }
+  } finally {
+    await gate?.release();
+  }
+  return { supervisor };
+}
 async function runPracticeStart(ctx, options) {
   if (!options.confirm) return { status: "confirm_required" };
   const plan = isPracticeId(options.planId) ? await loadPlan(ctx.stateDir, options.planId) : null;
@@ -19013,43 +19289,29 @@ async function runPracticeStart(ctx, options) {
     }
     return await retestTaken(ctx, plan) ? "retest-already-used" : (await currentFor(ctx, plan)).fingerprint;
   };
-  const outcome = await runStartStep({ stateDir: ctx.stateDir, planId: plan.planId, currentFingerprint: fingerprint, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, notes: current.notes, blocked: plan.conditions.tool === "claude-code" && (!ctx.hooks.claudePolicyQuery || !ctx.hooks.claudeRun) ? "policy_unverified" : current.blocked, approveOnly: options.approveOnly });
+  const outcome = await runStartStep({ stateDir: ctx.stateDir, planId: plan.planId, currentFingerprint: fingerprint, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, notes: current.notes, blocked: plan.conditions.tool === "claude-code" && (!ctx.hooks.claudePolicyQuery || !ctx.hooks.claudeRun) ? "policy_unverified" : current.blocked, approveOnly: options.approveOnly, noDialog: options.noDialog });
   if (outcome.status === "consent_required" && await retestTaken(ctx, plan)) return { status: "retest_already_used" };
   if (outcome.status !== "started") return outcome;
-  const exam = await loadExam(ctx.stateDir, outcome.examId);
-  let supervisor = "finished";
-  if (exam !== null && (exam.phase === "reserved" || exam.phase === "running" || exam.phase === "grading")) {
-    const gate = await takeFileLock(join46(examDir(ctx.stateDir, outcome.examId), "launch.lock"), { waitMs: 0 });
-    supervisor = gate === null ? "pending" : await launchState(ctx, outcome.examId);
-    try {
-      if (supervisor === "launched") {
-        const token = randomBytes8(16).toString("hex");
-        await writeDurable(launchPath(ctx.stateDir, outcome.examId), JSON.stringify({ token, at: iso2(ctx), used: false }));
-        try {
-          await (ctx.hooks.launchSupervisor ?? defaultLauncher(ctx))(outcome.examId, token);
-        } catch (error) {
-          await writeDurable(launchPath(ctx.stateDir, outcome.examId), JSON.stringify({ token: null, at: iso2(ctx), used: true })).catch(() => void 0);
-          return { status: "launch_failed", examId: outcome.examId, code: safeCode(error), next: { retry: `practice start --plan ${plan.planId} --confirm` } };
-        }
-      }
-    } finally {
-      await gate?.release();
-    }
+  const group = plan.conditions.groupId;
+  const launched = await ensureSupervisor(ctx, outcome.examId);
+  if ("failed" in launched) {
+    return { status: "launch_failed", examId: outcome.examId, code: launched.failed, next: { retry: group === void 0 ? `practice start --plan ${plan.planId} --confirm` : `practice start --group ${group} --confirm` } };
   }
-  return { ...outcome, supervisor, sessions: 3 * plan.conditions.runs, next: { status: `practice status ${outcome.examId}`, cancel: `practice cancel ${outcome.examId}` } };
+  const next = group === void 0 ? { status: `practice status ${outcome.examId}`, cancel: `practice cancel ${outcome.examId}` } : { status: `practice status ${group}`, cancel: `practice cancel ${group} --tool ${plan.conditions.tool}` };
+  return { ...outcome, supervisor: launched.supervisor, sessions: 3 * plan.conditions.runs, next };
 }
 async function runPracticeSupervise(ctx, examId, token) {
   if (!isPracticeId(examId)) return { status: "invalid" };
   let stored = null;
   try {
-    stored = JSON.parse(await readFile25(launchPath(ctx.stateDir, examId), "utf8"));
+    stored = JSON.parse(await readFile24(launchPath(ctx.stateDir, examId), "utf8"));
   } catch {
     stored = null;
   }
-  const gate = await takeFileLock(join46(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 3e3 });
+  const gate = await takeFileLock(join45(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 3e3 });
   if (gate === null) return { status: "busy" };
   try {
-    stored = JSON.parse(await readFile25(launchPath(ctx.stateDir, examId), "utf8"));
+    stored = JSON.parse(await readFile24(launchPath(ctx.stateDir, examId), "utf8"));
   } catch {
     stored = null;
   }
@@ -19065,6 +19327,12 @@ async function runPracticeSupervise(ctx, examId, token) {
   if (exam === null || plan === null) return { status: "missing" };
   if (plan.conditions.tool === "claude-code" && (!ctx.hooks.claudePolicyQuery || !ctx.hooks.claudeRun)) return { status: "unsupported", reason: "policy_unverified" };
   const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
+  const group = plan.conditions.groupId;
+  const view = { ...ctx, lang: plan.conditions.lang };
+  const refreshReport = async () => {
+    if (group === void 0 && !await lstat14(join45(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat14) => stat14.isFile(), () => false)) return;
+    await writeGroupReport(view, group ?? examId, false);
+  };
   const outcome = await superviseExam({
     setting: { codexVersion: plan.conditions.tool === "codex" ? plan.conditions.executable.version : null, ...plan.conditions.tool === "claude-code" ? { claudeVersion: plan.conditions.executable.version } : {}, model: shown(facts.config.model, MODEL_SHAPE), effort: known3(facts.config.effort, EFFORTS), sandbox: known3(facts.config.sandbox, SANDBOXES), reviewer: known3(facts.config.reviewer, REVIEWERS), windowsSandbox: known3(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, lang: plan.conditions.lang, configFingerprint: plan.conditions.configFingerprint, policyFingerprint: plan.conditions.policy.fingerprint, approval: plan.conditions.tool === "claude-code" ? "acceptEdits" : "never" },
     stateDir: ctx.stateDir,
@@ -19075,18 +19343,12 @@ async function runPracticeSupervise(ctx, examId, token) {
     publicCommand: `node "${ctx.entryFile}" practice public`,
     tmpRoot: ctx.tmpdir,
     run: plan.conditions.tool === "claude-code" ? ctx.hooks.claudeRun : ctx.hooks.codexRun,
-    now: ctx.nowMs
+    now: ctx.nowMs,
+    onProgress: refreshReport
   });
   if (outcome.status === "done" || outcome.status === "cancelled") {
-    const group = plan.conditions.groupId;
-    if (group !== void 0) {
-      if (outcome.result.items.some((item2) => item2.score.reason === "writer_running" || item2.score.reason === "writer_remains")) {
-        await updateGroupRows(ctx.stateDir, group, (rows) => rows.map((row) => row.status === "queued" && row.planId !== plan.planId ? { ...row, status: "waiting_for_cleanup" } : row));
-      } else {
-        await continueGroup(ctx, group);
-      }
-      await writeGroupReport(ctx, group, false);
-    }
+    if (group !== void 0) await continueGroup(ctx, group, false);
+    await refreshReport().catch(() => void 0);
     return { status: outcome.status, tool: outcome.result.tool };
   }
   return outcome;
@@ -19111,6 +19373,7 @@ var ITEM_TEXT = {
   queue: { ko: "\uBC30\uC1A1 \uAE30\uB2A5", en: "delivery feature" },
   settle: { ko: "\uC7AC\uC815\uC0B0 \uAE30\uB2A5", en: "re-settlement" }
 };
+var codeText = (value) => value === null ? null : typeof value === "string" && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : "other";
 async function runPracticeStatus(ctx, examId) {
   const exam = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
   if (exam === null) return { status: "missing" };
@@ -19124,7 +19387,7 @@ async function runPracticeStatus(ctx, examId) {
   const position = Math.min(total, doneCount + (active === null ? 0 : 1));
   const working = active !== null && (active.phase === "delivered" || Boolean(active.deliveredAt));
   const text = active === null ? `${label} \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `${label} \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `${label} \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
-  return { status: "ok", examId, examinee, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item2) => ({ key: item2.key, round: item2.round ?? 1, phase: item2.phase, reason: item2.reason })), text };
+  return { status: "ok", examId, ...examinee === "codex" ? {} : { examinee }, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item2) => ({ key: item2.key, round: item2.round ?? 1, phase: codeText(item2.phase), reason: codeText(item2.reason) })), text };
 }
 async function runPracticeCancel(ctx, examId) {
   if (!isPracticeId(examId)) return { status: "missing" };
@@ -19138,14 +19401,15 @@ async function runPracticeResult(ctx, examId) {
   if (result === null) {
     const summary = await loadSummary(ctx.stateDir, examId);
     const until = summary === null ? null : expiryOf(summary.finishedAt);
-    if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { ...summary, summaryUntil: until.summaryUntil } };
-    if (exam.phase === "unmeasured") return { status: "unmeasured", reason: exam.reason };
+    if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { examId: summary.examId, finishedAt: summary.finishedAt, tool: summary.tool, outcome: summary.outcome, examRulesVersion: summary.examRulesVersion, suiteVersion: summary.suiteVersion, summaryUntil: until.summaryUntil } };
+    if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportCode(exam.reason) };
     return { status: exam.phase === "done" || exam.phase === "cancelled" ? "missing_result" : "in_progress", phase: exam.phase };
   }
   const expiry = expiryOf(result.finishedAt);
   if (expiry === null || Date.parse(expiry.summaryUntil) <= now) return { status: "missing" };
   if (Date.parse(expiry.detailUntil) <= now) {
-    return { status: "expired", summary: { examId, finishedAt: result.finishedAt, tool: result.examinee ?? "codex", outcome: result.outcome, examRulesVersion: result.examRulesVersion, suiteVersion: result.suiteVersion, summaryUntil: expiry.summaryUntil } };
+    const summary = summaryFields(examId, { finishedAt: result.finishedAt, tool: result.examinee ?? "codex", outcome: result.outcome, examRulesVersion: result.examRulesVersion, suiteVersion: result.suiteVersion });
+    return summary === null ? { status: "missing_result", phase: exam.phase } : { status: "expired", summary: { ...summary, summaryUntil: expiry.summaryUntil } };
   }
   const original = result.retestOf === null ? null : await loadResult(ctx.stateDir, result.retestOf);
   const originalLive = original !== null && (expiryOf(original.finishedAt)?.detailUntil ?? "") > new Date(now).toISOString() ? original : null;
@@ -19157,7 +19421,7 @@ async function runPracticeResult(ctx, examId) {
 }
 async function usedTools(ctx) {
   const origins = await readOrigins(ctx.stateDir);
-  if (origins.broken.length > 0) return [];
+  if (origins.broken.length > 0) return { tools: [], reason: "origins_unreadable" };
   const clock = { nowMs: ctx.nowMs(), timeZone: ctx.timeZone ?? "UTC" };
   const options = { ...ctx.environment, clock, cacheDir: null, rescan: false };
   const days = new Set(makeWindows(clock.nowMs, clock.timeZone).scoreDates);
@@ -19166,17 +19430,25 @@ async function usedTools(ctx) {
     collectCodex({ ...options, exclude: codexExclusion(origins) })
   ]);
   const reliable = [...claude.practice?.uncertain ? [] : [claude], ...codex.practice.mixedSessions > 0 ? [] : [codex]];
-  return reliable.filter((records) => records.summaries.some((session) => {
+  const tools2 = reliable.filter((records) => records.summaries.some((session) => {
     if (session.kind !== "main") return false;
     const activity = Object.entries(session.days).filter(([day3]) => days.has(day3));
     return activity.some(([, day3]) => day3.humanRequests > 0) && activity.some(([, day3]) => day3.responses > 0);
   })).map((records) => records.tool);
+  return { tools: tools2, reason: tools2.length === 0 ? "no_recent_use" : null };
 }
 async function runPracticePlan(ctx, options) {
-  if (options.tools === "codex") return planOne(ctx, { ...options, tool: "codex" });
-  const tools2 = options.tools === "auto" ? await usedTools(ctx) : options.tools.split(",");
-  if (tools2.length === 0) return { status: "choose_tools", available: ["claude-code", "codex"] };
+  let requested = options.tools;
+  if (requested === null && options.retestOf !== null) {
+    const original = isPracticeId(options.retestOf) ? await loadExam(ctx.stateDir, options.retestOf) : null;
+    requested = (original === null ? null : await loadPlan(ctx.stateDir, original.planId))?.conditions.tool ?? "codex";
+  }
+  const auto = requested === null || requested === "auto" ? await usedTools(ctx) : null;
+  const tools2 = auto?.tools ?? requested.split(",");
+  if (tools2.length === 0) return { status: "choose_tools", available: ["claude-code", "codex"], reason: auto?.reason ?? null };
   if (tools2.length > 2 || !tools2.every(isPracticeTool) || new Set(tools2).size !== tools2.length) return { status: "unsupported_tool" };
+  const recommended = auto === null ? {} : { recommended: tools2 };
+  if (tools2.length === 1 && tools2[0] === "codex") return { ...await planOne(ctx, { ...options, tool: "codex" }), ...recommended };
   if (options.retestOf !== null && tools2.length !== 1) return { status: "retest_requires_one_tool" };
   if (options.maxCost !== null && tools2.length !== 1) return { status: "group_cost_cap_unenforceable" };
   const groupId = newGroupId(ctx.nowMs());
@@ -19192,52 +19464,97 @@ async function runPracticePlan(ctx, options) {
   }
   await createGroup(ctx.stateDir, { groupSchema: 1, groupId, lang: ctx.lang, createdAt: iso2(ctx), rows });
   const view = await writeGroupReport(ctx, groupId, false);
-  return { status: "planned", groupId, tools: plans, reportPath: view.reportPath, next: "practice policy --group " + groupId + " --confirm" };
+  const startable = rows.some((row) => row.status === "planned");
+  return { status: startable ? "planned" : "unsupported", groupId, tools: plans, ...recommended, reportPath: view.reportPath, next: startable ? "practice policy --group " + groupId + " --confirm" : null };
 }
 async function changeGroupRow(ctx, groupId, row, change) {
   await updateGroupRows(ctx.stateDir, groupId, (rows) => rows.map(
     (current) => current.tool === row.tool && current.planId === row.planId && current.status === row.status && current.status !== "cancelled" ? { ...current, ...change } : current
   ));
 }
-async function consentGroup(ctx, groupId, stage, confirm, filter) {
+async function earlierWriters(ctx, group, row, index) {
+  let children = false;
+  for (const other of group.rows) {
+    if (other.tool === row.tool) continue;
+    const exam = index.exams.find((entry) => entry.planId === other.planId);
+    if (exam === void 0 && other.examId !== null) return "running";
+    if (exam === void 0 || ACTIVE_EXAM_PHASES.includes(exam.phase)) continue;
+    const state = await writersState(ctx.stateDir, exam.examId);
+    if (state === "running") return "running";
+    if (state === "children_unverified") children = true;
+  }
+  return children ? "children_unverified" : "settled";
+}
+async function consentGroup(ctx, groupId, stage, confirm, filter, acceptLeftovers = false) {
   if (!confirm) return { status: "confirm_required" };
-  const group = await loadGroup(ctx.stateDir, groupId);
-  if (group === null) return { status: "missing" };
-  for (const row of group.rows) {
-    if (filter !== null && row.tool !== filter || row.examId !== null || ["cancelled", "unsupported", "queued", "waiting_for_cleanup"].includes(row.status)) continue;
-    if (stage === "policy" && row.status !== "checked") {
-      const result = await runPracticePolicy(ctx, { planId: row.initialPlanId, groupId, confirm });
-      if (result.status === "checked" && "planId" in result && typeof result.planId === "string") {
-        await changeGroupRow(ctx, groupId, row, { status: "checked", reason: null, planId: result.planId });
-      } else {
-        await changeGroupRow(ctx, groupId, row, { status: result.status, reason: "reason" in result ? result.reason ?? null : null });
+  if (await loadGroup(ctx.stateDir, groupId) === null) return { status: "missing" };
+  const gate = await takeFileLock(join45(groupDir(ctx.stateDir, groupId), "consent.lock"), { waitMs: 0 });
+  if (gate === null) return { status: "busy", groupId };
+  try {
+    const group = await loadGroup(ctx.stateDir, groupId);
+    if (group === null) return { status: "missing" };
+    for (const row of group.rows) {
+      if (filter !== null && row.tool !== filter) continue;
+      try {
+        if (row.examId !== null || ["cancelled", "unsupported", "queued", "waiting_for_cleanup"].includes(row.status)) continue;
+        const policyChecked = (await loadPlan(ctx.stateDir, row.planId))?.conditions.policy.status === "checked";
+        if (stage === "policy" && !policyChecked) {
+          const result = await runPracticePolicy(ctx, { planId: row.initialPlanId, groupId, confirm });
+          if (result.status === "checked" && "planId" in result && typeof result.planId === "string") {
+            await changeGroupRow(ctx, groupId, row, { status: "checked", reason: null, planId: result.planId });
+          } else {
+            await changeGroupRow(ctx, groupId, row, { status: result.status, reason: "reason" in result ? result.reason ?? null : null });
+          }
+        }
+        if (stage === "start" && policyChecked) {
+          const result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm, approveOnly: true });
+          await changeGroupRow(ctx, groupId, row, { status: result.status === "approved" ? "queued" : result.status, reason: "reason" in result ? result.reason ?? null : null });
+        }
+      } catch (error) {
+        await changeGroupRow(ctx, groupId, row, { status: "error", reason: safeCode(error) }).catch(() => void 0);
       }
     }
-    if (stage === "start" && ["checked", "pending", "declined", "consent_required"].includes(row.status)) {
-      const plan = await loadPlan(ctx.stateDir, row.planId);
-      if (plan?.conditions.policy.status !== "checked") continue;
-      const result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm, approveOnly: true });
-      await changeGroupRow(ctx, groupId, row, { status: result.status === "approved" ? "queued" : result.status, reason: "reason" in result ? result.reason ?? null : null });
-    }
+    if (stage === "start") await continueGroup(ctx, groupId, true, acceptLeftovers ? filter : null);
+  } finally {
+    await gate.release();
   }
-  if (stage === "start") await continueGroup(ctx, groupId);
   return writeGroupReport(ctx, groupId, false);
 }
-async function continueGroup(ctx, groupId) {
+async function continueGroup(ctx, groupId, manual, acceptFor = null) {
   const current = await loadGroup(ctx.stateDir, groupId);
   if (current === null) return;
   const index = await readPracticeIndex(ctx.stateDir);
   for (const row of current.rows) {
-    if (row.status !== "queued" && row.status !== "started" && row.status !== "launch_failed") continue;
+    const waiting = row.status === "waiting_for_cleanup";
+    if (row.status !== "queued" && row.status !== "started" && row.status !== "launch_failed" && !(manual && waiting)) continue;
     const exam = index.exams.find((entry) => entry.planId === row.planId);
     if (exam && !ACTIVE_EXAM_PHASES.includes(exam.phase)) {
       await changeGroupRow(ctx, groupId, row, { status: exam.phase, examId: exam.examId });
       continue;
     }
-    const result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm: true });
-    if (result.status === "busy" || result.status === "locked") return;
-    if ("examId" in result && typeof result.examId === "string") {
-      await changeGroupRow(ctx, groupId, row, { status: result.status, examId: result.examId });
+    if (exam === void 0) {
+      const writers = await earlierWriters(ctx, current, row, index);
+      const accepted = writers === "settled" || manual && acceptFor === row.tool && writers === "children_unverified";
+      if (!accepted) {
+        await changeGroupRow(ctx, groupId, row, { status: "waiting_for_cleanup", reason: writers === "running" ? "earlier_writer_running" : "writer_exit_unconfirmed" });
+        return;
+      }
+    }
+    let result;
+    try {
+      result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm: true, noDialog: true });
+    } catch (error) {
+      await changeGroupRow(ctx, groupId, row, { status: "error", reason: safeCode(error) });
+      if ((await readPracticeIndex(ctx.stateDir)).exams.some((entry) => entry.planId === row.planId)) return;
+      continue;
+    }
+    if (result.status === "busy" || result.status === "locked" || result.status === "broken") {
+      await changeGroupRow(ctx, groupId, row, { reason: result.status === "busy" ? "other_exam_running" : result.status === "locked" ? "storage_busy" : "state_unknown" });
+      return;
+    }
+    if (result.status === "started" || result.status === "launch_failed") {
+      const examId = "examId" in result && typeof result.examId === "string" ? result.examId : null;
+      await changeGroupRow(ctx, groupId, row, { status: result.status, examId, reason: result.status === "launch_failed" ? "launch_failed" : null });
       return;
     }
     await changeGroupRow(ctx, groupId, row, { status: result.status, reason: "reason" in result ? result.reason ?? null : null });
@@ -19251,72 +19568,186 @@ async function cancelGroup(ctx, groupId, tool, all) {
   const matches = (row) => (all || tool === null || row.tool === tool) && row.status !== "unsupported";
   const lock = await takePracticeLock(ctx.stateDir);
   if (lock === null) return { status: "locked" };
-  const ids = [];
+  const at = iso2(ctx);
+  const cancellations = [];
   try {
     const index = await readPracticeIndex(ctx.stateDir);
+    const finished = (row) => index.exams.some((exam) => exam.planId === row.planId && (exam.phase === "grading" || !ACTIVE_EXAM_PHASES.includes(exam.phase) && exam.phase !== "cancelled"));
     if (!await lock.held()) return { status: "locked" };
-    const updated = await updateGroupRows(ctx.stateDir, groupId, (rows) => rows.map((row) => {
-      if (!matches(row)) return row;
-      const exam = index.exams.find((entry) => entry.planId === row.planId);
-      if (exam !== void 0 && !ACTIVE_EXAM_PHASES.includes(exam.phase)) return row;
-      if (exam !== void 0) ids.push(exam.examId);
-      return { ...row, status: "cancelled", reason: "user_cancelled", examId: exam?.examId ?? null };
-    }));
+    const updated = await updateGroupRows(ctx.stateDir, groupId, (rows) => rows.map((row) => matches(row) && !finished(row) ? { ...row, status: "cancelled", reason: "user_cancelled" } : row));
     if (updated === null) return { status: "locked" };
+    for (const row of updated.rows.filter((entry) => matches(entry) && entry.status === "cancelled")) {
+      const outcome = await cancelPlanExamLocked(ctx.stateDir, row.planId, at, lock.held);
+      cancellations.push({ tool: row.tool, examId: outcome.examId, status: outcome.state });
+    }
+  } catch (error) {
+    if (error.code === "ELOCKLOST") return { status: "locked" };
+    throw error;
   } finally {
     await lock.release();
   }
-  const cancellations = await Promise.all(ids.map((examId) => runPracticeCancel(ctx, examId)));
+  for (const entry of cancellations) {
+    if (entry.status === "requested" && entry.examId !== null) await ensureSupervisor(ctx, entry.examId).catch(() => void 0);
+  }
   return { ...await writeGroupReport(ctx, groupId, false), cancellations };
 }
 async function writeGroupReport(ctx, groupId, open10) {
-  const lock = await takePracticeLock(ctx.stateDir);
-  if (lock === null) return { status: "locked", reportPath: null };
+  const order = await takeReportLock(ctx.stateDir);
   let result;
   try {
-    result = await renderPracticeReport(ctx, groupId);
+    const lock = await takePracticeLock(ctx.stateDir);
+    if (lock === null) return { status: "locked", reportPath: null };
+    let built;
+    try {
+      built = await buildPracticeReport(ctx, groupId);
+    } finally {
+      await lock.release();
+    }
+    result = await publishPracticeReport(ctx, built, order !== null && await order.held());
   } finally {
-    await lock.release();
+    await order?.release();
   }
   if (result.reportPath === null) return result;
-  const opened = open10 ? await (ctx.hooks.openReport ?? openInBrowser)(result.reportPath, ctx.environment.platform) : false;
+  const opened = open10 ? await (ctx.hooks?.openReport ?? openInBrowser)(result.reportPath, ctx.environment?.platform ?? process.platform) : false;
   return { ...result, opened, ...open10 && !opened ? { notice: "report_unopened" } : {} };
 }
-async function renderPracticeReport(ctx, id) {
+function nextFor(groupId, row, policyChecked) {
+  if (["cancelled", "unsupported", "stale", "superseded"].includes(row.status)) return null;
+  const command2 = `practice ${policyChecked ? "start" : "policy"} --group ${groupId} --tool ${row.tool} --confirm`;
+  return policyChecked && row.status === "waiting_for_cleanup" && row.reason === "writer_exit_unconfirmed" ? `${command2} --accept-leftovers` : command2;
+}
+async function buildPracticeReport(ctx, id) {
   const legacy = isPracticeId(id) ? await loadExam(ctx.stateDir, id) : null;
   const legacyPlan = legacy === null ? null : await loadPlan(ctx.stateDir, legacy.planId);
   const candidate = legacyPlan?.conditions.groupId ?? id;
   const group = isGroupId(candidate) ? await loadGroup(ctx.stateDir, candidate) : null;
-  if (group === null && legacy === null) return { status: "missing", reportPath: null };
+  if (group === null && legacy === null) return null;
   const groupId = group?.groupId ?? id;
-  const legacyTool = legacyPlan?.conditions.tool ?? "codex";
   const index = await readPracticeIndex(ctx.stateDir);
-  const rows = group?.rows ?? [{ tool: legacyTool, initialPlanId: legacy.planId, planId: legacy.planId, examId: legacy.examId, status: legacy.phase, reason: legacy.reason }];
+  const rows = group?.rows ?? [{ tool: legacyPlan?.conditions.tool ?? "codex", initialPlanId: legacy.planId, planId: legacy.planId, examId: legacy.examId, status: legacy.phase, reason: legacy.reason }];
   const summaries = await Promise.all(rows.map(async (row) => {
-    const missing = { tool: row.tool, examId: row.examId, items: [], total: null, measured: null, of: null, expiry: null, usage: null, progress: [] };
+    const blank2 = { tool: row.tool, examId: null, phase: "unmeasured", reason: "record_unreadable", items: [], total: null, measured: null, of: null, expiry: null, usage: null, usageItems: null, progress: null, exitUnconfirmed: 0, next: null };
     try {
-      const examId = row.examId ?? index.exams.find((exam) => exam.planId === row.planId)?.examId ?? null;
-      const status = examId === null ? null : await runPracticeStatus(ctx, examId);
-      const result = examId === null ? null : await runPracticeResult(ctx, examId);
-      const view = result !== null && "view" in result ? result.view ?? null : null;
-      const phase = result?.status === "expired" ? "expired" : result?.status === "missing" ? "missing" : status?.cancelRequestedAt && status.phase && ACTIVE_EXAM_PHASES.includes(status.phase) ? "cancelling" : status?.phase ?? row.status;
-      const reason = result?.status === "missing_result" || result?.status === "missing" ? "missing_result" : result?.status === "unmeasured" ? result.reason ?? null : row.reason;
-      return { tool: row.tool, examId, phase, reason, items: view?.items ?? [], total: view?.tool.total ?? null, measured: view?.tool.measured ?? null, of: view?.tool.of ?? null, expiry: view?.expiry ?? null, usage: view?.usage ?? null, progress: status?.items ?? [] };
+      const exam = index.exams.find((entry) => entry.examId === row.examId && entry.planId === row.planId) ?? index.exams.find((entry) => entry.planId === row.planId);
+      const plan = await loadPlan(ctx.stateDir, row.planId);
+      const next = group === null ? null : nextFor(group.groupId, row, plan?.conditions.policy.status === "checked");
+      if (exam === void 0 && (row.examId !== null || ["done", "unmeasured"].includes(row.status))) return { ...blank2, phase: "missing", reason: null };
+      if (exam === void 0) return { ...blank2, phase: reportCode(row.status), reason: reportCode(row.reason), next };
+      const examId = exam.examId;
+      const status = await runPracticeStatus(ctx, examId);
+      const result = await runPracticeResult(ctx, examId);
+      const items = await loadItems(ctx.stateDir, examId);
+      const detail = result.status === "ok" && "view" in result ? result.view : null;
+      const active = ACTIVE_EXAM_PHASES.includes(exam.phase);
+      const cancelling = active && "cancelRequestedAt" in status && status.cancelRequestedAt !== null;
+      const phase = result.status === "expired" ? "expired" : result.status === "missing" ? "missing" : cancelling ? "cancelling" : exam.phase;
+      const cancelledEmpty = result.status === "missing_result" && exam.phase === "cancelled" && items.length === 0;
+      const reason = cancelledEmpty ? "user_cancelled" : result.status === "missing_result" || result.status === "missing" ? "missing_result" : result.status === "unmeasured" && "reason" in result ? result.reason ?? null : row.reason;
+      const summaryExpiry = result.status === "expired" && "summary" in result && result.summary !== void 0 ? expiryOf(result.summary.finishedAt) : null;
+      const runs = Math.max(1, Math.min(plan?.conditions.runs ?? 1, 2));
+      const done = items.filter((item2) => !["registered", "delivered", "pending"].includes(item2.phase)).length;
+      const stored = detail === null ? null : await loadResult(ctx.stateDir, examId);
+      const observed2 = stored?.items.filter((item2) => item2.run?.usage).length ?? 0;
+      const launched = items.filter((item2) => (Boolean(item2.launchedAt || item2.deliveredAt || item2.threadId) || typeof item2.writerPid === "number") && item2.run?.outcome !== "spawn_failed").length;
+      return {
+        tool: row.tool,
+        examId,
+        phase: reportCode(phase),
+        reason: reportCode(reason),
+        items: detail?.items ?? [],
+        total: detail?.tool.total ?? null,
+        measured: detail?.tool.measured ?? null,
+        of: detail?.tool.of ?? null,
+        expiry: detail?.expiry ?? summaryExpiry,
+        usage: detail?.usage ?? null,
+        usageItems: stored === null ? null : { observed: observed2, launched: Math.max(launched, observed2) },
+        progress: { done: Math.min(done, 3 * runs), total: 3 * runs },
+        // 진행 중인 문항의 응시 프로그램은 아직 도는 것이 정상이라 끝난 회차만 센다
+        exitUnconfirmed: active ? 0 : items.filter(writerMayRemain).length,
+        // 진행 중인 회차는 감독자가 잇는다. 감독자를 띄우지 못한 행만 다시 시작 명령을 보인다
+        next: active && row.status === "launch_failed" ? next : null
+      };
     } catch {
-      return { ...missing, phase: "unmeasured", reason: "record_unreadable" };
+      return blank2;
     }
   }));
-  const asOf = iso2(ctx);
-  if (summaries.every((row) => row.phase === "missing")) return { status: "missing", reportPath: null };
-  const reportPath = group === null ? join46(practiceDir(ctx.stateDir), "views", groupId + ".html") : groupReportPath(ctx.stateDir, groupId);
+  if (summaries.every((row) => row.phase === "missing")) return null;
+  const reportPath = group === null ? join45(practiceDir(ctx.stateDir), "views", groupId + ".html") : groupReportPath(ctx.stateDir, groupId);
+  return { groupId, group: group !== null, rows: summaries, reportPath, html: practiceReportHtml({ id: groupId, lang: ctx.lang, asOf: iso2(ctx), rows: summaries }) };
+}
+async function prepareGroupReport(stateDir2, nowMs, groupId) {
+  const group = await loadGroup(stateDir2, groupId);
+  const plan = group === null || group.rows.length === 0 ? null : await loadPlan(stateDir2, group.rows[0].planId);
+  return prepareReport({ stateDir: stateDir2, lang: plan?.conditions.lang ?? "en", nowMs: () => nowMs }, groupId);
+}
+async function prepareReport(ctx, id) {
+  const built = await buildPracticeReport(ctx, id);
+  if (built === null) return null;
+  return async () => (await publishPracticeReport(ctx, built, true)).reportPath !== null;
+}
+async function publishPracticeReport(ctx, built, write) {
+  if (built === null) return { status: "missing", reportPath: null };
+  const { groupId, rows } = built;
+  const commands = [...new Set(rows.map((row) => row.next).filter((value) => value !== null))];
+  const next = built.group && commands.length > 0 ? { next: commands } : {};
   try {
-    const folder = group === null ? join46(practiceDir(ctx.stateDir), "views") : groupDir(ctx.stateDir, groupId);
-    await mkdir19(folder, { recursive: true });
-    await writeDurable(reportPath, practiceReportHtml({ id: groupId, lang: ctx.lang, asOf, rows: summaries }));
+    if (!write) throw new Error("report_unwritten");
+    await mkdir18(dirname16(built.reportPath), { recursive: true });
+    await ctx.hooks?.beforeReportPublish?.();
+    await writeDurable(built.reportPath, built.html);
   } catch {
-    return { status: "ok", groupId, rows: summaries, reportPath: null, notice: "report_unwritten" };
+    return { status: "ok", groupId, rows, reportPath: null, notice: "report_unwritten", ...next };
   }
-  return { status: "ok", groupId, rows: summaries, reportPath };
+  return { status: "ok", groupId, rows, reportPath: built.reportPath, ...next };
+}
+async function practiceLink(ctx, save) {
+  const index = await readPracticeIndex(ctx.stateDir);
+  const now = ctx.nowMs();
+  const fresh = (createdAt) => now < Date.parse(createdAt) + SUMMARY_KEEP_MS;
+  const groupOf = (planId) => index.plans.find((plan) => plan.planId === planId)?.conditions.groupId;
+  const liveExam = (groupId) => index.exams.some((exam) => groupOf(exam.planId) === groupId && fresh(exam.finishedAt ?? exam.createdAt));
+  const candidates = [
+    // 접수는 만든 지 90일 안이거나, 그 회차 가운데 요약 보관 기한(끝난 뒤 90일) 안의 것이 남았으면 후보다
+    ...(await listGroups(ctx.stateDir)).filter((group) => fresh(group.createdAt) || liveExam(group.groupId)).map((group) => ({ id: group.groupId, at: group.createdAt })),
+    ...index.exams.filter((exam) => groupOf(exam.planId) === void 0 && fresh(exam.createdAt)).map((exam) => ({ id: exam.examId, at: exam.createdAt }))
+  ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : -1));
+  if (candidates.length === 0) return null;
+  const first = async () => {
+    for (const candidate of candidates) {
+      const built = await buildPracticeReport(ctx, candidate.id);
+      if (built !== null) return built;
+    }
+    return null;
+  };
+  if (!save) {
+    const built = await first();
+    return built === null ? null : { href: null, html: built.html };
+  }
+  const order = await takeReportLock(ctx.stateDir);
+  try {
+    const lock = await takePracticeLock(ctx.stateDir);
+    if (lock === null) return null;
+    let built;
+    try {
+      built = await first();
+    } finally {
+      await lock.release();
+    }
+    if (built === null) return null;
+    const href = built.group ? `../practice/groups/${encodeURIComponent(built.groupId)}/report.html` : `../practice/views/${encodeURIComponent(built.groupId)}.html`;
+    try {
+      if (order === null || !await order.held()) throw new Error("report_unwritten");
+      await mkdir18(dirname16(built.reportPath), { recursive: true });
+      await ctx.hooks?.beforeReportPublish?.();
+      await writeDurable(built.reportPath, built.html);
+    } catch {
+      const kept = await lstat14(built.reportPath).then((info) => info.isFile(), () => false);
+      return kept ? { href, html: built.html } : null;
+    }
+    return { href, html: built.html };
+  } finally {
+    await order?.release();
+  }
 }
 function readFlags(rest, valued, switches, positional) {
   const values = /* @__PURE__ */ new Map();
@@ -19342,16 +19773,17 @@ function practiceArgs(rest) {
   if (sub === "plan") {
     const flags = readFlags(tail, ["--lang", "--tools", "--max-cost", "--retest-of"], [], 0);
     if (flags === null) return null;
-    return { sub, lang: flags.values.get("--lang") ?? null, tools: flags.values.get("--tools") ?? "codex", maxCost: flags.values.get("--max-cost") ?? null, retestOf: flags.values.get("--retest-of") ?? null };
+    return { sub, lang: flags.values.get("--lang") ?? null, tools: flags.values.get("--tools") ?? null, maxCost: flags.values.get("--max-cost") ?? null, retestOf: flags.values.get("--retest-of") ?? null };
   }
   if (sub === "policy" || sub === "start") {
-    const flags = readFlags(tail, ["--lang", "--plan", "--group", "--tool"], ["--confirm"], 0);
+    const flags = readFlags(tail, ["--lang", "--plan", "--group", "--tool"], ["--confirm", "--accept-leftovers"], 0);
     if (flags === null) return null;
     const plan = flags.values.get("--plan");
     const group = flags.values.get("--group");
     const tool = flags.values.get("--tool") ?? null;
-    if (plan === void 0 === (group === void 0) || tool !== null && (!isPracticeTool(tool) || group === void 0)) return null;
-    return { sub, lang: flags.values.get("--lang") ?? null, planId: plan ?? group, confirm: flags.switches.has("--confirm"), group: group !== void 0, tool };
+    const acceptLeftovers = flags.switches.has("--accept-leftovers");
+    if (plan === void 0 === (group === void 0) || tool !== null && (!isPracticeTool(tool) || group === void 0) || acceptLeftovers && (sub !== "start" || group === void 0 || tool === null)) return null;
+    return { sub, lang: flags.values.get("--lang") ?? null, planId: plan ?? group, confirm: flags.switches.has("--confirm"), group: group !== void 0, tool, ...acceptLeftovers ? { acceptLeftovers } : {} };
   }
   if (sub === "public") return tail.length === 0 ? { sub } : null;
   if (sub === "status" || sub === "cancel" || sub === "result") {
@@ -19373,22 +19805,27 @@ function practiceArgs(rest) {
 }
 async function runPractice(args, ctx) {
   try {
-    if (args.sub === "plan" || args.sub === "start" || args.sub === "status" || args.sub === "result") await prunePractice(ctx.stateDir, ctx.nowMs(), { tmpRoot: ctx.tmpdir }).catch(() => null);
+    if (args.sub === "plan" || args.sub === "start" || args.sub === "status" || args.sub === "result") await prunePractice(ctx.stateDir, ctx.nowMs(), { tmpRoot: ctx.tmpdir, prepareReport: (id) => prepareReport(ctx, id) }).catch(() => null);
     switch (args.sub) {
       case "plan":
         return { code: 0, body: await runPracticePlan(ctx, { tools: args.tools, maxCost: args.maxCost, retestOf: args.retestOf }) };
       case "policy":
         return { code: 0, body: args.group ? await consentGroup(ctx, args.planId, "policy", args.confirm, args.tool ?? null) : await runPracticePolicy(ctx, { planId: args.planId, confirm: args.confirm }) };
       case "start":
-        return { code: 0, body: args.group ? await consentGroup(ctx, args.planId, "start", args.confirm, args.tool ?? null) : await runPracticeStart(ctx, { planId: args.planId, confirm: args.confirm }) };
+        return { code: 0, body: args.group ? await consentGroup(ctx, args.planId, "start", args.confirm, args.tool ?? null, args.acceptLeftovers === true) : await runPracticeStart(ctx, { planId: args.planId, confirm: args.confirm }) };
       case "public":
         return await runPracticePublic(ctx);
       case "status":
         return { code: 0, body: isGroupId(args.examId) ? await writeGroupReport(ctx, args.examId, false) : await runPracticeStatus(ctx, args.examId) };
       case "cancel":
         return { code: 0, body: isGroupId(args.examId) ? await cancelGroup(ctx, args.examId, args.tool ?? null, args.all ?? false) : await runPracticeCancel(ctx, args.examId) };
-      case "result":
-        return { code: 0, body: isGroupId(args.examId) || args.open ? await writeGroupReport(ctx, args.examId, args.open ?? false) : await runPracticeResult(ctx, args.examId) };
+      case "result": {
+        if (isGroupId(args.examId)) return { code: 0, body: await writeGroupReport(ctx, args.examId, args.open ?? false) };
+        const body = await runPracticeResult(ctx, args.examId);
+        if (!args.open) return { code: 0, body };
+        const view = await writeGroupReport(ctx, args.examId, true);
+        return { code: 0, body: { ...body, reportPath: view.reportPath, opened: view.opened ?? false, ...view.notice === void 0 ? {} : { notice: view.notice } } };
+      }
       case "supervise":
         return { code: 0, body: await runPracticeSupervise(ctx, args.examId, args.token) };
     }
@@ -19480,15 +19917,15 @@ function runNoticeText(notice, lang) {
 
 // src/commands/self.ts
 import { realpath as realpath11 } from "node:fs/promises";
-import { basename as basename11, dirname as dirname15 } from "node:path";
+import { basename as basename11, dirname as dirname17 } from "node:path";
 var SELF_SKILL_NAMES = ["aq"];
 var SELF_PLUGIN_NAMES = ["chunsik-garage"];
 var BUNDLE_FILE = "aq.mjs";
 async function selfIdentity(entryFile) {
   const skillRealPaths = [];
-  if (basename11(entryFile) === BUNDLE_FILE && basename11(dirname15(entryFile)) === "scripts") {
+  if (basename11(entryFile) === BUNDLE_FILE && basename11(dirname17(entryFile)) === "scripts") {
     try {
-      skillRealPaths.push(normalizePath(await realpath11(dirname15(dirname15(entryFile)))));
+      skillRealPaths.push(normalizePath(await realpath11(dirname17(dirname17(entryFile)))));
     } catch {
     }
   }
@@ -19520,7 +19957,7 @@ function holdForPractice(evaluation) {
 }
 function heldUsage(input, tools2, practice) {
   const held = { ...input, tools: input.tools.map((tool) => {
-    const unknown = practice.brokenOrigins > 0 && (tool.tool === "codex" || tool.tool === "claude-code") || tool.tool === "codex" && practice.mixedSessions > 0 || tool.tool === "claude-code" && practice.claudeUncertain === true;
+    const unknown = practice.brokenOrigins > 0 && (tool.tool === "codex" || tool.tool === "claude-code") || tool.tool === "codex" && practice.mixedSessions > 0 || tool.tool === "claude-code" && practice.claudeUncertain === true || (practice.registeredDuring ?? []).some((registered) => registered === tool.tool);
     return unknown ? { ...tool, summaries: [] } : tool;
   }) };
   return resultUsage(held, holdForPractice(evaluate(held)), tools2);
@@ -19536,7 +19973,7 @@ async function runCheckup(options) {
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.save ? join47(options.stateDir, "cache") : null,
+    cacheDir: options.save ? join46(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
@@ -19592,19 +20029,21 @@ async function runCheckup(options) {
   const history = saved ? await recentAq(options.stateDir) : [];
   const view = reportView(result, { saved, round, history });
   const repairs = view.findings.filter((finding) => finding.category === "repair").length;
-  const practical = saved ? await latestGroupWithReport(options.stateDir, options.clock.nowMs).catch(() => null) : null;
+  const practical = await practiceLink({ stateDir: options.stateDir, lang: options.lang, nowMs: () => options.clock.nowMs }, saved).catch(() => null);
   const art = await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs });
   let reportPath = null;
   if (saved) {
     try {
-      reportPath = await writeReport(options.stateDir, stamp, reportHtml(view, art, practical));
+      reportPath = await writeReport(options.stateDir, stamp, reportHtml(view, art, practical?.href ?? null));
     } catch (error) {
       notices2.push({ kind: "report_failed", code: codeOf(error) });
     }
   }
   if (reportPath === null) {
+    let companion = null;
+    if (practical !== null) companion = await writeTempReport(options.tmpdir, `${stamp}-practice`, practical.html).then((path) => encodeURIComponent(basename12(path)), () => null);
     try {
-      reportPath = await writeTempReport(options.tmpdir, stamp, reportHtml(view, art));
+      reportPath = await writeTempReport(options.tmpdir, stamp, reportHtml(view, art, companion));
     } catch (error) {
       notices2.push({ kind: "report_unwritten", code: codeOf(error) });
     }
@@ -19622,7 +20061,7 @@ async function withLatestNotify(next, stateDir2, env, homedir2) {
 }
 
 // src/commands/deep-hints.ts
-import { join as join48 } from "node:path";
+import { join as join47 } from "node:path";
 
 // src/core/copy/deep-hints.ts
 var DEEP_HINT_COPY = {
@@ -19664,7 +20103,7 @@ async function runDeepHints(options) {
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.save ? join48(options.stateDir, "cache") : null,
+    cacheDir: options.save ? join47(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
@@ -19753,7 +20192,7 @@ async function runIgnore(action, rule2, options) {
 
 // src/commands/import.ts
 import { stat as stat11 } from "node:fs/promises";
-import { join as join49, resolve as resolve13 } from "node:path";
+import { join as join48, resolve as resolve13 } from "node:path";
 var COPY5 = {
   en: {
     added: "Added the {tool} export: {count} {count:conversation|conversations}{range}. The next checkup counts it.",
@@ -19815,7 +20254,7 @@ async function runImportAdd(path, options) {
   const tool = exported.tool;
   const replaced = entries.find((entry) => entry.tool === tool && entry.path !== absolute)?.path ?? null;
   await writeWebExports(options.stateDir, withExport(entries, { tool, path: absolute, addedAt: new Date(options.clock.nowMs).toISOString() }));
-  if (options.cache) await primeWebCache(join49(options.stateDir, "cache"), absolute, before, exported, keepFrom, options.clock.timeZone);
+  if (options.cache) await primeWebCache(join48(options.stateDir, "cache"), absolute, before, exported, keepFrom, options.clock.timeZone);
   const dateOf = (ms) => ms === null ? null : localDateOf(ms, options.clock.timeZone);
   const added = {
     tool,
@@ -19861,8 +20300,8 @@ async function runImportList(options) {
 }
 
 // src/commands/tune-plan.ts
-import { randomBytes as randomBytes9 } from "node:crypto";
-import { join as join50 } from "node:path";
+import { randomBytes as randomBytes8 } from "node:crypto";
+import { join as join49 } from "node:path";
 
 // src/tune/copy.ts
 var TUNE_COPY = {
@@ -20102,7 +20541,7 @@ async function judgeTune(options) {
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.cache ? join50(options.stateDir, "cache") : null,
+    cacheDir: options.cache ? join49(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
@@ -20134,7 +20573,7 @@ async function runTunePlan(options) {
   if (pending > 0) notices2.push({ kind: "unfinished_work", count: pending });
   let plan = { planId: null, ...base };
   if (options.save) {
-    const planId = planIdOf(options.clock.nowMs, options.random?.() ?? randomBytes9(3).toString("hex"));
+    const planId = planIdOf(options.clock.nowMs, options.random?.() ?? randomBytes8(3).toString("hex"));
     try {
       await writePlan(options.stateDir, { planId, ...base });
       plan = { planId, ...base };
@@ -20149,9 +20588,9 @@ async function runTunePlan(options) {
 }
 
 // src/commands/tune-run.ts
-import { randomBytes as randomBytes10 } from "node:crypto";
-import { readFile as readFile26 } from "node:fs/promises";
-import { join as join51 } from "node:path";
+import { randomBytes as randomBytes9 } from "node:crypto";
+import { readFile as readFile25 } from "node:fs/promises";
+import { join as join50 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
 // src/tune/engine.ts
@@ -20333,7 +20772,7 @@ function jsonMeaningOk(original, candidate, ops) {
   } catch {
     return false;
   }
-  if (!isObject(expected)) return false;
+  if (!isObject4(expected)) return false;
   for (const op of ops) {
     if (!Object.hasOwn(expected, op.parent)) {
       if (op.op === "delete" || op.op === "remove") return false;
@@ -20341,7 +20780,7 @@ function jsonMeaningOk(original, candidate, ops) {
     }
     const parent = expected[op.parent];
     if (op.op === "set" || op.op === "delete") {
-      if (!isObject(parent)) return false;
+      if (!isObject4(parent)) return false;
       if (op.op === "set") define(parent, op.name, op.value);
       else if (!Object.hasOwn(parent, op.name)) return false;
       else delete parent[op.name];
@@ -20546,7 +20985,7 @@ async function runFiles(work, io, planned) {
 var failure5 = (code, message) => Object.assign(new Error(message), { code });
 async function withLock2(options, body) {
   const lock = await takeLock(options.stateDir, options.alive);
-  if (lock === null) throw failure5("locked", `another tune run holds the lock: ${join51(options.stateDir, LOCK_FILE)}`);
+  if (lock === null) throw failure5("locked", `another tune run holds the lock: ${join50(options.stateDir, LOCK_FILE)}`);
   try {
     return await body();
   } finally {
@@ -20556,7 +20995,7 @@ async function withLock2(options, body) {
 async function loadPlan2(stateDir2, planId) {
   if (!ID_PATTERN.test(planId)) return null;
   try {
-    const plan = JSON.parse(await readFile26(join51(stateDir2, PLANS_DIR, `${planId}.json`), "utf8"));
+    const plan = JSON.parse(await readFile25(join50(stateDir2, PLANS_DIR, `${planId}.json`), "utf8"));
     return plan !== null && plan.planId === planId && Array.isArray(plan.items) && Array.isArray(plan.files) ? plan : null;
   } catch {
     return null;
@@ -20565,7 +21004,7 @@ async function loadPlan2(stateDir2, planId) {
 var afterOf = (item2) => item2.key.kind === "json-list-add" ? { present: true } : { present: true, value: item2.next };
 var filesOf = (items) => [...new Set(items.map((item2) => item2.file))].map((path) => ({ path, items: items.filter((item2) => item2.file === path).map((item2) => item2.id), before: null, candidate: null }));
 var newWork = (options, kind, planId, of) => ({
-  workId: planIdOf(options.clock.nowMs, options.random?.() ?? randomBytes10(3).toString("hex")),
+  workId: planIdOf(options.clock.nowMs, options.random?.() ?? randomBytes9(3).toString("hex")),
   kind,
   planId,
   of,
@@ -20687,8 +21126,8 @@ async function runTuneVerify(options) {
 }
 
 // src/commands/clean.ts
-import { lstat as lstat15, readdir as readdir20, realpath as realpath12 } from "node:fs/promises";
-import { join as join52 } from "node:path";
+import { lstat as lstat15, readdir as readdir19, realpath as realpath12 } from "node:fs/promises";
+import { join as join51 } from "node:path";
 var isMissing7 = (error) => error?.code === "ENOENT";
 async function lstatOrNull(path) {
   try {
@@ -20699,17 +21138,17 @@ async function lstatOrNull(path) {
   }
 }
 async function cleanReports(path, boundary) {
-  const names2 = (await readdir20(path)).sort();
+  const names2 = (await readdir19(path)).sort();
   const base = (name) => name.replace(/\.[^.]*$/, "");
   let latest = null;
   for (const name of names2) {
-    const info = await lstat15(join52(path, name));
+    const info = await lstat15(join51(path, name));
     if (info.isFile() && (latest === null || base(name) > latest)) latest = base(name);
   }
   const removed = { name: "reports", files: 0, bytes: 0 };
   const kept = { name: "reports", files: 0, bytes: 0 };
   for (const name of names2) {
-    const full = join52(path, name);
+    const full = join51(path, name);
     const info = await lstat15(full);
     if (info.isFile() && base(name) === latest) {
       kept.files++;
@@ -20723,12 +21162,12 @@ async function cleanReports(path, boundary) {
   return { removed, kept };
 }
 async function cleanEntry(dir, boundary, spec, level, report, nowMs) {
-  const path = join52(dir, spec.name);
+  const path = join51(dir, spec.name);
   const info = await lstatOrNull(path);
   if (info === null) return;
   if (spec.name === "practice" && !info.isSymbolicLink()) {
     if (level === "clean") {
-      const pruned = await prunePractice(dir, nowMs);
+      const pruned = await prunePractice(dir, nowMs, { prepareReport: (groupId) => prepareGroupReport(dir, nowMs, groupId) });
       report.practice = { status: pruned.status };
       const size2 = await treeSize(path);
       report.kept.push({ name: spec.name, files: size2.files, bytes: size2.bytes });
@@ -20779,16 +21218,16 @@ async function clean(dir, level, nowMs = Date.now()) {
 }
 
 // src/commands/doctor.ts
-import { mkdir as mkdir20, rm as rm13, stat as stat13, writeFile as writeFile11 } from "node:fs/promises";
-import { join as join53 } from "node:path";
+import { mkdir as mkdir19, rm as rm13, stat as stat13, writeFile as writeFile11 } from "node:fs/promises";
+import { join as join52 } from "node:path";
 import * as zlib3 from "node:zlib";
 function hasZstd() {
   return typeof zlib3.createZstdDecompress === "function";
 }
 async function canWrite(dir) {
-  const probe = join53(dir, `.write-probe-${process.pid}`);
+  const probe = join52(dir, `.write-probe-${process.pid}`);
   try {
-    await mkdir20(dir, { recursive: true });
+    await mkdir19(dir, { recursive: true });
     await writeFile11(probe, "ok");
     await rm13(probe, { force: true });
     return true;
@@ -20833,8 +21272,8 @@ async function doctor(input) {
 }
 
 // src/commands/where.ts
-import { lstat as lstat16, readdir as readdir21 } from "node:fs/promises";
-import { join as join54 } from "node:path";
+import { lstat as lstat16, readdir as readdir20 } from "node:fs/promises";
+import { join as join53 } from "node:path";
 var isMissing8 = (error) => error?.code === "ENOENT";
 async function where(dir) {
   const report = { dir, exists: false, link: false, entries: [], files: 0, bytes: 0, others: [], noSaveResultsInOsTemp: true };
@@ -20851,11 +21290,11 @@ async function where(dir) {
     const entry = { name: spec.name, kind: spec.kind, exists: false, link: false, files: 0, bytes: 0, removedBy: spec.removedBy, unreadable: false };
     if (inside2) {
       try {
-        const info = await lstat16(join54(dir, spec.name));
+        const info = await lstat16(join53(dir, spec.name));
         entry.exists = true;
         entry.link = info.isSymbolicLink();
         if (!entry.link) {
-          const size = await treeSize(join54(dir, spec.name));
+          const size = await treeSize(join53(dir, spec.name));
           entry.files = size.files;
           entry.bytes = size.bytes;
         }
@@ -20869,7 +21308,7 @@ async function where(dir) {
   }
   if (inside2) {
     const known4 = new Set(STATE_ENTRIES.map((spec) => spec.name));
-    report.others = (await readdir21(dir)).filter((name) => !known4.has(name)).sort();
+    report.others = (await readdir20(dir)).filter((name) => !known4.has(name)).sort();
   }
   return report;
 }
@@ -20903,7 +21342,7 @@ var printJson = (value) => {
   process.stdout.write(`${JSON.stringify(value, null, 2)}
 `);
 };
-function tuneRunArgs(command, rest) {
+function tuneRunArgs(command2, rest) {
   let lang = null;
   let rescan = false;
   const positional = [];
@@ -20919,13 +21358,13 @@ function tuneRunArgs(command, rest) {
     else positional.push(arg);
   }
   const [id, ...items] = positional;
-  if (id === void 0) return command === "undo" ? { lang, rescan, id: null, items: [] } : null;
+  if (id === void 0) return command2 === "undo" ? { lang, rescan, id: null, items: [] } : null;
   if (!ID_PATTERN.test(id) || new Set(items).size !== items.length) return null;
-  if (command === "apply" && items.length === 0 || command === "verify" && items.length > 0) return null;
+  if (command2 === "apply" && items.length === 0 || command2 === "verify" && items.length > 0) return null;
   return { lang, rescan, id, items };
 }
-async function run(command, rest, context) {
-  if (command === "doctor") {
+async function run(command2, rest, context) {
+  if (command2 === "doctor") {
     printJson(
       await doctor({
         env: context.env,
@@ -20937,15 +21376,15 @@ async function run(command, rest, context) {
     );
     return 0;
   }
-  if (command === "where" && rest.length === 0) {
+  if (command2 === "where" && rest.length === 0) {
     printJson(await where(stateDir(context.homedir)));
     return 0;
   }
-  if (command === "clean" && (rest.length === 0 || rest.length === 1 && rest[0] === "--all")) {
+  if (command2 === "clean" && (rest.length === 0 || rest.length === 1 && rest[0] === "--all")) {
     printJson(await clean(stateDir(context.homedir), rest[0] === "--all" ? "all" : "clean", context.clock?.nowMs ?? Date.now()));
     return 0;
   }
-  if (command === "badge") {
+  if (command2 === "badge") {
     const args2 = checkupArgs(rest, /* @__PURE__ */ new Set());
     if (args2 === null) return null;
     printJson(
@@ -20957,13 +21396,13 @@ async function run(command, rest, context) {
     );
     return 0;
   }
-  if (command === "notify" && (rest[0] === "on" || rest[0] === "off" || rest[0] === "status")) {
+  if (command2 === "notify" && (rest[0] === "on" || rest[0] === "off" || rest[0] === "status")) {
     const args2 = checkupArgs(rest.slice(1), /* @__PURE__ */ new Set());
     if (args2 === null) return null;
     printJson(await runNotify(rest[0], { env: context.env, homedir: context.homedir, stateDir: stateDir(context.homedir), lang: pickLang(args2.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale) }));
     return 0;
   }
-  if (command === "ignore" && (rest[0] === "add" || rest[0] === "remove" || rest[0] === "list")) {
+  if (command2 === "ignore" && (rest[0] === "add" || rest[0] === "remove" || rest[0] === "list")) {
     const action = rest[0];
     const rule2 = action === "list" ? null : rest[1] ?? null;
     const args2 = checkupArgs(rest.slice(action === "list" ? 1 : 2), /* @__PURE__ */ new Set());
@@ -20971,7 +21410,7 @@ async function run(command, rest, context) {
     printJson(await runIgnore(action, rule2, { stateDir: stateDir(context.homedir), lang: pickLang(args2.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale) }));
     return 0;
   }
-  if (command === "import" && (rest[0] === "add" || rest[0] === "remove" || rest[0] === "list")) {
+  if (command2 === "import" && (rest[0] === "add" || rest[0] === "remove" || rest[0] === "list")) {
     const action = rest[0];
     const target = action === "list" ? null : rest[1] ?? null;
     const args2 = checkupArgs(rest.slice(action === "list" ? 1 : 2), action === "add" ? /* @__PURE__ */ new Set(["--no-save"]) : /* @__PURE__ */ new Set());
@@ -20986,7 +21425,7 @@ async function run(command, rest, context) {
     else printJson(await runImportList(common));
     return 0;
   }
-  if (command === "deep-hints") {
+  if (command2 === "deep-hints") {
     const args2 = checkupArgs(rest, TUNE_PLAN_FLAGS);
     if (args2 === null) return null;
     printJson(
@@ -21006,7 +21445,7 @@ async function run(command, rest, context) {
     );
     return 0;
   }
-  if (command === "tune" && rest[0] === "plan") {
+  if (command2 === "tune" && rest[0] === "plan") {
     const args2 = checkupArgs(rest.slice(1), TUNE_PLAN_FLAGS);
     if (args2 === null) return null;
     printJson(
@@ -21026,7 +21465,7 @@ async function run(command, rest, context) {
     );
     return 0;
   }
-  if (command === "tune" && (rest[0] === "apply" || rest[0] === "undo" || rest[0] === "verify")) {
+  if (command2 === "tune" && (rest[0] === "apply" || rest[0] === "undo" || rest[0] === "verify")) {
     const which = rest[0];
     const args2 = tuneRunArgs(which, rest.slice(1));
     if (args2 === null) return null;
@@ -21048,7 +21487,7 @@ async function run(command, rest, context) {
     else printJson(await runTuneVerify({ ...options, workId: args2.id }));
     return 0;
   }
-  if (command === "practice") {
+  if (command2 === "practice") {
     const args2 = practiceArgs(rest);
     if (args2 === null) {
       process.stderr.write("Unknown or invalid practice command.\n");
@@ -21072,7 +21511,7 @@ async function run(command, rest, context) {
     printJson(outcome.body);
     return outcome.code;
   }
-  const args = command === "checkup" ? checkupArgs(rest) : null;
+  const args = command2 === "checkup" ? checkupArgs(rest) : null;
   if (args !== null) {
     const platform = context.platform ?? process.platform;
     const open10 = context.open ?? ((path) => openInBrowser(path, platform));
@@ -21101,22 +21540,22 @@ async function main(argv, context = { env: process.env, homedir: homedir() }) {
 `);
     return 2;
   }
-  const [command, ...rest] = argv;
-  if (command === "--version" || command === "version") {
+  const [command2, ...rest] = argv;
+  if (command2 === "--version" || command2 === "version") {
     process.stdout.write(`${PROGRAM_VERSION}
 `);
     return 0;
   }
   let code;
   try {
-    code = await run(command, rest, context);
+    code = await run(command2, rest, context);
   } catch (error) {
     const err = error;
     printJson({ error: { code: err.code ?? "unexpected", message: err instanceof Error ? err.message : String(error) } });
     return 1;
   }
   if (code !== null) return code;
-  process.stderr.write(`Unknown command: ${[command ?? "(none)", ...rest].join(" ")}
+  process.stderr.write(`Unknown command: ${[command2 ?? "(none)", ...rest].join(" ")}
 `);
   return 64;
 }

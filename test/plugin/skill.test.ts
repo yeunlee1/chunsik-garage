@@ -119,8 +119,16 @@ describe("실행 명령", () => {
         }
       }
       else if (sub === "practice") {
-        // 2교시 실전(0.7.0). 자리 표시는 받는 꼴의 번호로 바꾼다
-        const filled = command.slice(`${COMMAND} `.length).replace("<lang>", "ko").replace(/<(?:plan|exam) ID>/, "2026-12-01T09-00-00-000Z-abc123").split(" ").slice(1);
+        // 2교시 실전(0.7.0, 두 도구 접수). 자리 표시는 받는 꼴의 번호·접수 번호·도구로 바꾼다
+        const filled = command
+          .slice(`${COMMAND} `.length)
+          .replace("<lang>", "ko")
+          .replace(/<(?:plan|exam) ID>/, "2026-12-01T09-00-00-000Z-abc123")
+          .replace("<group ID>", "g-2026-12-01T09-00-00-000Z-abc123")
+          .replace("<tools>", "claude-code,codex")
+          .replace("<tool>", "codex")
+          .split(" ")
+          .slice(1);
         expect([filled.join(" "), practiceArgs(filled) !== null]).toEqual([filled.join(" "), true]);
       }
       else if (sub === "ignore") {
@@ -350,9 +358,14 @@ describe("알림 표", () => {
     const known = new Set<string>([...RUN_NOTICE_KINDS, ...NOTICE_KINDS]);
     const practice = section("## 13. Practical exam (pilot)");
     for (const kind of kindsIn(body.replace(practice, ""))) expect([kind, known.has(kind)]).toEqual([kind, true]);
-    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "retest_already_used", "consent_required", "choose_tools"]);
+    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "retest_already_used", "consent_required", "choose_tools", "report_unwritten"]);
     for (const kind of kindsIn(practice)) expect([kind, practiceStatuses.has(kind)]).toEqual([kind, true]);
     expect(kindsIn(section("## 3. What to tell the user"))).toEqual(["score_withheld"]);
+  });
+
+  it("실전 결과를 여는 두 안내(단독 회차·접수)는 성적표를 이번에 쓰지 못한 때 출력의 결과를 전하고 같은 명령으로 다시 열라고 한다", () => {
+    const practice = section("## 13. Practical exam (pilot)");
+    expect(practice.split("If the output says `report_unwritten` and gives no report path").length - 1).toBe(2);
   });
 
   it("결과 화면 줄의 표는 맞는 첫 행을 쓰고, 알림 종류가 조건인 행은 그 종류의 문장을 쓴다", () => {

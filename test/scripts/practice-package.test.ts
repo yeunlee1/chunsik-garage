@@ -37,6 +37,17 @@ beforeAll(async () => {
   await mkdir(tmp, { recursive: true });
   await writeFile(join(home, "bin", "codex.exe"), "fake codex binary");
   await writeFile(join(home, ".codex", "config.toml"), 'model = "gpt-test"\nmodel_reasoning_effort = "high"\napproval_policy = "on-request"\nsandbox_mode = "workspace-write"\napprovals_reviewer = "user"\n[windows]\nsandbox = "elevated"\n');
+  // 평소 Codex 사용 기록 하나(도구를 적지 않은 계획이 최근 30일에 쓴 Codex를 추천한다)
+  const usedAt = new Date(Date.now() - 3_600_000).toISOString();
+  const [year, month, day] = usedAt.slice(0, 10).split("-") as [string, string, string];
+  const sessionId = "019a0000-0000-7000-8000-00000000c0de";
+  const usage = { input_tokens: 10, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 1, reasoning_output_tokens: 0, total_tokens: 11 };
+  const line = (type: string, payload: Record<string, unknown>): string => JSON.stringify({ timestamp: usedAt, type, payload });
+  await mkdir(join(home, ".codex", "sessions", year, month, day), { recursive: true });
+  await writeFile(
+    join(home, ".codex", "sessions", year, month, day, `rollout-${usedAt.slice(0, 19).replace(/:/g, "-")}-${sessionId}.jsonl`),
+    [line("session_meta", { id: sessionId, cwd: join(home, "work"), cli_version: "0.172.0", thread_source: "user" }), line("event_msg", { type: "item_completed", item: { type: "UserMessage", id: "u1" } }), line("token_usage_record", { response_id: "r1", usage, thread_token_usage: usage })].join("\n") + "\n",
+  );
   // 가짜 응시 CLI가 쓸 기준 수정(허용 파일만)
   await writeFile(solutions, JSON.stringify(Object.fromEntries(ITEM_KEYS.map((key) => [key, SUITE[key].referenceFiles()]))));
   files = await packPlugin(resolve("."), out);
@@ -101,6 +112,7 @@ describe("포장한 한 파일의 2교시", () => {
     expect(aq(["--version"]).text.trim()).toBe("0.7.0");
     const ko = aq(["practice", "plan", "--lang", "ko"]);
     expect(ko.body).toMatchObject({ status: isWindows ? "planned" : "unsupported", runs: 1, load: { sessions: 3 } });
+    if (isWindows) expect(ko.body.recommended).toEqual(["codex"]);
     expect(ko.body.text.consent).toMatch(/[가-힣]/);
     expect(aq(["practice", "plan", "--lang", "en"]).body.text.consent).toMatch(/^To check whether the exam can run/);
   });

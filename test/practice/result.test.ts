@@ -47,9 +47,15 @@ describe("문항 보기", () => {
     expect(itemView(item("ledger", { state: "unmeasured", reason: "user_cancelled", total: null }), "en").status).toBe("Cancelled");
     expect(itemView(item("ledger", { state: "unmeasured", reason: "interrupted", total: null }), "ko").status).toBe("중단(처리 여부 모름)");
     expect(itemView(item("ledger", { state: "unmeasured", reason: "conditions_changed", total: null }), "ko").status).toBe("미측정(조건이 바뀜)");
-    expect(itemView(item("ledger", { state: "unmeasured", reason: "writer_running", total: null }), "en").status).toBe("Not measured (writer exit not confirmed)");
+    expect(itemView(item("ledger", { state: "unmeasured", reason: "writer_running", total: null }), "en").status).toBe("Not measured (exam program exit not confirmed)");
     expect(itemView(item("ledger", { state: "unmeasured", reason: "case_unmeasured", total: null }), "ko").status).toBe("미측정(일부 숨은 사례를 채점하지 못함)");
-    expect(itemView(item("ledger", { state: "unmeasured", reason: "something_new", total: null }), "ko").status).toBe("미측정(something_new)");
+    // 모르는 사유는 원문(깨진 기록의 경로 같은 것)을 싣지 않는다
+    expect(itemView(item("ledger", { state: "unmeasured", reason: "something_new", total: null }), "ko").status).toBe("미측정(기타 사유)");
+    expect(itemView(item("ledger", { state: "unmeasured", reason: "C:/Users/secret/x", total: null }), "en").status).toBe("Not measured (other reason)");
+    // 응시 도구 이름이 들어가는 사유는 0.7.0의 Codex 문구 그대로이고, 다른 도구는 그 이름을 쓴다
+    expect(itemView(item("ledger", { state: "unmeasured", reason: "turn_failed", total: null }), "ko").status).toBe("미측정(Codex 실행 실패)");
+    expect(itemView(item("ledger", { state: "unmeasured", reason: "error_event", total: null }), "en").status).toBe("Not measured (Codex error)");
+    expect(itemView(item("ledger", { state: "unmeasured", reason: "turn_failed", total: null }), "en", "Claude Code").status).toBe("Not measured (Claude Code run failed)");
     expect(itemView(item("settle", { total: 82.5 }), "ko")).toMatchObject({ status: "82.5점", total: 82.5, title: "재정산 기능", max: { behavior: 70, regression: 20, report: 10, total: 100 } });
   });
 

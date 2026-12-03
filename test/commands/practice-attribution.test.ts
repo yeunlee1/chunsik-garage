@@ -2,7 +2,8 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as linesModule from "../../src/adapters/common/lines.ts";
 import { gatherCheckupInput } from "../../src/commands/checkup-input.ts";
 import { runCheckup, type CheckupOptions } from "../../src/commands/checkup.ts";
 import { attachThread, finishOrigin, registerOrigin } from "../../src/practice/origin.ts";
@@ -89,7 +90,162 @@ async function addExam(home: string, mixed: boolean) {
   await rollout(home, 8, join(ws, "src"), { nameTime: "12-30-00" });
 }
 
+const inputOptions = (home: string) => ({
+  env: {},
+  homedir: home,
+  tmpdir: join(root, "tmp"),
+  platform: process.platform,
+  clock: { nowMs: NOW, timeZone: "Asia/Seoul" },
+  cacheDir: null,
+  rescan: false,
+  state: newState(),
+  self: { names: [], paths: [] } as never,
+  stateDir: stateDirOf(home),
+});
+
+/** Claude 시험 세션 기록(스킬을 부르고 토큰을 많이 쓴 대화)을 만든다 */
+async function claudeExamLog(home: string, id: string, cwd: string): Promise<Buffer> {
+  const dir = join(home, ".claude", "projects", "-exam");
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, `${id}.jsonl`);
+  const lines = [
+    user({ at: T, content: "표식 과제", origin: "human", extra: { cwd } }),
+    assistant({ id: `${id}-a`, at: T, cwd, usage: { input: 500, cacheRead: 0, cacheWrite: 0, output: 50 }, content: [{ type: "tool_use", id: `${id}-t`, name: "Skill", input: { skill: "fixture" } }] }),
+  ];
+  await writeFile(path, lines.join(String.fromCharCode(10)) + String.fromCharCode(10));
+  await utimes(path, FILE_TIME / 1000, FILE_TIME / 1000);
+  return readFile(path);
+}
+
+/** 첫 기록을 읽는 순간(수집하는 동안) body를 한 번 부른다. 감독자가 점검 중에 다음 문항을 띄운 상황이다 */
+async function during<T>(body: () => Promise<void>, run: () => Promise<T>): Promise<T> {
+  const real = linesModule.readLines;
+  let done = false;
+  const spy = vi.spyOn(linesModule, "readLines").mockImplementation(async (...args) => {
+    if (!done) {
+      done = true;
+      await body();
+    }
+    return real(...args);
+  });
+  try {
+    return await run();
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 describe("1교시 점검과 2교시 시험 기록", () => {
+  it("Claude 시험 기록(끝난 것·진행 중인 것·이름이 다른 사본)만 더한 홈의 점수·이력은 대조군과 같고 저장된다", async () => {
+    const control = await generalHome("control");
+    const exam = await generalHome("exam");
+    const state = stateDirOf(exam);
+    const ws = join(root, "tmp", "aq-practice-claude-ledger");
+    const done = await claudeExamLog(exam, "c-done", ws);
+    await registerOrigin(state, EXAM, { item: "ledger", workspace: ws, marker: "m", registeredAt: T }, "claude-code", "c-done");
+    await finishOrigin(state, EXAM, "ledger", new Date(FILE_TIME).toISOString(), { bytes: done.length, digest: createHash("sha256").update(done).digest("hex") });
+    // 끝을 적기 전인 둘째 문항, 첫 문항 기록을 다른 이름으로 옮긴 사본
+    const wsQueue = join(root, "tmp", "aq-practice-claude-queue");
+    await registerOrigin(state, EXAM, { item: "queue", workspace: wsQueue, marker: "m2", registeredAt: T }, "claude-code", "c-running");
+    await claudeExamLog(exam, "c-running", wsQueue);
+    await claudeExamLog(exam, "c-copy", join(ws, "src"));
+    const gathered = await gatherCheckupInput(inputOptions(exam));
+    expect(gathered.practice).toEqual({ attribution: "clean", excludedRecords: 3, mixedSessions: 0, brokenOrigins: 0 });
+    const a = await runCheckup(options(control));
+    const b = await runCheckup(options(exam));
+    expect(b.run.saved).toBe(true);
+    expect(scrub(b.result.score, exam)).toBe(scrub(a.result.score, control));
+    expect(scrub(b.result.usage, exam)).toBe(scrub(a.result.usage, control));
+    const history = async (home: string) => (await readFile(join(stateDirOf(home), "history.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    expect(await history(exam)).toEqual(await history(control));
+  });
+
+  it("점검하는 동안 새 문항이 등록되면 그 점검만 귀속 불명이고 그 도구의 사용량만 뺀다", async () => {
+    const exam = await generalHome("exam");
+    const state = stateDirOf(exam);
+    const late = (examId: string, n: number) => async () => {
+      const ws = join(root, "tmp", `aq-practice-late-${n}`);
+      await registerOrigin(state, examId, { item: "ledger", workspace: ws, marker: `late-${n}`, registeredAt: T });
+      await rollout(exam, n, ws, { nameTime: `12-4${n}-00` });
+    };
+    const gathered = await during(late(EXAM, 3), () => gatherCheckupInput(inputOptions(exam)));
+    expect(gathered.practice).toMatchObject({ attribution: "unknown", registeredDuring: ["codex"] });
+    expect(gathered.practice.claudeUncertain).toBeUndefined();
+    // 다음 점검은 그 등록을 읽고 가르니 정상이다
+    const next = await gatherCheckupInput(inputOptions(exam));
+    expect(next.practice).toEqual({ attribution: "clean", excludedRecords: 1, mixedSessions: 0, brokenOrigins: 0 });
+    // 저장하지 않는 점검에서 Codex 사용량만 빠지고 Claude 사용량은 남는다
+    const other = "2026-11-11T11-00-00-000Z-0f0f0f";
+    const temp = await during(late(other, 4), () => runCheckup(options(exam, { save: false })));
+    expect(temp.run.notices).toContainEqual({ kind: "practice_unknown" });
+    expect(temp.result.usage.byTool.find((tool) => tool.tool === "codex")?.activeDays ?? 0).toBe(0);
+    expect(temp.result.usage.byTool.find((tool) => tool.tool === "claude-code")?.activeDays ?? 0).toBeGreaterThan(0);
+  });
+
+
+  it("점검하는 동안 같은 문항의 세션 연결이 바뀌어도 그 점검은 귀속 불명이다", async () => {
+    const exam = await generalHome("exam");
+    const state = stateDirOf(exam);
+    const ws = join(root, "tmp", "aq-practice-claude-ledger");
+    await registerOrigin(state, EXAM, { item: "ledger", workspace: ws, marker: "m", registeredAt: T }, "claude-code");
+    const gathered = await during(() => attachThread(state, EXAM, "ledger", "c-late"), () => gatherCheckupInput(inputOptions(exam)));
+    expect(gathered.practice).toMatchObject({ attribution: "unknown", registeredDuring: ["claude-code"] });
+  });
+
+  it("다른 폴더가 적힌 사본이라도 시험 등록 뒤에 바뀌었고 첫 안내 표식이 남았으면 빼고 귀속 불명이다", async () => {
+    const exam = await generalHome("exam");
+    const state = stateDirOf(exam);
+    const ws = join(root, "tmp", "aq-practice-claude-ledger");
+    await registerOrigin(state, EXAM, { item: "ledger", workspace: ws, marker: "표식", registeredAt: T }, "claude-code", "c-done");
+    await claudeExamLog(exam, "c-done", ws);
+    // 이름을 바꾸고 첫 작업 폴더를 평소 폴더로 바꾼 사본
+    await claudeExamLog(exam, "c-moved", join(root, "work"));
+    const gathered = await gatherCheckupInput(inputOptions(exam));
+    expect(gathered.practice).toMatchObject({ attribution: "unknown", excludedRecords: 2, claudeUncertain: true });
+  });
+
+  it("표식 검사 한도보다 큰 사본도 앞부분의 첫 안내 표식으로 빼고, 앞부분만으로 가를 수 없으면 평소 사용으로 세되 귀속 불명이다", async () => {
+    const pad = " ".repeat(8 * 1024 * 1024 + 512);
+    const dir = (home: string) => join(home, ".claude", "projects", "-exam");
+    for (const shape of ["marked", "undecided"] as const) {
+      const exam = await generalHome(`exam-${shape}`);
+      const state = stateDirOf(exam);
+      const ws = join(root, "tmp", "aq-practice-claude-ledger");
+      await registerOrigin(state, EXAM, { item: "ledger", workspace: ws, marker: "표식", registeredAt: T }, "claude-code", "c-done");
+      await claudeExamLog(exam, "c-done", ws);
+      const copy = await claudeExamLog(exam, "c-big", join(root, "work"));
+      const path = join(dir(exam), "c-big.jsonl");
+      // marked: 사람 입력 뒤에 여백을 붙인 사본. undecided: 사람 입력 앞에 한도를 넘는 줄이 있어 앞부분에서 사람 입력을 볼 수 없는 기록
+      await writeFile(path, shape === "marked" ? Buffer.concat([copy, Buffer.from(pad + String.fromCharCode(10))]) : Buffer.concat([Buffer.from(pad + String.fromCharCode(10)), copy]));
+      await utimes(path, FILE_TIME / 1000, FILE_TIME / 1000);
+      const gathered = await gatherCheckupInput(inputOptions(exam));
+      expect([shape, gathered.practice]).toEqual([shape, expect.objectContaining({ attribution: "unknown", excludedRecords: shape === "marked" ? 2 : 1, claudeUncertain: true })]);
+    }
+  }, 60_000);
+
+  it("Claude 전역 집계의 마지막 사용 시각이 Claude 시험 문항이 돈 구간에 들면 그 점검은 저장하지 않고, 구간 밖이면 정상이다", async () => {
+    const exam = await generalHome("exam");
+    const state = stateDirOf(exam);
+    const ws = join(root, "tmp", "aq-practice-claude-ledger");
+    const log = await claudeExamLog(exam, "c-done", ws);
+    await registerOrigin(state, EXAM, { item: "ledger", workspace: ws, marker: "m", registeredAt: T }, "claude-code", "c-done");
+    await finishOrigin(state, EXAM, "ledger", new Date(FILE_TIME).toISOString(), { bytes: log.length, digest: createHash("sha256").update(log).digest("hex") });
+    await mkdir(join(exam, ".claude", "skills", "fixture"), { recursive: true });
+    await writeFile(join(exam, ".claude", "skills", "fixture", "SKILL.md"), "---\nname: fixture\ndescription: 시험용\n---\n본문\n");
+    const usage = (at: number) => writeFile(join(exam, ".claude.json"), JSON.stringify({ skillUsage: { fixture: { lastUsedAt: at } } }));
+    // 시험 문항이 돈 동안 바뀐 시각: 시험 전 값을 몰라 판정·점수를 확정하지 않는다
+    await usage(Date.parse(T) + 1000);
+    expect((await gatherCheckupInput(inputOptions(exam))).practice).toMatchObject({ attribution: "unknown", claudeUsageTouched: true });
+    const held = await runCheckup(options(exam));
+    expect(held.run.saved).toBe(false);
+    expect(held.run.notices).toContainEqual({ kind: "practice_unknown" });
+    // 구간 밖(시험 전)의 시각은 시험이 바꾼 것이 아니다
+    await usage(Date.parse(T) - 3_600_000);
+    const clean = await gatherCheckupInput(inputOptions(exam));
+    expect(clean.practice.attribution).toBe("clean");
+    expect(clean.practice.claudeUsageTouched).toBeUndefined();
+  });
+
   it("시험 기록만 더한 홈의 점수·단계·관측·이력·상태는 대조군과 같다", async () => {
     const control = await generalHome("control");
     const exam = await generalHome("exam");

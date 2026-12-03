@@ -36,7 +36,8 @@ export function normalizePath(path: string, platform: NodeJS.Platform = process.
 
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
 
-export async function listClaudeFiles(home: string, minMtimeMs: number | null): Promise<FileList> {
+/** isExam: 세션 ID(하위 세션이면 부모 세션 ID)가 2교시 시험 세션인지. 구간보다 오래된 시험 기록은 오래된 파일 수에 세지 않는다 */
+export async function listClaudeFiles(home: string, minMtimeMs: number | null, isExam?: (sessionId: string) => boolean): Promise<FileList> {
   const projects = join(home, "projects");
   const files: LogFile[] = [];
   const unreadableDirs: string[] = [];
@@ -56,7 +57,8 @@ export async function listClaudeFiles(home: string, minMtimeMs: number | null): 
     try {
       const info = await stat(path);
       if (minMtimeMs !== null && info.mtimeMs < minMtimeMs) {
-        olderThanWindow++;
+        // 구간 밖에서 바뀌지 않은 시험 기록은 이어 쓰이지 않은 것이라 볼 것이 없다. 볼 수 있는 날짜 범위도 바꾸지 않게 세지 않는다
+        if (isExam?.(parentSessionId ?? sessionId) !== true) olderThanWindow++;
         return;
       }
       files.push({ path, normPath: normalizePath(path), size: info.size, mtimeMs: info.mtimeMs, sessionId, kind, parentSessionId });

@@ -1,8 +1,7 @@
 // 2교시 접수의 도구별 계획·회차 연결과 상태를 보관한다
-import { lstat, mkdir, readFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { writeDurable } from "../tune/work.ts";
-import { SUMMARY_KEEP_MS } from "./result.ts";
 import { isPracticeId, newPracticeId, practiceDir, takeFileLock } from "./state.ts";
 import { isPracticeTool, type PracticeLang, type PracticeTool } from "./types.ts";
 
@@ -80,13 +79,4 @@ export async function listGroups(stateDir: string): Promise<PracticeGroup[]> {
   }
   const records = await Promise.all(names.filter(isGroupId).sort().reverse().map(id => loadGroup(stateDir, id)));
   return records.filter((record): record is PracticeGroup => record !== null);
-}
-
-export async function latestGroupWithReport(stateDir: string, nowMs: number): Promise<string | null> {
-  for (const group of await listGroups(stateDir)) {
-    if (nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS) continue;
-    const path = groupReportPath(stateDir, group.groupId);
-    if ((await lstat(path).catch(() => null))?.isFile()) return group.groupId;
-  }
-  return null;
 }

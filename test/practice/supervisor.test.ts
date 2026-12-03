@@ -486,6 +486,27 @@ describe("감독자", () => {
     expect(log.calls.length).toBe(3);
   }, 60_000);
 
+  it("진행 알림은 2교시 잠금이 빈 때 풀이 시작·문항 등록·문항 끝·채점 시작에 부르고, 알림이 실패해도 시험은 끝난다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    const counts = { prepare: 0, grade: 0 };
+    const seen: string[] = [];
+    const outcome = await superviseExam(deps(examId, fingerprint, {
+      run: fakeCodex(examId, log, { publicRequest: false }),
+      grader: fakeGrader(counts),
+      onProgress: async () => {
+        // 잠금을 쥔 채 부르면 성적표를 그리는 쪽이 잠금을 잡지 못한다(기다리지 않고 바로 본다)
+        const lock = await takePracticeLock(dir, { waitMs: 0 });
+        await lock?.release();
+        seen.push(`${lock === null ? "locked" : "free"} ${(await loadExam(dir, examId))?.phase}/${(await loadItems(dir, examId)).length}`);
+        throw new Error("report failed");
+      },
+    }));
+    expect(outcome.status).toBe("done");
+    expect(seen).toEqual(["free running/0", "free running/1", "free running/1", "free running/2", "free running/2", "free running/3", "free running/3", "free grading/3"]);
+    expect((await loadExam(dir, examId))?.phase).toBe("done");
+  }, 60_000);
+
   it("취소하면 진행 중인 문항을 멈추고 새 문항은 인도하지 않으며, 같은 취소를 여러 번 받아도 한 번이다", async () => {
     const { examId, fingerprint } = await startedExam();
     const log: FakeLog = { calls: [] };
@@ -522,5 +543,110 @@ describe("감독자", () => {
       ["settle", "unmeasured", "conditions_changed"],
     ]);
     expect(existsSync(join(practiceDir(dir), "exams", examId, "result.json"))).toBe(true);
+  }, 30_000);
+
+  it("문항을 등록하고 진행을 알리는 사이에 조건이 바뀌면 그 문항을 띄우지 않고 작업 폴더를 지운다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    let progress = 0;
+    // 둘째 알림은 첫 문항을 등록한 직후다(그 성적표를 그리는 동안 사용자가 설정을 바꾼 경우)
+    const outcome = await superviseExam(deps(examId, fingerprint, {
+      run: fakeCodex(examId, log, { publicRequest: false }),
+      grader: fakeGrader({ prepare: 0, grade: 0 }),
+      onProgress: async () => {
+        progress++;
+      },
+      currentFingerprint: async () => (progress >= 2 ? "0".repeat(64) : fingerprint),
+    }));
+    expect(log.calls).toEqual([]);
+    const items = await loadItems(dir, examId);
+    expect(items.map((item) => [item.key, item.phase, item.reason])).toEqual([
+      ["ledger", "unmeasured", "conditions_changed"],
+      ["queue", "unmeasured", "conditions_changed"],
+      ["settle", "unmeasured", "conditions_changed"],
+    ]);
+    expect(items[0]!.launchedAt).toBeNull();
+    expect(existsSync(items[0]!.workspace!)).toBe(false);
+    expect(outcome.status).toBe("done");
+  }, 30_000);
+
+  it("문항을 등록한 뒤 띄우기 전에 취소되면 그 문항을 띄우지 않고 작업 폴더를 지운다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    let progress = 0;
+    const outcome = await superviseExam(deps(examId, fingerprint, {
+      run: fakeCodex(examId, log, { publicRequest: false }),
+      grader: fakeGrader({ prepare: 0, grade: 0 }),
+      onProgress: async () => {
+        // 둘째 알림은 첫 문항을 등록한 직후, 기동 관문 앞이다
+        if (++progress === 2) await requestCancel(dir, examId, "2026-12-01T09:05:00.000Z");
+      },
+    }));
+    expect(outcome.status).toBe("cancelled");
+    expect(log.calls).toEqual([]);
+    const items = await loadItems(dir, examId);
+    expect(items[0]).toMatchObject({ key: "ledger", phase: "cancelled", launchedAt: null });
+    expect(existsSync(items[0]!.workspace!)).toBe(false);
+  }, 30_000);
+
+  it("문항을 등록한 뒤 기동 관문의 잠금을 잡지 못하면 그 문항을 미측정으로 닫고 작업 폴더를 지운다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    let progress = 0;
+    let held: Awaited<ReturnType<typeof takePracticeLock>> = null;
+    const outcome = await superviseExam(deps(examId, fingerprint, {
+      run: fakeCodex(examId, log, { publicRequest: false }),
+      grader: fakeGrader({ prepare: 0, grade: 0 }),
+      onProgress: async () => {
+        // 첫 문항 등록 직후부터 그 문항이 끝날 때까지 다른 쪽이 2교시 잠금을 쥔다
+        progress++;
+        if (progress === 2) held = await takePracticeLock(dir);
+        if (progress === 3) await held?.release();
+      },
+    }));
+    expect(outcome.status).toBe("done");
+    expect(log.calls.map((call) => call.key)).toEqual(["queue", "settle"]);
+    const items = await loadItems(dir, examId);
+    expect(items[0]).toMatchObject({ key: "ledger", phase: "unmeasured", reason: "storage_busy", launchedAt: null });
+    expect(existsSync(items[0]!.workspace!)).toBe(false);
+  }, 30_000);
+
+  it("조건을 다시 본 뒤 기동 관문을 기다리는 동안 조건이 바뀌면, 기다려 잡은 관문을 놓고 조건부터 다시 봐 그 문항을 띄우지 않는다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const log: FakeLog = { calls: [] };
+    let progress = 0;
+    let current = fingerprint;
+    let held: boolean | null = null;
+    const outcome = await superviseExam(deps(examId, fingerprint, {
+      run: fakeCodex(examId, log, { publicRequest: false }),
+      grader: fakeGrader({ prepare: 0, grade: 0 }),
+      onProgress: async () => {
+        progress++;
+      },
+      // 첫 문항을 등록하고 알린 뒤 조건을 다시 볼 때, 같다고 답한 직후 다른 쪽이 2교시 잠금을 잡고 그 잠금을 쥔 동안 설정을 바꾼 뒤 놓는다
+      currentFingerprint: async () => {
+        const seen = current;
+        if (progress >= 2 && held === null) {
+          const lock = await takePracticeLock(dir, { waitMs: 0 });
+          held = lock !== null;
+          setTimeout(() => {
+            current = "0".repeat(64);
+            void lock?.release();
+          }, 140);
+        }
+        return seen;
+      },
+    }));
+    expect(held).toBe(true);
+    expect(log.calls).toEqual([]);
+    const items = await loadItems(dir, examId);
+    expect(items.map((item) => [item.key, item.phase, item.reason])).toEqual([
+      ["ledger", "unmeasured", "conditions_changed"],
+      ["queue", "unmeasured", "conditions_changed"],
+      ["settle", "unmeasured", "conditions_changed"],
+    ]);
+    expect(items[0]!.launchedAt).toBeNull();
+    expect(existsSync(items[0]!.workspace!)).toBe(false);
+    expect(outcome.status).toBe("done");
   }, 30_000);
 });

@@ -1,0 +1,39 @@
+{
+  "examId": "2026-12-01T09-00-00-000Z-d3cb0f",
+  "tool": "codex",
+  "entries": [
+    {
+      "item": "ledger",
+      "round": 1,
+      "workspace": "c:/aq-fixture/home/os-tmp/aq-practice-ledger-npixis",
+      "marker": "aq-exam-cd22a5c94959cf0711054d24",
+      "registeredAt": "2026-12-01T09:00:00.000Z",
+      "threadId": "019b0000-0000-7000-8000-000000000001",
+      "endedAt": "2026-12-01T09:00:00.000Z",
+      "endBytes": null,
+      "endDigest": null
+    },
+    {
+      "item": "queue",
+      "round": 1,
+      "workspace": "c:/aq-fixture/home/os-tmp/aq-practice-queue-ggbvdq",
+      "marker": "aq-exam-ac53cf1eb4962e9c0518f7da",
+      "registeredAt": "2026-12-01T09:00:00.000Z",
+      "threadId": "019b0000-0000-7000-8000-000000000002",
+      "endedAt": "2026-12-01T09:00:00.000Z",
+      "endBytes": null,
+      "endDigest": null
+    },
+    {
+      "item": "settle",
+      "round": 1,
+      "workspace": "c:/aq-fixture/home/os-tmp/aq-practice-settle-optrfk",
+      "marker": "aq-exam-a33aeeb03c972bf7e4abff2b",
+      "registeredAt": "2026-12-01T09:00:00.000Z",
+      "threadId": "019b0000-0000-7000-8000-000000000003",
+      "endedAt": "2026-12-01T09:00:00.000Z",
+      "endBytes": null,
+      "endDigest": null
+    }
+  ]
+}

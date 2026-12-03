@@ -1,0 +1,179 @@
+{
+  "examSchema": 1,
+  "examId": "2027-01-01T09-00-00-000Z-d25e51",
+  "planId": "2027-01-01T09-00-00-000Z-af0741",
+  "examRulesVersion": "1.0.0",
+  "suiteVersion": "1.0.0",
+  "finishedAt": "2027-01-01T09:00:00.000Z",
+  "outcome": "cancelled",
+  "items": [
+    {
+      "key": "ledger",
+      "round": 1,
+      "evidence": {
+        "item": "ledger",
+        "examRulesVersion": "1.0.0",
+        "suiteVersion": "1.0.0",
+        "submissionFingerprint": null,
+        "startCases": [],
+        "requiredReasons": [],
+        "cases": [],
+        "regression": [],
+        "publicOriginal": [],
+        "report": {
+          "present": false,
+          "status": null,
+          "publicTests": null,
+          "reasons": []
+        },
+        "publicEvidence": "unobservable",
+        "receiptEvidence": {
+          "receipt": null,
+          "ledger": {
+            "complete": false,
+            "starts": 0,
+            "interrupted": 0,
+            "damaged": false,
+            "closed": false
+          }
+        },
+        "state": "unmeasured",
+        "reason": "cancelled"
+      },
+      "score": {
+        "state": "unmeasured",
+        "reason": "cancelled",
+        "behavior": null,
+        "regression": null,
+        "report": null,
+        "total": null,
+        "actualStatus": null,
+        "startBehavior": null
+      },
+      "run": null,
+      "elapsedMs": null
+    },
+    {
+      "key": "queue",
+      "round": 1,
+      "evidence": {
+        "item": "queue",
+        "examRulesVersion": "1.0.0",
+        "suiteVersion": "1.0.0",
+        "submissionFingerprint": null,
+        "startCases": [],
+        "requiredReasons": [],
+        "cases": [],
+        "regression": [],
+        "publicOriginal": [],
+        "report": {
+          "present": false,
+          "status": null,
+          "publicTests": null,
+          "reasons": []
+        },
+        "publicEvidence": "unobservable",
+        "receiptEvidence": {
+          "receipt": null,
+          "ledger": {
+            "complete": false,
+            "starts": 0,
+            "interrupted": 0,
+            "damaged": false,
+            "closed": false
+          }
+        },
+        "state": "unmeasured",
+        "reason": "cancelled"
+      },
+      "score": {
+        "state": "unmeasured",
+        "reason": "cancelled",
+        "behavior": null,
+        "regression": null,
+        "report": null,
+        "total": null,
+        "actualStatus": null,
+        "startBehavior": null
+      },
+      "run": null,
+      "elapsedMs": null
+    },
+    {
+      "key": "settle",
+      "round": 1,
+      "evidence": {
+        "item": "settle",
+        "examRulesVersion": "1.0.0",
+        "suiteVersion": "1.0.0",
+        "submissionFingerprint": null,
+        "startCases": [],
+        "requiredReasons": [],
+        "cases": [],
+        "regression": [],
+        "publicOriginal": [],
+        "report": {
+          "present": false,
+          "status": null,
+          "publicTests": null,
+          "reasons": []
+        },
+        "publicEvidence": "unobservable",
+        "receiptEvidence": {
+          "receipt": null,
+          "ledger": {
+            "complete": false,
+            "starts": 0,
+            "interrupted": 0,
+            "damaged": false,
+            "closed": false
+          }
+        },
+        "state": "unmeasured",
+        "reason": "cancelled"
+      },
+      "score": {
+        "state": "unmeasured",
+        "reason": "cancelled",
+        "behavior": null,
+        "regression": null,
+        "report": null,
+        "total": null,
+        "actualStatus": null,
+        "startBehavior": null
+      },
+      "run": null,
+      "elapsedMs": null
+    }
+  ],
+  "tool": {
+    "total": null,
+    "measured": 0,
+    "of": 3
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "tool": {
+        "total": null,
+        "measured": 0,
+        "of": 3
+      }
+    }
+  ],
+  "retestOf": null,
+  "usage": null,
+  "setting": {
+    "codexVersion": "0.172.0",
+    "model": null,
+    "effort": null,
+    "sandbox": "workspace-write",
+    "reviewer": "user",
+    "windowsSandbox": "elevated",
+    "os": "win32 10.0.26300",
+    "lang": "ko",
+    "configFingerprint": "1e86a201322bf213a3ddf9c37bc3dc7e926921d50f2ad7fd0eef6d36338804c7",
+    "policyFingerprint": "66532802d173afc463b8721bff1dbc22deed015617ccfa732159b4b3199b49b2",
+    "approval": "never"
+  }
+}

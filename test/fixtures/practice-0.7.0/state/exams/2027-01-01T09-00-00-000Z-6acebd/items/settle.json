@@ -1,0 +1,30 @@
+{
+  "examId": "2027-01-01T09-00-00-000Z-6acebd",
+  "key": "settle",
+  "round": 1,
+  "phase": "graded",
+  "updatedAt": "2027-01-01T09:00:00.000Z",
+  "reason": null,
+  "workspace": "C:\\aq-fixture\\home\\os-tmp\\aq-practice-settle-mCoUtg",
+  "itemToken": "44e95b75abb1f314149131d8",
+  "threadId": "019b0000-0000-7000-8000-000000000006",
+  "deliveredAt": "2027-01-01T09:00:00.000Z",
+  "frozen": {
+    "dir": "C:\\aq-fixture\\home\\.chunsik-garage\\practice\\exams\\2027-01-01T09-00-00-000Z-6acebd\\frozen\\settle",
+    "fingerprint": "87c7f7fd6b58f116cc0614e5190374e6a58888c9c2b206ba4718f296dc14a97e"
+  },
+  "run": {
+    "outcome": "exited",
+    "exitCode": 0,
+    "usage": {
+      "inputTokens": 100,
+      "cachedInputTokens": 0,
+      "outputTokens": 10
+    },
+    "brokenLines": 0,
+    "outputIncomplete": false,
+    "unreaped": false
+  },
+  "launchedAt": "2027-01-01T09:00:00.000Z",
+  "writerPid": 999999996
+}

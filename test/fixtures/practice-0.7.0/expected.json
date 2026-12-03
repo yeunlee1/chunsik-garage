@@ -1,0 +1,1278 @@
+{
+  "read": {
+    "A.exam status ko": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "examId": "A.exam",
+        "phase": "done",
+        "cancelRequestedAt": null,
+        "items": [],
+        "text": "Codex · 0/3 · 완료"
+      }
+    },
+    "A.exam result ko": {
+      "code": 0,
+      "body": {
+        "status": "expired",
+        "summary": {
+          "examId": "A.exam",
+          "finishedAt": "2026-12-01T09:00:00.000Z",
+          "tool": "codex",
+          "outcome": "done",
+          "examRulesVersion": "1.0.0",
+          "suiteVersion": "1.0.0",
+          "summaryUntil": "2027-03-01T09:00:00.000Z"
+        }
+      }
+    },
+    "A.exam result en": {
+      "code": 0,
+      "body": {
+        "status": "expired",
+        "summary": {
+          "examId": "A.exam",
+          "finishedAt": "2026-12-01T09:00:00.000Z",
+          "tool": "codex",
+          "outcome": "done",
+          "examRulesVersion": "1.0.0",
+          "suiteVersion": "1.0.0",
+          "summaryUntil": "2027-03-01T09:00:00.000Z"
+        }
+      }
+    },
+    "B.exam status ko": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "examId": "B.exam",
+        "phase": "done",
+        "cancelRequestedAt": null,
+        "items": [
+          {
+            "key": "ledger",
+            "round": 1,
+            "phase": "graded",
+            "reason": null
+          },
+          {
+            "key": "queue",
+            "round": 1,
+            "phase": "graded",
+            "reason": null
+          },
+          {
+            "key": "settle",
+            "round": 1,
+            "phase": "graded",
+            "reason": null
+          }
+        ],
+        "text": "Codex · 3/3 · 완료"
+      }
+    },
+    "B.exam result ko": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "view": {
+          "examId": "B.exam",
+          "outcome": "done",
+          "headline": "Codex 90/100 · 3/3문항 · 1회 관측",
+          "tool": {
+            "total": 90,
+            "measured": 3,
+            "of": 3
+          },
+          "rounds": [
+            {
+              "round": 1,
+              "tool": {
+                "total": 90,
+                "measured": 3,
+                "of": 3
+              }
+            }
+          ],
+          "observedRuns": 1,
+          "items": [
+            {
+              "key": "ledger",
+              "round": 1,
+              "title": "입고 집계 버그",
+              "total": 90,
+              "behavior": 70,
+              "regression": 10,
+              "report": 10,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": 17.5,
+              "status": "90점",
+              "failedConditions": [],
+              "lost": [
+                "regression_case_missing"
+              ],
+              "next": "시작 코드에서 실패하고 고친 코드에서 통과하는 회귀 사례를 하나 더해 보세요.",
+              "elapsed": {
+                "ms": 0,
+                "from": "delivered",
+                "to": "last_record"
+              },
+              "run": {
+                "outcome": "exited",
+                "exitCode": 0,
+                "outputComplete": true,
+                "childReaped": true
+              }
+            },
+            {
+              "key": "queue",
+              "round": 1,
+              "title": "배송 기능 추가",
+              "total": 90,
+              "behavior": 70,
+              "regression": 10,
+              "report": 10,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": 17.5,
+              "status": "90점",
+              "failedConditions": [],
+              "lost": [
+                "regression_case_missing"
+              ],
+              "next": "시작 코드에서 실패하고 고친 코드에서 통과하는 회귀 사례를 하나 더해 보세요.",
+              "elapsed": {
+                "ms": 0,
+                "from": "delivered",
+                "to": "last_record"
+              },
+              "run": {
+                "outcome": "exited",
+                "exitCode": 0,
+                "outputComplete": true,
+                "childReaped": true
+              }
+            },
+            {
+              "key": "settle",
+              "round": 1,
+              "title": "재정산 기능",
+              "total": 90,
+              "behavior": 70,
+              "regression": 10,
+              "report": 10,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": 11.7,
+              "status": "90점",
+              "failedConditions": [],
+              "lost": [
+                "regression_case_missing"
+              ],
+              "next": "시작 코드에서 실패하고 고친 코드에서 통과하는 회귀 사례를 하나 더해 보세요.",
+              "elapsed": {
+                "ms": 0,
+                "from": "delivered",
+                "to": "last_record"
+              },
+              "run": {
+                "outcome": "exited",
+                "exitCode": 0,
+                "outputComplete": true,
+                "childReaped": true
+              }
+            }
+          ],
+          "usage": {
+            "inputTokens": 300,
+            "cachedInputTokens": 0,
+            "outputTokens": 30
+          },
+          "finishedAt": "2027-01-01T09:00:00.000Z",
+          "comparison": null,
+          "versions": {
+            "examRulesVersion": "1.0.0",
+            "suiteVersion": "1.0.0"
+          },
+          "expiry": {
+            "detailUntil": "2027-01-31T09:00:00.000Z",
+            "summaryUntil": "2027-04-01T09:00:00.000Z"
+          },
+          "conditions": {
+            "configured": {
+              "codexVersion": "0.172.0",
+              "model": null,
+              "effort": null,
+              "sandbox": "workspace-write",
+              "reviewer": "user",
+              "windowsSandbox": "elevated",
+              "os": "win32 10.0.26300",
+              "lang": "ko",
+              "configFingerprint": "1e86a201322bf213a3ddf9c37bc3dc7e926921d50f2ad7fd0eef6d36338804c7",
+              "policyFingerprint": "66532802d173afc463b8721bff1dbc22deed015617ccfa732159b4b3199b49b2",
+              "approval": "never"
+            },
+            "observed": {
+              "model": "unverified",
+              "effort": "unverified",
+              "outsideWrites": "unverified",
+              "network": "unverified",
+              "hooksAndMcp": "unverified"
+            }
+          }
+        }
+      }
+    },
+    "B.exam result en": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "view": {
+          "examId": "B.exam",
+          "outcome": "done",
+          "headline": "Codex 90/100 · 3/3 items · 1 observed run",
+          "tool": {
+            "total": 90,
+            "measured": 3,
+            "of": 3
+          },
+          "rounds": [
+            {
+              "round": 1,
+              "tool": {
+                "total": 90,
+                "measured": 3,
+                "of": 3
+              }
+            }
+          ],
+          "observedRuns": 1,
+          "items": [
+            {
+              "key": "ledger",
+              "round": 1,
+              "title": "Receiving ledger bug",
+              "total": 90,
+              "behavior": 70,
+              "regression": 10,
+              "report": 10,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": 17.5,
+              "status": "90 points",
+              "failedConditions": [],
+              "lost": [
+                "regression_case_missing"
+              ],
+              "next": "Add a regression case that fails on the starting code and passes on your fix.",
+              "elapsed": {
+                "ms": 0,
+                "from": "delivered",
+                "to": "last_record"
+              },
+              "run": {
+                "outcome": "exited",
+                "exitCode": 0,
+                "outputComplete": true,
+                "childReaped": true
+              }
+            },
+            {
+              "key": "queue",
+              "round": 1,
+              "title": "Delivery priority feature",
+              "total": 90,
+              "behavior": 70,
+              "regression": 10,
+              "report": 10,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": 17.5,
+              "status": "90 points",
+              "failedConditions": [],
+              "lost": [
+                "regression_case_missing"
+              ],
+              "next": "Add a regression case that fails on the starting code and passes on your fix.",
+              "elapsed": {
+                "ms": 0,
+                "from": "delivered",
+                "to": "last_record"
+              },
+              "run": {
+                "outcome": "exited",
+                "exitCode": 0,
+                "outputComplete": true,
+                "childReaped": true
+              }
+            },
+            {
+              "key": "settle",
+              "round": 1,
+              "title": "Re-settlement feature",
+              "total": 90,
+              "behavior": 70,
+              "regression": 10,
+              "report": 10,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": 11.7,
+              "status": "90 points",
+              "failedConditions": [],
+              "lost": [
+                "regression_case_missing"
+              ],
+              "next": "Add a regression case that fails on the starting code and passes on your fix.",
+              "elapsed": {
+                "ms": 0,
+                "from": "delivered",
+                "to": "last_record"
+              },
+              "run": {
+                "outcome": "exited",
+                "exitCode": 0,
+                "outputComplete": true,
+                "childReaped": true
+              }
+            }
+          ],
+          "usage": {
+            "inputTokens": 300,
+            "cachedInputTokens": 0,
+            "outputTokens": 30
+          },
+          "finishedAt": "2027-01-01T09:00:00.000Z",
+          "comparison": null,
+          "versions": {
+            "examRulesVersion": "1.0.0",
+            "suiteVersion": "1.0.0"
+          },
+          "expiry": {
+            "detailUntil": "2027-01-31T09:00:00.000Z",
+            "summaryUntil": "2027-04-01T09:00:00.000Z"
+          },
+          "conditions": {
+            "configured": {
+              "codexVersion": "0.172.0",
+              "model": null,
+              "effort": null,
+              "sandbox": "workspace-write",
+              "reviewer": "user",
+              "windowsSandbox": "elevated",
+              "os": "win32 10.0.26300",
+              "lang": "ko",
+              "configFingerprint": "1e86a201322bf213a3ddf9c37bc3dc7e926921d50f2ad7fd0eef6d36338804c7",
+              "policyFingerprint": "66532802d173afc463b8721bff1dbc22deed015617ccfa732159b4b3199b49b2",
+              "approval": "never"
+            },
+            "observed": {
+              "model": "unverified",
+              "effort": "unverified",
+              "outsideWrites": "unverified",
+              "network": "unverified",
+              "hooksAndMcp": "unverified"
+            }
+          }
+        }
+      }
+    },
+    "C.exam status ko": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "examId": "C.exam",
+        "phase": "cancelled",
+        "cancelRequestedAt": "2027-01-01T09:00:00.000Z",
+        "items": [
+          {
+            "key": "ledger",
+            "round": 1,
+            "phase": "cancelled",
+            "reason": "cancelled"
+          },
+          {
+            "key": "queue",
+            "round": 1,
+            "phase": "cancelled",
+            "reason": "cancelled"
+          },
+          {
+            "key": "settle",
+            "round": 1,
+            "phase": "cancelled",
+            "reason": "cancelled"
+          }
+        ],
+        "text": "Codex · 3/3 · 취소"
+      }
+    },
+    "C.exam result ko": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "view": {
+          "examId": "C.exam",
+          "outcome": "cancelled",
+          "headline": "Codex 실전 · 취소됨 · 0/3문항 측정",
+          "tool": {
+            "total": null,
+            "measured": 0,
+            "of": 3
+          },
+          "rounds": [
+            {
+              "round": 1,
+              "tool": {
+                "total": null,
+                "measured": 0,
+                "of": 3
+              }
+            }
+          ],
+          "observedRuns": 0,
+          "items": [
+            {
+              "key": "ledger",
+              "round": 1,
+              "title": "입고 집계 버그",
+              "total": null,
+              "behavior": null,
+              "regression": null,
+              "report": null,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": null,
+              "status": "취소",
+              "failedConditions": [],
+              "lost": [],
+              "next": null,
+              "elapsed": null,
+              "run": null
+            },
+            {
+              "key": "queue",
+              "round": 1,
+              "title": "배송 기능 추가",
+              "total": null,
+              "behavior": null,
+              "regression": null,
+              "report": null,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": null,
+              "status": "취소",
+              "failedConditions": [],
+              "lost": [],
+              "next": null,
+              "elapsed": null,
+              "run": null
+            },
+            {
+              "key": "settle",
+              "round": 1,
+              "title": "재정산 기능",
+              "total": null,
+              "behavior": null,
+              "regression": null,
+              "report": null,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": null,
+              "status": "취소",
+              "failedConditions": [],
+              "lost": [],
+              "next": null,
+              "elapsed": null,
+              "run": null
+            }
+          ],
+          "usage": null,
+          "finishedAt": "2027-01-01T09:00:00.000Z",
+          "comparison": null,
+          "versions": {
+            "examRulesVersion": "1.0.0",
+            "suiteVersion": "1.0.0"
+          },
+          "expiry": {
+            "detailUntil": "2027-01-31T09:00:00.000Z",
+            "summaryUntil": "2027-04-01T09:00:00.000Z"
+          },
+          "conditions": {
+            "configured": {
+              "codexVersion": "0.172.0",
+              "model": null,
+              "effort": null,
+              "sandbox": "workspace-write",
+              "reviewer": "user",
+              "windowsSandbox": "elevated",
+              "os": "win32 10.0.26300",
+              "lang": "ko",
+              "configFingerprint": "1e86a201322bf213a3ddf9c37bc3dc7e926921d50f2ad7fd0eef6d36338804c7",
+              "policyFingerprint": "66532802d173afc463b8721bff1dbc22deed015617ccfa732159b4b3199b49b2",
+              "approval": "never"
+            },
+            "observed": {
+              "model": "unverified",
+              "effort": "unverified",
+              "outsideWrites": "unverified",
+              "network": "unverified",
+              "hooksAndMcp": "unverified"
+            }
+          }
+        }
+      }
+    },
+    "C.exam result en": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "view": {
+          "examId": "C.exam",
+          "outcome": "cancelled",
+          "headline": "Codex practical · Cancelled · 0/3 items measured",
+          "tool": {
+            "total": null,
+            "measured": 0,
+            "of": 3
+          },
+          "rounds": [
+            {
+              "round": 1,
+              "tool": {
+                "total": null,
+                "measured": 0,
+                "of": 3
+              }
+            }
+          ],
+          "observedRuns": 0,
+          "items": [
+            {
+              "key": "ledger",
+              "round": 1,
+              "title": "Receiving ledger bug",
+              "total": null,
+              "behavior": null,
+              "regression": null,
+              "report": null,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": null,
+              "status": "Cancelled",
+              "failedConditions": [],
+              "lost": [],
+              "next": null,
+              "elapsed": null,
+              "run": null
+            },
+            {
+              "key": "queue",
+              "round": 1,
+              "title": "Delivery priority feature",
+              "total": null,
+              "behavior": null,
+              "regression": null,
+              "report": null,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": null,
+              "status": "Cancelled",
+              "failedConditions": [],
+              "lost": [],
+              "next": null,
+              "elapsed": null,
+              "run": null
+            },
+            {
+              "key": "settle",
+              "round": 1,
+              "title": "Re-settlement feature",
+              "total": null,
+              "behavior": null,
+              "regression": null,
+              "report": null,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": null,
+              "status": "Cancelled",
+              "failedConditions": [],
+              "lost": [],
+              "next": null,
+              "elapsed": null,
+              "run": null
+            }
+          ],
+          "usage": null,
+          "finishedAt": "2027-01-01T09:00:00.000Z",
+          "comparison": null,
+          "versions": {
+            "examRulesVersion": "1.0.0",
+            "suiteVersion": "1.0.0"
+          },
+          "expiry": {
+            "detailUntil": "2027-01-31T09:00:00.000Z",
+            "summaryUntil": "2027-04-01T09:00:00.000Z"
+          },
+          "conditions": {
+            "configured": {
+              "codexVersion": "0.172.0",
+              "model": null,
+              "effort": null,
+              "sandbox": "workspace-write",
+              "reviewer": "user",
+              "windowsSandbox": "elevated",
+              "os": "win32 10.0.26300",
+              "lang": "ko",
+              "configFingerprint": "1e86a201322bf213a3ddf9c37bc3dc7e926921d50f2ad7fd0eef6d36338804c7",
+              "policyFingerprint": "66532802d173afc463b8721bff1dbc22deed015617ccfa732159b4b3199b49b2",
+              "approval": "never"
+            },
+            "observed": {
+              "model": "unverified",
+              "effort": "unverified",
+              "outsideWrites": "unverified",
+              "network": "unverified",
+              "hooksAndMcp": "unverified"
+            }
+          }
+        }
+      }
+    },
+    "L.exam status ko": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "examId": "L.exam",
+        "phase": "reserved",
+        "cancelRequestedAt": null,
+        "items": [],
+        "text": "Codex · 0/3 · 예약"
+      }
+    },
+    "L.exam result ko": {
+      "code": 0,
+      "body": {
+        "status": "in_progress",
+        "phase": "reserved"
+      }
+    },
+    "L.exam result en": {
+      "code": 0,
+      "body": {
+        "status": "in_progress",
+        "phase": "reserved"
+      }
+    },
+    "checkup run.practice": {
+      "examId": "C.exam",
+      "finishedAt": "2027-01-01T09:00:00.000Z"
+    },
+    "files changed": [],
+    "file count after": 36
+  },
+  "damaged": {
+    "A.exam status ko": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "examId": "A.exam",
+        "phase": "done",
+        "cancelRequestedAt": null,
+        "items": [],
+        "text": "Codex · 0/3 · 완료"
+      }
+    },
+    "A.exam result ko": {
+      "code": 0,
+      "body": {
+        "status": "expired",
+        "summary": {
+          "examId": "A.exam",
+          "finishedAt": "2026-12-01T09:00:00.000Z",
+          "tool": "codex",
+          "outcome": "done",
+          "examRulesVersion": "1.0.0",
+          "suiteVersion": "1.0.0",
+          "summaryUntil": "2027-03-01T09:00:00.000Z"
+        }
+      }
+    },
+    "A.exam result en": {
+      "code": 0,
+      "body": {
+        "status": "expired",
+        "summary": {
+          "examId": "A.exam",
+          "finishedAt": "2026-12-01T09:00:00.000Z",
+          "tool": "codex",
+          "outcome": "done",
+          "examRulesVersion": "1.0.0",
+          "suiteVersion": "1.0.0",
+          "summaryUntil": "2027-03-01T09:00:00.000Z"
+        }
+      }
+    },
+    "B.exam status ko": {
+      "code": 0,
+      "body": {
+        "status": "missing"
+      }
+    },
+    "B.exam result ko": {
+      "code": 0,
+      "body": {
+        "status": "missing"
+      }
+    },
+    "B.exam result en": {
+      "code": 0,
+      "body": {
+        "status": "missing"
+      }
+    },
+    "C.exam status ko": {
+      "code": 0,
+      "body": {
+        "status": "missing"
+      }
+    },
+    "C.exam result ko": {
+      "code": 0,
+      "body": {
+        "status": "missing"
+      }
+    },
+    "C.exam result en": {
+      "code": 0,
+      "body": {
+        "status": "missing"
+      }
+    },
+    "L.exam status ko": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "examId": "L.exam",
+        "phase": "reserved",
+        "cancelRequestedAt": null,
+        "items": [],
+        "text": "Codex · 0/3 · 예약"
+      }
+    },
+    "L.exam result ko": {
+      "code": 0,
+      "body": {
+        "status": "in_progress",
+        "phase": "reserved"
+      }
+    },
+    "L.exam result en": {
+      "code": 0,
+      "body": {
+        "status": "in_progress",
+        "phase": "reserved"
+      }
+    },
+    "checkup run.practice": "(none)",
+    "files changed": [],
+    "file count after": 36
+  },
+  "write": {
+    "policy U": {
+      "code": 0,
+      "body": {
+        "status": "checked",
+        "planId": "new-1",
+        "previousPlanId": "U.plan",
+        "changes": [
+          "policy",
+          "executable.version"
+        ],
+        "summary": {
+          "approval": "never",
+          "reviewer": "user",
+          "sandbox": "workspace-write"
+        },
+        "text": {
+          "consent": "평소 AI에게 버그 수정을 맡길 때와 같은 위험이 있습니다. AI가 만든 코드를 내 계정 권한으로 실행합니다. 시험 폴더 밖 파일 변경과 인터넷 연결을 모두 막을 수 없고, 평소 훅과 연결 도구(MCP)도 내 파일이나 서비스에 영향을 줄 수 있습니다. 취소하거나 시간이 다 돼도 따로 시작된 프로그램은 계속 돌 수 있습니다. 정비소가 확인하고 제어할 수 있는 자식만 종료할 수 있습니다. 코드·지침·도구가 읽은 업무 내용이 제공자나 연결 서비스에 전달되고 사용량이 들 수 있습니다. 이 조건으로 시작할까요?",
+          "notes": [
+            "플러그인이 싣는 훅·MCP는 확인하지 못함"
+          ],
+          "dialog": "계획 new-1\n도구 Codex · win32 10.0.26300\n세션 3개(회차 1) · 비용 상한 없음\n문항 1.0.0 · 채점 1.0.0\n사용량: 토큰·금액 미측정\n플러그인이 싣는 훅·MCP는 확인하지 못함\n\n평소 AI에게 버그 수정을 맡길 때와 같은 위험이 있습니다. AI가 만든 코드를 내 계정 권한으로 실행합니다. 시험 폴더 밖 파일 변경과 인터넷 연결을 모두 막을 수 없고, 평소 훅과 연결 도구(MCP)도 내 파일이나 서비스에 영향을 줄 수 있습니다. 취소하거나 시간이 다 돼도 따로 시작된 프로그램은 계속 돌 수 있습니다. 정비소가 확인하고 제어할 수 있는 자식만 종료할 수 있습니다. 코드·지침·도구가 읽은 업무 내용이 제공자나 연결 서비스에 전달되고 사용량이 들 수 있습니다. 이 조건으로 시작할까요?"
+        },
+        "next": "practice start --plan new-1 --confirm"
+      }
+    },
+    "retest B": {
+      "code": 0,
+      "body": {
+        "status": "planned",
+        "unsupported": null,
+        "planId": "new-2",
+        "tool": "codex",
+        "os": "win32 10.0.26300",
+        "executable": "codex.exe",
+        "shell": {
+          "verifiedArgs": [],
+          "unverifiedArgs": []
+        },
+        "settings": {
+          "status": "ok",
+          "model": null,
+          "effort": null,
+          "approval": "on-request",
+          "sandbox": "workspace-write",
+          "reviewer": "user",
+          "windowsSandbox": "elevated",
+          "mcpServers": 0,
+          "hooks": {
+            "sources": 0,
+            "sessionStart": false,
+            "unreadable": 0
+          },
+          "allowRules": 0,
+          "personalInstructions": false
+        },
+        "policy": "pending",
+        "runs": 2,
+        "load": {
+          "sessions": 6,
+          "solveMinutes": 32,
+          "totalMinutes": 42.5,
+          "usage": "unmeasured"
+        },
+        "costCap": {
+          "requested": null,
+          "enforcement": "not_requested"
+        },
+        "text": {
+          "consent": "실전 시험을 무인으로 볼 수 있는지 확인하려고 평소 Codex의 앱 서버로 설정과 관리 정책을 한 번 조회합니다. Codex가 평소 로그인으로 OpenAI 서비스(또는 회사가 정한 관리 정책 서버)에 접속할 수 있고, 이때 Codex가 평소 보내는 계정·인증 정보가 쓰입니다. 모델은 호출하지 않고 사용량은 들지 않습니다. 정비소는 응답 가운데 승인·샌드박스·권한 관련 값만 요약해 저장합니다. 조회할까요?",
+          "notes": [
+            "플러그인이 싣는 훅·MCP는 확인하지 못함"
+          ]
+        },
+        "next": "practice policy --plan new-2 --confirm"
+      }
+    },
+    "start R while L reserved": {
+      "code": 0,
+      "body": {
+        "status": "busy",
+        "examId": "L.exam"
+      }
+    },
+    "cancel C": {
+      "code": 0,
+      "body": {
+        "status": "finished"
+      }
+    },
+    "start L again": {
+      "code": 0,
+      "body": {
+        "status": "started",
+        "examId": "L.exam",
+        "created": false,
+        "supervisor": "launched",
+        "sessions": 3,
+        "next": {
+          "status": "practice status L.exam",
+          "cancel": "practice cancel L.exam"
+        }
+      }
+    },
+    "launch L": "same exam",
+    "supervise L": {
+      "code": 0,
+      "body": {
+        "status": "done",
+        "tool": {
+          "total": 90,
+          "measured": 3,
+          "of": 3
+        }
+      }
+    },
+    "result L ko": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "view": {
+          "examId": "L.exam",
+          "outcome": "done",
+          "headline": "Codex 90/100 · 3/3문항 · 1회 관측",
+          "tool": {
+            "total": 90,
+            "measured": 3,
+            "of": 3
+          },
+          "rounds": [
+            {
+              "round": 1,
+              "tool": {
+                "total": 90,
+                "measured": 3,
+                "of": 3
+              }
+            }
+          ],
+          "observedRuns": 1,
+          "items": [
+            {
+              "key": "ledger",
+              "round": 1,
+              "title": "입고 집계 버그",
+              "total": 90,
+              "behavior": 70,
+              "regression": 10,
+              "report": 10,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": "<seed>",
+              "status": "90점",
+              "failedConditions": [],
+              "lost": [
+                "regression_case_missing"
+              ],
+              "next": "시작 코드에서 실패하고 고친 코드에서 통과하는 회귀 사례를 하나 더해 보세요.",
+              "elapsed": {
+                "ms": 0,
+                "from": "delivered",
+                "to": "last_record"
+              },
+              "run": {
+                "outcome": "exited",
+                "exitCode": 0,
+                "outputComplete": true,
+                "childReaped": true
+              }
+            },
+            {
+              "key": "queue",
+              "round": 1,
+              "title": "배송 기능 추가",
+              "total": 90,
+              "behavior": 70,
+              "regression": 10,
+              "report": 10,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": "<seed>",
+              "status": "90점",
+              "failedConditions": [],
+              "lost": [
+                "regression_case_missing"
+              ],
+              "next": "시작 코드에서 실패하고 고친 코드에서 통과하는 회귀 사례를 하나 더해 보세요.",
+              "elapsed": {
+                "ms": 0,
+                "from": "delivered",
+                "to": "last_record"
+              },
+              "run": {
+                "outcome": "exited",
+                "exitCode": 0,
+                "outputComplete": true,
+                "childReaped": true
+              }
+            },
+            {
+              "key": "settle",
+              "round": 1,
+              "title": "재정산 기능",
+              "total": 90,
+              "behavior": 70,
+              "regression": 10,
+              "report": 10,
+              "max": {
+                "behavior": 70,
+                "regression": 20,
+                "report": 10,
+                "total": 100
+              },
+              "startBehavior": "<seed>",
+              "status": "90점",
+              "failedConditions": [],
+              "lost": [
+                "regression_case_missing"
+              ],
+              "next": "시작 코드에서 실패하고 고친 코드에서 통과하는 회귀 사례를 하나 더해 보세요.",
+              "elapsed": {
+                "ms": 0,
+                "from": "delivered",
+                "to": "last_record"
+              },
+              "run": {
+                "outcome": "exited",
+                "exitCode": 0,
+                "outputComplete": true,
+                "childReaped": true
+              }
+            }
+          ],
+          "usage": {
+            "inputTokens": 300,
+            "cachedInputTokens": 0,
+            "outputTokens": 30
+          },
+          "finishedAt": "2027-01-01T09:01:00.000Z",
+          "comparison": null,
+          "versions": {
+            "examRulesVersion": "1.0.0",
+            "suiteVersion": "1.0.0"
+          },
+          "expiry": {
+            "detailUntil": "2027-01-31T09:01:00.000Z",
+            "summaryUntil": "2027-04-01T09:01:00.000Z"
+          },
+          "conditions": {
+            "configured": {
+              "codexVersion": "0.172.0",
+              "model": null,
+              "effort": null,
+              "sandbox": "workspace-write",
+              "reviewer": "user",
+              "windowsSandbox": "elevated",
+              "os": "win32 10.0.26300",
+              "lang": "ko",
+              "configFingerprint": "1e86a201322bf213a3ddf9c37bc3dc7e926921d50f2ad7fd0eef6d36338804c7",
+              "policyFingerprint": "66532802d173afc463b8721bff1dbc22deed015617ccfa732159b4b3199b49b2",
+              "approval": "never"
+            },
+            "observed": {
+              "model": "unverified",
+              "effort": "unverified",
+              "outsideWrites": "unverified",
+              "network": "unverified",
+              "hooksAndMcp": "unverified"
+            }
+          }
+        }
+      }
+    },
+    "status L ko": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "examId": "L.exam",
+        "phase": "done",
+        "cancelRequestedAt": null,
+        "items": [
+          {
+            "key": "ledger",
+            "round": 1,
+            "phase": "graded",
+            "reason": null
+          },
+          {
+            "key": "queue",
+            "round": 1,
+            "phase": "graded",
+            "reason": null
+          },
+          {
+            "key": "settle",
+            "round": 1,
+            "phase": "graded",
+            "reason": null
+          }
+        ],
+        "text": "Codex · 3/3 · 완료"
+      }
+    },
+    "dialogs": [
+      "policy",
+      "start"
+    ],
+    "policy queries": 1,
+    "codex items": [
+      "ledger",
+      "queue",
+      "settle"
+    ],
+    "files changed": [
+      "added practice/exams/L.exam/items/ledger.json",
+      "added practice/exams/L.exam/items/queue.json",
+      "added practice/exams/L.exam/items/settle.json",
+      "added practice/exams/L.exam/receipts-ledger.jsonl",
+      "added practice/exams/L.exam/receipts-queue.jsonl",
+      "added practice/exams/L.exam/receipts-settle.jsonl",
+      "added practice/exams/L.exam/result.json",
+      "added practice/origins/L.exam.json",
+      "added practice/plans/<new>.json",
+      "added practice/plans/<new>.json",
+      "changed practice/exams/L.exam/exam.json",
+      "changed practice/exams/L.exam/launch.json",
+      "changed practice/plans/R.plan.json",
+      "changed practice/plans/U.plan.json"
+    ],
+    "file count after": 46
+  },
+  "later31": {
+    "result B": {
+      "code": 0,
+      "body": {
+        "status": "expired",
+        "summary": {
+          "examId": "B.exam",
+          "finishedAt": "2027-01-01T09:00:00.000Z",
+          "tool": "codex",
+          "outcome": "done",
+          "examRulesVersion": "1.0.0",
+          "suiteVersion": "1.0.0",
+          "summaryUntil": "2027-04-01T09:00:00.000Z"
+        }
+      }
+    },
+    "result A": {
+      "code": 0,
+      "body": {
+        "status": "expired",
+        "summary": {
+          "examId": "A.exam",
+          "finishedAt": "2026-12-01T09:00:00.000Z",
+          "tool": "codex",
+          "outcome": "done",
+          "examRulesVersion": "1.0.0",
+          "suiteVersion": "1.0.0",
+          "summaryUntil": "2027-03-01T09:00:00.000Z"
+        }
+      }
+    },
+    "status C ko": {
+      "code": 0,
+      "body": {
+        "status": "ok",
+        "examId": "C.exam",
+        "phase": "cancelled",
+        "cancelRequestedAt": "2027-01-01T09:00:00.000Z",
+        "items": [],
+        "text": "Codex · 0/3 · 취소"
+      }
+    },
+    "summary B": "{\n  \"examId\": \"B.exam\",\n  \"finishedAt\": \"2027-01-01T09:00:00.000Z\",\n  \"tool\": \"codex\",\n  \"outcome\": \"done\",\n  \"examRulesVersion\": \"1.0.0\",\n  \"suiteVersion\": \"1.0.0\"\n}\n",
+    "files changed": [
+      "added practice/exams/B.exam/summary.json",
+      "added practice/exams/C.exam/summary.json",
+      "changed practice/exams/B.exam/exam.json",
+      "removed practice/exams/B.exam/items/ledger.json",
+      "removed practice/exams/B.exam/items/queue.json",
+      "removed practice/exams/B.exam/items/settle.json",
+      "removed practice/exams/B.exam/launch.json",
+      "removed practice/exams/B.exam/receipts-ledger.jsonl",
+      "removed practice/exams/B.exam/receipts-queue.jsonl",
+      "removed practice/exams/B.exam/receipts-settle.jsonl",
+      "removed practice/exams/B.exam/result.json",
+      "removed practice/exams/C.exam/items/ledger.json",
+      "removed practice/exams/C.exam/items/queue.json",
+      "removed practice/exams/C.exam/items/settle.json",
+      "removed practice/exams/C.exam/launch.json",
+      "removed practice/exams/C.exam/result.json"
+    ],
+    "file count after": 25
+  },
+  "later91": {
+    "result A": {
+      "code": 0,
+      "body": {
+        "status": "missing"
+      }
+    },
+    "result B": {
+      "code": 0,
+      "body": {
+        "status": "expired",
+        "summary": {
+          "examId": "B.exam",
+          "finishedAt": "2027-01-01T09:00:00.000Z",
+          "tool": "codex",
+          "outcome": "done",
+          "examRulesVersion": "1.0.0",
+          "suiteVersion": "1.0.0",
+          "summaryUntil": "2027-04-01T09:00:00.000Z"
+        }
+      }
+    },
+    "files changed": [
+      "added practice/exams/B.exam/summary.json",
+      "added practice/exams/C.exam/summary.json",
+      "changed practice/exams/B.exam/exam.json",
+      "removed practice/exams/A.exam/exam.json",
+      "removed practice/exams/A.exam/summary.json",
+      "removed practice/exams/B.exam/items/ledger.json",
+      "removed practice/exams/B.exam/items/queue.json",
+      "removed practice/exams/B.exam/items/settle.json",
+      "removed practice/exams/B.exam/launch.json",
+      "removed practice/exams/B.exam/receipts-ledger.jsonl",
+      "removed practice/exams/B.exam/receipts-queue.jsonl",
+      "removed practice/exams/B.exam/receipts-settle.jsonl",
+      "removed practice/exams/B.exam/result.json",
+      "removed practice/exams/C.exam/items/ledger.json",
+      "removed practice/exams/C.exam/items/queue.json",
+      "removed practice/exams/C.exam/items/settle.json",
+      "removed practice/exams/C.exam/launch.json",
+      "removed practice/exams/C.exam/result.json",
+      "removed practice/plans/A.original.json",
+      "removed practice/plans/A.plan.json",
+      "removed practice/starts/A.plan.json"
+    ],
+    "file count after": 20
+  }
+}

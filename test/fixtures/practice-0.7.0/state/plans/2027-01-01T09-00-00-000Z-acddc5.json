@@ -1,0 +1,33 @@
+{
+  "examSchema": 1,
+  "planId": "2027-01-01T09-00-00-000Z-acddc5",
+  "createdAt": "2027-01-01T09:00:00.000Z",
+  "fingerprint": "28efb312c175be6c0c5ee1956dd29294e1b981947668dae251d1b0573072d394",
+  "conditions": {
+    "os": "win32 10.0.26300",
+    "tool": "codex",
+    "executable": {
+      "path": "C:\\aq-fixture\\home\\bin\\codex.exe",
+      "version": "0.172.0",
+      "fingerprint": "7d23c468dc523acfedd296bf1330cf7ea6447bc9c7f1bf70587446198f8f82ee",
+      "shellArgs": []
+    },
+    "configFingerprint": "1e86a201322bf213a3ddf9c37bc3dc7e926921d50f2ad7fd0eef6d36338804c7",
+    "permissions": "d69a6b2ae973932de236429989dd3732cf61f79ea64c26dcdad35732eba60a95",
+    "costCap": null,
+    "suiteVersion": "1.0.0",
+    "examRulesVersion": "1.0.0",
+    "runs": 2,
+    "lang": "ko",
+    "retestOf": "2027-01-01T09-00-00-000Z-6acebd",
+    "policy": {
+      "status": "checked",
+      "fingerprint": "66532802d173afc463b8721bff1dbc22deed015617ccfa732159b4b3199b49b2"
+    }
+  },
+  "approvals": {
+    "policy": null,
+    "start": null
+  },
+  "supersededBy": null
+}

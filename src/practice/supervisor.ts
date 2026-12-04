@@ -235,7 +235,8 @@ async function deliveryTraces(deps: SupervisorDeps, key: PracticeItemKey, round:
   return (await exists(frozenPath(deps.stateDir, deps.examId, key, round))) || (await exists(ledgerPath(deps.stateDir, deps.examId, key, round)));
 }
 
-type StopReason = "cancelled" | "conditions_changed" | "writer_remains";
+/** 남은 문항을 띄우지 않는 이유. permission_mode_mismatch는 평소 설정이 시험 권한 모드를 이긴 것이라 다음 문항도 같은 모드로 뜬다 */
+type StopReason = "cancelled" | "conditions_changed" | "writer_remains" | "permission_mode_mismatch";
 
 /** 끝난 회차의 정리: 작성자가 끝난 문항 폴더와 고정 묶음을 지운다. 회차 완료를 적은 뒤 끊겼어도 다시 부르면 이어서 한다 */
 async function cleanupFinished(deps: SupervisorDeps, root: string, owned: () => Promise<void>): Promise<void> {
@@ -335,6 +336,7 @@ export async function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutc
           if (outcome === "cancelled") stop ??= "cancelled";
           if (outcome === "writer_remains") stop ??= "writer_remains";
           if (outcome === "conditions_changed") stop ??= "conditions_changed";
+          if (outcome === "permission_mode_mismatch") stop ??= "permission_mode_mismatch";
           await reportProgress(deps);
         }
       }
@@ -431,7 +433,10 @@ async function gradeRound(deps: SupervisorDeps, plan: PlanRecord, rounds: number
   return result;
 }
 
-type ItemOutcome = "frozen" | "unmeasured" | "cancelled" | "writer_remains" | "conditions_changed";
+type ItemOutcome = "frozen" | "unmeasured" | "cancelled" | "writer_remains" | "conditions_changed" | "permission_mode_mismatch";
+
+/** 시험 세션이 스스로 멈춘 이유(다른 권한 모드·시험 세션의 출력인지 확인하지 못함). 마감과 겹쳐도 채점하지 않는다 */
+const HALT_REASONS: ReadonlySet<string> = new Set(["permission_mode_mismatch", "session_mismatch"]);
 
 /** 기동 관문을 바로 잡지 못했을 때 기다렸다가 조건을 다시 보는 횟수. 넘으면 저장소가 바쁜 것으로 본다 */
 const GATE_RETRIES = 2;
@@ -533,7 +538,8 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, expected: string,
   const writes: Promise<unknown>[] = [];
   let run: Awaited<ReturnType<typeof runCodexItem>>;
   try {
-    const runItem: typeof runCodexItem = sessionId === null ? runCodexItem : (options) => runClaudeItem(options, sessionId, deps.publicCommand);
+    // Claude 세션이 권한 모드가 다르거나 시험 세션의 출력인지 확인하지 못해 스스로 멈추면 공개 창구를 바로 닫는다(멈춤 신호가 창구를 닫는다)
+    const runItem: typeof runCodexItem = sessionId === null ? runCodexItem : (options) => runClaudeItem({ ...options, onHalt: () => abort.abort() }, sessionId, deps.publicCommand);
     run = await runItem({
       launch: launchOf(plan),
       dir: workspace.dir,
@@ -591,16 +597,17 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, expected: string,
     return "cancelled";
   }
   if (threadId === null) {
-    const reason = run.managed.outcome === "spawn_failed" ? "spawn_failed" : prepareExpired ? "prepare_timeout" : (run.failed ?? "not_delivered");
+    const reason = run.managed.outcome === "spawn_failed" ? "spawn_failed" : run.failed !== null && HALT_REASONS.has(run.failed) ? run.failed : prepareExpired ? "prepare_timeout" : (run.failed ?? "not_delivered");
     await persist({ ...record, phase: "unmeasured", reason, updatedAt: iso(), run: runSummary });
     await removeWorkspace(record, root);
-    return "unmeasured";
+    return reason === "permission_mode_mismatch" ? "permission_mode_mismatch" : "unmeasured";
   }
   // 실행 장애(턴 실패·오류 이벤트)와 정상 완료 없는 종료·0이 아닌 종료 코드는 제출 실패가 아니라 미측정이다. 마감으로 끝낸 것은 확정된 제출을 채점한다
-  if (!timedOut && (run.failed !== null || !run.completed || run.managed.exit?.code !== 0)) {
+  // 다른 권한 모드로 뜨거나 시험 세션의 출력인지 확인하지 못해 멈춘 세션은 마감과 겹쳐도 채점하지 않는다
+  if ((run.failed !== null && HALT_REASONS.has(run.failed)) || (!timedOut && (run.failed !== null || !run.completed || run.managed.exit?.code !== 0))) {
     await persist({ ...record, phase: "unmeasured", reason: run.failed ?? (run.completed ? "abnormal_exit_code" : "abnormal_exit"), updatedAt: iso(), run: runSummary });
     await removeWorkspace(record, root);
-    return "unmeasured";
+    return run.failed === "permission_mode_mismatch" ? "permission_mode_mismatch" : "unmeasured";
   }
   await owned();
   await mkdir(join(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });

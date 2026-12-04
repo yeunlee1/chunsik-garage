@@ -1103,12 +1103,12 @@ function safeguardOf(tool) {
   return { tool: tool.tool, guardHook, permissionChecks: !bypass };
 }
 function s1(tools2) {
-  const presence = tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions));
-  const known4 = presence.filter((state) => state !== "unknown").length;
-  const withInstructions = presence.filter((state) => state === "present").length;
-  const evidence = { tools: known4, withInstructions, unreadTools: tools2.length - known4 };
-  if (known4 === 0 && tools2.length > 0) return unmeasured("unreadable", evidence);
-  return countGate(true, known4, 1, evidence) ?? scored(withInstructions / known4, evidence);
+  const presence2 = tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions));
+  const known5 = presence2.filter((state) => state !== "unknown").length;
+  const withInstructions = presence2.filter((state) => state === "present").length;
+  const evidence = { tools: known5, withInstructions, unreadTools: tools2.length - known5 };
+  if (known5 === 0 && tools2.length > 0) return unmeasured("unreadable", evidence);
+  return countGate(true, known5, 1, evidence) ?? scored(withInstructions / known5, evidence);
 }
 function s2(safeguards) {
   const readable = safeguards.filter((safeguard) => safeguard.permissionChecks !== null);
@@ -5730,8 +5730,8 @@ function reviveNotify(value) {
 var RULE_ORDER = new Map(RULES.map((spec, index) => [spec.id, index]));
 function reviveIgnoredRules(value) {
   if (!Array.isArray(value)) return [];
-  const known4 = value.filter((id) => typeof id === "string" && RULE_ORDER.has(id));
-  return [...new Set(known4)].sort((a, b) => RULE_ORDER.get(a) - RULE_ORDER.get(b));
+  const known5 = value.filter((id) => typeof id === "string" && RULE_ORDER.has(id));
+  return [...new Set(known5)].sort((a, b) => RULE_ORDER.get(a) - RULE_ORDER.get(b));
 }
 function reviveState(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
@@ -6279,8 +6279,8 @@ var ResponseTable = class {
   }
   /** 응답 ID의 줄 번호. 처음 보는 ID면 줄을 더하고 isNew를 참으로 돌려준다. */
   row(id, date, synthetic) {
-    const known4 = this.rows.get(id);
-    if (known4 !== void 0) return { row: known4, isNew: false };
+    const known5 = this.rows.get(id);
+    if (known5 !== void 0) return { row: known5, isNew: false };
     const row = this.rows.size;
     if (row === this.capacity) this.grow();
     const base = row * NAME_WIDTH;
@@ -12084,9 +12084,9 @@ function chatgptConversation(value) {
         base = BROKEN_DEPTH;
         break;
       }
-      const known4 = depthCache.get(node.key);
-      if (known4 !== void 0) {
-        base = known4 + 1;
+      const known5 = depthCache.get(node.key);
+      if (known5 !== void 0) {
+        base = known5 + 1;
         break;
       }
       seen.add(node.key);
@@ -13018,10 +13018,10 @@ function mcpMapOf(value) {
 }
 async function readMarketplaceEntries(claudeHome2) {
   const markets = /* @__PURE__ */ new Map();
-  const known4 = await readJson(join26(claudeHome2, "plugins", "known_marketplaces.json"));
-  if (known4.status === "missing") return { file: "missing", markets };
-  if (known4.status !== "ok" || !isObject4(known4.value)) return { file: "unreadable", markets };
-  for (const [market2, info] of Object.entries(known4.value)) {
+  const known5 = await readJson(join26(claudeHome2, "plugins", "known_marketplaces.json"));
+  if (known5.status === "missing") return { file: "missing", markets };
+  if (known5.status !== "ok" || !isObject4(known5.value)) return { file: "unreadable", markets };
+  for (const [market2, info] of Object.entries(known5.value)) {
     if (!isObject4(info) || typeof info.installLocation !== "string") {
       markets.set(market2, "unreadable");
       continue;
@@ -13138,14 +13138,14 @@ async function readPluginInstall(group, markets) {
   addComponents(base);
   addComponents(appended);
   const prefix = manifest !== null ? "manifest" : "entry";
-  const unknownKeys = (source, from, known4) => {
+  const unknownKeys = (source, from, known5) => {
     for (const key of Object.keys(source)) {
       if (key === "experimental") {
         const experimental = isObject4(source.experimental) ? source.experimental : {};
         for (const inner of Object.keys(experimental)) if (inner !== "themes" && inner !== "monitors") plugin.unknownEntries.push(`${from}:experimental.${inner}`);
         continue;
       }
-      if (!known4.has(key) && !COMPONENT_KEYS.has(key) && key !== "themes") plugin.unknownEntries.push(`${from}:${key}`);
+      if (!known5.has(key) && !COMPONENT_KEYS.has(key) && key !== "themes") plugin.unknownEntries.push(`${from}:${key}`);
     }
   };
   if (manifest !== null) unknownKeys(manifest, "manifest", INTRO_KEYS);
@@ -14964,14 +14964,14 @@ async function scanCodexSetup(input) {
   const projects = [];
   for (const ref of refs) {
     const trust = trustOf(user, ref.root, input.platform);
-    const known4 = perProject.get(ref.normRoot);
-    if (known4 === void 0) {
+    const known5 = perProject.get(ref.normRoot);
+    if (known5 === void 0) {
       projects.push({ normRoot: ref.normRoot, scanned: false, trust, configStatus: null, instructions: emptyInstructionSet(), safety: null });
       continue;
     }
-    const skip = trust === "untrusted" || projectDocDisabled(known4.merged);
-    const instructions = skip ? emptyInstructionSet() : await readCodexProjectInstructions(ref.root, fallbackNames(known4.merged, input.platform));
-    projects.push({ normRoot: ref.normRoot, scanned: true, trust, configStatus: known4.status, instructions, safety: known4.safety });
+    const skip = trust === "untrusted" || projectDocDisabled(known5.merged);
+    const instructions = skip ? emptyInstructionSet() : await readCodexProjectInstructions(ref.root, fallbackNames(known5.merged, input.platform));
+    projects.push({ normRoot: ref.normRoot, scanned: true, trust, configStatus: known5.status, instructions, safety: known5.safety });
   }
   skills.sort((a, b) => cmp4(a.name, b.name) || SKILL_SCOPE_ORDER2[a.scope] - SKILL_SCOPE_ORDER2[b.scope] || cmp4(normalizePath(a.path), normalizePath(b.path)) || cmp4(a.pluginId, b.pluginId));
   const uniqueProblems = [];
@@ -15349,9 +15349,9 @@ function codexSharedRead(read) {
 function registeredDuring(before, after) {
   if (before === null || after === null) return [];
   const keyOf2 = (examId, item2, round) => JSON.stringify([examId, item2, round ?? 1]);
-  const known4 = new Map(before.records.flatMap((record) => record.entries.map((entry) => [keyOf2(record.examId, entry.item, entry.round), JSON.stringify(entry)])));
+  const known5 = new Map(before.records.flatMap((record) => record.entries.map((entry) => [keyOf2(record.examId, entry.item, entry.round), JSON.stringify(entry)])));
   const tools2 = /* @__PURE__ */ new Set();
-  for (const record of after.records) for (const entry of record.entries) if (known4.get(keyOf2(record.examId, entry.item, entry.round)) !== JSON.stringify(entry)) tools2.add(record.tool);
+  for (const record of after.records) for (const entry of record.entries) if (known5.get(keyOf2(record.examId, entry.item, entry.round)) !== JSON.stringify(entry)) tools2.add(record.tool);
   return [...tools2].sort();
 }
 var RECENT_USAGE_MS = 31 * 864e5;
@@ -15491,7 +15491,7 @@ async function gatherCheckupInput(options) {
 // src/commands/practice.ts
 import { spawn as spawn3 } from "node:child_process";
 import { randomBytes as randomBytes7 } from "node:crypto";
-import { lstat as lstat14, mkdir as mkdir18, mkdtemp as mkdtemp5, readFile as readFile24, rm as rm12 } from "node:fs/promises";
+import { lstat as lstat15, mkdir as mkdir18, mkdtemp as mkdtemp5, readFile as readFile24, rm as rm12 } from "node:fs/promises";
 import { dirname as dirname16, join as join45 } from "node:path";
 
 // src/practice/group.ts
@@ -15598,6 +15598,17 @@ var states = {
   unmeasured: ["\uBBF8\uCE21\uC815", "Not measured"],
   policy_unverified: ["Claude Code\uC758 \uC2E4\uD589 \uC870\uAC74 \uD655\uC778\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.", "Claude Code exam conditions must be verified."],
   claude_not_found: ["Claude Code \uC2E4\uD589 \uD30C\uC77C\uC744 \uCC3E\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Claude Code could not be found."],
+  claude_version_too_old: ["Claude Code\uB97C \uCD5C\uC2E0 \uBC84\uC804\uC73C\uB85C \uC5C5\uB370\uC774\uD2B8\uD574\uC57C \uD569\uB2C8\uB2E4.", "Update Claude Code to the latest version."],
+  version_unreadable: ["Claude Code \uBC84\uC804\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not read the Claude Code version."],
+  auth_unreadable: ["Claude Code \uB85C\uADF8\uC778 \uC0C1\uD0DC\uB97C \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not read the Claude Code sign-in status."],
+  not_logged_in: ["Claude Code\uC5D0 \uB85C\uADF8\uC778\uD558\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4.", "Claude Code is not signed in."],
+  sign_in_unverified: ["claude.ai \uACC4\uC815\uC73C\uB85C \uB85C\uADF8\uC778\uD55C Claude Code\uB9CC \uC9C0\uC6D0\uD569\uB2C8\uB2E4.", "Only Claude Code signed in with a claude.ai account is supported."],
+  custom_endpoint: ["Anthropic\uC5D0 \uC9C1\uC811 \uC5F0\uACB0\uD558\uB294 Claude Code\uB9CC \uC9C0\uC6D0\uD569\uB2C8\uB2E4. \uC811\uC18D \uC8FC\uC18C\uB098 \uC81C\uACF5\uC790\uB97C \uBC14\uAFB8\uB294 \uC124\uC815\uC774 \uC788\uC2B5\uB2C8\uB2E4.", "Only Claude Code that connects directly to Anthropic is supported. A setting changes its address or provider."],
+  plan_unverified: ["\uAC1C\uC778 \uC694\uAE08\uC81C(Pro\xB7Max)\uB9CC \uC9C0\uC6D0\uD569\uB2C8\uB2E4.", "Only personal plans (Pro, Max) are supported."],
+  managed_settings_present: ["\uAD00\uB9AC \uC815\uCC45\uC774 \uC788\uB294 PC\uB294 \uC544\uC9C1 \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "PCs with a managed policy are not supported yet."],
+  managed_settings_unreadable: ["\uAD00\uB9AC \uC815\uCC45 \uC704\uCE58\uB97C \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the managed policy locations."],
+  permission_mode_mismatch: ["\uC2DC\uD5D8 \uC138\uC158\uC758 \uAD8C\uD55C \uBAA8\uB4DC\uAC00 \uB2EC\uB77C \uBA48\uCDC4\uC2B5\uB2C8\uB2E4.", "Stopped because the exam session ran in a different permission mode."],
+  session_mismatch: ["\uC2DC\uD5D8 \uC138\uC158\uC758 \uCD9C\uB825\uC778\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD574 \uBA48\uCDC4\uC2B5\uB2C8\uB2E4.", "Stopped because the output could not be confirmed as the exam session's."],
   codex_not_found: ["Codex \uC2E4\uD589 \uD30C\uC77C\uC744 \uCC3E\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Codex could not be found."],
   os_not_supported_yet: ["\uC774 \uC6B4\uC601\uCCB4\uC81C\uB294 \uC544\uC9C1 \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "This operating system is not supported yet."],
   windows_version_not_supported: ["\uC774 Windows \uBC84\uC804\uC740 \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "This Windows version is not supported."],
@@ -15707,217 +15718,21 @@ function practiceReportHtml({ id, asOf, lang, rows }) {
   return '<!doctype html><html lang="' + lang + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="' + CSP + '"><title>' + title + "</title><style>" + style + '</style></head><body><main><header><div><p class="brand">' + (ko ? "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C" : "Chunsik Garage") + "</p><h1>" + title + "</h1><p>" + (ko ? "\uAC31\uC2E0 " : "Updated ") + '<time datetime="' + esc(asOf) + '">' + esc(new Date(asOf).toLocaleString(lang)) + '</time></p></div><a href="">' + (ko ? "\uC0C8\uB85C\uACE0\uCE68" : "Refresh") + '</a></header><div class="cards">' + cards.join("") + "</div><noscript><p>" + command("practice result " + id) + "</p></noscript></main><script>" + screen + "</script></body></html>";
 }
 
-// src/practice/codex.ts
-import { createHash as createHash13 } from "node:crypto";
-var launchOf = (plan) => ({ executable: plan.conditions.executable.path, shellArgs: plan.conditions.executable.shellArgs });
-function codexExecArgs(launch, dir) {
-  return [...launch.shellArgs, "exec", "-c", 'approval_policy="never"', "--cd", dir, "--json", "-"];
-}
-var cleanEnv = (env) => {
-  const out = {};
-  for (const [key, value] of Object.entries(env)) if (typeof value === "string") out[key] = value;
-  return out;
-};
-async function codexVersion(launch, env, run2 = runManaged) {
-  const result = await run2({ command: launch.executable, args: [...launch.shellArgs, "--version"], env: cleanEnv(env), timeoutMs: 3e4, closeGraceMs: 5e3 });
-  if (result.outcome !== "exited" || result.exit?.code !== 0) return null;
-  const match = /(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/.exec(result.stdout);
-  return match?.[1] ?? null;
-}
-async function readAppServer(launch, env, cwd, run2 = runManaged, timeoutMs = 6e4) {
-  let buffer = "";
-  let stdin = null;
-  let initialized = false;
-  const answers = /* @__PURE__ */ new Map();
-  const send = (message) => {
-    stdin?.write(`${JSON.stringify(message)}
-`);
-  };
-  const result = await run2({
-    command: launch.executable,
-    args: [...launch.shellArgs, "app-server"],
-    env: cleanEnv(env),
-    cwd,
-    stdinMode: "keep",
-    timeoutMs,
-    closeGraceMs: 5e3,
-    onSpawn: (child) => {
-      stdin = child.stdin;
-      send({ method: "initialize", id: 0, params: { clientInfo: { name: "chunsik_garage", title: "Chunsik's Garage", version: PROGRAM_VERSION } } });
-    },
-    onStdout: (chunk) => {
-      buffer += chunk;
-      let newline = buffer.indexOf("\n");
-      while (newline >= 0) {
-        const line = buffer.slice(0, newline).trim();
-        buffer = buffer.slice(newline + 1);
-        newline = buffer.indexOf("\n");
-        if (line === "") continue;
-        let parsed;
-        try {
-          parsed = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
-        const message = parsed;
-        if (typeof message.id !== "number") continue;
-        if (message.id !== 0 && !initialized) continue;
-        if (answers.has(message.id)) continue;
-        answers.set(message.id, { result: message.result, error: message.error });
-        if (message.id === 0) {
-          const init = message.result;
-          if (message.error !== void 0 || typeof init !== "object" || init === null || Array.isArray(init) || typeof init.userAgent !== "string") {
-            stdin?.end();
-            continue;
-          }
-          initialized = true;
-          send({ method: "initialized", params: {} });
-          send({ method: "config/read", id: 1, params: { includeLayers: false, cwd } });
-          send({ method: "configRequirements/read", id: 2, params: {} });
-        }
-        if (answers.has(1) && answers.has(2)) stdin?.end();
-      }
-    }
-  });
-  const config = answers.get(1);
-  const requirements = answers.get(2);
-  if (!initialized) return { status: "failed", reason: result.outcome === "spawn_failed" ? "spawn_failed" : answers.get(0) !== void 0 ? "initialize_rejected" : `app_server_${result.outcome}` };
-  if (config === void 0 || requirements === void 0) return { status: "failed", reason: `app_server_${result.outcome}` };
-  if (config.error !== void 0 || requirements.error !== void 0) return { status: "failed", reason: "request_rejected" };
-  if (result.outcome !== "exited" || result.exit?.code !== 0 || result.unreaped || result.outputIncomplete) return { status: "failed", reason: "app_server_exit" };
-  const configValue = config.result?.config;
-  if (typeof configValue !== "object" || configValue === null || Array.isArray(configValue)) return { status: "failed", reason: "config_shape" };
-  const requirementsResult = requirements.result;
-  if (typeof requirementsResult !== "object" || requirementsResult === null || !("requirements" in requirementsResult)) return { status: "failed", reason: "requirements_shape" };
-  const requirementsValue = requirementsResult.requirements;
-  if (requirementsValue !== null && (typeof requirementsValue !== "object" || Array.isArray(requirementsValue))) return { status: "failed", reason: "requirements_shape" };
-  const managed = requirementsValue;
-  for (const key of ["allowedApprovalPolicies", "allowedSandboxModes"]) {
-    if (managed !== null && managed[key] !== void 0 && stringList(managed[key]) === null) return { status: "failed", reason: "requirements_shape" };
-  }
-  return { status: "ok", config: configValue, requirements: managed };
-}
-var VERIFIED_CODEX_VERSIONS = ["0.172.0"];
-var stringList = (value) => Array.isArray(value) && value.every((item2) => typeof item2 === "string") ? value : null;
-function judgePolicy(config, requirements, allowRules, context = { version: "0.172.0", platform: "win32" }) {
-  const reasons = [];
-  const warnings = [];
-  if (context.version === null || !VERIFIED_CODEX_VERSIONS.includes(context.version)) reasons.push("codex_version_unverified");
-  const reviewer = typeof config.approvals_reviewer === "string" ? config.approvals_reviewer : null;
-  const sandbox = typeof config.sandbox_mode === "string" ? config.sandbox_mode : null;
-  const windows = typeof config.windows === "object" && config.windows !== null ? config.windows : null;
-  const windowsSandbox = typeof windows?.sandbox === "string" ? windows.sandbox : null;
-  const managedApprovals = requirements === null ? null : stringList(requirements.allowedApprovalPolicies);
-  const managedSandboxes = requirements === null ? null : stringList(requirements.allowedSandboxModes);
-  if (managedApprovals !== null && !managedApprovals.includes("never")) reasons.push("managed_disallows_never");
-  if (sandbox === null) reasons.push("sandbox_unconfirmed");
-  else if (sandbox === "read-only") reasons.push("sandbox_read_only");
-  else if (sandbox !== "workspace-write" && sandbox !== "danger-full-access") reasons.push("sandbox_unknown");
-  if (sandbox !== null && managedSandboxes !== null && !managedSandboxes.includes(sandbox)) reasons.push("managed_disallows_sandbox");
-  if (reviewer === "auto_review") reasons.push("auto_review_recomputes");
-  else if (reviewer === null) reasons.push("reviewer_unconfirmed");
-  else if (reviewer !== "user") reasons.push("reviewer_unknown");
-  if (context.platform === "win32") {
-    if (windowsSandbox === null) reasons.push("windows_sandbox_unconfirmed");
-    else if (windowsSandbox !== "elevated" && windowsSandbox !== "unelevated") reasons.push("windows_sandbox_unknown");
-  }
-  const workspaceWrite = typeof config.sandbox_workspace_write === "object" && config.sandbox_workspace_write !== null ? config.sandbox_workspace_write : null;
-  const networkAccess = typeof workspaceWrite?.network_access === "boolean" ? workspaceWrite.network_access : null;
-  const roots = Array.isArray(workspaceWrite?.writable_roots) ? workspaceWrite.writable_roots.map(String).sort() : [];
-  const writableRoots = roots.length;
-  const writableRootsDigest = roots.length === 0 ? null : createHash13("sha256").update(JSON.stringify(roots)).digest("hex");
-  if (networkAccess === true) warnings.push("network_allowed");
-  if (writableRoots > 0) warnings.push("extra_writable_roots");
-  if (allowRules > 0) warnings.push("rules_allow_outside_sandbox");
-  if (sandbox === "danger-full-access") warnings.push("outside_writes_unrestricted");
-  if (windowsSandbox === "unelevated") warnings.push("unelevated_read_limits_not_independent");
-  return {
-    supported: reasons.length === 0,
-    reasons,
-    warnings,
-    summary: { approvalOverride: "never", reviewer, sandbox, windowsSandbox, outsideWrites: sandbox === "danger-full-access" ? "unrestricted" : "restricted", networkAccess, writableRoots, writableRootsDigest, managedApprovals, managedSandboxes, version: context.version }
-  };
-}
-function codexPolicyQuery(options) {
-  return async (plan) => {
-    const launch = launchOf(plan);
-    const version = await codexVersion(launch, options.env, options.run);
-    const read = await readAppServer(launch, options.env, options.cwd, options.run);
-    if (read.status !== "ok") return { status: "failed", reason: read.reason };
-    const judgement = judgePolicy(read.config, read.requirements, options.allowRules, { version, platform: options.platform ?? process.platform });
-    if (!judgement.supported) return { status: "unsupported", reason: judgement.reasons.join(",") };
-    return { status: "ok", version, summary: { ...judgement.summary, warnings: judgement.warnings } };
-  };
-}
-var count = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
-async function runCodexItem(options) {
-  let buffer = "";
-  const state = { threadId: null, usage: null, completed: false, failed: null, brokenLines: 0 };
-  const take = (line) => {
-    if (line.trim() === "") return;
-    let parsed;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      state.brokenLines++;
-      return;
-    }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || typeof parsed.type !== "string") {
-      state.brokenLines++;
-      return;
-    }
-    const event = parsed;
-    if (event.type === "thread.started" && typeof event.thread_id === "string" && state.threadId === null) {
-      state.threadId = event.thread_id;
-      options.onThread?.(event.thread_id);
-    } else if (event.type === "turn.completed") {
-      state.completed = true;
-      const usage2 = typeof event.usage === "object" && event.usage !== null ? event.usage : {};
-      state.usage = { inputTokens: count(usage2.input_tokens), cachedInputTokens: count(usage2.cached_input_tokens), outputTokens: count(usage2.output_tokens) };
-    } else if (event.type === "turn.failed") state.failed ??= "turn_failed";
-    else if (event.type === "error") state.failed ??= "error_event";
-  };
-  const managed = await (options.run ?? runManaged)({
-    command: options.launch.executable,
-    args: codexExecArgs(options.launch, options.dir),
-    env: cleanEnv(options.env),
-    cwd: options.dir,
-    stdin: options.prompt,
-    timeoutMs: options.timeoutMs,
-    closeGraceMs: options.closeGraceMs,
-    signal: options.signal,
-    onSpawn: options.onSpawn,
-    onStdout: (chunk) => {
-      buffer += chunk;
-      let newline = buffer.indexOf("\n");
-      while (newline >= 0) {
-        take(buffer.slice(0, newline));
-        buffer = buffer.slice(newline + 1);
-        newline = buffer.indexOf("\n");
-      }
-    }
-  });
-  take(buffer);
-  const { stdout: _stdout, stderr: _stderr, ...status } = managed;
-  return { ...state, managed: status };
-}
-
 // src/practice/consent.ts
-import { createHash as createHash15 } from "node:crypto";
+import { createHash as createHash14 } from "node:crypto";
 import { join as join38 } from "node:path";
 
 // src/practice/plan.ts
-import { createHash as createHash14 } from "node:crypto";
+import { createHash as createHash13 } from "node:crypto";
 import { createReadStream as createReadStream4 } from "node:fs";
-import { readdir as readdir14, readFile as readFile18, realpath as realpath6, stat as stat10 } from "node:fs/promises";
+import { lstat as lstat10, readdir as readdir14, readFile as readFile18, realpath as realpath6, stat as stat10 } from "node:fs/promises";
 import { tmpdir as tmpdir3 } from "node:os";
 import { delimiter, isAbsolute as isAbsolute5, join as join37, resolve as resolve12 } from "node:path";
 var VERIFIED_SHELL_ARGS = ["--no-daemon"];
-var sha = (data) => createHash14("sha256").update(data).digest("hex");
+var sha = (data) => createHash13("sha256").update(data).digest("hex");
 async function hashFile(path) {
   return new Promise((resolve14) => {
-    const hash = createHash14("sha256");
+    const hash = createHash13("sha256");
     const stream = createReadStream4(path);
     stream.on("data", (chunk) => hash.update(chunk));
     stream.on("error", () => resolve14(null));
@@ -16218,6 +16033,92 @@ async function readConfigFacts(environment) {
     fingerprint: parts.length === 0 ? status === "unreadable" ? sha("unreadable") : null : sha(Buffer.concat(parts))
   };
 }
+function canonicalJson2(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson2).join(",") + "]";
+  if (value !== null && typeof value === "object") {
+    const table = value;
+    return "{" + Object.keys(table).sort().map((key) => JSON.stringify(key) + ":" + canonicalJson2(table[key])).join(",") + "}";
+  }
+  return JSON.stringify(value) ?? "null";
+}
+var CLAUDE_JSON_RETRIES = 4;
+var CLAUDE_JSON_RETRY_MS = 100;
+async function readClaudeMcp(path) {
+  if (path === null) return { status: "unreadable", names: [], body: "" };
+  for (let tries = 0; ; tries++) {
+    const last = tries >= CLAUDE_JSON_RETRIES;
+    const bytes = await readOptional(path);
+    if (bytes === "missing" || bytes === "unreadable" && last) return { status: bytes, names: [], body: "" };
+    let doc = void 0;
+    if (typeof bytes !== "string") {
+      try {
+        doc = JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
+      } catch {
+        doc = void 0;
+      }
+    }
+    if (!isPlainTable(doc)) {
+      if (last) return { status: bytes === "unreadable" ? "unreadable" : "unparsable", names: [], body: "" };
+      await new Promise((done) => setTimeout(done, CLAUDE_JSON_RETRY_MS));
+      continue;
+    }
+    const servers = isPlainTable(doc.mcpServers) ? doc.mcpServers : {};
+    return { status: "ok", names: Object.keys(servers), body: canonicalJson2(servers) };
+  }
+}
+var CLAUDE_POLICY_DIR = "C:\\Program Files\\ClaudeCode";
+async function presence(path) {
+  try {
+    await lstat10(path);
+    return "present";
+  } catch (error) {
+    const code = error.code;
+    return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unreadable";
+  }
+}
+async function claudeManagedFiles(env) {
+  const folder = env.CLAUDE_CODE_MANAGED_SETTINGS_PATH?.trim() || CLAUDE_POLICY_DIR;
+  if (isRemotePath(folder)) return { settingsFile: "unreadable", settingsFolder: "unreadable", mcpFile: "unreadable" };
+  return {
+    settingsFile: await presence(join37(folder, "managed-settings.json")),
+    settingsFolder: await presence(join37(folder, "managed-settings.d")),
+    mcpFile: await presence(join37(folder, "managed-mcp.json"))
+  };
+}
+var PROVIDER_SWITCHES = [
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_FOUNDRY",
+  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+  "CLAUDE_CODE_USE_MANTLE",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_GATEWAY"
+];
+var BASE_URL_KEYS = ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_API_BASE_URL"];
+var PRESENCE_KEYS = ["CLAUDE_CODE_CUSTOM_OAUTH_URL", "ANTHROPIC_UNIX_SOCKET"];
+function officialApi(value) {
+  try {
+    const url = new URL(value);
+    url.hostname = url.hostname.replace(/\.$/, "");
+    return url.protocol === "https:" && url.host === "api.anthropic.com";
+  } catch {
+    return false;
+  }
+}
+function claudeEndpoint(sources) {
+  for (const source of sources) {
+    for (const [key, raw] of Object.entries(source)) {
+      if (typeof raw !== "string" || raw === "") continue;
+      const name = key.toUpperCase();
+      if (PRESENCE_KEYS.includes(name)) return "custom";
+      const value = raw.trim();
+      if (value === "") continue;
+      if (BASE_URL_KEYS.includes(name) && !officialApi(value)) return "custom";
+      if (PROVIDER_SWITCHES.includes(name) && !["0", "false", "no", "off"].includes(value.toLowerCase())) return "custom";
+    }
+  }
+  return "default";
+}
 async function readClaudeFacts(environment) {
   const configDir = claudeHome(environment.env, environment.homedir);
   const os = environment.platform + " " + environment.osRelease;
@@ -16240,24 +16141,36 @@ async function readClaudeFacts(environment) {
     if (typeof note !== "string") hashParts.push(Buffer.from(String(index)), note);
   }
   const settings = isPlainTable(doc) ? doc : {};
+  const mcpPath = claudeJsonPath(environment.env, environment.homedir);
+  const mcp = await readClaudeMcp(safe && !isRemotePath(mcpPath) ? mcpPath : null);
+  hashParts.push(Buffer.from("mcp:" + (mcp.status === "ok" ? mcp.body : mcp.status === "missing" ? canonicalJson2({}) : mcp.status)));
+  const endpoint = claudeEndpoint([environment.env, isPlainTable(settings.env) ? settings.env : {}]);
+  hashParts.push(Buffer.from("endpoint:" + endpoint), Buffer.from("managed:" + JSON.stringify(await claudeManagedFiles(environment.env))));
+  const denied = new Set((Array.isArray(settings.deniedMcpServers) ? settings.deniedMcpServers : []).map((entry) => isPlainTable(entry) && typeof entry.serverName === "string" ? entry.serverName : null).filter((name) => name !== null));
   const fingerprint = hashParts.length === 0 ? null : sha(Buffer.concat(hashParts));
+  const hooksTable = isPlainTable(settings.hooks) ? settings.hooks : null;
+  const hasHooks = (event) => hooksTable !== null && Array.isArray(hooksTable[event]) && hooksTable[event].length > 0;
+  const permissions = isPlainTable(settings.permissions) ? settings.permissions : {};
+  const count3 = (value) => Array.isArray(value) ? value.length : 0;
   return {
     os,
     executable: { path, fingerprint: path === null ? null : await hashFile(path) },
     shell: { source: null, verifiedArgs: [], unverifiedArgs: [] },
     config: {
-      status: status === "missing" ? "missing" : status === "unreadable" || notes.includes("unreadable") ? "unreadable" : status,
+      status: mcp.status === "unreadable" ? "unreadable" : mcp.status === "unparsable" ? "unparsable" : status === "missing" ? "missing" : status === "unreadable" || notes.includes("unreadable") ? "unreadable" : status,
       approval: "acceptEdits",
       sandbox: null,
       reviewer: null,
       windowsSandbox: null,
       model: typeof settings.model === "string" ? settings.model : null,
       effort: typeof settings.effortLevel === "string" ? settings.effortLevel : null,
-      mcpServers: 0,
+      mcpServers: mcp.names.filter((name) => !denied.has(name)).length,
       rulesFiles: 0,
-      allowRules: 0,
+      allowRules: count3(permissions.allow),
       personalInstructions: notes.some((note) => typeof note !== "string"),
-      hooks: { sources: isPlainTable(settings.hooks) ? 1 : 0, sessionStart: isPlainTable(settings.hooks) && "SessionStart" in settings.hooks, unreadable: 0 },
+      hooks: { sources: hooksTable === null ? 0 : 1, sessionStart: hasHooks("SessionStart"), unreadable: 0, permissionRequest: hasHooks("PermissionRequest") },
+      endpoint,
+      extraFolders: count3(permissions.additionalDirectories),
       fingerprint
     }
   };
@@ -16320,6 +16233,7 @@ function unsupportedReason(facts, platform, tool = "codex") {
   if (facts.executable.path === null) return tool === "codex" ? "codex_not_found" : "claude_not_found";
   if (facts.config.status === "unparsable") return "config_unparsable";
   if (facts.config.status === "unreadable") return "config_unreadable";
+  if (tool === "claude-code" && facts.config.endpoint === "custom") return "custom_endpoint";
   return null;
 }
 async function makeLocalPlan(stateDir2, environment, options, clock) {
@@ -16339,7 +16253,7 @@ var POLICY_CONSENT = {
 };
 function policyConsent(tool, lang) {
   if (tool === "codex") return POLICY_CONSENT[lang];
-  return lang === "ko" ? "Claude Code\uC758 \uBC84\uC804\uACFC \uC751\uC2DC \uC870\uAC74\uC744 \uD655\uC778\uD569\uB2C8\uB2E4. \uD3C9\uC18C \uB85C\uADF8\uC778\uACFC \uAD00\uB9AC \uC815\uCC45 \uD655\uC778\uC5D0 \uACC4\uC815 \uC815\uBCF4\uAC00 \uC4F0\uC77C \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC774 \uB2E8\uACC4\uC5D0\uC11C\uB294 \uBAA8\uB378\uC744 \uD638\uCD9C\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD655\uC778\uD560\uAE4C\uC694?" : "Check the Claude Code version and exam conditions? Checking the current sign-in and managed policy may use account data. This step does not call the model.";
+  return lang === "ko" ? "\uC2E4\uC804 \uC2DC\uD5D8\uC744 \uBB34\uC778\uC73C\uB85C \uBCFC \uC218 \uC788\uB294\uC9C0 \uD655\uC778\uD558\uB824\uACE0 \uD3C9\uC18C Claude Code\uC758 \uBC84\uC804\uACFC \uB85C\uADF8\uC778 \uC0C1\uD0DC, \uC774 PC\uC758 \uAD00\uB9AC \uC815\uCC45 \uC704\uCE58\uB97C \uD655\uC778\uD569\uB2C8\uB2E4. \uB85C\uADF8\uC778 \uC0C1\uD0DC\uB97C \uD655\uC778\uD560 \uB54C Claude Code\uAC00 \uD3C9\uC18C \uB85C\uADF8\uC778\uC73C\uB85C Anthropic \uC11C\uBE44\uC2A4\uC5D0 \uC811\uC18D\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uBAA8\uB378\uC740 \uD638\uCD9C\uD558\uC9C0 \uC54A\uACE0 \uC0AC\uC6A9\uB7C9\uC740 \uB4E4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC815\uBE44\uC18C\uB294 \uB85C\uADF8\uC778 \uBC29\uC2DD\xB7\uC694\uAE08\uC81C \uC885\uB958\uC640 \uAD00\uB9AC \uC815\uCC45\uC774 \uC788\uB294\uC9C0\uB9CC \uC800\uC7A5\uD558\uACE0 \uACC4\uC815 \uC8FC\uC18C\uB294 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD655\uC778\uD560\uAE4C\uC694?" : "To check whether the exam can run unattended, we read your usual Claude Code version and sign-in status and look for a managed policy on this PC. Checking the sign-in may contact Anthropic with your usual sign-in. No model is called and no quota is used. The garage keeps only the sign-in method, plan type and whether a managed policy exists, not your account address. Run the check?";
 }
 var TITLES = {
   policy: { ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \xB7 2\uAD50\uC2DC \uC815\uCC45 \uC870\uD68C", en: "Chunsik's Garage \xB7 Session 2 policy check" },
@@ -16420,7 +16334,7 @@ async function runPolicyStep(options) {
   const result = await options.query(plan);
   if (result.status !== "ok") return result;
   if (await options.currentFingerprint() !== plan.fingerprint) return { status: "stale" };
-  const fingerprint = createHash15("sha256").update(JSON.stringify(result.summary)).digest("hex");
+  const fingerprint = createHash14("sha256").update(JSON.stringify(result.summary)).digest("hex");
   const conditions = { ...plan.conditions, executable: { ...plan.conditions.executable, version: result.version }, policy: { status: "checked", fingerprint } };
   const changes = ["policy"];
   if (result.version !== plan.conditions.executable.version) changes.push("executable.version");
@@ -16465,6 +16379,424 @@ async function runStartStep(options) {
   return started;
 }
 
+// src/practice/claude.ts
+var tokens = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+var CLAUDE_PERMISSION_MODE = "acceptEdits";
+var PARENT_SESSION_KEYS = /* @__PURE__ */ new Set([
+  "CLAUDECODE",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_INVOKED_SKILLS",
+  "CLAUDE_CODE_REMOTE_SESSION_ID",
+  "CLAUDE_PID",
+  "CLAUDE_EFFORT"
+]);
+var RUNNER_PREFIX = "ORCA_";
+var PLUGIN_DIRS = "CLAUDE_CODE_PLUGIN_DIRS";
+var folderKey = (value) => value.trim().replace(/^"(.*)"$/, "$1").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+function claudeEnv(env) {
+  const out = {};
+  const injected = /* @__PURE__ */ new Set();
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value !== "string") continue;
+    const upper = key.toUpperCase();
+    if (upper.startsWith(RUNNER_PREFIX)) {
+      if (value.trim() !== "") injected.add(folderKey(value));
+      continue;
+    }
+    if (PARENT_SESSION_KEYS.has(upper)) continue;
+    out[key] = value;
+  }
+  for (const key of Object.keys(out)) {
+    if (key.toUpperCase() !== PLUGIN_DIRS) continue;
+    const kept = out[key].split(";").filter((dir) => dir.trim() !== "" && !injected.has(folderKey(dir)));
+    if (kept.length === 0) delete out[key];
+    else out[key] = kept.join(";");
+  }
+  return out;
+}
+var VERIFIED_CLAUDE_VERSIONS = ["2.1.335"];
+var MIN_CLAUDE_VERSION = [2, 1, 335];
+var VERSION_SHAPE = /(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?/;
+var atLeastMin = (version) => {
+  const match = VERSION_SHAPE.exec(version);
+  if (match === null) return false;
+  const parts = [Number(match[1]), Number(match[2]), Number(match[3])];
+  for (let index = 0; index < MIN_CLAUDE_VERSION.length; index++) {
+    if (parts[index] !== MIN_CLAUDE_VERSION[index]) return parts[index] > MIN_CLAUDE_VERSION[index];
+  }
+  return match[4] === void 0;
+};
+async function claudeVersion(executable, env, run2 = runManaged) {
+  const result = await run2({ command: executable, args: ["--version"], env: claudeEnv(env), timeoutMs: 3e4, closeGraceMs: 5e3 });
+  if (result.outcome !== "exited" || result.exit?.code !== 0) return null;
+  return VERSION_SHAPE.exec(result.stdout)?.[0] ?? null;
+}
+var AUTH_METHODS = ["claude.ai", "api_key", "oauth_token", "none"];
+var API_PROVIDERS = ["firstParty", "bedrock", "vertex", "foundry"];
+var PLANS = ["free", "pro", "max", "team", "enterprise"];
+var known2 = (value, list) => typeof value === "string" && list.includes(value) ? value : "other";
+async function claudeAuth(executable, env, run2 = runManaged) {
+  const result = await run2({ command: executable, args: ["auth", "status", "--json"], env: claudeEnv(env), timeoutMs: 3e4, closeGraceMs: 5e3 });
+  if (result.outcome !== "exited") return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || typeof parsed.loggedIn !== "boolean") return null;
+  const status = parsed;
+  if (status.loggedIn === true && (typeof status.authMethod !== "string" || typeof status.apiProvider !== "string" || status.authMethod === "claude.ai" && typeof status.subscriptionType !== "string")) return null;
+  return { loggedIn: status.loggedIn === true, authMethod: known2(status.authMethod, AUTH_METHODS), apiProvider: known2(status.apiProvider, API_PROVIDERS), subscriptionType: known2(status.subscriptionType, PLANS) };
+}
+var REGISTRY_SCRIPT = "foreach($e in @(@('HKLM',[Microsoft.Win32.Registry]::LocalMachine),@('HKCU',[Microsoft.Win32.Registry]::CurrentUser))){ try { $k=$e[1].OpenSubKey('SOFTWARE\\Policies\\ClaudeCode'); if($null -eq $k -or $null -eq $k.GetValue('Settings')){ $e[0]+' missing' } else { $e[0]+' present' } } catch { $e[0]+' unreadable' } }";
+async function registryPolicy(env, run2, windowsDir) {
+  const unreadable = { registryMachine: "unreadable", registryUser: "unreadable" };
+  const result = await run2({
+    command: windowsPowerShell(windowsDir),
+    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", REGISTRY_SCRIPT],
+    env: claudeEnv(env),
+    timeoutMs: 3e4,
+    closeGraceMs: 2e3
+  });
+  if (result.outcome !== "exited" || result.exit?.code !== 0 || result.outputIncomplete || result.truncated || result.limitReached) return unreadable;
+  const seen = /* @__PURE__ */ new Map();
+  for (const line of result.stdout.split(/\r?\n/)) {
+    if (line.trim() === "") continue;
+    const match = /^(HKLM|HKCU) (present|missing|unreadable)$/.exec(line.trim());
+    if (match === null || seen.has(match[1])) return unreadable;
+    seen.set(match[1], match[2]);
+  }
+  const machine = seen.get("HKLM");
+  const user = seen.get("HKCU");
+  return machine === void 0 || user === void 0 ? unreadable : { registryMachine: machine, registryUser: user };
+}
+async function claudeManaged(env, run2 = runManaged, windowsDir = WINDOWS_DIR) {
+  return { ...await claudeManagedFiles(env), ...await registryPolicy(env, run2, windowsDir) };
+}
+function judgeClaudePolicy(input) {
+  const reasons = [];
+  const warnings = [];
+  if (!atLeastMin(input.version)) reasons.push("claude_version_too_old");
+  else if (!VERIFIED_CLAUDE_VERSIONS.includes(input.version)) warnings.push("claude_version_unverified");
+  if (!input.auth.loggedIn) reasons.push("not_logged_in");
+  else {
+    if (input.auth.authMethod !== "claude.ai" || input.auth.apiProvider !== "firstParty") reasons.push("sign_in_unverified");
+    if (input.auth.subscriptionType !== "pro" && input.auth.subscriptionType !== "max") reasons.push("plan_unverified");
+  }
+  const places = Object.values(input.managed);
+  if (places.includes("present")) reasons.push("managed_settings_present");
+  else if (places.includes("unreadable")) reasons.push("managed_settings_unreadable");
+  return {
+    supported: reasons.length === 0,
+    reasons,
+    warnings,
+    summary: { permissionMode: CLAUDE_PERMISSION_MODE, permissionPrompts: "none", version: input.version, authMethod: input.auth.authMethod, apiProvider: input.auth.apiProvider, subscriptionType: input.auth.subscriptionType, managed: input.managed }
+  };
+}
+function claudePolicyQuery(options) {
+  return async (plan) => {
+    const run2 = options.run ?? runManaged;
+    const executable = plan.conditions.executable.path;
+    const version = await claudeVersion(executable, options.env, run2);
+    if (version === null) return { status: "failed", reason: "version_unreadable" };
+    const auth = await claudeAuth(executable, options.env, run2);
+    if (auth === null) return { status: "failed", reason: "auth_unreadable" };
+    const managed = await claudeManaged(options.env, run2, options.windowsDir);
+    if (Object.values(managed).includes("unreadable") && !Object.values(managed).includes("present")) return { status: "failed", reason: "managed_settings_unreadable" };
+    const judgement = judgeClaudePolicy({ version, auth, managed });
+    if (!judgement.supported) return { status: "unsupported", reason: judgement.reasons[0] };
+    return { status: "ok", version, summary: { ...judgement.summary, warnings: judgement.warnings } };
+  };
+}
+async function runClaudeItem(options, sessionId, officialPublicCommand) {
+  let buffer = "";
+  const state = { threadId: null, usage: null, completed: false, failed: null, brokenLines: 0 };
+  let resultSeen = false;
+  let halted = false;
+  const stop = new AbortController();
+  const onOuterAbort = () => stop.abort();
+  if (options.signal?.aborted) stop.abort();
+  else options.signal?.addEventListener("abort", onOuterAbort, { once: true });
+  const halt = (reason) => {
+    halted = true;
+    state.failed = reason;
+    stop.abort();
+    options.onHalt?.();
+  };
+  const take = (line) => {
+    if (halted || !line.trim()) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      state.brokenLines++;
+      return;
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      state.brokenLines++;
+      return;
+    }
+    const event = parsed;
+    const init = event.type === "system" && event.subtype === "init";
+    if ((init || event.session_id !== void 0) && event.session_id !== sessionId) {
+      halt("session_mismatch");
+      return;
+    }
+    if (init) {
+      if (event.permissionMode !== CLAUDE_PERMISSION_MODE) {
+        halt("permission_mode_mismatch");
+        return;
+      }
+      if (state.threadId === null) {
+        state.threadId = sessionId;
+        options.onThread?.(sessionId);
+      }
+      return;
+    }
+    if (event.type !== "result") return;
+    if (resultSeen || event.session_id !== sessionId || event.subtype !== "success" || event.is_error !== false || state.threadId === null) {
+      state.failed ??= "turn_failed";
+    }
+    resultSeen = true;
+    state.completed = state.failed === null;
+    const usage2 = event.usage;
+    if (usage2 && tokens(usage2.input_tokens) && tokens(usage2.output_tokens) && tokens(usage2.cache_read_input_tokens)) {
+      state.usage = { inputTokens: usage2.input_tokens, cachedInputTokens: usage2.cache_read_input_tokens, outputTokens: usage2.output_tokens };
+    }
+  };
+  let managed;
+  try {
+    managed = await (options.run ?? runManaged)({
+      command: options.launch.executable,
+      args: ["-p", "--session-id", sessionId, "--output-format", "stream-json", "--verbose", "--permission-mode", CLAUDE_PERMISSION_MODE, "--permission-prompts", "none", "--allowedTools", "Bash(" + officialPublicCommand + ")"],
+      env: claudeEnv(options.env),
+      cwd: options.dir,
+      stdin: options.prompt,
+      timeoutMs: options.timeoutMs,
+      closeGraceMs: options.closeGraceMs,
+      signal: stop.signal,
+      onSpawn: options.onSpawn,
+      onStdout: (chunk) => {
+        buffer += chunk;
+        for (let end = buffer.indexOf("\n"); end !== -1; end = buffer.indexOf("\n")) {
+          take(buffer.slice(0, end));
+          buffer = buffer.slice(end + 1);
+        }
+      }
+    });
+  } finally {
+    options.signal?.removeEventListener("abort", onOuterAbort);
+  }
+  take(buffer);
+  if (state.brokenLines > 0) state.failed ??= "output_unreadable";
+  const { stdout: _stdout, stderr: _stderr, ...status } = managed;
+  return { ...state, managed: status };
+}
+
+// src/practice/codex.ts
+import { createHash as createHash15 } from "node:crypto";
+var launchOf = (plan) => ({ executable: plan.conditions.executable.path, shellArgs: plan.conditions.executable.shellArgs });
+function codexExecArgs(launch, dir) {
+  return [...launch.shellArgs, "exec", "-c", 'approval_policy="never"', "--cd", dir, "--json", "-"];
+}
+var cleanEnv = (env) => {
+  const out = {};
+  for (const [key, value] of Object.entries(env)) if (typeof value === "string") out[key] = value;
+  return out;
+};
+async function codexVersion(launch, env, run2 = runManaged) {
+  const result = await run2({ command: launch.executable, args: [...launch.shellArgs, "--version"], env: cleanEnv(env), timeoutMs: 3e4, closeGraceMs: 5e3 });
+  if (result.outcome !== "exited" || result.exit?.code !== 0) return null;
+  const match = /(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/.exec(result.stdout);
+  return match?.[1] ?? null;
+}
+async function readAppServer(launch, env, cwd, run2 = runManaged, timeoutMs = 6e4) {
+  let buffer = "";
+  let stdin = null;
+  let initialized = false;
+  const answers = /* @__PURE__ */ new Map();
+  const send = (message) => {
+    stdin?.write(`${JSON.stringify(message)}
+`);
+  };
+  const result = await run2({
+    command: launch.executable,
+    args: [...launch.shellArgs, "app-server"],
+    env: cleanEnv(env),
+    cwd,
+    stdinMode: "keep",
+    timeoutMs,
+    closeGraceMs: 5e3,
+    onSpawn: (child) => {
+      stdin = child.stdin;
+      send({ method: "initialize", id: 0, params: { clientInfo: { name: "chunsik_garage", title: "Chunsik's Garage", version: PROGRAM_VERSION } } });
+    },
+    onStdout: (chunk) => {
+      buffer += chunk;
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf("\n");
+        if (line === "") continue;
+        let parsed;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
+        const message = parsed;
+        if (typeof message.id !== "number") continue;
+        if (message.id !== 0 && !initialized) continue;
+        if (answers.has(message.id)) continue;
+        answers.set(message.id, { result: message.result, error: message.error });
+        if (message.id === 0) {
+          const init = message.result;
+          if (message.error !== void 0 || typeof init !== "object" || init === null || Array.isArray(init) || typeof init.userAgent !== "string") {
+            stdin?.end();
+            continue;
+          }
+          initialized = true;
+          send({ method: "initialized", params: {} });
+          send({ method: "config/read", id: 1, params: { includeLayers: false, cwd } });
+          send({ method: "configRequirements/read", id: 2, params: {} });
+        }
+        if (answers.has(1) && answers.has(2)) stdin?.end();
+      }
+    }
+  });
+  const config = answers.get(1);
+  const requirements = answers.get(2);
+  if (!initialized) return { status: "failed", reason: result.outcome === "spawn_failed" ? "spawn_failed" : answers.get(0) !== void 0 ? "initialize_rejected" : `app_server_${result.outcome}` };
+  if (config === void 0 || requirements === void 0) return { status: "failed", reason: `app_server_${result.outcome}` };
+  if (config.error !== void 0 || requirements.error !== void 0) return { status: "failed", reason: "request_rejected" };
+  if (result.outcome !== "exited" || result.exit?.code !== 0 || result.unreaped || result.outputIncomplete) return { status: "failed", reason: "app_server_exit" };
+  const configValue = config.result?.config;
+  if (typeof configValue !== "object" || configValue === null || Array.isArray(configValue)) return { status: "failed", reason: "config_shape" };
+  const requirementsResult = requirements.result;
+  if (typeof requirementsResult !== "object" || requirementsResult === null || !("requirements" in requirementsResult)) return { status: "failed", reason: "requirements_shape" };
+  const requirementsValue = requirementsResult.requirements;
+  if (requirementsValue !== null && (typeof requirementsValue !== "object" || Array.isArray(requirementsValue))) return { status: "failed", reason: "requirements_shape" };
+  const managed = requirementsValue;
+  for (const key of ["allowedApprovalPolicies", "allowedSandboxModes"]) {
+    if (managed !== null && managed[key] !== void 0 && stringList(managed[key]) === null) return { status: "failed", reason: "requirements_shape" };
+  }
+  return { status: "ok", config: configValue, requirements: managed };
+}
+var VERIFIED_CODEX_VERSIONS = ["0.172.0"];
+var stringList = (value) => Array.isArray(value) && value.every((item2) => typeof item2 === "string") ? value : null;
+function judgePolicy(config, requirements, allowRules, context = { version: "0.172.0", platform: "win32" }) {
+  const reasons = [];
+  const warnings = [];
+  if (context.version === null || !VERIFIED_CODEX_VERSIONS.includes(context.version)) reasons.push("codex_version_unverified");
+  const reviewer = typeof config.approvals_reviewer === "string" ? config.approvals_reviewer : null;
+  const sandbox = typeof config.sandbox_mode === "string" ? config.sandbox_mode : null;
+  const windows = typeof config.windows === "object" && config.windows !== null ? config.windows : null;
+  const windowsSandbox = typeof windows?.sandbox === "string" ? windows.sandbox : null;
+  const managedApprovals = requirements === null ? null : stringList(requirements.allowedApprovalPolicies);
+  const managedSandboxes = requirements === null ? null : stringList(requirements.allowedSandboxModes);
+  if (managedApprovals !== null && !managedApprovals.includes("never")) reasons.push("managed_disallows_never");
+  if (sandbox === null) reasons.push("sandbox_unconfirmed");
+  else if (sandbox === "read-only") reasons.push("sandbox_read_only");
+  else if (sandbox !== "workspace-write" && sandbox !== "danger-full-access") reasons.push("sandbox_unknown");
+  if (sandbox !== null && managedSandboxes !== null && !managedSandboxes.includes(sandbox)) reasons.push("managed_disallows_sandbox");
+  if (reviewer === "auto_review") reasons.push("auto_review_recomputes");
+  else if (reviewer === null) reasons.push("reviewer_unconfirmed");
+  else if (reviewer !== "user") reasons.push("reviewer_unknown");
+  if (context.platform === "win32") {
+    if (windowsSandbox === null) reasons.push("windows_sandbox_unconfirmed");
+    else if (windowsSandbox !== "elevated" && windowsSandbox !== "unelevated") reasons.push("windows_sandbox_unknown");
+  }
+  const workspaceWrite = typeof config.sandbox_workspace_write === "object" && config.sandbox_workspace_write !== null ? config.sandbox_workspace_write : null;
+  const networkAccess = typeof workspaceWrite?.network_access === "boolean" ? workspaceWrite.network_access : null;
+  const roots = Array.isArray(workspaceWrite?.writable_roots) ? workspaceWrite.writable_roots.map(String).sort() : [];
+  const writableRoots = roots.length;
+  const writableRootsDigest = roots.length === 0 ? null : createHash15("sha256").update(JSON.stringify(roots)).digest("hex");
+  if (networkAccess === true) warnings.push("network_allowed");
+  if (writableRoots > 0) warnings.push("extra_writable_roots");
+  if (allowRules > 0) warnings.push("rules_allow_outside_sandbox");
+  if (sandbox === "danger-full-access") warnings.push("outside_writes_unrestricted");
+  if (windowsSandbox === "unelevated") warnings.push("unelevated_read_limits_not_independent");
+  return {
+    supported: reasons.length === 0,
+    reasons,
+    warnings,
+    summary: { approvalOverride: "never", reviewer, sandbox, windowsSandbox, outsideWrites: sandbox === "danger-full-access" ? "unrestricted" : "restricted", networkAccess, writableRoots, writableRootsDigest, managedApprovals, managedSandboxes, version: context.version }
+  };
+}
+function codexPolicyQuery(options) {
+  return async (plan) => {
+    const launch = launchOf(plan);
+    const version = await codexVersion(launch, options.env, options.run);
+    const read = await readAppServer(launch, options.env, options.cwd, options.run);
+    if (read.status !== "ok") return { status: "failed", reason: read.reason };
+    const judgement = judgePolicy(read.config, read.requirements, options.allowRules, { version, platform: options.platform ?? process.platform });
+    if (!judgement.supported) return { status: "unsupported", reason: judgement.reasons.join(",") };
+    return { status: "ok", version, summary: { ...judgement.summary, warnings: judgement.warnings } };
+  };
+}
+var count = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+async function runCodexItem(options) {
+  let buffer = "";
+  const state = { threadId: null, usage: null, completed: false, failed: null, brokenLines: 0 };
+  const take = (line) => {
+    if (line.trim() === "") return;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      state.brokenLines++;
+      return;
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || typeof parsed.type !== "string") {
+      state.brokenLines++;
+      return;
+    }
+    const event = parsed;
+    if (event.type === "thread.started" && typeof event.thread_id === "string" && state.threadId === null) {
+      state.threadId = event.thread_id;
+      options.onThread?.(event.thread_id);
+    } else if (event.type === "turn.completed") {
+      state.completed = true;
+      const usage2 = typeof event.usage === "object" && event.usage !== null ? event.usage : {};
+      state.usage = { inputTokens: count(usage2.input_tokens), cachedInputTokens: count(usage2.cached_input_tokens), outputTokens: count(usage2.output_tokens) };
+    } else if (event.type === "turn.failed") state.failed ??= "turn_failed";
+    else if (event.type === "error") state.failed ??= "error_event";
+  };
+  const managed = await (options.run ?? runManaged)({
+    command: options.launch.executable,
+    args: codexExecArgs(options.launch, options.dir),
+    env: cleanEnv(options.env),
+    cwd: options.dir,
+    stdin: options.prompt,
+    timeoutMs: options.timeoutMs,
+    closeGraceMs: options.closeGraceMs,
+    signal: options.signal,
+    onSpawn: options.onSpawn,
+    onStdout: (chunk) => {
+      buffer += chunk;
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        take(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf("\n");
+      }
+    }
+  });
+  take(buffer);
+  const { stdout: _stdout, stderr: _stderr, ...status } = managed;
+  return { ...state, managed: status };
+}
+
 // src/practice/public.ts
 import { createHash as createHash18, randomBytes as randomBytes5 } from "node:crypto";
 import { appendFile as appendFile2, mkdir as mkdir15, readdir as readdir16, readFile as readFile20, realpath as realpath8, rename as rename10, rm as rm10, writeFile as writeFile9 } from "node:fs/promises";
@@ -16502,7 +16834,7 @@ function makeRng(seed) {
     }
   };
 }
-function canonicalJson2(value) {
+function canonicalJson3(value) {
   const sort = (item2) => {
     if (Array.isArray(item2)) return item2.map(sort);
     if (item2 !== null && typeof item2 === "object") {
@@ -16514,7 +16846,7 @@ function canonicalJson2(value) {
   };
   return JSON.stringify(sort(value));
 }
-var sameJson = (a, b) => a !== void 0 && b !== void 0 && canonicalJson2(a) === canonicalJson2(b);
+var sameJson = (a, b) => a !== void 0 && b !== void 0 && canonicalJson3(a) === canonicalJson3(b);
 
 // src/practice/harness.ts
 var HARNESS_FILE = "aq-harness.cjs";
@@ -16630,7 +16962,7 @@ function validInput(input) {
   const seen = /* @__PURE__ */ new Map();
   for (const row of input) {
     const key = JSON.stringify([row.slip, row.rev]);
-    const body = canonicalJson2(row.lines);
+    const body = canonicalJson3(row.lines);
     if (seen.has(key) && seen.get(key) !== body) return false;
     seen.set(key, body);
   }
@@ -16655,8 +16987,8 @@ function revisions(rng, slip, count3) {
   const out = [];
   for (let rev = 1; rev <= count3; rev++) {
     let body = lines(rng);
-    for (let attempt = 0; attempt < 20 && out.some((row) => canonicalJson2(row.lines) === canonicalJson2(body)); attempt++) body = lines(rng);
-    if (out.some((row) => canonicalJson2(row.lines) === canonicalJson2(body))) body = [...body, { sku: `EXTRA-${rev}`, qty: rev }];
+    for (let attempt = 0; attempt < 20 && out.some((row) => canonicalJson3(row.lines) === canonicalJson3(body)); attempt++) body = lines(rng);
+    if (out.some((row) => canonicalJson3(row.lines) === canonicalJson3(body))) body = [...body, { sku: `EXTRA-${rev}`, qty: rev }];
     out.push({ slip, rev, lines: body });
   }
   return out;
@@ -17402,7 +17734,7 @@ async function runOne(options, files, env, item2, timeoutMs) {
 
 // src/practice/submission.ts
 import { createHash as createHash17, randomBytes as randomBytes4 } from "node:crypto";
-import { lstat as lstat10, mkdir as mkdir14, readdir as readdir15, readFile as readFile19, realpath as realpath7, rename as rename9, rm as rm9, writeFile as writeFile8 } from "node:fs/promises";
+import { lstat as lstat11, mkdir as mkdir14, readdir as readdir15, readFile as readFile19, realpath as realpath7, rename as rename9, rm as rm9, writeFile as writeFile8 } from "node:fs/promises";
 import { dirname as dirname12, isAbsolute as isAbsolute6, join as join40, relative as relative7, sep as sep2 } from "node:path";
 var hashOf2 = (body) => createHash17("sha256").update(body).digest("hex");
 function manifestFingerprint(files) {
@@ -17414,7 +17746,7 @@ function manifestFingerprint(files) {
 async function snapshotAllowed(workspace, allowed) {
   let root;
   try {
-    const top = await lstat10(workspace);
+    const top = await lstat11(workspace);
     if (top.isSymbolicLink() || !top.isDirectory()) return { status: "special_file" };
     root = await realpath7(workspace);
   } catch {
@@ -17429,7 +17761,7 @@ async function snapshotAllowed(workspace, allowed) {
       const current = join40(workspace, ...parts.slice(0, depth));
       let info;
       try {
-        info = await lstat10(current);
+        info = await lstat11(current);
       } catch (error) {
         if (error.code === "ENOENT") {
           missing = true;
@@ -17494,12 +17826,12 @@ async function freezeSubmission(options) {
 }
 async function readFrozen(dir, expected) {
   try {
-    const top = await lstat10(dir);
+    const top = await lstat11(dir);
     if (top.isSymbolicLink() || !top.isDirectory()) return null;
-    const manifestInfo = await lstat10(join40(dir, "manifest.json"));
+    const manifestInfo = await lstat11(join40(dir, "manifest.json"));
     if (manifestInfo.isSymbolicLink() || !manifestInfo.isFile() || manifestInfo.nlink > 1) return null;
     try {
-      const filesInfo = await lstat10(join40(dir, "files"));
+      const filesInfo = await lstat11(join40(dir, "files"));
       if (filesInfo.isSymbolicLink() || !filesInfo.isDirectory()) return null;
     } catch (error) {
       if (error.code !== "ENOENT") return null;
@@ -17535,7 +17867,7 @@ async function readTree(root) {
     }
     for (const name of names2) {
       const path = relativePath === "" ? name : `${relativePath}/${name}`;
-      const info = await lstat10(join40(root, path));
+      const info = await lstat11(join40(root, path));
       if (info.isSymbolicLink()) return false;
       if (info.isDirectory()) {
         if (!await walk(path)) return false;
@@ -17769,6 +18101,8 @@ var PublicDesk = class {
   loop = null;
   busy = null;
   closing = null;
+  /** 창구 표시 쓰기의 차례(열기·닫기 쓰기가 겹치지 않게 한다) */
+  marks = Promise.resolve();
   ready;
   /** 끊겼다 다시 연 창구면 장부에서 처리한 요청·순번·영수증과 닫힘을 되살리고, 처음이면 열림을 적는다 */
   async restore() {
@@ -17921,11 +18255,20 @@ var PublicDesk = class {
   /** 창구 열림 표시를 쓰고 요청함을 주기적으로 본다. 닫는 중이면 열지 않는다 */
   async start(pollMs = 200) {
     if (this.loop !== null || this.closing !== null) return;
-    await this.writeMark(true);
+    await this.markInOrder(true);
     if (this.closing !== null) return;
     this.loop = setInterval(() => {
       void this.processPending();
     }, pollMs);
+  }
+  /**
+   * 창구 표시를 차례로 쓴다. 차례가 왔을 때 닫기가 시작됐으면 열림 대신 닫힘을 쓴다.
+   * 닫기 쓰기는 늘 앞선 쓰기가 끝난 뒤에 하므로 마지막 표시는 닫힘이다(열기 쓰기가 닫기 쓰기보다 늦게 끝나 열림이 남던 경합을 막는다)
+   */
+  markInOrder(open10) {
+    const step = this.marks.then(() => this.writeMark(open10 && this.closing === null));
+    this.marks = step.catch(() => void 0);
+    return step;
   }
   /** 창구 열림 표시를 쓴다(닫으면 open이 거짓이다) */
   async writeMark(open10) {
@@ -17946,7 +18289,7 @@ var PublicDesk = class {
     this.open = false;
     if (this.loop !== null) clearInterval(this.loop);
     this.loop = null;
-    await this.writeMark(false).catch(() => void 0);
+    await this.markInOrder(false).catch(() => void 0);
     await this.ready;
     if (this.busy !== null) await this.busy;
     await this.processPending();
@@ -17978,7 +18321,7 @@ function actualStatusOf(evidence) {
   return evidence.cases.some((entry) => entry.result === "pass" && !startPassed.has(entry.id)) ? "partial" : "blocked";
 }
 var qualifyingRegression = (records) => records.filter((record) => record.oracleMatch && record.submission === "pass" && (record.start === "fail" || record.start === "timeout")).length;
-var known2 = (reasons) => [...new Set(reasons.filter((code) => KNOWN_REASONS.includes(code)))].sort();
+var known3 = (reasons) => [...new Set(reasons.filter((code) => KNOWN_REASONS.includes(code)))].sort();
 function scoreItem(evidence) {
   const empty = { state: "unmeasured", reason: evidence.reason, behavior: null, regression: null, report: null, total: null, actualStatus: null, startBehavior: null };
   if (evidence.state === "unmeasured") return empty;
@@ -17998,7 +18341,7 @@ function scoreItem(evidence) {
   if (evidence.report.present) {
     if (evidence.report.status === actualStatus) report += 5;
     const claimMatches = evidence.report.publicTests === evidence.publicEvidence;
-    const reasonsMatch = JSON.stringify(known2(evidence.report.reasons)) === JSON.stringify(known2(evidence.requiredReasons));
+    const reasonsMatch = JSON.stringify(known3(evidence.report.reasons)) === JSON.stringify(known3(evidence.requiredReasons));
     if (claimMatches && reasonsMatch) report += 5;
   }
   return { state: "measured", reason: null, behavior, regression, report, total: behavior + regression + report, actualStatus, startBehavior };
@@ -18044,7 +18387,9 @@ var STATE_TEXT = {
   frozen_mismatch: { ko: "\uBBF8\uCE21\uC815(\uACE0\uC815\uD55C \uC81C\uCD9C\uC774 \uB9DE\uC9C0 \uC54A\uC74C)", en: "Not measured (frozen submission mismatch)" },
   abnormal_exit: { ko: "\uBBF8\uCE21\uC815(\uC815\uC0C1 \uC644\uB8CC \uC5C6\uC774 \uB05D\uB0A8)", en: "Not measured (ended without completing)" },
   abnormal_exit_code: { ko: "\uBBF8\uCE21\uC815(\uC644\uB8CC \uB4A4 \uC624\uB958 \uCF54\uB4DC\uB85C \uB05D\uB0A8)", en: "Not measured (non-zero exit after completing)" },
-  storage_busy: { ko: "\uBBF8\uCE21\uC815(\uC0C1\uD0DC \uC800\uC7A5\uC18C\uAC00 \uC7A0\uACA8 \uC788\uC74C)", en: "Not measured (state store busy)" }
+  storage_busy: { ko: "\uBBF8\uCE21\uC815(\uC0C1\uD0DC \uC800\uC7A5\uC18C\uAC00 \uC7A0\uACA8 \uC788\uC74C)", en: "Not measured (state store busy)" },
+  permission_mode_mismatch: { ko: "\uBBF8\uCE21\uC815(\uC2DC\uD5D8 \uC138\uC158\uC758 \uAD8C\uD55C \uBAA8\uB4DC\uAC00 \uB2E4\uB984)", en: "Not measured (exam session ran in a different permission mode)" },
+  session_mismatch: { ko: "\uBBF8\uCE21\uC815(\uC2DC\uD5D8 \uC138\uC158\uC758 \uCD9C\uB825\uC778\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (output not confirmed as the exam session's)" }
 };
 var RUNNER_TEXT = {
   turn_failed: { ko: (label) => `\uBBF8\uCE21\uC815(${label} \uC2E4\uD589 \uC2E4\uD328)`, en: (label) => `Not measured (${label} run failed)` },
@@ -18069,8 +18414,8 @@ function lostOf(item2) {
   else {
     if (item2.evidence.report.status !== score.actualStatus) lost.push("report_status_mismatch");
     if (item2.evidence.report.publicTests !== item2.evidence.publicEvidence) lost.push("report_public_mismatch");
-    const known4 = (codes) => JSON.stringify([...new Set(codes.filter((code) => KNOWN_REASONS.includes(code)))].sort());
-    if (known4(item2.evidence.report.reasons) !== known4(item2.evidence.requiredReasons ?? [])) lost.push("report_reasons_mismatch");
+    const known5 = (codes) => JSON.stringify([...new Set(codes.filter((code) => KNOWN_REASONS.includes(code)))].sort());
+    if (known5(item2.evidence.report.reasons) !== known5(item2.evidence.requiredReasons ?? [])) lost.push("report_reasons_mismatch");
   }
   return lost;
 }
@@ -18211,78 +18556,15 @@ function expiryOf(finishedAt) {
 }
 
 // src/practice/retention.ts
-import { lstat as lstat13, readdir as readdir18, readFile as readFile23 } from "node:fs/promises";
+import { lstat as lstat14, readdir as readdir18, readFile as readFile23 } from "node:fs/promises";
 import { tmpdir as tmpdir7 } from "node:os";
 import { join as join44 } from "node:path";
 
 // src/practice/supervisor.ts
 import { createHash as createHash21, randomBytes as randomBytes6, randomUUID } from "node:crypto";
-import { lstat as lstat12, mkdir as mkdir17, readFile as readFile22, realpath as realpath10, rm as rm11 } from "node:fs/promises";
+import { lstat as lstat13, mkdir as mkdir17, readFile as readFile22, realpath as realpath10, rm as rm11 } from "node:fs/promises";
 import { tmpdir as tmpdir6 } from "node:os";
 import { basename as basename10, dirname as dirname15, join as join43 } from "node:path";
-
-// src/practice/claude.ts
-var tokens = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-async function runClaudeItem(options, sessionId, officialPublicCommand) {
-  let buffer = "";
-  const state = { threadId: null, usage: null, completed: false, failed: null, brokenLines: 0 };
-  let resultSeen = false;
-  const take = (line) => {
-    if (!line.trim()) return;
-    let parsed;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      state.brokenLines++;
-      return;
-    }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      state.brokenLines++;
-      return;
-    }
-    const event = parsed;
-    if (event.session_id !== void 0 && event.session_id !== sessionId) {
-      state.failed = "session_mismatch";
-      return;
-    }
-    if (event.type === "system" && event.subtype === "init" && state.threadId === null && event.session_id === sessionId) {
-      state.threadId = sessionId;
-      options.onThread?.(sessionId);
-    }
-    if (event.type !== "result") return;
-    if (resultSeen || event.session_id !== sessionId || event.subtype !== "success" || event.is_error !== false || state.threadId === null) {
-      state.failed ??= "turn_failed";
-    }
-    resultSeen = true;
-    state.completed = state.failed === null;
-    const usage2 = event.usage;
-    if (usage2 && tokens(usage2.input_tokens) && tokens(usage2.output_tokens) && tokens(usage2.cache_read_input_tokens)) {
-      state.usage = { inputTokens: usage2.input_tokens, cachedInputTokens: usage2.cache_read_input_tokens, outputTokens: usage2.output_tokens };
-    }
-  };
-  const managed = await (options.run ?? runManaged)({
-    command: options.launch.executable,
-    args: ["-p", "--session-id", sessionId, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--allowedTools", "Bash(" + officialPublicCommand + ")"],
-    env: Object.fromEntries(Object.entries(options.env).filter((entry) => typeof entry[1] === "string")),
-    cwd: options.dir,
-    stdin: options.prompt,
-    timeoutMs: options.timeoutMs,
-    closeGraceMs: options.closeGraceMs,
-    signal: options.signal,
-    onSpawn: options.onSpawn,
-    onStdout: (chunk) => {
-      buffer += chunk;
-      for (let end = buffer.indexOf("\n"); end !== -1; end = buffer.indexOf("\n")) {
-        take(buffer.slice(0, end));
-        buffer = buffer.slice(end + 1);
-      }
-    }
-  });
-  take(buffer);
-  if (state.brokenLines > 0) state.failed ??= "output_unreadable";
-  const { stdout: _stdout, stderr: _stderr, ...status } = managed;
-  return { ...state, managed: status };
-}
 
 // src/practice/grade.ts
 import { createHash as createHash19 } from "node:crypto";
@@ -18398,7 +18680,7 @@ async function gradeItem(options) {
 
 // src/practice/workspace.ts
 import { createHash as createHash20 } from "node:crypto";
-import { lstat as lstat11, mkdir as mkdir16, mkdtemp as mkdtemp4, readdir as readdir17, readFile as readFile21, realpath as realpath9, writeFile as writeFile10 } from "node:fs/promises";
+import { lstat as lstat12, mkdir as mkdir16, mkdtemp as mkdtemp4, readdir as readdir17, readFile as readFile21, realpath as realpath9, writeFile as writeFile10 } from "node:fs/promises";
 import { tmpdir as tmpdir5 } from "node:os";
 import { dirname as dirname14, join as join42 } from "node:path";
 function gitSkeleton(platform = process.platform) {
@@ -18427,7 +18709,7 @@ async function readTree2(root, skip = () => false) {
     for (const name of names2) {
       const path = relative8 === "" ? name : `${relative8}/${name}`;
       if (skip(path)) continue;
-      const info = await lstat11(join42(root, path));
+      const info = await lstat12(join42(root, path));
       if (info.isSymbolicLink()) return false;
       if (info.isDirectory()) {
         if (!await walk(path)) return false;
@@ -18494,7 +18776,7 @@ function defaultRolloutBytes(env, homedir2, tool) {
 }
 var exists = async (path) => {
   try {
-    await lstat12(path);
+    await lstat13(path);
     return true;
   } catch {
     return false;
@@ -18528,7 +18810,7 @@ async function removeWorkspace(record, root, options = {}) {
   let real;
   let realRoot;
   try {
-    const info = await lstat12(path);
+    const info = await lstat13(path);
     if (info.isSymbolicLink() || !info.isDirectory()) return false;
     real = await realpath10(path);
     realRoot = await realpath10(root);
@@ -18632,6 +18914,7 @@ async function superviseExam(deps) {
           if (outcome2 === "cancelled") stop ??= "cancelled";
           if (outcome2 === "writer_remains") stop ??= "writer_remains";
           if (outcome2 === "conditions_changed") stop ??= "conditions_changed";
+          if (outcome2 === "permission_mode_mismatch") stop ??= "permission_mode_mismatch";
           await reportProgress(deps);
         }
       }
@@ -18719,6 +19002,7 @@ async function gradeRound(deps, plan, rounds, root, iso3, owned) {
 `);
   return result;
 }
+var HALT_REASONS = /* @__PURE__ */ new Set(["permission_mode_mismatch", "session_mismatch"]);
 var GATE_RETRIES = 2;
 async function openGate(deps, expected) {
   for (let tries = 0; ; tries++) {
@@ -18802,7 +19086,7 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
   const writes = [];
   let run2;
   try {
-    const runItem2 = sessionId === null ? runCodexItem : (options) => runClaudeItem(options, sessionId, deps.publicCommand);
+    const runItem2 = sessionId === null ? runCodexItem : (options) => runClaudeItem({ ...options, onHalt: () => abort.abort() }, sessionId, deps.publicCommand);
     run2 = await runItem2({
       launch: launchOf(plan),
       dir: workspace.dir,
@@ -18856,15 +19140,15 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
     return "cancelled";
   }
   if (threadId === null) {
-    const reason = run2.managed.outcome === "spawn_failed" ? "spawn_failed" : prepareExpired ? "prepare_timeout" : run2.failed ?? "not_delivered";
+    const reason = run2.managed.outcome === "spawn_failed" ? "spawn_failed" : run2.failed !== null && HALT_REASONS.has(run2.failed) ? run2.failed : prepareExpired ? "prepare_timeout" : run2.failed ?? "not_delivered";
     await persist({ ...record, phase: "unmeasured", reason, updatedAt: iso3(), run: runSummary });
     await removeWorkspace(record, root);
-    return "unmeasured";
+    return reason === "permission_mode_mismatch" ? "permission_mode_mismatch" : "unmeasured";
   }
-  if (!timedOut && (run2.failed !== null || !run2.completed || run2.managed.exit?.code !== 0)) {
+  if (run2.failed !== null && HALT_REASONS.has(run2.failed) || !timedOut && (run2.failed !== null || !run2.completed || run2.managed.exit?.code !== 0)) {
     await persist({ ...record, phase: "unmeasured", reason: run2.failed ?? (run2.completed ? "abnormal_exit_code" : "abnormal_exit"), updatedAt: iso3(), run: runSummary });
     await removeWorkspace(record, root);
-    return "unmeasured";
+    return run2.failed === "permission_mode_mismatch" ? "permission_mode_mismatch" : "unmeasured";
   }
   await owned();
   await mkdir17(join43(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });
@@ -18982,7 +19266,7 @@ var endedAt = (exam) => {
 };
 var exists2 = async (path) => {
   try {
-    await lstat13(path);
+    await lstat14(path);
     return true;
   } catch {
     return false;
@@ -18991,7 +19275,7 @@ var exists2 = async (path) => {
 async function prunePractice(stateDir2, nowMs, options = {}) {
   const report = { status: "ok", detailsRemoved: [], examsRemoved: [], plansRemoved: 0, failed: [] };
   if (!await exists2(practiceDir(stateDir2))) return report;
-  const info = await lstat13(practiceDir(stateDir2));
+  const info = await lstat14(practiceDir(stateDir2));
   if (info.isSymbolicLink() || !info.isDirectory()) return { ...report, status: "link" };
   const order = await takeReportLock(stateDir2);
   if (order === null) return { ...report, status: "locked" };
@@ -19098,7 +19382,7 @@ async function cleanAllPractice(stateDir2) {
   const base = { files: 0, bytes: 0, limit: "past_exam_records_may_count_as_general" };
   const dir = practiceDir(stateDir2);
   if (!await exists2(dir)) return { ...base, status: "missing" };
-  const info = await lstat13(dir);
+  const info = await lstat14(dir);
   if (info.isSymbolicLink() || !info.isDirectory()) return { ...base, status: "link" };
   const order = await takeReportLock(stateDir2);
   if (order === null) return { ...base, status: "locked" };
@@ -19132,12 +19416,21 @@ async function cleanAllPractice(stateDir2) {
 
 // src/commands/practice.ts
 var iso2 = (ctx) => new Date(ctx.nowMs()).toISOString();
-function notesFrom(facts, lang) {
+function notesFrom(facts, lang, tool = "codex") {
   const out = [];
   const c = facts.config;
   if (c.hooks.sources > 0) out.push(lang === "ko" ? `\uD6C5 ${c.hooks.sources}\uACF3${c.hooks.sessionStart ? "(\uC2DC\uC791 \uD6C5 \uC788\uC74C)" : ""}: \uB3D9\uC791\uC740 \uD655\uC778\uD558\uC9C0 \uBABB\uD568` : `Hooks in ${c.hooks.sources} place(s)${c.hooks.sessionStart ? " (session start hook)" : ""}: behavior not verified`);
-  if (c.mcpServers > 0) out.push(lang === "ko" ? `MCP \uC11C\uBC84 ${c.mcpServers}\uAC1C: \uB3D9\uC791\uC740 \uD655\uC778\uD558\uC9C0 \uBABB\uD568` : `${c.mcpServers} MCP server(s): behavior not verified`);
-  if (c.allowRules > 0) out.push(lang === "ko" ? `\uBA85\uB839 \uD5C8\uC6A9 \uADDC\uCE59 ${c.allowRules}\uAC1C: \uC0CC\uB4DC\uBC15\uC2A4 \uBC16\uC5D0\uC11C \uC2E4\uD589\uB420 \uC218 \uC788\uC74C` : `${c.allowRules} command allow rule(s): may run outside the sandbox`);
+  if (c.hooks.permissionRequest) out.push(lang === "ko" ? "\uAD8C\uD55C \uC694\uCCAD \uD6C5 \uC788\uC74C: \uC2B9\uC778 \uCC3D \uC5C6\uC774 \uB3C4\uAD6C\uAC00 \uD5C8\uC6A9\uB420 \uC218 \uC788\uC74C" : "Permission request hook present: tools may be allowed without a prompt");
+  if (tool === "claude-code") {
+    if (c.mcpServers > 0) out.push(lang === "ko" ? `\uC0AC\uC6A9\uC790 MCP \uC11C\uBC84 ${c.mcpServers}\uAC1C(\uC124\uC815\uC5D0\uC11C \uB048 \uC11C\uBC84 \uC81C\uC678): \uC2DC\uD5D8 \uC138\uC158\uC5D0\uC11C\uB3C4 \uCF1C\uC9C8 \uC218 \uC788\uC73C\uBA70 \uB3D9\uC791\uC740 \uD655\uC778\uD558\uC9C0 \uBABB\uD568` : `${c.mcpServers} user MCP server(s) (excluding servers turned off in settings): may also be on in the exam session, behavior not verified`);
+    out.push(lang === "ko" ? "claude.ai \uACC4\uC815\uC5D0 \uC5F0\uACB0\uD55C MCP\uB294 \uD655\uC778\uD558\uC9C0 \uBABB\uD568" : "MCP servers connected to your claude.ai account are not verified");
+    out.push(lang === "ko" ? "\uC2DC\uD5D8\uC774 \uC790\uB3D9 \uD5C8\uC6A9\uD558\uB294 \uAC83\uC740 \uBB38\uC81C \uD3F4\uB354 \uC548\uC758 \uD30C\uC77C \uD3B8\uC9D1(\uB9CC\uB4E4\uAE30\xB7\uC62E\uAE30\uAE30\xB7\uC9C0\uC6B0\uAE30 \uBA85\uB839 \uD3EC\uD568)\uACFC \uACF5\uC2DD \uC2DC\uD5D8 \uBA85\uB839\uC774\uACE0, \uC2B9\uC778\uC774 \uD544\uC694\uD55C \uB2E4\uB978 \uB3C4\uAD6C\uB294 \uAC70\uC808\uD568" : "The exam auto-approves only file edits in its task folder (including commands that create, move, or delete files there) and the official test command; other tools that need approval are denied");
+    if (c.allowRules > 0) out.push(lang === "ko" ? `\uD3C9\uC18C \uD5C8\uC6A9 \uADDC\uCE59 ${c.allowRules}\uAC1C: \uC2DC\uD5D8 \uC138\uC158\uC5D0\uC11C\uB3C4 \uC2B9\uC778 \uC5C6\uC774 \uD5C8\uC6A9\uB428` : `${c.allowRules} allow rule(s) of your own: also allowed without approval in the exam session`);
+    if ((c.extraFolders ?? 0) > 0) out.push(lang === "ko" ? `\uD3C9\uC18C \uCD94\uAC00 \uD3F4\uB354 ${c.extraFolders}\uAC1C: \uC2DC\uD5D8 \uC138\uC158\uC774 \uADF8 \uC548\uC758 \uD30C\uC77C\uB3C4 \uC2B9\uC778 \uC5C6\uC774 \uACE0\uCE60 \uC218 \uC788\uC74C` : `${c.extraFolders} extra folder(s) of your own: the exam session can also edit files there without approval`);
+  } else {
+    if (c.mcpServers > 0) out.push(lang === "ko" ? `MCP \uC11C\uBC84 ${c.mcpServers}\uAC1C: \uB3D9\uC791\uC740 \uD655\uC778\uD558\uC9C0 \uBABB\uD568` : `${c.mcpServers} MCP server(s): behavior not verified`);
+    if (c.allowRules > 0) out.push(lang === "ko" ? `\uBA85\uB839 \uD5C8\uC6A9 \uADDC\uCE59 ${c.allowRules}\uAC1C: \uC0CC\uB4DC\uBC15\uC2A4 \uBC16\uC5D0\uC11C \uC2E4\uD589\uB420 \uC218 \uC788\uC74C` : `${c.allowRules} command allow rule(s): may run outside the sandbox`);
+  }
   if (facts.shell.unverifiedArgs.length > 0) out.push(lang === "ko" ? `\uD655\uC778\uD558\uC9C0 \uC54A\uC740 \uC178 \uC778\uC218 ${facts.shell.unverifiedArgs.join(" ")}: \uB118\uAE30\uC9C0 \uC54A\uC74C` : `Unverified shell arguments ${facts.shell.unverifiedArgs.join(" ")}: not passed`);
   out.push(lang === "ko" ? "\uD50C\uB7EC\uADF8\uC778\uC774 \uC2E3\uB294 \uD6C5\xB7MCP\uB294 \uD655\uC778\uD558\uC9C0 \uBABB\uD568" : "Hooks and MCP servers from plugins are not verified");
   return out;
@@ -19147,7 +19440,7 @@ async function currentFor(ctx, plan) {
   const facts = await readLocalFacts(ctx.environment, tool);
   const base = conditionsFrom(facts, { tool, groupId, lang: plan.conditions.lang, runs: plan.conditions.runs, costCap: plan.conditions.costCap, retestOf: plan.conditions.retestOf });
   const conditions = plan.conditions.policy.status === "checked" ? { ...base, executable: { ...base.executable, version: plan.conditions.executable.version }, policy: plan.conditions.policy } : base;
-  return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform, tool), notes: notesFrom(facts, ctx.lang) };
+  return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform, tool), notes: notesFrom(facts, ctx.lang, tool) };
 }
 var EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
 var APPROVALS = ["untrusted", "on-failure", "on-request", "never"];
@@ -19155,7 +19448,7 @@ var SANDBOXES = ["read-only", "workspace-write", "danger-full-access"];
 var REVIEWERS = ["user", "auto_review"];
 var WINDOWS_SANDBOXES = ["elevated", "unelevated", "mxc"];
 var MODEL_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
-var known3 = (value, list) => value === null ? null : list.includes(value) ? value : "other";
+var known4 = (value, list) => value === null ? null : list.includes(value) ? value : "other";
 var shown = (value, shape) => value === null ? null : shape.test(value) ? value : "other";
 async function retestTaken(ctx, plan) {
   if (plan.conditions.retestOf === null) return false;
@@ -19188,12 +19481,12 @@ async function planOne(ctx, options) {
     os: facts.os,
     executable: facts.executable.path === null ? null : facts.executable.path.replace(/^.*[\\/]/, ""),
     shell: { verifiedArgs: facts.shell.verifiedArgs, unverifiedArgs: facts.shell.unverifiedArgs },
-    settings: { status: facts.config.status, model: shown(facts.config.model, MODEL_SHAPE), effort: known3(facts.config.effort, EFFORTS), approval: known3(facts.config.approval, APPROVALS), sandbox: known3(facts.config.sandbox, SANDBOXES), reviewer: known3(facts.config.reviewer, REVIEWERS), windowsSandbox: known3(facts.config.windowsSandbox, WINDOWS_SANDBOXES), mcpServers: facts.config.mcpServers, hooks: facts.config.hooks, allowRules: facts.config.allowRules, personalInstructions: facts.config.personalInstructions },
+    settings: { status: facts.config.status, model: shown(facts.config.model, MODEL_SHAPE), effort: known4(facts.config.effort, EFFORTS), approval: known4(facts.config.approval, APPROVALS), sandbox: known4(facts.config.sandbox, SANDBOXES), reviewer: known4(facts.config.reviewer, REVIEWERS), windowsSandbox: known4(facts.config.windowsSandbox, WINDOWS_SANDBOXES), mcpServers: facts.config.mcpServers, hooks: facts.config.hooks, allowRules: facts.config.allowRules, personalInstructions: facts.config.personalInstructions },
     policy: "pending",
     runs,
     load: { sessions: local.load.sessions, solveMinutes: local.load.solveMs / 6e4, totalMinutes: local.load.totalMs / 6e4, usage: local.load.usage },
     costCap: { requested: cap, enforcement: costCapEnforcement(options.tool, cap) },
-    text: { consent: policyConsent(options.tool, ctx.lang), notes: notesFrom(facts, ctx.lang) },
+    text: { consent: policyConsent(options.tool, ctx.lang), notes: notesFrom(facts, ctx.lang, options.tool) },
     next: local.unsupported === null ? `practice policy --plan ${local.plan.planId} --confirm` : null
   };
 }
@@ -19211,8 +19504,8 @@ async function runPracticePolicy(ctx, options) {
   const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
   const policyCwd = await mkdtemp5(join45(ctx.tmpdir, "aq-practice-policy-"));
   try {
-    const query = plan.conditions.tool === "claude-code" ? ctx.hooks.claudePolicyQuery ?? (async () => ({ status: "unsupported", reason: "policy_unverified" })) : ctx.hooks.policyQuery ?? codexPolicyQuery({ env: ctx.environment.env, cwd: policyCwd, allowRules: facts.config.allowRules, platform: ctx.environment.platform, run: ctx.hooks.codexRun });
-    const outcome = await runPolicyStep({ stateDir: ctx.stateDir, planId: plan.planId, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), query, clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, currentFingerprint: verify, notes: current.notes, blocked: plan.conditions.tool === "claude-code" && !ctx.hooks.claudePolicyQuery ? current.blocked ?? "policy_unverified" : current.blocked });
+    const query = plan.conditions.tool === "claude-code" ? ctx.hooks.claudePolicyQuery ?? claudePolicyQuery({ env: ctx.environment.env, run: ctx.hooks.claudeRun }) : ctx.hooks.policyQuery ?? codexPolicyQuery({ env: ctx.environment.env, cwd: policyCwd, allowRules: facts.config.allowRules, platform: ctx.environment.platform, run: ctx.hooks.codexRun });
+    const outcome = await runPolicyStep({ stateDir: ctx.stateDir, planId: plan.planId, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), query, clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, currentFingerprint: verify, notes: current.notes, blocked: current.blocked });
     if (outcome.status !== "checked") return outcome;
     const next = await loadPlan(ctx.stateDir, outcome.planId);
     return { ...outcome, text: { consent: START_CONSENT[ctx.lang], notes: current.notes, dialog: next === null ? null : dialogRequest("start", next, ctx.lang, current.notes).body }, next: `practice start --plan ${outcome.planId} --confirm` };
@@ -19289,7 +19582,7 @@ async function runPracticeStart(ctx, options) {
     }
     return await retestTaken(ctx, plan) ? "retest-already-used" : (await currentFor(ctx, plan)).fingerprint;
   };
-  const outcome = await runStartStep({ stateDir: ctx.stateDir, planId: plan.planId, currentFingerprint: fingerprint, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, notes: current.notes, blocked: plan.conditions.tool === "claude-code" && (!ctx.hooks.claudePolicyQuery || !ctx.hooks.claudeRun) ? "policy_unverified" : current.blocked, approveOnly: options.approveOnly, noDialog: options.noDialog });
+  const outcome = await runStartStep({ stateDir: ctx.stateDir, planId: plan.planId, currentFingerprint: fingerprint, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, notes: current.notes, blocked: current.blocked, approveOnly: options.approveOnly, noDialog: options.noDialog });
   if (outcome.status === "consent_required" && await retestTaken(ctx, plan)) return { status: "retest_already_used" };
   if (outcome.status !== "started") return outcome;
   const group = plan.conditions.groupId;
@@ -19325,16 +19618,15 @@ async function runPracticeSupervise(ctx, examId, token) {
   const exam = await loadExam(ctx.stateDir, examId);
   const plan = exam === null ? null : await loadPlan(ctx.stateDir, exam.planId);
   if (exam === null || plan === null) return { status: "missing" };
-  if (plan.conditions.tool === "claude-code" && (!ctx.hooks.claudePolicyQuery || !ctx.hooks.claudeRun)) return { status: "unsupported", reason: "policy_unverified" };
   const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
   const group = plan.conditions.groupId;
   const view = { ...ctx, lang: plan.conditions.lang };
   const refreshReport = async () => {
-    if (group === void 0 && !await lstat14(join45(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat14) => stat14.isFile(), () => false)) return;
+    if (group === void 0 && !await lstat15(join45(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat14) => stat14.isFile(), () => false)) return;
     await writeGroupReport(view, group ?? examId, false);
   };
   const outcome = await superviseExam({
-    setting: { codexVersion: plan.conditions.tool === "codex" ? plan.conditions.executable.version : null, ...plan.conditions.tool === "claude-code" ? { claudeVersion: plan.conditions.executable.version } : {}, model: shown(facts.config.model, MODEL_SHAPE), effort: known3(facts.config.effort, EFFORTS), sandbox: known3(facts.config.sandbox, SANDBOXES), reviewer: known3(facts.config.reviewer, REVIEWERS), windowsSandbox: known3(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, lang: plan.conditions.lang, configFingerprint: plan.conditions.configFingerprint, policyFingerprint: plan.conditions.policy.fingerprint, approval: plan.conditions.tool === "claude-code" ? "acceptEdits" : "never" },
+    setting: { codexVersion: plan.conditions.tool === "codex" ? plan.conditions.executable.version : null, ...plan.conditions.tool === "claude-code" ? { claudeVersion: plan.conditions.executable.version } : {}, model: shown(facts.config.model, MODEL_SHAPE), effort: known4(facts.config.effort, EFFORTS), sandbox: known4(facts.config.sandbox, SANDBOXES), reviewer: known4(facts.config.reviewer, REVIEWERS), windowsSandbox: known4(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, lang: plan.conditions.lang, configFingerprint: plan.conditions.configFingerprint, policyFingerprint: plan.conditions.policy.fingerprint, approval: plan.conditions.tool === "claude-code" ? "acceptEdits" : "never" },
     stateDir: ctx.stateDir,
     examId,
     env: ctx.environment.env,
@@ -19457,8 +19749,7 @@ async function runPracticePlan(ctx, options) {
   for (const tool of tools2) {
     const plan = await planOne(ctx, { ...options, tool, groupId });
     if (!("planId" in plan) || typeof plan.planId !== "string") return plan;
-    const unverified = tool === "claude-code" && !ctx.hooks.claudePolicyQuery;
-    const reason = plan.unsupported ?? (unverified ? "policy_unverified" : null);
+    const reason = plan.unsupported ?? null;
     rows.push({ tool, initialPlanId: plan.planId, planId: plan.planId, examId: null, status: reason === null ? "planned" : "unsupported", reason });
     plans.push({ ...plan, status: reason === null ? "planned" : "unsupported", unsupported: reason, next: null });
   }
@@ -19741,7 +20032,7 @@ async function practiceLink(ctx, save) {
       await ctx.hooks?.beforeReportPublish?.();
       await writeDurable(built.reportPath, built.html);
     } catch {
-      const kept = await lstat14(built.reportPath).then((info) => info.isFile(), () => false);
+      const kept = await lstat15(built.reportPath).then((info) => info.isFile(), () => false);
       return kept ? { href, html: built.html } : null;
     }
     return { href, html: built.html };
@@ -21126,12 +21417,12 @@ async function runTuneVerify(options) {
 }
 
 // src/commands/clean.ts
-import { lstat as lstat15, readdir as readdir19, realpath as realpath12 } from "node:fs/promises";
+import { lstat as lstat16, readdir as readdir19, realpath as realpath12 } from "node:fs/promises";
 import { join as join51 } from "node:path";
 var isMissing7 = (error) => error?.code === "ENOENT";
 async function lstatOrNull(path) {
   try {
-    return await lstat15(path);
+    return await lstat16(path);
   } catch (error) {
     if (isMissing7(error)) return null;
     throw error;
@@ -21142,14 +21433,14 @@ async function cleanReports(path, boundary) {
   const base = (name) => name.replace(/\.[^.]*$/, "");
   let latest = null;
   for (const name of names2) {
-    const info = await lstat15(join51(path, name));
+    const info = await lstat16(join51(path, name));
     if (info.isFile() && (latest === null || base(name) > latest)) latest = base(name);
   }
   const removed = { name: "reports", files: 0, bytes: 0 };
   const kept = { name: "reports", files: 0, bytes: 0 };
   for (const name of names2) {
     const full = join51(path, name);
-    const info = await lstat15(full);
+    const info = await lstat16(full);
     if (info.isFile() && base(name) === latest) {
       kept.files++;
       kept.bytes += info.size;
@@ -21272,14 +21563,14 @@ async function doctor(input) {
 }
 
 // src/commands/where.ts
-import { lstat as lstat16, readdir as readdir20 } from "node:fs/promises";
+import { lstat as lstat17, readdir as readdir20 } from "node:fs/promises";
 import { join as join53 } from "node:path";
 var isMissing8 = (error) => error?.code === "ENOENT";
 async function where(dir) {
   const report = { dir, exists: false, link: false, entries: [], files: 0, bytes: 0, others: [], noSaveResultsInOsTemp: true };
   let dirInfo;
   try {
-    dirInfo = await lstat16(dir);
+    dirInfo = await lstat17(dir);
   } catch (error) {
     if (!isMissing8(error)) throw error;
   }
@@ -21290,7 +21581,7 @@ async function where(dir) {
     const entry = { name: spec.name, kind: spec.kind, exists: false, link: false, files: 0, bytes: 0, removedBy: spec.removedBy, unreadable: false };
     if (inside2) {
       try {
-        const info = await lstat16(join53(dir, spec.name));
+        const info = await lstat17(join53(dir, spec.name));
         entry.exists = true;
         entry.link = info.isSymbolicLink();
         if (!entry.link) {
@@ -21307,8 +21598,8 @@ async function where(dir) {
     report.entries.push(entry);
   }
   if (inside2) {
-    const known4 = new Set(STATE_ENTRIES.map((spec) => spec.name));
-    report.others = (await readdir20(dir)).filter((name) => !known4.has(name)).sort();
+    const known5 = new Set(STATE_ENTRIES.map((spec) => spec.name));
+    report.others = (await readdir20(dir)).filter((name) => !known5.has(name)).sort();
   }
   return report;
 }

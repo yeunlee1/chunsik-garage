@@ -30,8 +30,8 @@ export const POLICY_CONSENT: Record<PracticeLang, string> = {
 export function policyConsent(tool: PracticeTool, lang: PracticeLang): string {
   if (tool === "codex") return POLICY_CONSENT[lang];
   return lang === "ko"
-    ? "Claude Code의 버전과 응시 조건을 확인합니다. 평소 로그인과 관리 정책 확인에 계정 정보가 쓰일 수 있습니다. 이 단계에서는 모델을 호출하지 않습니다. 확인할까요?"
-    : "Check the Claude Code version and exam conditions? Checking the current sign-in and managed policy may use account data. This step does not call the model.";
+    ? "실전 시험을 무인으로 볼 수 있는지 확인하려고 평소 Claude Code의 버전과 로그인 상태, 이 PC의 관리 정책 위치를 확인합니다. 로그인 상태를 확인할 때 Claude Code가 평소 로그인으로 Anthropic 서비스에 접속할 수 있습니다. 모델은 호출하지 않고 사용량은 들지 않습니다. 정비소는 로그인 방식·요금제 종류와 관리 정책이 있는지만 저장하고 계정 주소는 저장하지 않습니다. 확인할까요?"
+    : "To check whether the exam can run unattended, we read your usual Claude Code version and sign-in status and look for a managed policy on this PC. Checking the sign-in may contact Anthropic with your usual sign-in. No model is called and no quota is used. The garage keeps only the sign-in method, plan type and whether a managed policy exists, not your account address. Run the check?";
 }
 
 const TITLES: Record<ConsentStage, Record<PracticeLang, string>> = {

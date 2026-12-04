@@ -43,6 +43,8 @@ const STATE_TEXT: Record<string, Record<PracticeLang, string>> = {
   abnormal_exit: { ko: "미측정(정상 완료 없이 끝남)", en: "Not measured (ended without completing)" },
   abnormal_exit_code: { ko: "미측정(완료 뒤 오류 코드로 끝남)", en: "Not measured (non-zero exit after completing)" },
   storage_busy: { ko: "미측정(상태 저장소가 잠겨 있음)", en: "Not measured (state store busy)" },
+  permission_mode_mismatch: { ko: "미측정(시험 세션의 권한 모드가 다름)", en: "Not measured (exam session ran in a different permission mode)" },
+  session_mismatch: { ko: "미측정(시험 세션의 출력인지 확인하지 못함)", en: "Not measured (output not confirmed as the exam session's)" },
 };
 
 /** 응시 도구 이름이 들어가는 사유(0.7.0의 Codex 문구를 그대로 둔다) */

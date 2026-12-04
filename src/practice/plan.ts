@@ -1,12 +1,13 @@
 // 2교시 로컬 계획: 로컬 파일만 읽어 실행 파일·셸이 보태는 인수·설정·권한 요약과 예상 부담을 만들고 계획 번호를 준다(자식·통신·모델 기동 0건)
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { claudeHome } from "../adapters/claude/locate.ts";
 import { codexHome } from "../adapters/codex/locate.ts";
+import { claudeJsonPath } from "../scan/claude-json.ts";
 import { isTable, parseCodexConfig, type TomlTable } from "../scan/codex-config.ts";
 import { safetyOf } from "../scan/codex-settings.ts";
 import { BUDGETS } from "./process.ts";
@@ -50,7 +51,10 @@ export interface ConfigFacts {
   allowRules: number;
   personalInstructions: boolean;
   /** 훅: 사용자·시스템 hooks.json과 config.toml의 [hooks]. 동작은 확인하지 못한다(이름·내용 원문은 두지 않는다) */
-  hooks: { sources: number; sessionStart: boolean; unreadable: number };
+  hooks: { sources: number; sessionStart: boolean; unreadable: number; permissionRequest?: boolean };
+  /** Claude만: 접속 경로를 바꾸는 설정이 있는지(custom이면 미지원)와 평소 추가 폴더 수(시험 세션도 그 안을 승인 없이 고칠 수 있다) */
+  endpoint?: "default" | "custom";
+  extraFolders?: number;
   /** 설정·규칙·지침·훅 파일 바이트의 지문. 원문은 두지 않는다 */
   fingerprint: string | null;
 }
@@ -432,6 +436,121 @@ async function readConfigFacts(environment: PlanEnvironment): Promise<ConfigFact
   };
 }
 
+/** 키 순서와 관계없는 JSON(객체 키를 정렬한다). 같은 정의를 다시 써서 순서만 바뀐 것을 조건 변경으로 보지 않는다 */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (value !== null && typeof value === "object") {
+    const table = value as Record<string, unknown>;
+    return "{" + Object.keys(table).sort().map(key => JSON.stringify(key) + ":" + canonicalJson(table[key])).join(",") + "}";
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/** .claude.json을 다른 Claude 세션이 쓰는 도중에 읽었을 수 있어(깨진 내용·잠긴 파일) 잠깐 쉬었다 다시 읽는 횟수와 간격 */
+const CLAUDE_JSON_RETRIES = 4;
+const CLAUDE_JSON_RETRY_MS = 100;
+
+/** .claude.json의 사용자 MCP 정의. 기록 집계·계정 정보는 읽지 않고, 정의 칸만 지문에 쓴다. 읽지 못하거나 깨졌으면 정해진 횟수만큼 다시 읽는다 */
+async function readClaudeMcp(path: string | null): Promise<{ status: "ok" | "missing" | "unparsable" | "unreadable"; names: string[]; body: string }> {
+  if (path === null) return { status: "unreadable", names: [], body: "" };
+  for (let tries = 0; ; tries++) {
+    const last = tries >= CLAUDE_JSON_RETRIES;
+    const bytes = await readOptional(path);
+    if (bytes === "missing" || (bytes === "unreadable" && last)) return { status: bytes, names: [], body: "" };
+    let doc: unknown = undefined;
+    if (typeof bytes !== "string") {
+      try {
+        doc = JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
+      } catch {
+        doc = undefined;
+      }
+    }
+    if (!isPlainTable(doc)) {
+      if (last) return { status: bytes === "unreadable" ? "unreadable" : "unparsable", names: [], body: "" };
+      await new Promise(done => setTimeout(done, CLAUDE_JSON_RETRY_MS));
+      continue;
+    }
+    const servers = isPlainTable(doc.mcpServers) ? doc.mcpServers : {};
+    return { status: "ok", names: Object.keys(servers), body: canonicalJson(servers) };
+  }
+}
+
+export type Presence = "present" | "missing" | "unreadable";
+
+/** Windows의 Claude Code 관리 정책 폴더. CLAUDE_CODE_MANAGED_SETTINGS_PATH가 있으면 Claude Code처럼 그 폴더를 본다 */
+const CLAUDE_POLICY_DIR = "C:\\Program Files\\ClaudeCode";
+
+async function presence(path: string): Promise<Presence> {
+  try {
+    await lstat(path);
+    return "present";
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unreadable";
+  }
+}
+
+/**
+ * Claude Code가 읽는 관리 정책 파일·폴더가 있는지(내용은 읽지 않는다). 조건 지문에도 넣어, 정책 확인 뒤에 생기면 조건이 바뀐 것으로 본다.
+ * 폴더가 네트워크 경로면 읽지 않고 unreadable로 둔다(계획은 아무 곳에도 접속하지 않는다)
+ */
+export async function claudeManagedFiles(env: NodeJS.ProcessEnv): Promise<{ settingsFile: Presence; settingsFolder: Presence; mcpFile: Presence }> {
+  const folder = env.CLAUDE_CODE_MANAGED_SETTINGS_PATH?.trim() || CLAUDE_POLICY_DIR;
+  if (isRemotePath(folder)) return { settingsFile: "unreadable", settingsFolder: "unreadable", mcpFile: "unreadable" };
+  return {
+    settingsFile: await presence(join(folder, "managed-settings.json")),
+    settingsFolder: await presence(join(folder, "managed-settings.d")),
+    mcpFile: await presence(join(folder, "managed-mcp.json")),
+  };
+}
+
+/**
+ * 다른 제공자·게이트웨이로 바꾸는 Claude Code 변수(실행 파일 2.1.335의 제공자 목록과 게이트웨이 변수).
+ * Claude Code는 1·true·yes·on을 켜짐으로 보는 곳과 값이 있기만 하면 켜짐으로 보는 곳이 함께 있어, 0·false·no·off가 아닌 값은 켜진 것으로 본다
+ */
+const PROVIDER_SWITCHES = [
+  "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+  "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_GATEWAY",
+];
+/** 모델 호출 주소를 바꾸는 Claude Code 변수 */
+const BASE_URL_KEYS = ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_API_BASE_URL"];
+/**
+ * 값이 있기만 하면(공백뿐이어도) Claude Code가 접속 경로를 바꾸는 변수. 사용자 지정 OAuth 주소는 로그인과 모델 요청을 다른 배포로 보내고
+ * (승인되지 않은 값이면 실행을 거부한다), 소켓 변수는 요청을 소켓으로 보낸다
+ */
+const PRESENCE_KEYS = ["CLAUDE_CODE_CUSTOM_OAUTH_URL", "ANTHROPIC_UNIX_SOCKET"];
+
+/** Claude Code가 직접 연결로 보는 주소인지: https이고 호스트(끝 점 무시, 기본이 아닌 포트 포함)가 api.anthropic.com이다 */
+function officialApi(value: string): boolean {
+  try {
+    const url = new URL(value);
+    url.hostname = url.hostname.replace(/\.$/, "");
+    return url.protocol === "https:" && url.host === "api.anthropic.com";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Claude Code의 접속 경로를 바꾸는 설정이 있는지(값 원문은 두지 않는다). 프로세스 환경과 사용자 설정의 env를 함께 보고, 이름의 대소문자는 가리지 않는다.
+ * 직접 연결이 아닌 주소 변수, 다른 배포로 바꾸는 OAuth 주소, 소켓 경유(ANTHROPIC_UNIX_SOCKET), 다른 제공자·게이트웨이 전환이 있으면 custom이다.
+ * 목적지를 바꾸지 않는 전송 프록시(HTTPS_PROXY 등)는 Claude Code도 직접 연결로 보므로 판정하지 않는다
+ */
+export function claudeEndpoint(sources: readonly Record<string, unknown>[]): "default" | "custom" {
+  for (const source of sources) {
+    for (const [key, raw] of Object.entries(source)) {
+      if (typeof raw !== "string" || raw === "") continue;
+      const name = key.toUpperCase();
+      if (PRESENCE_KEYS.includes(name)) return "custom";
+      const value = raw.trim();
+      if (value === "") continue;
+      if (BASE_URL_KEYS.includes(name) && !officialApi(value)) return "custom";
+      if (PROVIDER_SWITCHES.includes(name) && !["0", "false", "no", "off"].includes(value.toLowerCase())) return "custom";
+    }
+  }
+  return "default";
+}
+
 /** Claude의 기록 집계와 인증 원문을 제외하고 배치 응시에 필요한 로컬 설정만 지문화한다 */
 async function readClaudeFacts(environment: PlanEnvironment): Promise<LocalFacts> {
   const configDir = claudeHome(environment.env, environment.homedir);
@@ -452,19 +571,35 @@ async function readClaudeFacts(environment: PlanEnvironment): Promise<LocalFacts
     if (typeof note !== "string") hashParts.push(Buffer.from(String(index)), note);
   }
   const settings = isPlainTable(doc) ? doc : {};
+  const mcpPath = claudeJsonPath(environment.env, environment.homedir);
+  const mcp = await readClaudeMcp(safe && !isRemotePath(mcpPath) ? mcpPath : null);
+  // MCP 정의가 없는 것(파일 없음·정의 칸 없음)은 같은 조건이다. 읽지 못함·깨짐은 상태로 넣는다(없던 파일이 깨진 파일로 바뀌면 조건이 바뀐 것이다)
+  hashParts.push(Buffer.from("mcp:" + (mcp.status === "ok" ? mcp.body : mcp.status === "missing" ? canonicalJson({}) : mcp.status)));
+  // 접속 경로(프로세스 환경은 설정 파일 지문에 들지 않는다)와 관리 정책 파일은 정책 확인 뒤에 바뀌어도 알 수 있게 지문에 넣는다
+  const endpoint = claudeEndpoint([environment.env as Record<string, unknown>, isPlainTable(settings.env) ? settings.env : {}]);
+  hashParts.push(Buffer.from("endpoint:" + endpoint), Buffer.from("managed:" + JSON.stringify(await claudeManagedFiles(environment.env))));
+  // 설정에서 끈 서버(deniedMcpServers의 serverName)는 뜨지 않으므로 세지 않는다
+  const denied = new Set((Array.isArray(settings.deniedMcpServers) ? settings.deniedMcpServers : []).map(entry => (isPlainTable(entry) && typeof entry.serverName === "string" ? entry.serverName : null)).filter((name): name is string => name !== null));
   const fingerprint = hashParts.length === 0 ? null : sha(Buffer.concat(hashParts));
+  const hooksTable = isPlainTable(settings.hooks) ? settings.hooks : null;
+  // 이벤트 이름만 있고 훅이 비어 있으면 없는 것으로 본다
+  const hasHooks = (event: string): boolean => hooksTable !== null && Array.isArray(hooksTable[event]) && (hooksTable[event] as unknown[]).length > 0;
+  const permissions = isPlainTable(settings.permissions) ? settings.permissions : {};
+  const count = (value: unknown): number => (Array.isArray(value) ? value.length : 0);
   return {
     os,
     executable: { path, fingerprint: path === null ? null : await hashFile(path) },
     shell: { source: null, verifiedArgs: [], unverifiedArgs: [] },
     config: {
-      status: status === "missing" ? "missing" : status === "unreadable" || notes.includes("unreadable") ? "unreadable" : status,
+      status: mcp.status === "unreadable" ? "unreadable" : mcp.status === "unparsable" ? "unparsable" : status === "missing" ? "missing" : status === "unreadable" || notes.includes("unreadable") ? "unreadable" : status,
       approval: "acceptEdits", sandbox: null, reviewer: null, windowsSandbox: null,
       model: typeof settings.model === "string" ? settings.model : null,
       effort: typeof settings.effortLevel === "string" ? settings.effortLevel : null,
-      mcpServers: 0, rulesFiles: 0, allowRules: 0,
+      mcpServers: mcp.names.filter(name => !denied.has(name)).length, rulesFiles: 0, allowRules: count(permissions.allow),
       personalInstructions: notes.some(note => typeof note !== "string"),
-      hooks: { sources: isPlainTable(settings.hooks) ? 1 : 0, sessionStart: isPlainTable(settings.hooks) && "SessionStart" in settings.hooks, unreadable: 0 },
+      hooks: { sources: hooksTable === null ? 0 : 1, sessionStart: hasHooks("SessionStart"), unreadable: 0, permissionRequest: hasHooks("PermissionRequest") },
+      endpoint,
+      extraFolders: count(permissions.additionalDirectories),
       fingerprint,
     },
   };
@@ -554,6 +689,8 @@ export function unsupportedReason(facts: LocalFacts, platform: NodeJS.Platform, 
   if (facts.executable.path === null) return tool === "codex" ? "codex_not_found" : "claude_not_found";
   if (facts.config.status === "unparsable") return "config_unparsable";
   if (facts.config.status === "unreadable") return "config_unreadable";
+  // 첫 시범은 Anthropic에 직접 연결하는 Claude Code만 연다(로그인 상태의 제공자 칸만으로는 대체 주소를 알 수 없다)
+  if (tool === "claude-code" && facts.config.endpoint === "custom") return "custom_endpoint";
   return null;
 }
 

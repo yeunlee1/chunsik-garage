@@ -1,8 +1,8 @@
 // 공식 공개 시험 요청(요청함·응답함 왕복, 원본 시험 실행, 가짜 통과 문구, 중복·지난 문항·닫힌 뒤 요청, 영수증 장부 완전성)을 시험한다
-import { readdir, rm, writeFile, cp } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile, cp } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { PublicDesk, readLedger, requestPublic, REQUESTS_DIR, type ItemMarker } from "../../src/practice/public.ts";
+import { DESK_FILE, PublicDesk, readLedger, requestPublic, REQUESTS_DIR, type ItemMarker } from "../../src/practice/public.ts";
 import { graderEnv } from "../../src/practice/runner.ts";
 import { MARKER_DIR, PUBLIC_CASES_FILE, REGRESSION_FILE, SUITE } from "../../src/practice/suite.ts";
 import { createWorkspace } from "../../src/practice/workspace.ts";
@@ -103,6 +103,29 @@ describe("공개 시험 요청", () => {
     const { desk, ledgerPath } = await setup();
     await Promise.all([desk.close(), desk.close()]);
     expect(await readLedger(ledgerPath)).toMatchObject({ complete: true, damaged: false });
+  });
+
+  it("열림 표시를 쓰는 도중에 닫으면 닫힘 표시를 그 뒤에 써서 마지막 표시는 닫힘이고 요청함을 돌리지 않는다", async () => {
+    const { dir, desk } = await setup();
+    // 열림 표시 쓰기만 늦춰 닫힘 표시 쓰기와 겹치게 한다(고치기 전에는 늦게 끝난 열림 표시가 남았다)
+    const inner = desk as unknown as { writeMark: (open: boolean) => Promise<void> };
+    const original = inner.writeMark.bind(desk);
+    let entered: () => void = () => undefined;
+    const opening = new Promise<void>((done) => { entered = done; });
+    inner.writeMark = async (open: boolean) => {
+      if (open) {
+        entered();
+        await new Promise((done) => setTimeout(done, 150));
+      }
+      return original(open);
+    };
+    const starting = desk.start(50);
+    await opening;
+    await desk.close();
+    await starting;
+    const mark = JSON.parse(await readFile(join(dir, MARKER_DIR, DESK_FILE), "utf8")) as { open: boolean };
+    expect(mark.open).toBe(false);
+    expect(await requestPublic({ cwd: dir, timeoutMs: 100 })).toEqual({ status: "not_in_exam" });
   });
 
   it("문항을 닫은 뒤의 요청은 실행하지 않고 닫힘으로 답하며 장부를 닫는다", async () => {

@@ -10,9 +10,9 @@ import type { Runner } from "../../src/practice/codex.ts";
 import type { Dialog, PolicyQuery } from "../../src/practice/consent.ts";
 import { practiceLink, runPracticeResult } from "../../src/commands/practice.ts";
 import { loadGroup, updateGroupRows } from "../../src/practice/group.ts";
-import { loadExam, planPath, takeFileLock, takePracticeLock, takeReportLock } from "../../src/practice/state.ts";
+import { loadExam, loadItems, planPath, takeFileLock, takePracticeLock, takeReportLock } from "../../src/practice/state.ts";
 import type { ManagedResult } from "../../src/practice/process.ts";
-import { requestPublic } from "../../src/practice/public.ts";
+import { DESK_FILE, requestPublic } from "../../src/practice/public.ts";
 import { MARKER_DIR, REPORT_FILE, SUITE } from "../../src/practice/suite.ts";
 import { requestCancel, variantOf } from "../../src/practice/supervisor.ts";
 import type { PracticeItemKey } from "../../src/practice/types.ts";
@@ -463,7 +463,7 @@ describe("두 도구 접수", () => {
           onStdout: (line) => {
             const event = JSON.parse(line);
             const mapped = event.type === "thread.started"
-              ? { type: "system", subtype: "init", session_id: ownSession }
+              ? { type: "system", subtype: "init", session_id: ownSession, permissionMode: "acceptEdits" }
               : { type: "result", subtype: "success", is_error: false, session_id: ownSession, usage: { input_tokens: 110, cache_read_input_tokens: 1, output_tokens: 12 } };
             spec.onStdout?.(JSON.stringify(mapped) + "\n");
           },
@@ -535,18 +535,128 @@ describe("두 도구 접수", () => {
     expect(launched).toHaveLength(1);
   }, 30_000);
 
-  it("실기기 확인 전 Claude Code는 미지원으로 표시되고 Codex 정책은 별도로 계속할 수 있다", async () => {
+  it("Claude Code 정책은 동의 뒤 실행 경계로 버전·로그인·관리 정책을 확인하고, 관리 정책이 있으면 그 행만 미지원이 되며 Codex는 계속한다", async () => {
     await writeFile(join(bin, "claude.exe"), "fake Claude binary");
-    const { context, calls } = setup();
-    const plan = await run(["practice", "plan", "--tools", "claude-code,codex"], context);
-    expect(plan.body.tools[0]).toMatchObject({ status: "unsupported", unsupported: "policy_unverified", tool: "claude-code" });
+    const policyDir = join(home, "claude-policy");
+    await mkdir(policyDir, { recursive: true });
+    await writeFile(join(policyDir, "managed-settings.json"), "{}");
+    const asked: string[][] = [];
+    const claudeRun: Runner = async (spec) => {
+      asked.push(spec.args.slice(0, 2));
+      if (spec.args[0] === "--version") return { ...managed(), stdout: "2.1.335 (Claude Code)\n" };
+      if (spec.args[0] === "auth") return { ...managed(), stdout: JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max", email: "fixture@example.invalid" }) };
+      return { ...managed(), exit: { code: 1, signal: null, atMs: 0 } };
+    };
+    const { context, calls } = setup("yes", { claudeRun });
+    context.env = { ...context.env, CLAUDE_CODE_MANAGED_SETTINGS_PATH: policyDir };
+    const plan = await run(["practice", "plan", "--tools", "claude-code,codex", "--lang", "ko"], context);
+    expect(plan.body.tools[0]).toMatchObject({ status: "planned", unsupported: null, tool: "claude-code" });
+    expect(plan.body.tools[0].text.notes).toEqual(expect.arrayContaining(["claude.ai 계정에 연결한 MCP는 확인하지 못함", "시험이 자동 허용하는 것은 문제 폴더 안의 파일 편집(만들기·옮기기·지우기 명령 포함)과 공식 시험 명령이고, 승인이 필요한 다른 도구는 거절함"]));
+    // Codex 문구(샌드박스)는 Claude 행에 나오지 않는다
+    expect(plan.body.tools[0].text.notes.join("\n")).not.toContain("샌드박스");
+    // 계획은 로컬 파일만 읽는다(자식 0건)
+    expect(asked).toEqual([]);
     const policy = await run(["practice", "policy", "--group", plan.body.groupId, "--confirm"], context);
     expect(policy.body.rows).toEqual([
-      expect.objectContaining({ tool: "claude-code", phase: "unsupported" }),
+      expect.objectContaining({ tool: "claude-code", phase: "unsupported", reason: "managed_settings_present" }),
       expect.objectContaining({ tool: "codex", phase: "checked" }),
     ]);
-    expect(calls.dialogs).toEqual(["policy"]);
+    // 레지스트리 정책은 Windows PowerShell 한 번으로 두 곳을 본다
+    expect(asked).toEqual([["--version"], ["auth", "status"], ["-NoLogo", "-NoProfile"]]);
+    expect(calls.dialogs).toEqual(["policy", "policy"]);
+    expect(JSON.stringify(policy.body)).not.toContain("fixture@");
   });
+
+  it("Claude Code 기본 정책 조회가 버전·로그인·관리 정책 없음을 확인하면 그 행은 정책 확인 완료가 되고, 접속 주소를 바꾼 PC는 계획에서 막힌다", async () => {
+    await writeFile(join(bin, "claude.exe"), "fake Claude binary");
+    const policyDir = join(home, "claude-policy-empty");
+    await mkdir(policyDir, { recursive: true });
+    const asked: string[] = [];
+    const claudeRun: Runner = async (spec) => {
+      asked.push(spec.args[0]!);
+      if (spec.args[0] === "--version") return { ...managed(), stdout: "2.1.335 (Claude Code)\n" };
+      if (spec.args[0] === "auth") return { ...managed(), stdout: JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" }) };
+      if (spec.command.endsWith("powershell.exe")) return { ...managed(), stdout: "HKLM missing\r\nHKCU missing\r\n" };
+      throw new Error("unexpected child");
+    };
+    const { context } = setup("yes", { claudeRun });
+    context.env = { ...context.env, CLAUDE_CODE_MANAGED_SETTINGS_PATH: policyDir };
+    const plan = await run(["practice", "plan", "--tools", "claude-code", "--lang", "ko"], context);
+    const policy = await run(["practice", "policy", "--group", plan.body.groupId, "--confirm"], context);
+    expect(policy.body.rows).toEqual([expect.objectContaining({ tool: "claude-code", phase: "checked" })]);
+    expect(asked).toEqual(["--version", "auth", "-NoLogo"]);
+    // 접속 주소를 바꾼 PC: 계획에서 미지원이 되고 정책 조회(자식 실행)는 하지 않는다
+    context.env = { ...context.env, ANTHROPIC_BASE_URL: "https://proxy.example.invalid" };
+    const blocked = await run(["practice", "plan", "--tools", "claude-code", "--lang", "ko"], context);
+    expect(JSON.stringify(blocked.body)).toContain("custom_endpoint");
+    expect(JSON.stringify(blocked.body)).not.toContain("proxy.example");
+    expect(asked).toHaveLength(3);
+  });
+
+  it.each([
+    ["다른 모드가 먼저 온 한 출력 조각", "first"],
+    ["시험 모드가 먼저 온 한 출력 조각", "second"],
+    ["공개 창구가 열린 뒤", "later"],
+  ] as const)("Claude 시험 세션이 다른 권한 모드를 알리면 공개 창구를 닫고 남은 문항을 띄우지 않으며 Codex는 이어 간다(%s)", async (_label, when) => {
+    const seen: { openedBefore: boolean; aborted: boolean; deskOpen: boolean }[] = [];
+    const { group, command, launched, calls, supervise } = await twoTools({
+      claudeRun: async (spec) => {
+        const session = spec.args[spec.args.indexOf("--session-id") + 1];
+        const init = (mode: string) => JSON.stringify({ type: "system", subtype: "init", session_id: session, permissionMode: mode }) + "\n";
+        const mark = join(spec.cwd!, MARKER_DIR, DESK_FILE);
+        const deskOpen = () => existsSync(mark) && (JSON.parse(readFileSync(mark, "utf8")) as { open?: unknown }).open === true;
+        spec.onSpawn?.({ pid: 999_999_995 } as ChildProcess);
+        let openedBefore = false;
+        if (when === "first") spec.onStdout?.(init("default") + init("acceptEdits"));
+        if (when === "second") spec.onStdout?.(init("acceptEdits") + init("default"));
+        if (when === "later") {
+          spec.onStdout?.(init("acceptEdits"));
+          for (let tries = 0; !deskOpen() && tries < 100; tries++) await new Promise((done) => setTimeout(done, 50));
+          openedBefore = deskOpen();
+          spec.onStdout?.(init("default"));
+        }
+        // 인도 기록과 창구 열기·닫기가 끝날 만큼 기다린다(고치기 전에는 이 사이에 창구가 열렸다)
+        await new Promise((done) => setTimeout(done, 500));
+        seen.push({ openedBefore, aborted: spec.signal?.aborted === true, deskOpen: deskOpen() });
+        return managed();
+      },
+    });
+    await command(["policy", "--group", group, "--confirm"]);
+    await command(["start", "--group", group, "--confirm"]);
+    expect((await supervise(0)).body.status).toBe("done");
+    expect(seen).toEqual([{ openedBefore: when === "later", aborted: true, deskOpen: false }]);
+    const items = await loadItems(stateOf(), launched[0]!.examId);
+    expect(items.map((item) => [item.phase, item.reason])).toEqual(Array.from({ length: 3 }, () => ["unmeasured", "permission_mode_mismatch"]));
+    expect(launched).toHaveLength(2);
+    expect((await supervise(1)).body.status).toBe("done");
+    expect(calls.codex).toEqual(["ledger", "queue", "settle"]);
+    const report = await command(["result", group]);
+    expect(report.body.rows[0]).toMatchObject({ tool: "claude-code", measured: 0 });
+  }, 30_000);
+  it("Claude 시험 세션의 출력에 세션 번호 없는 시작 이벤트가 섞이면 그 문항만 멈춰 채점하지 않고 다음 문항은 띄운다", async () => {
+    const seen: { aborted: boolean; deskOpen: boolean }[] = [];
+    const { group, command, launched, supervise } = await twoTools({
+      claudeRun: async (spec) => {
+        const session = spec.args[spec.args.indexOf("--session-id") + 1];
+        const mark = join(spec.cwd!, MARKER_DIR, DESK_FILE);
+        const deskOpen = () => existsSync(mark) && (JSON.parse(readFileSync(mark, "utf8")) as { open?: unknown }).open === true;
+        spec.onSpawn?.({ pid: 999_999_994 } as ChildProcess);
+        if (seen.length === 0) {
+          const init = (extra: object) => JSON.stringify({ type: "system", subtype: "init", permissionMode: "acceptEdits", ...extra }) + "\n";
+          spec.onStdout?.(init({}) + init({ session_id: session }));
+        }
+        await new Promise((done) => setTimeout(done, 300));
+        seen.push({ aborted: spec.signal?.aborted === true, deskOpen: deskOpen() });
+        return managed();
+      },
+    });
+    await command(["policy", "--group", group, "--confirm"]);
+    await command(["start", "--group", group, "--confirm"]);
+    expect((await supervise(0)).body.status).toBe("done");
+    expect(seen).toEqual([{ aborted: true, deskOpen: false }, { aborted: false, deskOpen: false }, { aborted: false, deskOpen: false }]);
+    const items = await loadItems(stateOf(), launched[0]!.examId);
+    expect(items.map((item) => [item.phase, item.reason])).toEqual([["unmeasured", "session_mismatch"], ["unmeasured", "not_delivered"], ["unmeasured", "not_delivered"]]);
+  }, 30_000);
   it("도구를 적지 않은 계획은 평소 쓰는 두 도구를 한 접수로 묶는다", async () => {
     await writeFile(join(bin, "claude.exe"), "fake Claude binary");
     const { context } = setup();
@@ -558,9 +668,10 @@ describe("두 도구 접수", () => {
     const plan = await run(["practice", "plan", "--lang", "ko"], context);
     expect(plan.body).toMatchObject({ groupId: expect.stringMatching(/^g-/), recommended: ["claude-code", "codex"] });
     expect(plan.body.tools.map((row: { tool: string }) => row.tool)).toEqual(["claude-code", "codex"]);
-    // Claude Code만 고르면 응시할 수 있는 행이 없어 다음 명령을 주지 않는다
+    // Claude Code만 골라도 접수 하나로 만들고 정책 확인으로 잇는다(Codex 하나일 때만 0.7.0 단독 계획이다)
     const claudeOnly = await run(["practice", "plan", "--tools", "claude-code"], context);
-    expect(claudeOnly.body).toMatchObject({ status: "unsupported", next: null });
+    expect(claudeOnly.body).toMatchObject({ status: "planned", groupId: expect.stringMatching(/^g-/) });
+    expect(claudeOnly.body.next).toBe("practice policy --group " + claudeOnly.body.groupId + " --confirm");
   });
 
   it("접수 행만 취소된 채 끊겨도 감독자는 그 도구의 문항을 띄우지 않고, 다른 도구는 이어 간다", async () => {

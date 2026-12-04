@@ -368,6 +368,8 @@ export class PublicDesk {
   private loop: NodeJS.Timeout | null = null;
   private busy: Promise<number> | null = null;
   private closing: Promise<void> | null = null;
+  /** 창구 표시 쓰기의 차례(열기·닫기 쓰기가 겹치지 않게 한다) */
+  private marks: Promise<void> = Promise.resolve();
   private ready: Promise<void>;
 
   constructor(private readonly options: DeskOptions) {
@@ -539,11 +541,21 @@ export class PublicDesk {
   /** 창구 열림 표시를 쓰고 요청함을 주기적으로 본다. 닫는 중이면 열지 않는다 */
   async start(pollMs = 200): Promise<void> {
     if (this.loop !== null || this.closing !== null) return;
-    await this.writeMark(true);
+    await this.markInOrder(true);
     if (this.closing !== null) return;
     this.loop = setInterval(() => {
       void this.processPending();
     }, pollMs);
+  }
+
+  /**
+   * 창구 표시를 차례로 쓴다. 차례가 왔을 때 닫기가 시작됐으면 열림 대신 닫힘을 쓴다.
+   * 닫기 쓰기는 늘 앞선 쓰기가 끝난 뒤에 하므로 마지막 표시는 닫힘이다(열기 쓰기가 닫기 쓰기보다 늦게 끝나 열림이 남던 경합을 막는다)
+   */
+  private markInOrder(open: boolean): Promise<void> {
+    const step = this.marks.then(() => this.writeMark(open && this.closing === null));
+    this.marks = step.catch(() => undefined);
+    return step;
   }
 
   /** 창구 열림 표시를 쓴다(닫으면 open이 거짓이다) */
@@ -567,7 +579,7 @@ export class PublicDesk {
     this.open = false;
     if (this.loop !== null) clearInterval(this.loop);
     this.loop = null;
-    await this.writeMark(false).catch(() => undefined);
+    await this.markInOrder(false).catch(() => undefined);
     await this.ready;
     if (this.busy !== null) await this.busy;
     await this.processPending();

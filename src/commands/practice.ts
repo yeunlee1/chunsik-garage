@@ -10,6 +10,7 @@ import { codexExclusion, readOrigins } from "../practice/origin.ts";
 import { createGroup, groupDir, groupReportPath, isGroupId, listGroups, loadGroup, newGroupId, updateGroupRows, type GroupRow, type PracticeGroup } from "../practice/group.ts";
 import { openInBrowser } from "./open.ts";
 import { practiceReportHtml, reportCode, type PracticeReportRow } from "../report/practice.ts";
+import { claudePolicyQuery } from "../practice/claude.ts";
 import { codexPolicyQuery, type Runner } from "../practice/codex.ts";
 import { defaultDialog, dialogRequest, runPolicyStep, runStartStep, START_CONSENT, policyConsent, type Dialog, type PolicyQuery } from "../practice/consent.ts";
 import { conditionsFrom, costCapEnforcement, expectedLoad, makeLocalPlan, parseCostCap, readLocalFacts, unsupportedReason, type LocalFacts, type PlanEnvironment } from "../practice/plan.ts";
@@ -26,7 +27,9 @@ export interface PracticeHooks {
   dialog?: Dialog;
   /** 응시 CLI 실행 경계(감독자의 Codex exec) */
   codexRun?: Runner;
+  /** Claude Code 실행 경계(감독자의 claude -p와 정책 확인의 버전·로그인·레지스트리 조회) */
   claudeRun?: Runner;
+  /** Claude Code 정책 확인(주지 않으면 실제 claude와 이 PC의 관리 정책 위치) */
   claudePolicyQuery?: PolicyQuery;
   openReport?: typeof openInBrowser;
   /** 정책 조회(주지 않으면 실제 Codex 앱 서버) */
@@ -56,12 +59,23 @@ export type ViewContext = Pick<PracticeContext, "stateDir" | "lang" | "nowMs"> &
 const iso = (ctx: { nowMs: () => number }): string => new Date(ctx.nowMs()).toISOString();
 
 /** 계획을 만들 때 확인하지 못한 구성 요소의 안내 줄 */
-export function notesFrom(facts: LocalFacts, lang: PracticeLang): string[] {
+export function notesFrom(facts: LocalFacts, lang: PracticeLang, tool: PracticeTool = "codex"): string[] {
   const out: string[] = [];
   const c = facts.config;
   if (c.hooks.sources > 0) out.push(lang === "ko" ? `훅 ${c.hooks.sources}곳${c.hooks.sessionStart ? "(시작 훅 있음)" : ""}: 동작은 확인하지 못함` : `Hooks in ${c.hooks.sources} place(s)${c.hooks.sessionStart ? " (session start hook)" : ""}: behavior not verified`);
-  if (c.mcpServers > 0) out.push(lang === "ko" ? `MCP 서버 ${c.mcpServers}개: 동작은 확인하지 못함` : `${c.mcpServers} MCP server(s): behavior not verified`);
-  if (c.allowRules > 0) out.push(lang === "ko" ? `명령 허용 규칙 ${c.allowRules}개: 샌드박스 밖에서 실행될 수 있음` : `${c.allowRules} command allow rule(s): may run outside the sandbox`);
+  if (c.hooks.permissionRequest) out.push(lang === "ko" ? "권한 요청 훅 있음: 승인 창 없이 도구가 허용될 수 있음" : "Permission request hook present: tools may be allowed without a prompt");
+  if (tool === "claude-code") {
+    // Claude의 MCP 수는 사용자 범위 정의(.claude.json)에서 설정으로 끈 서버를 뺀 것이다. 프로젝트마다 끈 서버는 새 시험 폴더에 적용되지 않는다
+    if (c.mcpServers > 0) out.push(lang === "ko" ? `사용자 MCP 서버 ${c.mcpServers}개(설정에서 끈 서버 제외): 시험 세션에서도 켜질 수 있으며 동작은 확인하지 못함` : `${c.mcpServers} user MCP server(s) (excluding servers turned off in settings): may also be on in the exam session, behavior not verified`);
+    out.push(lang === "ko" ? "claude.ai 계정에 연결한 MCP는 확인하지 못함" : "MCP servers connected to your claude.ai account are not verified");
+    // 시험이 더하는 허용과, 평소 설정이라 시험 세션에도 그대로 남는 허용을 나눠 적는다
+    out.push(lang === "ko" ? "시험이 자동 허용하는 것은 문제 폴더 안의 파일 편집(만들기·옮기기·지우기 명령 포함)과 공식 시험 명령이고, 승인이 필요한 다른 도구는 거절함" : "The exam auto-approves only file edits in its task folder (including commands that create, move, or delete files there) and the official test command; other tools that need approval are denied");
+    if (c.allowRules > 0) out.push(lang === "ko" ? `평소 허용 규칙 ${c.allowRules}개: 시험 세션에서도 승인 없이 허용됨` : `${c.allowRules} allow rule(s) of your own: also allowed without approval in the exam session`);
+    if ((c.extraFolders ?? 0) > 0) out.push(lang === "ko" ? `평소 추가 폴더 ${c.extraFolders}개: 시험 세션이 그 안의 파일도 승인 없이 고칠 수 있음` : `${c.extraFolders} extra folder(s) of your own: the exam session can also edit files there without approval`);
+  } else {
+    if (c.mcpServers > 0) out.push(lang === "ko" ? `MCP 서버 ${c.mcpServers}개: 동작은 확인하지 못함` : `${c.mcpServers} MCP server(s): behavior not verified`);
+    if (c.allowRules > 0) out.push(lang === "ko" ? `명령 허용 규칙 ${c.allowRules}개: 샌드박스 밖에서 실행될 수 있음` : `${c.allowRules} command allow rule(s): may run outside the sandbox`);
+  }
   if (facts.shell.unverifiedArgs.length > 0) out.push(lang === "ko" ? `확인하지 않은 셸 인수 ${facts.shell.unverifiedArgs.join(" ")}: 넘기지 않음` : `Unverified shell arguments ${facts.shell.unverifiedArgs.join(" ")}: not passed`);
   out.push(lang === "ko" ? "플러그인이 싣는 훅·MCP는 확인하지 못함" : "Hooks and MCP servers from plugins are not verified");
   return out;
@@ -73,7 +87,7 @@ async function currentFor(ctx: PracticeContext, plan: PlanRecord): Promise<{ fin
   const facts = await readLocalFacts(ctx.environment, tool);
   const base = conditionsFrom(facts, { tool, groupId, lang: plan.conditions.lang, runs: plan.conditions.runs, costCap: plan.conditions.costCap, retestOf: plan.conditions.retestOf });
   const conditions = plan.conditions.policy.status === "checked" ? { ...base, executable: { ...base.executable, version: plan.conditions.executable.version }, policy: plan.conditions.policy } : base;
-  return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform, tool), notes: notesFrom(facts, ctx.lang) };
+  return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform, tool), notes: notesFrom(facts, ctx.lang, tool) };
 }
 
 /** 계획에 보이는 설정 값: 알려진 값이면 그대로, 아니면 other로 바꿔 원문(경로 같은 것)이 섞이지 않게 한다 */
@@ -125,7 +139,7 @@ async function planOne(ctx: PracticeContext, options: { tool: PracticeTool; maxC
     runs,
     load: { sessions: local.load.sessions, solveMinutes: local.load.solveMs / 60_000, totalMinutes: local.load.totalMs / 60_000, usage: local.load.usage },
     costCap: { requested: cap, enforcement: costCapEnforcement(options.tool, cap) },
-    text: { consent: policyConsent(options.tool, ctx.lang), notes: notesFrom(facts, ctx.lang) },
+    text: { consent: policyConsent(options.tool, ctx.lang), notes: notesFrom(facts, ctx.lang, options.tool) },
     next: local.unsupported === null ? `practice policy --plan ${local.plan.planId} --confirm` : null,
   };
 }
@@ -145,9 +159,9 @@ export async function runPracticePolicy(ctx: PracticeContext, options: { planId:
   const policyCwd = await mkdtemp(join(ctx.tmpdir, "aq-practice-policy-"));
   try {
     const query = plan.conditions.tool === "claude-code"
-      ? (ctx.hooks.claudePolicyQuery ?? (async () => ({ status: "unsupported" as const, reason: "policy_unverified" })))
+      ? (ctx.hooks.claudePolicyQuery ?? claudePolicyQuery({ env: ctx.environment.env as NodeJS.ProcessEnv, run: ctx.hooks.claudeRun }))
       : ctx.hooks.policyQuery ?? codexPolicyQuery({ env: ctx.environment.env as NodeJS.ProcessEnv, cwd: policyCwd, allowRules: facts.config.allowRules, platform: ctx.environment.platform, run: ctx.hooks.codexRun });
-    const outcome = await runPolicyStep({ stateDir: ctx.stateDir, planId: plan.planId, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), query, clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, currentFingerprint: verify, notes: current.notes, blocked: plan.conditions.tool === "claude-code" && !ctx.hooks.claudePolicyQuery ? current.blocked ?? "policy_unverified" : current.blocked });
+    const outcome = await runPolicyStep({ stateDir: ctx.stateDir, planId: plan.planId, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), query, clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, currentFingerprint: verify, notes: current.notes, blocked: current.blocked });
     if (outcome.status !== "checked") return outcome;
     const next = await loadPlan(ctx.stateDir, outcome.planId);
     return { ...outcome, text: { consent: START_CONSENT[ctx.lang], notes: current.notes, dialog: next === null ? null : dialogRequest("start", next, ctx.lang, current.notes).body }, next: `practice start --plan ${outcome.planId} --confirm` };
@@ -249,7 +263,7 @@ export async function runPracticeStart(ctx: PracticeContext, options: { planId: 
     }
     return (await retestTaken(ctx, plan)) ? "retest-already-used" : (await currentFor(ctx, plan)).fingerprint;
   };
-  const outcome = await runStartStep({ stateDir: ctx.stateDir, planId: plan.planId, currentFingerprint: fingerprint, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, notes: current.notes, blocked: plan.conditions.tool === "claude-code" && (!ctx.hooks.claudePolicyQuery || !ctx.hooks.claudeRun) ? "policy_unverified" : current.blocked, approveOnly: options.approveOnly, noDialog: options.noDialog });
+  const outcome = await runStartStep({ stateDir: ctx.stateDir, planId: plan.planId, currentFingerprint: fingerprint, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, notes: current.notes, blocked: current.blocked, approveOnly: options.approveOnly, noDialog: options.noDialog });
   if (outcome.status === "consent_required" && (await retestTaken(ctx, plan))) return { status: "retest_already_used" };
   if (outcome.status !== "started") return outcome;
   // 접수의 회차는 접수 명령으로 이어 가고, 단독 회차는 0.7.0 명령 그대로다
@@ -291,7 +305,6 @@ export async function runPracticeSupervise(ctx: PracticeContext, examId: string,
   const exam = await loadExam(ctx.stateDir, examId);
   const plan = exam === null ? null : await loadPlan(ctx.stateDir, exam.planId);
   if (exam === null || plan === null) return { status: "missing" };
-  if (plan.conditions.tool === "claude-code" && (!ctx.hooks.claudePolicyQuery || !ctx.hooks.claudeRun)) return { status: "unsupported", reason: "policy_unverified" };
   const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
   const group = plan.conditions.groupId;
   // 성적표는 상태가 바뀔 때마다 저장된 사실로 다시 그린다. 감독자는 사용자의 --lang을 받지 않으므로 계획의 언어로 그린다.
@@ -451,8 +464,7 @@ export async function runPracticePlan(ctx: PracticeContext, options: { tools: st
   for (const tool of tools) {
     const plan = await planOne(ctx, { ...options, tool, groupId });
     if (!("planId" in plan) || typeof plan.planId !== "string") return plan;
-    const unverified = tool === "claude-code" && !ctx.hooks.claudePolicyQuery;
-    const reason = plan.unsupported ?? (unverified ? "policy_unverified" : null);
+    const reason = plan.unsupported ?? null;
     rows.push({ tool, initialPlanId: plan.planId, planId: plan.planId, examId: null, status: reason === null ? "planned" : "unsupported", reason });
     plans.push({ ...plan, status: reason === null ? "planned" : "unsupported", unsupported: reason, next: null });
   }

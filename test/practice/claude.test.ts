@@ -168,6 +168,11 @@ describe("판단", () => {
     expect(judgeClaudePolicy({ version: "1.9.999", auth: AUTH_OK, managed: NONE }).reasons).toEqual(["claude_version_too_old"]);
   });
 
+  it("실기기로 응시한 2.1.336도 확인한 버전이라 경고가 없다", () => {
+    expect(VERIFIED_CLAUDE_VERSIONS).toEqual(expect.arrayContaining(["2.1.335", "2.1.336"]));
+    expect(judgeClaudePolicy({ version: "2.1.336", auth: AUTH_OK, managed: NONE })).toMatchObject({ supported: true, reasons: [], warnings: [] });
+  });
+
   it("미리 보기 버전은 확인한 버전으로 보지 않는다(같은 번호면 그보다 앞, 높은 번호면 경고)", () => {
     expect(judgeClaudePolicy({ version: "2.1.335-preview.1", auth: AUTH_OK, managed: NONE }).reasons).toEqual(["claude_version_too_old"]);
     expect(judgeClaudePolicy({ version: "2.1.336-beta", auth: AUTH_OK, managed: NONE })).toMatchObject({ supported: true, warnings: ["claude_version_unverified"] });

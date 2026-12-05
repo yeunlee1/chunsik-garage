@@ -2,6 +2,7 @@
 import { WINDOWS_DIR, windowsPowerShell, type PolicyQuery } from "./consent.ts";
 import { claudeManagedFiles, type Presence } from "./plan.ts";
 import { runManaged } from "./process.ts";
+import { withoutParentSession } from "./session-env.ts";
 import type { CodexRun, Runner, runCodexItem } from "./codex.ts";
 
 export type { Presence };
@@ -11,16 +12,6 @@ const tokens = (value: unknown): value is number => typeof value === "number" &&
 /** 시험 세션에 주는 권한 모드. 세션의 시작 이벤트가 다른 모드를 알리면 그 문항을 멈춘다(평소 설정이 명령줄 인수를 이긴 경우) */
 export const CLAUDE_PERMISSION_MODE = "acceptEdits";
 
-/**
- * 시험 세션에 넘기지 않는 환경 변수: 이 명령을 띄운 Claude Code 세션과 그 세션을 띄운 실행기(Orca)의 연결 정보다.
- * 넘기면 시험 세션이 부모 세션의 자식·메시지 상대로 묶이거나 사용자의 터미널 탭에 상태를 알린다. 평소 새 터미널에서 띄운 claude에는 없는 값이다
- */
-const PARENT_SESSION_KEYS = new Set([
-  "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
-  "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_EXECPATH",
-  "CLAUDE_CODE_INVOKED_SKILLS", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_PID", "CLAUDE_EFFORT",
-]);
-const RUNNER_PREFIX = "ORCA_";
 const PLUGIN_DIRS = "CLAUDE_CODE_PLUGIN_DIRS";
 
 /** 폴더를 견주는 꼴: 따옴표와 끝 구분자를 떼고 구분자를 \로 맞춘 소문자(Windows 경로는 대소문자를 가리지 않는다) */
@@ -28,18 +19,8 @@ const folderKey = (value: string): string => value.trim().replace(/^"(.*)"$/, "$
 
 /** 시험 세션과 정책 확인에 넘기는 환경. 부모 세션 연결 변수를 빼고, 실행기가 플러그인 폴더 목록에 넣은 자기 폴더도 뺀다(사용자가 넣은 폴더는 둔다) */
 export function claudeEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-  const out: Record<string, string> = {};
-  const injected = new Set<string>();
-  for (const [key, value] of Object.entries(env)) {
-    if (typeof value !== "string") continue;
-    const upper = key.toUpperCase();
-    if (upper.startsWith(RUNNER_PREFIX)) {
-      if (value.trim() !== "") injected.add(folderKey(value));
-      continue;
-    }
-    if (PARENT_SESSION_KEYS.has(upper)) continue;
-    out[key] = value;
-  }
+  const { env: out, runnerValues } = withoutParentSession(env);
+  const injected = new Set(runnerValues.filter(value => value.trim() !== "").map(folderKey));
   for (const key of Object.keys(out)) {
     if (key.toUpperCase() !== PLUGIN_DIRS) continue;
     const kept = out[key]!.split(";").filter(dir => dir.trim() !== "" && !injected.has(folderKey(dir)));
@@ -50,7 +31,7 @@ export function claudeEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 /** 실기기에서 응시 인수와 시작 이벤트를 확인한 Claude Code 버전. 이보다 낮으면 미지원이고, 높은 다른 버전은 경고로 알린다 */
-export const VERIFIED_CLAUDE_VERSIONS: readonly string[] = ["2.1.335"];
+export const VERIFIED_CLAUDE_VERSIONS: readonly string[] = ["2.1.335", "2.1.336"];
 const MIN_CLAUDE_VERSION = [2, 1, 335] as const;
 /** 버전 꼴: 숫자 셋과 미리 보기 꼬리(-…). 꼬리도 버전의 일부로 둔다 */
 const VERSION_SHAPE = /(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?/;

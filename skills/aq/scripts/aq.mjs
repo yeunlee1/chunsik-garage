@@ -15610,6 +15610,17 @@ var states = {
   permission_mode_mismatch: ["\uC2DC\uD5D8 \uC138\uC158\uC758 \uAD8C\uD55C \uBAA8\uB4DC\uAC00 \uB2EC\uB77C \uBA48\uCDC4\uC2B5\uB2C8\uB2E4.", "Stopped because the exam session ran in a different permission mode."],
   session_mismatch: ["\uC2DC\uD5D8 \uC138\uC158\uC758 \uCD9C\uB825\uC778\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD574 \uBA48\uCDC4\uC2B5\uB2C8\uB2E4.", "Stopped because the output could not be confirmed as the exam session's."],
   codex_not_found: ["Codex \uC2E4\uD589 \uD30C\uC77C\uC744 \uCC3E\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Codex could not be found."],
+  codex_version_unverified: ["\uC774 Codex \uBC84\uC804\uC740 \uC544\uC9C1 \uD655\uC778\uD558\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4.", "This Codex version has not been verified yet."],
+  managed_disallows_never: ["\uAD00\uB9AC \uC815\uCC45\uC774 \uBB34\uC778 \uC2B9\uC778(never)\uC744 \uD5C8\uC6A9\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "A managed policy does not allow unattended approval (never)."],
+  managed_disallows_sandbox: ["\uAD00\uB9AC \uC815\uCC45\uC774 \uC9C0\uAE08 \uC0CC\uB4DC\uBC15\uC2A4 \uC124\uC815\uC744 \uD5C8\uC6A9\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "A managed policy does not allow the current sandbox setting."],
+  sandbox_unconfirmed: ["Codex \uC0CC\uB4DC\uBC15\uC2A4 \uC124\uC815\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not confirm the Codex sandbox setting."],
+  sandbox_read_only: ["Codex \uC0CC\uB4DC\uBC15\uC2A4\uAC00 \uC77D\uAE30 \uC804\uC6A9\uC774\uB77C \uBB38\uC81C \uD3F4\uB354\uC5D0 \uC4F8 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "The Codex sandbox is read-only, so it cannot write to the task folder."],
+  sandbox_unknown: ["\uC54C \uC218 \uC5C6\uB294 Codex \uC0CC\uB4DC\uBC15\uC2A4 \uC124\uC815\uC785\uB2C8\uB2E4.", "Unrecognized Codex sandbox setting."],
+  auto_review_recomputes: ["\uC790\uB3D9 \uAC80\uD1A0(auto_review)\uB97C \uC4F0\uBA74 \uBB34\uC778 \uC751\uC2DC \uC124\uC815\uC744 \uD655\uC815\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "With auto review on, the unattended exam settings cannot be confirmed."],
+  reviewer_unconfirmed: ["\uC2B9\uC778 \uAC80\uD1A0\uC790 \uC124\uC815\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not confirm the approval reviewer setting."],
+  reviewer_unknown: ["\uC54C \uC218 \uC5C6\uB294 \uC2B9\uC778 \uAC80\uD1A0\uC790 \uC124\uC815\uC785\uB2C8\uB2E4.", "Unrecognized approval reviewer setting."],
+  windows_sandbox_unconfirmed: ["Windows \uC0CC\uB4DC\uBC15\uC2A4 \uC124\uC815\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not confirm the Windows sandbox setting."],
+  windows_sandbox_unknown: ["\uC54C \uC218 \uC5C6\uB294 Windows \uC0CC\uB4DC\uBC15\uC2A4 \uC124\uC815\uC785\uB2C8\uB2E4.", "Unrecognized Windows sandbox setting."],
   os_not_supported_yet: ["\uC774 \uC6B4\uC601\uCCB4\uC81C\uB294 \uC544\uC9C1 \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "This operating system is not supported yet."],
   windows_version_not_supported: ["\uC774 Windows \uBC84\uC804\uC740 \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "This Windows version is not supported."],
   config_unreadable: ["\uC124\uC815 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Could not read the settings file."],
@@ -15639,6 +15650,13 @@ var states = {
   storage_error: ["\uC0C1\uD0DC\uB97C \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not save the state."],
   failed: ["\uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "The check failed."],
   app_server_exit: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  spawn_failed: ["\uD504\uB85C\uADF8\uB7A8\uC744 \uB744\uC6B0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not start the program."],
+  initialize_rejected: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  app_server_exited: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  app_server_timeout: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  app_server_cancelled: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  app_server_output_limit: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
+  app_server_callback_error: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
   request_rejected: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
   config_shape: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
   requirements_shape: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
@@ -15646,7 +15664,7 @@ var states = {
 };
 function reportCode(code) {
   if (code === null) return null;
-  return Object.prototype.hasOwnProperty.call(states, code) ? code : "other";
+  return code.split(",").every((part) => Object.prototype.hasOwnProperty.call(states, part)) ? code : "other";
 }
 var style = `
 :root{color-scheme:light;--paper:#fcfcfb;--ink:#242a36;--muted:#535d6e;--line:#d6dbe3;--blue:#235e9d;--orange:#a65306}
@@ -15698,7 +15716,7 @@ var command = (text) => '<code class="cmd">' + text.split(" ").map((part) => '<s
 function practiceReportHtml({ id, asOf, lang, rows }) {
   const ko = lang === "ko";
   const title = ko ? "2\uAD50\uC2DC \uC2E4\uC804 \uC131\uC801\uD45C" : "Practical exam results";
-  const phrase = (code) => (states[reportCode(code)] ?? states.other)[ko ? 0 : 1];
+  const phrase = (code) => reportCode(code).split(",").map((part) => (states[part] ?? states.other)[ko ? 0 : 1]).join(" ");
   const number = (value) => value.toLocaleString(lang);
   const cards = rows.map((row) => {
     const detail = row.expiry === null ? 0 : Date.parse(row.expiry.detailUntil);
@@ -16379,9 +16397,7 @@ async function runStartStep(options) {
   return started;
 }
 
-// src/practice/claude.ts
-var tokens = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-var CLAUDE_PERMISSION_MODE = "acceptEdits";
+// src/practice/session-env.ts
 var PARENT_SESSION_KEYS = /* @__PURE__ */ new Set([
   "CLAUDECODE",
   "CLAUDE_CODE_ENTRYPOINT",
@@ -16398,21 +16414,30 @@ var PARENT_SESSION_KEYS = /* @__PURE__ */ new Set([
   "CLAUDE_EFFORT"
 ]);
 var RUNNER_PREFIX = "ORCA_";
-var PLUGIN_DIRS = "CLAUDE_CODE_PLUGIN_DIRS";
-var folderKey = (value) => value.trim().replace(/^"(.*)"$/, "$1").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
-function claudeEnv(env) {
+function withoutParentSession(env) {
   const out = {};
-  const injected = /* @__PURE__ */ new Set();
+  const runnerValues = [];
   for (const [key, value] of Object.entries(env)) {
     if (typeof value !== "string") continue;
     const upper = key.toUpperCase();
     if (upper.startsWith(RUNNER_PREFIX)) {
-      if (value.trim() !== "") injected.add(folderKey(value));
+      runnerValues.push(value);
       continue;
     }
     if (PARENT_SESSION_KEYS.has(upper)) continue;
     out[key] = value;
   }
+  return { env: out, runnerValues };
+}
+
+// src/practice/claude.ts
+var tokens = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+var CLAUDE_PERMISSION_MODE = "acceptEdits";
+var PLUGIN_DIRS = "CLAUDE_CODE_PLUGIN_DIRS";
+var folderKey = (value) => value.trim().replace(/^"(.*)"$/, "$1").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+function claudeEnv(env) {
+  const { env: out, runnerValues } = withoutParentSession(env);
+  const injected = new Set(runnerValues.filter((value) => value.trim() !== "").map(folderKey));
   for (const key of Object.keys(out)) {
     if (key.toUpperCase() !== PLUGIN_DIRS) continue;
     const kept = out[key].split(";").filter((dir) => dir.trim() !== "" && !injected.has(folderKey(dir)));
@@ -16421,7 +16446,7 @@ function claudeEnv(env) {
   }
   return out;
 }
-var VERIFIED_CLAUDE_VERSIONS = ["2.1.335"];
+var VERIFIED_CLAUDE_VERSIONS = ["2.1.335", "2.1.336"];
 var MIN_CLAUDE_VERSION = [2, 1, 335];
 var VERSION_SHAPE = /(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?/;
 var atLeastMin = (version) => {
@@ -16607,11 +16632,7 @@ var launchOf = (plan) => ({ executable: plan.conditions.executable.path, shellAr
 function codexExecArgs(launch, dir) {
   return [...launch.shellArgs, "exec", "-c", 'approval_policy="never"', "--cd", dir, "--json", "-"];
 }
-var cleanEnv = (env) => {
-  const out = {};
-  for (const [key, value] of Object.entries(env)) if (typeof value === "string") out[key] = value;
-  return out;
-};
+var cleanEnv = (env) => withoutParentSession(env).env;
 async function codexVersion(launch, env, run2 = runManaged) {
   const result = await run2({ command: launch.executable, args: [...launch.shellArgs, "--version"], env: cleanEnv(env), timeoutMs: 3e4, closeGraceMs: 5e3 });
   if (result.outcome !== "exited" || result.exit?.code !== 0) return null;
@@ -19444,6 +19465,7 @@ async function currentFor(ctx, plan) {
 }
 var EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
 var APPROVALS = ["untrusted", "on-failure", "on-request", "never"];
+var CLAUDE_APPROVALS = [CLAUDE_PERMISSION_MODE];
 var SANDBOXES = ["read-only", "workspace-write", "danger-full-access"];
 var REVIEWERS = ["user", "auto_review"];
 var WINDOWS_SANDBOXES = ["elevated", "unelevated", "mxc"];
@@ -19481,7 +19503,7 @@ async function planOne(ctx, options) {
     os: facts.os,
     executable: facts.executable.path === null ? null : facts.executable.path.replace(/^.*[\\/]/, ""),
     shell: { verifiedArgs: facts.shell.verifiedArgs, unverifiedArgs: facts.shell.unverifiedArgs },
-    settings: { status: facts.config.status, model: shown(facts.config.model, MODEL_SHAPE), effort: known4(facts.config.effort, EFFORTS), approval: known4(facts.config.approval, APPROVALS), sandbox: known4(facts.config.sandbox, SANDBOXES), reviewer: known4(facts.config.reviewer, REVIEWERS), windowsSandbox: known4(facts.config.windowsSandbox, WINDOWS_SANDBOXES), mcpServers: facts.config.mcpServers, hooks: facts.config.hooks, allowRules: facts.config.allowRules, personalInstructions: facts.config.personalInstructions },
+    settings: { status: facts.config.status, model: shown(facts.config.model, MODEL_SHAPE), effort: known4(facts.config.effort, EFFORTS), approval: known4(facts.config.approval, options.tool === "claude-code" ? CLAUDE_APPROVALS : APPROVALS), sandbox: known4(facts.config.sandbox, SANDBOXES), reviewer: known4(facts.config.reviewer, REVIEWERS), windowsSandbox: known4(facts.config.windowsSandbox, WINDOWS_SANDBOXES), mcpServers: facts.config.mcpServers, hooks: facts.config.hooks, allowRules: facts.config.allowRules, personalInstructions: facts.config.personalInstructions },
     policy: "pending",
     runs,
     load: { sessions: local.load.sessions, solveMinutes: local.load.solveMs / 6e4, totalMinutes: local.load.totalMs / 6e4, usage: local.load.usage },

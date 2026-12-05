@@ -110,6 +110,27 @@ describe("문항 풀이 실행", () => {
     expect((await calls())[0]).toEqual(["--no-daemon", "exec", "-c", 'approval_policy="never"', "--cd", dir, "--json", "-"]);
   });
 
+  it("이 명령을 띄운 Claude Code 세션의 연결 변수와 실행기(Orca) 변수는 풀이·정책 조회에 넘기지 않고, 나머지는 그대로 넘긴다", async () => {
+    const dir = join(home, "item");
+    await mkdir(dir, { recursive: true });
+    const envs: Record<string, string>[] = [];
+    const capture: Runner = async (spec) => {
+      envs.push({ ...(spec.env ?? {}) });
+      return fakeRunner()(spec);
+    };
+    const parent = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "parent-session", claude_code_entrypoint: "cli", CLAUDE_CODE_MESSAGING_TOKEN: "messaging-token", orca_tab_id: "tab-fixture", ORCA_AGENT_HOOK_TOKEN: "hook-token", CODEX_HOME: "C:\\aq-fixture\\codex-home", CLAUDE_CODE_PLUGIN_DIRS: "C:\\aq-fixture\\plugins" };
+    await runCodexItem({ launch, dir, prompt: "fix it", env: { ...envOf({ threadId: "0199-thread" }), ...parent }, timeoutMs: 10_000, run: capture });
+    const config = { sandbox_mode: "workspace-write", approvals_reviewer: "user", windows: { sandbox: "elevated" } };
+    await codexVersion(launch, { ...envOf({ config }), ...parent }, capture);
+    await readAppServer(launch, { ...envOf({ config }), ...parent }, home, capture);
+    expect(envs).toHaveLength(3);
+    for (const env of envs) {
+      expect(Object.keys(env).filter((key) => /^(claudecode|claude_code_session_id|claude_code_entrypoint|claude_code_messaging_token|orca_)/i.test(key))).toEqual([]);
+      expect(env).toMatchObject({ CODEX_HOME: "C:\\aq-fixture\\codex-home", CLAUDE_CODE_PLUGIN_DIRS: "C:\\aq-fixture\\plugins" });
+      expect(env.AQ_FAKE_CODEX).toBeDefined();
+    }
+  });
+
   it("모양이 다른 JSONL 줄(null·배열·type 없음)은 깨진 줄로 세고 실행을 깨뜨리지 않으며, 결과에 원시 출력은 없다", async () => {
     const dir = join(home, "item3");
     await mkdir(dir, { recursive: true });

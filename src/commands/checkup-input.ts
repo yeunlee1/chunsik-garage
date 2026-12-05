@@ -142,7 +142,8 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
   // 가르지 못한 열쇠가 판정에 쓰이는 설치에 닿으면 그 점검의 판정·E5·정비 후보와 AQ를 확정하지 않는다(설계 「Claude 지원 전에 해결할 것」). 집계 파일은 고치지 않는다
   const spans = claudeExamSpans(origins, options.clock.nowMs);
   let unattributed: UsageAttribution["unattributed"] = { skills: [], plugins: [] };
-  const evidence = { exam: new Set(claude.practice?.examSkills ?? []), general: usedSkillNames(claude.summaries, makeWindows(options.clock.nowMs, options.clock.timeZone)).inCollect };
+  const exam = new Map(Object.entries(claude.practice?.examSkills ?? {}).map(([key, names]) => [key, new Set(names)] as const));
+  const evidence = { exam, general: usedSkillNames(claude.summaries, makeWindows(options.clock.nowMs, options.clock.timeZone)).inCollect };
   const attribute = (usage: { skillUsage: UsageTimes; pluginUsage: UsageTimes }) => {
     const attributed = attributeUsage(usage, spans, evidence, options.clock.nowMs - RECENT_USAGE_MS);
     unattributed = attributed.unattributed;

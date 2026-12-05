@@ -292,6 +292,26 @@ describe("1교시 점검과 2교시 시험 기록", () => {
     expect(fixtureTime(counted)).toBe(at);
   });
 
+  it("다른 시험에서 그 스킬을 쓴 기록은 이번 시험 구간에 바뀐 시각의 근거가 아니라 보류한다", async () => {
+    const exam = await generalHome("exam");
+    const state = stateDirOf(exam);
+    // 이틀 전 시험 A의 문항은 그 스킬을 불렀다
+    const examA = "2026-11-09T11-00-00-000Z-0a0a0a";
+    const atA = Date.parse("2026-11-09T03:00:00Z");
+    const wsA = join(root, "tmp", "aq-practice-claude-ledger-a");
+    const logA = await claudeExamLog(exam, "c-a", wsA);
+    await registerOrigin(state, examA, { item: "ledger", workspace: wsA, marker: "ma", registeredAt: new Date(atA).toISOString(), usageBefore: before(OLD_USE) }, "claude-code", "c-a");
+    await finishOrigin(state, examA, "ledger", new Date(atA + 3_600_000).toISOString(), { bytes: logA.length, digest: createHash("sha256").update(logA).digest("hex") });
+    // 이번 시험 B의 문항은 그 스킬을 부르지 않았는데, B 구간에 시각이 바뀌었다
+    const ws = join(root, "tmp", "aq-practice-claude-ledger");
+    await claudeExamLog(exam, "c-b", ws, false);
+    await registerOrigin(state, EXAM, { item: "ledger", workspace: ws, marker: "mb", registeredAt: T, usageBefore: before(atA + 1000) }, "claude-code", "c-b");
+    await fixtureSkill(exam, Date.parse(T) + 1000);
+    const gathered = await gatherCheckupInput(inputOptions(exam));
+    expect(gathered.practice).toMatchObject({ attribution: "unknown", claudeUsageTouched: true });
+    expect((await runCheckup(options(exam))).run.saved).toBe(false);
+  });
+
   it("시험 기록만 더한 홈의 점수·단계·관측·이력·상태는 대조군과 같다", async () => {
     const control = await generalHome("control");
     const exam = await generalHome("exam");

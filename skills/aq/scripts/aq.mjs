@@ -10860,6 +10860,7 @@ async function update(stateDir2, examId, change, tool) {
   await writeDurable(originPath(stateDir2, examId), `${JSON.stringify(next, null, 2)}
 `);
 }
+var originEntryKey = (examId, entry) => `${examId}/${entry.item}/${entry.round ?? 1}`;
 var sameSlot2 = (entry, item2, round) => entry.item === item2 && (entry.round ?? 1) === round;
 async function registerOrigin(stateDir2, examId, entry, tool = "codex", threadId = null) {
   const round = entry.round ?? 1;
@@ -11132,7 +11133,8 @@ async function hasMarker(path, size, markers) {
     const content = message.content;
     const texts = typeof content === "string" ? [content] : Array.isArray(content) ? content.flatMap((block) => typeof block === "object" && block !== null && block.type === "text" && typeof block.text === "string" ? [block.text] : []) : [];
     if (texts.length === 0) continue;
-    if (texts.some((value) => markers.some((marker2) => value.includes(marker2)))) return "yes";
+    const found = markers.find((marker2) => texts.some((value) => value.includes(marker2)));
+    if (found !== void 0) return { marker: found };
     if (++seen >= 3) return "no";
   }
   return whole ? "no" : "unknown";
@@ -11161,7 +11163,9 @@ function examOfPath(path, byId) {
 async function collectClaude(options) {
   const home = claudeHome(options.env, options.homedir);
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
-  const entries = (options.practice?.records ?? []).filter((record) => record.tool === "claude-code").flatMap((record) => record.entries);
+  const keyOf2 = /* @__PURE__ */ new Map();
+  for (const record of (options.practice?.records ?? []).filter((record2) => record2.tool === "claude-code")) for (const entry of record.entries) keyOf2.set(entry, originEntryKey(record.examId, entry));
+  const entries = [...keyOf2.keys()];
   const byId = new Map(entries.filter((entry) => entry.threadId !== null).map((entry) => [entry.threadId, entry]));
   const list = await listClaudeFiles(home, options.rescan ? null : windows.collectStartLowerBoundMs, byId.size === 0 ? void 0 : (id) => byId.has(id));
   if (entries.length === 0) return collectFromList(home, list, options);
@@ -11178,7 +11182,14 @@ async function collectClaude(options) {
   let uncertain = false;
   let byName2 = 0;
   const ordinary = [];
-  const examSkills = /* @__PURE__ */ new Set();
+  const examSkills = /* @__PURE__ */ new Map();
+  const noteSkills = (entry, names2) => {
+    const key = entry === void 0 ? void 0 : keyOf2.get(entry);
+    if (key === void 0 || names2.length === 0) return;
+    const found = examSkills.get(key) ?? /* @__PURE__ */ new Set();
+    for (const name of names2) found.add(name);
+    examSkills.set(key, found);
+  };
   for (const file of list.files) {
     const entry = byId.get(file.parentSessionId ?? file.sessionId);
     if (entry === void 0) {
@@ -11187,7 +11198,7 @@ async function collectClaude(options) {
     }
     byName2++;
     if (await changedAfterEnd(file, entry)) uncertain = true;
-    for (const name of await examSkillNames(file, options)) examSkills.add(name);
+    noteSkills(entry, await examSkillNames(file, options));
   }
   const unreadableFiles = [];
   for (const path of list.unreadableFiles) {
@@ -11206,6 +11217,8 @@ async function collectClaude(options) {
     if (Number.isFinite(at)) since.set(entry.workspace, at);
   }
   const markers = entries.map((entry) => entry.marker).filter((marker2) => marker2 !== "");
+  const byWorkspace = new Map(entries.map((entry) => [entry.workspace, entry]));
+  const byMarker = new Map(entries.filter((entry) => entry.marker !== "").map((entry) => [entry.marker, entry]));
   const earliest = Math.min(...since.values());
   let copied = 0;
   let undecided = 0;
@@ -11214,7 +11227,9 @@ async function collectClaude(options) {
     const root = workspaceOf(summary.cwd, workspaces);
     if (root !== null) {
       const at = since.get(root);
-      return at === void 0 || file.mtimeMs >= at - REGISTER_MARGIN_MS;
+      const exam = at === void 0 || file.mtimeMs >= at - REGISTER_MARGIN_MS;
+      if (exam) noteSkills(byWorkspace.get(root), signaledSkills(summary));
+      return exam;
     }
     if (summary.cwd !== null && !recent(file)) return false;
     const found = await hasMarker(file.path, file.size, markers);
@@ -11224,11 +11239,12 @@ async function collectClaude(options) {
     }
     if (found === "no") return false;
     if (summary.cwd !== null) copied++;
+    noteSkills(byMarker.get(found.marker), signaledSkills(summary));
     return true;
   };
   const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options, byContent2);
-  for (const name of result.practice?.examSkills ?? []) examSkills.add(name);
-  return { ...result, practice: { excluded: byName2 + (result.practice?.excluded ?? 0), uncertain: uncertain || copied > 0 || undecided > 0, examSkills: [...examSkills].sort() } };
+  const skills = Object.fromEntries([...examSkills.keys()].sort().map((key) => [key, [...examSkills.get(key)].sort()]));
+  return { ...result, practice: { excluded: byName2 + (result.practice?.excluded ?? 0), uncertain: uncertain || copied > 0 || undecided > 0, examSkills: skills } };
 }
 async function collectFromList(home, list, options, exam) {
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
@@ -11242,7 +11258,6 @@ async function collectFromList(home, list, options, exam) {
   let inProgress = 0;
   let examFiles = 0;
   let examBytes = 0;
-  const examSkills = /* @__PURE__ */ new Set();
   const markUnreadable = (path, size) => {
     unreadableFiles.push(path);
     unreadableFileBytes += size;
@@ -11251,7 +11266,6 @@ async function collectFromList(home, list, options, exam) {
     if (exam === void 0 || !await exam(summary, file)) return false;
     examFiles++;
     examBytes += file.size;
-    for (const name of signaledSkills(summary)) examSkills.add(name);
     return true;
   };
   for (const file of files) {
@@ -11327,7 +11341,7 @@ async function collectFromList(home, list, options, exam) {
     },
     visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]),
     overlappingSessions: overlappingSessions(summaries),
-    ...exam === void 0 ? {} : { practice: { excluded: examFiles, uncertain: false, examSkills: [...examSkills].sort() } }
+    ...exam === void 0 ? {} : { practice: { excluded: examFiles, uncertain: false } }
   };
 }
 function visibleFrom(summaries, olderThanWindow, collectStart) {
@@ -12331,12 +12345,16 @@ async function readUsageSnapshot(env, homedir2) {
   return { status: facts.status, skills: fingerprinted(facts.skillUsage), plugins: fingerprinted(facts.pluginUsage) };
 }
 function claudeExamSpans(index, nowMs) {
-  return (index?.records ?? []).filter((record) => record.tool === "claude-code").flatMap((record) => record.entries).map((entry) => {
-    const from = Date.parse(entry.registeredAt);
-    const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
-    return { from: from - USAGE_MARGIN_MS, to: (Number.isFinite(ended) ? ended : from + BUDGETS.toolTotalMs) + USAGE_MARGIN_MS, before: entry.usageBefore ?? null };
-  }).filter((span2) => Number.isFinite(span2.from) && span2.to >= nowMs - RECENT_USAGE_MS);
+  return (index?.records ?? []).filter((record) => record.tool === "claude-code").flatMap(
+    (record) => record.entries.map((entry) => {
+      const start = Date.parse(entry.registeredAt);
+      const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
+      return { key: originEntryKey(record.examId, entry), start, end: Number.isFinite(ended) ? ended : start + BUDGETS.toolTotalMs, before: entry.usageBefore ?? null };
+    })
+  ).filter((span2) => Number.isFinite(span2.start) && span2.end + USAGE_MARGIN_MS >= nowMs - RECENT_USAGE_MS);
 }
+var contains = (span2, at) => at >= span2.start - USAGE_MARGIN_MS && at <= span2.end + USAGE_MARGIN_MS;
+var NO_NAMES = /* @__PURE__ */ new Set();
 var pluginNameOf = (key) => {
   const at = key.lastIndexOf("@");
   return at === -1 ? key : key.slice(0, at);
@@ -12358,7 +12376,8 @@ function attributeTimes(times, spans, pick, usedIn, evidence, sinceMs) {
     const seen = /* @__PURE__ */ new Set();
     while (typeof at === "number" && at >= sinceMs) {
       const current = at;
-      const span2 = spans.find((candidate) => !seen.has(candidate) && current >= candidate.from && current <= candidate.to);
+      let span2;
+      for (const candidate of spans) if (!seen.has(candidate) && contains(candidate, current) && (span2 === void 0 || candidate.start > span2.start)) span2 = candidate;
       if (span2 === void 0) break;
       seen.add(span2);
       const before = span2.before !== null && (span2.before.status === "ok" || span2.before.status === "missing") ? pick(span2.before) : null;
@@ -12369,7 +12388,7 @@ function attributeTimes(times, spans, pick, usedIn, evidence, sinceMs) {
       const fingerprint = usageKey(key);
       const had = Object.hasOwn(before, fingerprint);
       if (had && before[fingerprint] === current) continue;
-      if (!usedIn(key, evidence.exam)) {
+      if (current < span2.start || !usedIn(key, evidence.exam.get(span2.key) ?? NO_NAMES)) {
         unattributed.push(key);
         break;
       }
@@ -15484,7 +15503,8 @@ async function gatherCheckupInput(options) {
   const sortedCwds = [...cwds].sort();
   const spans = claudeExamSpans(origins, options.clock.nowMs);
   let unattributed = { skills: [], plugins: [] };
-  const evidence = { exam: new Set(claude.practice?.examSkills ?? []), general: usedSkillNames(claude.summaries, makeWindows(options.clock.nowMs, options.clock.timeZone)).inCollect };
+  const exam = new Map(Object.entries(claude.practice?.examSkills ?? {}).map(([key, names2]) => [key, new Set(names2)]));
+  const evidence = { exam, general: usedSkillNames(claude.summaries, makeWindows(options.clock.nowMs, options.clock.timeZone)).inCollect };
   const attribute = (usage2) => {
     const attributed = attributeUsage(usage2, spans, evidence, options.clock.nowMs - RECENT_USAGE_MS);
     unattributed = attributed.unattributed;

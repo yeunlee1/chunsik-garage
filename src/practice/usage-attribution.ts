@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { claudeJsonPath, readClaudeJson, type UsageTimes } from "../scan/claude-json.ts";
 import type { ClaudeSetupFacts } from "../scan/types.ts";
-import type { OriginIndex, UsageSnapshot } from "./origin.ts";
+import { originEntryKey, type OriginIndex, type UsageSnapshot } from "./origin.ts";
 import { BUDGETS } from "./process.ts";
 
 /** 마지막 사용 시각을 판정에 쓰는 기간(30일)보다 하루 넉넉하게 본다 */
@@ -21,24 +21,26 @@ export async function readUsageSnapshot(env: Record<string, string | undefined>,
   return { status: facts.status, skills: fingerprinted(facts.skillUsage), plugins: fingerprinted(facts.pluginUsage) };
 }
 
-/** Claude 시험 문항이 돈 구간(여유 포함)과 그 문항을 띄우기 전 모습 */
+/** Claude 시험 문항 하나. key는 그 문항의 열쇠(originEntryKey), start·end는 등록부터 끝까지(끝을 모르면 회차 상한까지)의 실제 구간, before는 띄우기 전 모습이다 */
 export interface ExamUsageSpan {
-  from: number;
-  to: number;
+  key: string;
+  start: number;
+  end: number;
   before: UsageSnapshot | null;
 }
 
-/** 등록부의 Claude 문항마다 등록부터 끝까지(끝을 모르면 회차 상한까지)의 구간. 최근 31일에 닿지 않는 구간은 판정에 쓰이지 않아 뺀다 */
+/** 등록부의 Claude 문항마다 구간을 만든다. 앞뒤 여유를 더해도 최근 31일에 닿지 않는 구간은 판정에 쓰이지 않아 뺀다 */
 export function claudeExamSpans(index: OriginIndex | null, nowMs: number): ExamUsageSpan[] {
   return (index?.records ?? [])
     .filter((record) => record.tool === "claude-code")
-    .flatMap((record) => record.entries)
-    .map((entry) => {
-      const from = Date.parse(entry.registeredAt);
-      const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
-      return { from: from - USAGE_MARGIN_MS, to: (Number.isFinite(ended) ? ended : from + BUDGETS.toolTotalMs) + USAGE_MARGIN_MS, before: entry.usageBefore ?? null };
-    })
-    .filter((span) => Number.isFinite(span.from) && span.to >= nowMs - RECENT_USAGE_MS);
+    .flatMap((record) =>
+      record.entries.map((entry) => {
+        const start = Date.parse(entry.registeredAt);
+        const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
+        return { key: originEntryKey(record.examId, entry), start, end: Number.isFinite(ended) ? ended : start + BUDGETS.toolTotalMs, before: entry.usageBefore ?? null };
+      }),
+    )
+    .filter((span) => Number.isFinite(span.start) && span.end + USAGE_MARGIN_MS >= nowMs - RECENT_USAGE_MS);
 }
 
 /** 시험 몫을 가른 집계와, 시험 구간에 바뀌었는데 가르지 못한 열쇠 */
@@ -48,11 +50,15 @@ export interface UsageAttribution {
   unattributed: { skills: string[]; plugins: string[] };
 }
 
-/** 기록에 사용 신호가 있었던 스킬 이름. exam은 시험 세션, general은 수집 구간의 일반 세션이다 */
+/** 기록에 사용 신호가 있었던 스킬 이름. exam은 문항(originEntryKey)마다 그 시험 세션의 것이고, general은 수집 구간의 일반 세션의 것이다 */
 export interface UsageEvidence {
-  exam: ReadonlySet<string>;
+  exam: ReadonlyMap<string, ReadonlySet<string>>;
   general: ReadonlySet<string>;
 }
+
+/** 시각이 문항 구간(앞뒤 여유 포함)에 드는지 */
+const contains = (span: ExamUsageSpan, at: number): boolean => at >= span.start - USAGE_MARGIN_MS && at <= span.end + USAGE_MARGIN_MS;
+const NO_NAMES: ReadonlySet<string> = new Set();
 
 /** 플러그인 집계 열쇠('<이름>@<마켓>')의 이름 */
 const pluginNameOf = (key: string): string => {
@@ -80,7 +86,10 @@ function attributeTimes(times: UsageTimes, spans: readonly ExamUsageSpan[], pick
     const seen = new Set<ExamUsageSpan>();
     while (typeof at === "number" && at >= sinceMs) {
       const current: number = at;
-      const span = spans.find((candidate) => !seen.has(candidate) && current >= candidate.from && current <= candidate.to);
+      // 여러 문항 구간(여유 포함)에 들면 가장 늦게 등록한 문항부터 본다. 그 문항을 띄우기 전 모습이 그 시각이 등록 전부터 있었는지 알려 준다.
+      // 앞 문항의 끝 여유부터 보면 뒤 문항의 모습을 읽지 못했어도 앞 문항의 값으로 돌리게 된다
+      let span: ExamUsageSpan | undefined;
+      for (const candidate of spans) if (!seen.has(candidate) && contains(candidate, current) && (span === undefined || candidate.start > span.start)) span = candidate;
       if (span === undefined) break;
       seen.add(span);
       const before = span.before !== null && (span.before.status === "ok" || span.before.status === "missing") ? pick(span.before) : null;
@@ -90,10 +99,11 @@ function attributeTimes(times: UsageTimes, spans: readonly ExamUsageSpan[], pick
       }
       const fingerprint = usageKey(key);
       const had = Object.hasOwn(before, fingerprint);
-      // 띄우기 전과 같으면 시험 전부터의 값이다(등록 직전 여유 안의 사용). 앞선 문항 구간에 드는지 다시 본다
+      // 띄우기 전과 같으면 이 문항 전부터의 값이다(등록 직전 여유 안의 사용). 앞선 문항 구간에 드는지 다시 본다
       if (had && before[fingerprint] === current) continue;
-      // 바뀌었는데 시험 기록에도 사용이 없으면 누가 바꿨는지 모른다. 시각 변화만으로 시험 몫이라 정하지 않는다
-      if (!usedIn(key, evidence.exam)) {
+      // 띄운 뒤 바뀌었다. 그 시각이 등록 전이면 이 문항의 사용일 수 없고, 이 문항의 시험 기록에 그 이름의 사용이 없으면 누가 바꿨는지 모른다.
+      // 다른 문항(다른 시험)의 사용은 근거가 아니다. 시각 변화만으로 시험 몫이라 정하지 않는다
+      if (current < span.start || !usedIn(key, evidence.exam.get(span.key) ?? NO_NAMES)) {
         unattributed.push(key);
         break;
       }
@@ -105,9 +115,9 @@ function attributeTimes(times: UsageTimes, spans: readonly ExamUsageSpan[], pick
 }
 
 /**
- * 시험 구간에 든 마지막 사용 시각을 가른다. 일반 기록에 그 이름의 사용이 있으면 그대로 센다. 아니면 그 문항을 띄우기 전 모습과 견줘,
- * 같으면 시험 전부터의 값이고, 바뀌었는데 시험 기록에 그 이름의 사용이 있으면 시험 몫이라 띄우기 전 값으로 돌린다(없던 열쇠는 뺀다. 앞선 문항 구간에 들면 거기서 다시 가른다).
- * 띄우기 전 모습이 없거나 읽지 못했던 것과 어느 기록에도 사용이 없는 변화는 가르지 못하고 값을 그대로 둔다. 시각을 모르는 항목과 sinceMs보다 오래된 시각은 판정에 쓰이지 않아 건드리지 않는다
+ * 시험 구간에 든 마지막 사용 시각을 가른다. 일반 기록에 그 이름의 사용이 있으면 그대로 센다. 아니면 그 시각을 담은 문항(여럿이면 가장 늦게 등록한 것)을 띄우기 전 모습과 견줘,
+ * 같으면 그 문항 전부터의 값이고, 등록 뒤에 바뀌었는데 그 문항의 시험 기록에 그 이름의 사용이 있으면 시험 몫이라 띄우기 전 값으로 돌린다(없던 열쇠는 뺀다. 앞선 문항 구간에 들면 거기서 다시 가른다).
+ * 띄우기 전 모습이 없거나 읽지 못했던 것, 등록 전 시각인데 띄우기 전과 다른 것, 그 문항의 기록에 사용이 없는 변화는 가르지 못하고 값을 그대로 둔다. 시각을 모르는 항목과 sinceMs보다 오래된 시각은 판정에 쓰이지 않아 건드리지 않는다
  */
 export function attributeUsage(usage: { skillUsage: UsageTimes; pluginUsage: UsageTimes }, spans: readonly ExamUsageSpan[], evidence: UsageEvidence, sinceMs: number): UsageAttribution {
   const skills = attributeTimes(usage.skillUsage, spans, (snapshot) => snapshot.skills, skillUsed, evidence, sinceMs);

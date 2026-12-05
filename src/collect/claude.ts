@@ -2,7 +2,7 @@
 import { basename, dirname, join } from "node:path";
 import { open, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { workspaceOf, type OriginEntry, type OriginIndex } from "../practice/origin.ts";
+import { originEntryKey, workspaceOf, type OriginEntry, type OriginIndex } from "../practice/origin.ts";
 import { makeWindows, type LocalDate } from "../adapters/common/dates.ts";
 import { readLines } from "../adapters/common/lines.ts";
 import { claudeHome, listClaudeFiles, type FileList, type LogFile } from "../adapters/claude/locate.ts";
@@ -54,8 +54,8 @@ export interface ClaudeCollectResult {
   read: ClaudeReadStats;
   visibleFrom: LocalDate | null;
   overlappingSessions: number;
-  /** 2교시 시험 기록을 가른 결과. examSkills는 시험 세션에서 사용 신호가 있었던 스킬 이름이다(전역 집계의 바뀐 시각을 시험 몫으로 가를 근거) */
-  practice?: { excluded: number; uncertain: boolean; examSkills?: string[] };
+  /** 2교시 시험 기록을 가른 결과. examSkills는 문항(originEntryKey)마다 그 시험 세션에서 사용 신호가 있었던 스킬 이름이다(전역 집계의 바뀐 시각을 그 문항의 몫으로 가를 근거) */
+  practice?: { excluded: number; uncertain: boolean; examSkills?: Record<string, string[]> };
 }
 
 export const CLAUDE_PARSER_ID = `claude-code@${CLAUDE_PARSER_VERSION}`;
@@ -76,7 +76,8 @@ const MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
  * 기록 앞쪽의 사람 입력(세 개까지)에 첫 안내 표식이 있는지. 도구 결과나 어시스턴트 출력에 인용된 것은 보지 않는다.
  * 앞에서부터 한도만큼만 읽는다. 사람 입력 세 개를 보기 전에 한도에 닿았거나 읽지 못하면 가를 수 없어 unknown이다
  */
-async function hasMarker(path: string, size: number, markers: readonly string[]): Promise<"yes" | "no" | "unknown"> {
+/** 첫 사람 입력 세 줄 안에 표식이 있으면 찾은 표식을 낸다 */
+async function hasMarker(path: string, size: number, markers: readonly string[]): Promise<{ marker: string } | "no" | "unknown"> {
   if (markers.length === 0) return "no";
   let text: string;
   let whole: boolean;
@@ -117,7 +118,8 @@ async function hasMarker(path: string, size: number, markers: readonly string[])
         : [];
     // 도구 결과만 든 줄은 사람 입력이 아니다
     if (texts.length === 0) continue;
-    if (texts.some((value) => markers.some((marker) => value.includes(marker)))) return "yes";
+    const found = markers.find((marker) => texts.some((value) => value.includes(marker)));
+    if (found !== undefined) return { marker: found };
     if (++seen >= 3) return "no";
   }
   return whole ? "no" : "unknown";
@@ -151,14 +153,16 @@ function examOfPath(path: string, byId: ReadonlyMap<string, OriginEntry>): Origi
 }
 
 /**
- * 2교시 Claude 시험 기록을 세기 전에 가른다. 이름(사전에 정한 세션 ID, 하위 세션은 부모 폴더)이 등록된 것은 읽지 않고 빼고,
+ * 2교시 Claude 시험 기록을 세기 전에 가른다. 이름(사전에 정한 세션 ID, 하위 세션은 부모 폴더)이 등록된 것은 요약에 넣지 않고 빼고(쓴 스킬 이름만 읽어 그 문항의 근거로 남긴다),
  * 이름이 달라도 읽어 보니 첫 cwd가 등록 뒤의 문항 폴더이거나, cwd가 없고 첫 안내 표식이 있으면 뺀다(Codex 수집과 같은 근거).
  * 진행 중이거나 끝을 적지 못한 시험은 빼기만 한다. 끝난 시험 기록이 끝난 뒤 바뀌었으면(종료 바이트·지문, 없으면 끝난 시각으로 본다) 일반 사용과 섞인 것이라 uncertain이다
  */
 export async function collectClaude(options: CollectOptions & { practice?: OriginIndex }): Promise<ClaudeCollectResult> {
   const home = claudeHome(options.env, options.homedir);
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
-  const entries = (options.practice?.records ?? []).filter((record) => record.tool === "claude-code").flatMap((record) => record.entries);
+  const keyOf = new Map<OriginEntry, string>();
+  for (const record of (options.practice?.records ?? []).filter((record) => record.tool === "claude-code")) for (const entry of record.entries) keyOf.set(entry, originEntryKey(record.examId, entry));
+  const entries = [...keyOf.keys()];
   const byId = new Map(entries.filter((entry) => entry.threadId !== null).map((entry) => [entry.threadId!, entry]));
   const list = await listClaudeFiles(home, options.rescan ? null : windows.collectStartLowerBoundMs, byId.size === 0 ? undefined : (id) => byId.has(id));
   if (entries.length === 0) return collectFromList(home, list, options);
@@ -177,7 +181,15 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
   let uncertain = false;
   let byName = 0;
   const ordinary: LogFile[] = [];
-  const examSkills = new Set<string>();
+  // 문항마다 그 시험 세션에서 쓴 스킬 이름. 다른 문항(다른 시험)의 사용은 그 문항 구간에 바뀐 집계 시각의 근거가 아니다
+  const examSkills = new Map<string, Set<string>>();
+  const noteSkills = (entry: OriginEntry | undefined, names: readonly string[]): void => {
+    const key = entry === undefined ? undefined : keyOf.get(entry);
+    if (key === undefined || names.length === 0) return;
+    const found = examSkills.get(key) ?? new Set<string>();
+    for (const name of names) found.add(name);
+    examSkills.set(key, found);
+  };
   for (const file of list.files) {
     const entry = byId.get(file.parentSessionId ?? file.sessionId);
     if (entry === undefined) {
@@ -186,7 +198,7 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
     }
     byName++;
     if (await changedAfterEnd(file, entry)) uncertain = true;
-    for (const name of await examSkillNames(file, options)) examSkills.add(name);
+    noteSkills(entry, await examSkillNames(file, options));
   }
   // 크기도 보지 못한 시험 기록은 빼되, 끝난 문항이면 끝난 뒤 바뀌었는지 알 수 없다
   const unreadableFiles: string[] = [];
@@ -207,6 +219,8 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
     if (Number.isFinite(at)) since.set(entry.workspace, at);
   }
   const markers = entries.map((entry) => entry.marker).filter((marker) => marker !== "");
+  const byWorkspace = new Map(entries.map((entry) => [entry.workspace, entry]));
+  const byMarker = new Map(entries.filter((entry) => entry.marker !== "").map((entry) => [entry.marker, entry]));
   const earliest = Math.min(...since.values());
   let copied = 0;
   // 시험 등록 뒤에 바뀌었는데 표식을 가를 수 없던 기록(앞부분이 너무 크거나 읽지 못함). 평소 사용으로 세되 귀속 불명이다
@@ -216,7 +230,9 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
     const root = workspaceOf(summary.cwd, workspaces);
     if (root !== null) {
       const at = since.get(root);
-      return at === undefined || file.mtimeMs >= at - REGISTER_MARGIN_MS;
+      const exam = at === undefined || file.mtimeMs >= at - REGISTER_MARGIN_MS;
+      if (exam) noteSkills(byWorkspace.get(root), signaledSkills(summary));
+      return exam;
     }
     if (summary.cwd !== null && !recent(file)) return false;
     const found = await hasMarker(file.path, file.size, markers);
@@ -227,11 +243,12 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
     if (found === "no") return false;
     // 다른 폴더가 적혀 있어도 시험 등록 뒤에 바뀐 기록에 첫 안내 표식이 남았으면 시험 기록의 사본이거나 재개한 것이다. 빼되, 일반 사용과 섞였을 수 있어 귀속 불명이다
     if (summary.cwd !== null) copied++;
+    noteSkills(byMarker.get(found.marker), signaledSkills(summary));
     return true;
   };
   const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options, byContent);
-  for (const name of result.practice?.examSkills ?? []) examSkills.add(name);
-  return { ...result, practice: { excluded: byName + (result.practice?.excluded ?? 0), uncertain: uncertain || copied > 0 || undecided > 0, examSkills: [...examSkills].sort() } };
+  const skills = Object.fromEntries([...examSkills.keys()].sort().map((key) => [key, [...examSkills.get(key)!].sort()]));
+  return { ...result, practice: { excluded: byName + (result.practice?.excluded ?? 0), uncertain: uncertain || copied > 0 || undecided > 0, examSkills: skills } };
 }
 
 /** 파일 목록을 받아 모은다. 목록의 차례와 상관없이 정규화한 경로 차례로 읽고 낸다. */
@@ -248,7 +265,6 @@ export async function collectFromList(home: string, list: FileList, options: Col
   let inProgress = 0;
   let examFiles = 0;
   let examBytes = 0;
-  const examSkills = new Set<string>();
   const markUnreadable = (path: string, size: number): void => {
     unreadableFiles.push(path);
     unreadableFileBytes += size;
@@ -257,7 +273,6 @@ export async function collectFromList(home: string, list: FileList, options: Col
     if (exam === undefined || !(await exam(summary, file))) return false;
     examFiles++;
     examBytes += file.size;
-    for (const name of signaledSkills(summary)) examSkills.add(name);
     return true;
   };
 
@@ -339,7 +354,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
     },
     visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]!),
     overlappingSessions: overlappingSessions(summaries),
-    ...(exam === undefined ? {} : { practice: { excluded: examFiles, uncertain: false, examSkills: [...examSkills].sort() } }),
+    ...(exam === undefined ? {} : { practice: { excluded: examFiles, uncertain: false } }),
   };
 }
 

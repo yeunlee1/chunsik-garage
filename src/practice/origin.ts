@@ -91,8 +91,11 @@ async function update(stateDir: string, examId: string, change: (record: OriginR
   await writeDurable(originPath(stateDir, examId), `${JSON.stringify(next, null, 2)}\n`);
 }
 
+/** 등록부 문항 하나를 가리키는 열쇠(시험 번호·문항·회차). 시험 기록에서 찾은 사용 근거를 그 문항에 잇는다 */
+export const originEntryKey = (examId: string, entry: Pick<OriginEntry, "item" | "round">): string => `${examId}/${entry.item}/${entry.round ?? 1}`;
+
 /** 응시 CLI를 띄우기 전에 문항을 등록한다(같은 문항은 다시 등록해도 하나다) */
-const sameSlot = (entry: OriginEntry, item: PracticeItemKey, round: number): boolean => entry.item === item && (entry.round ?? 1) === round;
+const sameSlot =(entry: OriginEntry, item: PracticeItemKey, round: number): boolean => entry.item === item && (entry.round ?? 1) === round;
 
 export async function registerOrigin(stateDir: string, examId: string, entry: Omit<OriginEntry, "threadId" | "endedAt" | "endBytes" | "workspace"> & { workspace: string }, tool: PracticeTool = "codex", threadId: string | null = null): Promise<void> {
   const round = entry.round ?? 1;

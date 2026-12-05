@@ -55,12 +55,12 @@ describe("collectClaude", () => {
     const practice = await readOrigins(stateDir);
     const clean = await collectClaude({ ...options(), practice });
     expect(clean.summaries.map(value => value.sessionId)).toEqual(["ordinary"]);
-    expect(clean.practice).toEqual({ excluded: 1, uncertain: false, examSkills: [] });
+    expect(clean.practice).toEqual({ excluded: 1, uncertain: false, examSkills: {} });
 
     await appendFile(path, sampleLines("continued").join("\n") + "\n");
     const continued = await collectClaude({ ...options(), practice });
     expect(continued.summaries.map(value => value.sessionId)).toEqual(["ordinary"]);
-    expect(continued.practice).toEqual({ excluded: 1, uncertain: true, examSkills: [] });
+    expect(continued.practice).toEqual({ excluded: 1, uncertain: true, examSkills: {} });
   });
 
   it("진행 중인 실전 세션은 빼기만 하고 귀속 불명으로 두지 않는다", async () => {
@@ -71,7 +71,7 @@ describe("collectClaude", () => {
     await registerOrigin(stateDir, examId, { item: "ledger", workspace: join(root, "fixture"), marker: "aq-exam-run", registeredAt: new Date(FILE_TIME - 60_000).toISOString() }, "claude-code", "running");
     const result = await collectClaude({ ...options(), practice: await readOrigins(stateDir) });
     expect(result.summaries.map(value => value.sessionId)).toEqual(["ordinary"]);
-    expect(result.practice).toEqual({ excluded: 1, uncertain: false, examSkills: [] });
+    expect(result.practice).toEqual({ excluded: 1, uncertain: false, examSkills: {} });
   });
 
   it("이름이 다른 사본도 문항 폴더나 첫 안내 표식으로 가르고 읽은 양에 넣지 않는다", async () => {
@@ -104,7 +104,7 @@ describe("collectClaude", () => {
     const practice = await readOrigins(stateDir);
     const result = await collectClaude({ ...options(), practice });
     expect(result.summaries.map(value => value.sessionId).sort()).toEqual(["earlier", "ordinary", "quoted"]);
-    expect(result.practice).toEqual({ excluded: 2, uncertain: false, examSkills: [] });
+    expect(result.practice).toEqual({ excluded: 2, uncertain: false, examSkills: {} });
     const plain = await collectClaude(options());
     expect(plain.summaries).toHaveLength(5);
     expect(result.read.files).toBe(plain.read.files - 2);
@@ -116,24 +116,34 @@ describe("collectClaude", () => {
     const cached = await collectClaude({ ...options({ cacheDir }), practice });
     expect(cached.read.fromCache).toBe(3);
     expect(cached.summaries.map(value => value.sessionId).sort()).toEqual(["earlier", "ordinary", "quoted"]);
-    expect(cached.practice).toEqual({ excluded: 2, uncertain: false, examSkills: [] });
+    expect(cached.practice).toEqual({ excluded: 2, uncertain: false, examSkills: {} });
   });
 
-  it("이름으로 가른 시험 기록과 사본에서 쓴 스킬 이름을 모으고(캐시에서 꺼낸 요약도), 일반 세션의 스킬은 넣지 않는다", async () => {
+  it("시험 기록(이름·폴더·첫 안내 표식으로 가른 것)에서 쓴 스킬 이름을 그 문항마다 모으고(캐시에서 꺼낸 요약도), 일반 세션의 스킬은 넣지 않는다", async () => {
     const stateDir = join(root, "state");
     const examId = "2026-11-11T00-00-00-000Z-abcdef";
     const workspace = join(root, "문항 폴더");
     const skillCall = (id: string, skill: string, cwd?: string) =>
       assistant({ id, at: "2026-11-11T01:00:05Z", usage: { input: 1, output: 2 }, ...(cwd === undefined ? {} : { cwd }), content: [{ type: "tool_use", id: `${id}-t`, name: "Skill", input: { skill } }] });
-    await registerOrigin(stateDir, examId, { item: "ledger", workspace, marker: "aq-exam-skill", registeredAt: new Date(FILE_TIME - 60 * 60_000).toISOString() }, "claude-code", "named");
+    const noCwd = (line: string): string => {
+      const value = JSON.parse(line) as Record<string, unknown>;
+      delete value.cwd;
+      return JSON.stringify(value);
+    };
+    const registeredAt = new Date(FILE_TIME - 60 * 60_000).toISOString();
+    await registerOrigin(stateDir, examId, { item: "ledger", workspace, marker: "aq-exam-skill", registeredAt }, "claude-code", "named");
+    await registerOrigin(stateDir, examId, { item: "queue", workspace: join(root, "둘째 문항"), marker: "aq-exam-queue", registeredAt }, "claude-code", "queue-id");
     await session("practice", "named", [user({ at: "2026-11-11T01:00:00Z", content: "과제", origin: "human" }), skillCall("named-1", "exam-a")]);
     await session("renamed", "copied", [user({ at: "2026-11-11T01:00:00Z", content: "과제", origin: "human", extra: { cwd: workspace } }), skillCall("copy-1", "exam-b", workspace)]);
+    // cwd가 없고 첫 안내에 둘째 문항의 표식이 있는 사본은 그 문항의 근거다
+    await session("marked", "marked", [user({ at: "2026-11-11T01:00:00Z", content: [{ type: "text", text: "표식 aq-exam-queue 과제" }], origin: "human" }), noCwd(skillCall("marked-1", "exam-d"))]);
     await session("ordinary", "ordinary", [user({ at: "2026-11-11T01:00:00Z", content: "hi", origin: "human" }), skillCall("ordinary-1", "general-c")]);
     const practice = await readOrigins(stateDir);
     const cacheDir = join(root, "cache");
+    const examSkills = { [`${examId}/ledger/1`]: ["exam-a", "exam-b"], [`${examId}/queue/1`]: ["exam-d"] };
     for (const run of [1, 2]) {
       const result = await collectClaude({ ...options({ cacheDir }), practice });
-      expect([run, result.summaries.map((value) => value.sessionId), result.practice]).toEqual([run, ["ordinary"], { excluded: 2, uncertain: false, examSkills: ["exam-a", "exam-b"] }]);
+      expect([run, result.summaries.map((value) => value.sessionId), result.practice]).toEqual([run, ["ordinary"], { excluded: 3, uncertain: false, examSkills }]);
       // 둘째에는 캐시에서 꺼낸다. 캐시에서 꺼낸 시험 요약(사본)은 읽은 양에 세지 않아 일반 세션 하나만 센다
       if (run === 2) expect(result.read.fromCache).toBe(1);
     }
@@ -153,12 +163,12 @@ describe("collectClaude", () => {
     await registerOrigin(stateDir, examId, { item: "ledger", workspace: join(root, "fixture"), marker: "aq-exam-fin", registeredAt: new Date(ended - 60 * 60_000).toISOString() }, "claude-code", "finished");
     await finishOrigin(stateDir, examId, "ledger", new Date(ended).toISOString());
     const practice = await readOrigins(stateDir);
-    expect((await collectClaude({ ...options(), practice })).practice).toEqual({ excluded: 2, uncertain: false, examSkills: [] });
+    expect((await collectClaude({ ...options(), practice })).practice).toEqual({ excluded: 2, uncertain: false, examSkills: {} });
     await touch(sub, ended + 60_000);
-    expect((await collectClaude({ ...options(), practice })).practice).toEqual({ excluded: 2, uncertain: true, examSkills: [] });
+    expect((await collectClaude({ ...options(), practice })).practice).toEqual({ excluded: 2, uncertain: true, examSkills: {} });
     await touch(sub, ended - 5_000);
     await touch(main, ended + 60_000);
-    expect((await collectClaude({ ...options(), practice })).practice).toEqual({ excluded: 2, uncertain: true, examSkills: [] });
+    expect((await collectClaude({ ...options(), practice })).practice).toEqual({ excluded: 2, uncertain: true, examSkills: {} });
   });
 
   it("구간보다 오래된 시험 기록은 오래된 파일 수에 세지 않는다", async () => {

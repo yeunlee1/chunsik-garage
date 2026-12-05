@@ -1033,6 +1033,18 @@
         "priority": "medium",
         "subtasks": [],
         "updatedAt": "2026-12-05T03:52:10.847Z"
+      },
+      {
+        "id": 78,
+        "title": "main·develop 직접 올리기 막기",
+        "description": "2026-12-05 사용자 「이거 다른 프로젝트도 무조건 디벨롭가서 메인으로 병합하는 방식으로 좀 강제할수있게 할수없냐」. 방식은 「이 PC에서 막기」로 정했고 이 저장소도 대상이다.",
+        "details": "[2026-12-05 완료] .githooks/pre-push가 원격 main·develop으로 가는 올리기와 지우기를 거절한다. 새 clone에서는 core.hooksPath를 .githooks로 켠다(이 PC는 켰다). develop에는 작업 브랜치 병합 요청으로, main에는 배포-산출물-<버전> 브랜치 병합 요청으로만 합친다(main에는 develop을 합치지 않음, #18을 #19로 바로잡은 일). 춘식 위험 명령 훅(이 PC의 Claude 설정)은 올리기 훅 건너뛰기와, main 대상 병합 요청의 머리가 배포-산출물-<버전>이 아닌 것(develop 포함)의 만들기·대상 바꾸기·병합을 막는다. 깃허브 웹 병합과 다른 PC는 못 막는다. 설계 문서 「브랜치 흐름을 막는 장치」 절.",
+        "testStrategy": "test/scripts/pre-push.test.ts가 임시 저장소에서 실제 훅을 돌려 main·develop 올리기·지우기 5가지는 막고 작업·배포 산출물 브랜치·비슷한 이름 4가지는 통과시키는지 본다. 2026-12-05 막는 줄을 접두사 비교로 바꾸면 1개, develop을 빼면 3개가 실패함을 확인했다.",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": [],
+        "updatedAt": "2026-12-05T14:25:22.713Z"
       }
     ],
     "metadata": {

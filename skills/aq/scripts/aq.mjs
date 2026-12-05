@@ -11120,6 +11120,7 @@ async function hasMarker(path, size, markers) {
   const lines2 = text.split("\n");
   if (!whole) lines2.pop();
   let seen = 0;
+  const found = /* @__PURE__ */ new Set();
   for (const raw of lines2) {
     let line;
     try {
@@ -11133,11 +11134,12 @@ async function hasMarker(path, size, markers) {
     const content = message.content;
     const texts = typeof content === "string" ? [content] : Array.isArray(content) ? content.flatMap((block) => typeof block === "object" && block !== null && block.type === "text" && typeof block.text === "string" ? [block.text] : []) : [];
     if (texts.length === 0) continue;
-    const found = markers.filter((marker2) => texts.some((value) => value.includes(marker2)));
-    if (found.length > 0) return { markers: found };
-    if (++seen >= 3) return "no";
+    for (const marker2 of markers) if (texts.some((value) => value.includes(marker2))) found.add(marker2);
+    if (++seen >= 3) break;
   }
-  return whole ? "no" : "unknown";
+  const complete = whole || seen >= 3;
+  if (found.size > 0) return { markers: [...found], complete };
+  return complete ? "no" : "unknown";
 }
 function signaledSkills(summary) {
   return Object.values(summary.days).flatMap(
@@ -11242,7 +11244,7 @@ async function collectClaude(options) {
       const names2 = exam ? signaledSkills(summary) : [];
       if (names2.length > 0) {
         const found2 = await hasMarker(file.path, file.size, markers);
-        if (found2 !== "unknown") noteSkills([...withWorkspace.get(root) ?? [], ...found2 === "no" ? [] : markedEntries(found2.markers)], names2);
+        if (found2 === "no" || found2 !== "unknown" && found2.complete) noteSkills([...withWorkspace.get(root) ?? [], ...found2 === "no" ? [] : markedEntries(found2.markers)], names2);
       }
       return exam;
     }
@@ -11254,7 +11256,7 @@ async function collectClaude(options) {
     }
     if (found === "no") return false;
     if (summary.cwd !== null) copied++;
-    noteSkills(markedEntries(found.markers), signaledSkills(summary));
+    if (found.complete) noteSkills(markedEntries(found.markers), signaledSkills(summary));
     return true;
   };
   const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options, byContent2);

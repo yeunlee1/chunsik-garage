@@ -149,7 +149,7 @@ describe("collectClaude", () => {
     }
   });
 
-  it("가리키는 문항이 하나로 정해지지 않는 사본(폴더와 표식이 다른 문항, 두 문항에 겹친 폴더·표식)은 빼되 어느 문항의 근거로도 쓰지 않는다", async () => {
+  it("가리키는 문항이 하나로 정해지지 않는 사본(폴더와 표식이 다른 문항, 두 문항에 겹친 폴더·표식, 뒤쪽 입력의 다른 표식, 탐색 한도에 잘린 첫 입력들)은 빼되 어느 문항의 근거로도 쓰지 않는다", async () => {
     const stateDir = join(root, "state");
     const first = "2026-11-11T00-00-00-000Z-abcdef";
     const second = "2026-11-11T01-00-00-000Z-fedcba";
@@ -160,22 +160,30 @@ describe("collectClaude", () => {
     await registerOrigin(stateDir, first, { item: "settle", workspace: wsC, marker: "aq-exam-dup", registeredAt }, "claude-code", "sc");
     // 다른 시험의 문항이 같은 폴더·같은 표식을 쓴다(겹친 열쇠)
     await registerOrigin(stateDir, second, { item: "ledger", workspace: wsC, marker: "aq-exam-dup", registeredAt }, "claude-code", "sd");
-    const copy = async (id: string, text: string, skill: string, cwd: string | null) => {
+    const copy = async (id: string, text: string, skill: string, cwd: string | null, later: { text: string; padding?: number } | null = null) => {
       const head = user({ at: "2026-11-11T01:00:00Z", content: [{ type: "text", text }], origin: "human", ...(cwd === null ? {} : { extra: { cwd } }) });
       const call = assistant({ id: `${id}-1`, at: "2026-11-11T01:00:05Z", usage: { input: 1, output: 2 }, ...(cwd === null ? {} : { cwd }), content: [{ type: "tool_use", id: `${id}-t`, name: "Skill", input: { skill } }] });
       const value = JSON.parse(call) as Record<string, unknown>;
       if (cwd === null) delete value.cwd;
-      await session("copies", id, [head, JSON.stringify(value)]);
+      const tail = later === null ? [] : [
+        ...Array.from({ length: later.padding ?? 0 }, () => JSON.stringify({ type: "padding", timestamp: "2026-11-11T01:00:06Z", text: "x".repeat(100_000) })),
+        user({ at: "2026-11-11T01:00:10Z", content: [{ type: "text", text: later.text }], origin: "human", ...(cwd === null ? {} : { extra: { cwd } }) }),
+      ];
+      await session("copies", id, [head, JSON.stringify(value), ...tail]);
     };
     await copy("mixed", "표식 aq-exam-aaa 과제", "skill-mixed", wsB);
     await copy("shared-folder", "과제", "skill-shared-folder", wsC);
     await copy("shared-marker", "표식 aq-exam-dup 과제", "skill-shared-marker", null);
     await copy("by-marker", "표식 aq-exam-bbb 과제", "skill-by-marker", null);
     await copy("by-folder", "표식 aq-exam-aaa 과제", "skill-by-folder", wsA);
+    // 둘째 사람 입력에 다른 문항의 표식이 있다
+    await copy("split-marker", "표식 aq-exam-bbb 과제", "skill-split-marker", wsB, { text: "표식 aq-exam-aaa" });
+    // 첫 안내 뒤가 표식 탐색 한도(8MiB)보다 길어 둘째 입력의 다른 표식을 보지 못한다
+    await copy("cut-off", "표식 aq-exam-aaa 과제", "skill-cut-off", wsA, { text: "표식 aq-exam-bbb", padding: 85 });
     await session("ordinary", "ordinary", sampleLines("ordinary"));
     const result = await collectClaude({ ...options(), practice: await readOrigins(stateDir) });
     expect(result.summaries.map((value) => value.sessionId)).toEqual(["ordinary"]);
-    expect(result.practice).toEqual({ excluded: 5, uncertain: false, examSkills: { [`${first}/ledger/1`]: ["skill-by-folder"], [`${first}/queue/1`]: ["skill-by-marker"] } });
+    expect(result.practice).toEqual({ excluded: 7, uncertain: false, examSkills: { [`${first}/ledger/1`]: ["skill-by-folder"], [`${first}/queue/1`]: ["skill-by-marker"] } });
   });
 
   it("종료 지문이 없는 시험 기록과 하위 세션은 끝난 시각 뒤에 바뀌었을 때만 귀속 불명이다", async () => {

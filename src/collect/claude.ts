@@ -77,7 +77,7 @@ const MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
  * 앞에서부터 한도만큼만 읽는다. 사람 입력 세 개를 보기 전에 한도에 닿았거나 읽지 못하면 가를 수 없어 unknown이다
  */
 /** 첫 사람 입력 세 줄 안에 표식이 있으면 찾은 표식을 낸다 */
-async function hasMarker(path: string, size: number, markers: readonly string[]): Promise<{ markers: string[] } | "no" | "unknown"> {
+async function hasMarker(path: string, size: number, markers: readonly string[]): Promise<{ markers: string[]; complete: boolean } | "no" | "unknown"> {
   if (markers.length === 0) return "no";
   let text: string;
   let whole: boolean;
@@ -100,6 +100,8 @@ async function hasMarker(path: string, size: number, markers: readonly string[])
   // 끝까지 읽지 못했으면 마지막 줄은 잘렸을 수 있다
   if (!whole) lines.pop();
   let seen = 0;
+  // 첫 사람 입력 셋에 든 표식을 모두 모은다. 서로 다른 문항의 표식이 섞였으면 어느 문항의 기록인지 하나로 정할 수 없다
+  const found = new Set<string>();
   for (const raw of lines) {
     let line: unknown;
     try {
@@ -118,12 +120,13 @@ async function hasMarker(path: string, size: number, markers: readonly string[])
         : [];
     // 도구 결과만 든 줄은 사람 입력이 아니다
     if (texts.length === 0) continue;
-    // 찾은 표식을 모두 낸다. 여럿이면 어느 문항의 기록인지 하나로 정할 수 없다
-    const found = markers.filter((marker) => texts.some((value) => value.includes(marker)));
-    if (found.length > 0) return { markers: found };
-    if (++seen >= 3) return "no";
+    for (const marker of markers) if (texts.some((value) => value.includes(marker))) found.add(marker);
+    if (++seen >= 3) break;
   }
-  return whole ? "no" : "unknown";
+  // 앞부분만 읽어 첫 사람 입력 셋을 다 보지 못했으면, 표식을 찾았어도 뒤쪽 입력에 다른 표식이 있는지 모른다
+  const complete = whole || seen >= 3;
+  if (found.size > 0) return { markers: [...found], complete };
+  return complete ? "no" : "unknown";
 }
 
 /** 요약에서 사용 신호(스킬 도구 호출·귀속·사람이 친 슬래시 명령·주입)가 있었던 스킬 이름. core의 usedSkillNames와 같은 신호다 */
@@ -249,9 +252,9 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
       const names = exam ? signaledSkills(summary) : [];
       if (names.length > 0) {
         // 폴더로 가른 사본도 첫 안내의 표식이 다른 문항을 가리키면(다른 시험 기록을 이 폴더에서 이어 쓴 것 같은) 어느 문항의 사용인지 정할 수 없다.
-        // 표식을 확인하지 못했으면 근거로 쓰지 않는다
+        // 표식을 다 확인하지 못했으면 근거로 쓰지 않는다
         const found = await hasMarker(file.path, file.size, markers);
-        if (found !== "unknown") noteSkills([...(withWorkspace.get(root) ?? []), ...(found === "no" ? [] : markedEntries(found.markers))], names);
+        if (found === "no" || (found !== "unknown" && found.complete)) noteSkills([...(withWorkspace.get(root) ?? []), ...(found === "no" ? [] : markedEntries(found.markers))], names);
       }
       return exam;
     }
@@ -264,7 +267,7 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
     if (found === "no") return false;
     // 다른 폴더가 적혀 있어도 시험 등록 뒤에 바뀐 기록에 첫 안내 표식이 남았으면 시험 기록의 사본이거나 재개한 것이다. 빼되, 일반 사용과 섞였을 수 있어 귀속 불명이다
     if (summary.cwd !== null) copied++;
-    noteSkills(markedEntries(found.markers), signaledSkills(summary));
+    if (found.complete) noteSkills(markedEntries(found.markers), signaledSkills(summary));
     return true;
   };
   const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options, byContent);

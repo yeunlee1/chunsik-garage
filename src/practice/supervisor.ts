@@ -402,7 +402,7 @@ async function gradeRound(deps: SupervisorDeps, plan: PlanRecord, rounds: number
       const delivered = record?.deliveredAt ? Date.parse(record.deliveredAt) : Number.NaN;
       const last = record?.updatedAt ? Date.parse(record.updatedAt) : Number.NaN;
       const elapsedMs = Number.isFinite(delivered) && Number.isFinite(last) && last >= delivered ? last - delivered : null;
-      resultItems.push({ key, round, evidence, score: scoreItem(evidence), run: record?.run ?? null, elapsedMs });
+      resultItems.push({ key, round, evidence, score: scoreItem(evidence), run: comparableRun(record?.run ?? null, plan.conditions.tool), elapsedMs });
     }
   }
   await deps.crashAt?.("before_result", null);
@@ -437,6 +437,14 @@ type ItemOutcome = "frozen" | "unmeasured" | "cancelled" | "writer_remains" | "c
 
 /** 시험 세션이 스스로 멈춘 이유(다른 권한 모드·시험 세션의 출력인지 확인하지 못함). 마감과 겹쳐도 채점하지 않는다 */
 const HALT_REASONS: ReadonlySet<string> = new Set(["permission_mode_mismatch", "session_mismatch"]);
+
+/**
+ * 옛 개발 버전은 Claude 문항의 입력을 새 입력만으로 셌다(지금은 Codex처럼 캐시 포함 전체). 그 버전이 끝낸 문항을 이어 간 회차에서는
+ * 입력 기준 표시가 없는 Claude 문항의 사용량을 뜻이 달라 모름으로 두고 합계에 넣지 않는다(옛 기록에는 캐시 쓰기 값이 없어 전체를 되살릴 수 없다)
+ */
+function comparableRun(run: ItemRecord["run"] | null, tool: PracticeTool): ItemRecord["run"] | null {
+  return run && tool === "claude-code" && run.usage !== null && run.inputBasis !== "total" ? { ...run, usage: null } : run;
+}
 
 /** 기동 관문을 바로 잡지 못했을 때 기다렸다가 조건을 다시 보는 횟수. 넘으면 저장소가 바쁜 것으로 본다 */
 const GATE_RETRIES = 2;
@@ -581,7 +589,7 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, expected: string,
 
   await owned();
   const cancelled = (await cancelAsked(deps, plan)) && !timedOut;
-  const runSummary = { outcome: timedOut ? "timeout" : run.managed.outcome, exitCode: run.managed.exit?.code ?? null, usage: run.usage, brokenLines: run.brokenLines, outputIncomplete: run.managed.outputIncomplete, unreaped: run.managed.unreaped, exited: run.managed.exit !== null && !run.managed.unreaped };
+  const runSummary = { outcome: timedOut ? "timeout" : run.managed.outcome, exitCode: run.managed.exit?.code ?? null, usage: run.usage, brokenLines: run.brokenLines, outputIncomplete: run.managed.outputIncomplete, unreaped: run.managed.unreaped, exited: run.managed.exit !== null && !run.managed.unreaped, ...(tool === "claude-code" ? { inputBasis: "total" as const } : {}) };
   const end = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir, tool))(threadId);
   await owned();
   await finishOrigin(deps.stateDir, deps.examId, key, iso(), end, round);

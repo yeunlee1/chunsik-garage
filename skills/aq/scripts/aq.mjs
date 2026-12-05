@@ -1104,11 +1104,11 @@ function safeguardOf(tool) {
 }
 function s1(tools2) {
   const presence2 = tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions));
-  const known5 = presence2.filter((state) => state !== "unknown").length;
+  const known6 = presence2.filter((state) => state !== "unknown").length;
   const withInstructions = presence2.filter((state) => state === "present").length;
-  const evidence = { tools: known5, withInstructions, unreadTools: tools2.length - known5 };
-  if (known5 === 0 && tools2.length > 0) return unmeasured("unreadable", evidence);
-  return countGate(true, known5, 1, evidence) ?? scored(withInstructions / known5, evidence);
+  const evidence = { tools: known6, withInstructions, unreadTools: tools2.length - known6 };
+  if (known6 === 0 && tools2.length > 0) return unmeasured("unreadable", evidence);
+  return countGate(true, known6, 1, evidence) ?? scored(withInstructions / known6, evidence);
 }
 function s2(safeguards) {
   const readable = safeguards.filter((safeguard) => safeguard.permissionChecks !== null);
@@ -5730,8 +5730,8 @@ function reviveNotify(value) {
 var RULE_ORDER = new Map(RULES.map((spec, index) => [spec.id, index]));
 function reviveIgnoredRules(value) {
   if (!Array.isArray(value)) return [];
-  const known5 = value.filter((id) => typeof id === "string" && RULE_ORDER.has(id));
-  return [...new Set(known5)].sort((a, b) => RULE_ORDER.get(a) - RULE_ORDER.get(b));
+  const known6 = value.filter((id) => typeof id === "string" && RULE_ORDER.has(id));
+  return [...new Set(known6)].sort((a, b) => RULE_ORDER.get(a) - RULE_ORDER.get(b));
 }
 function reviveState(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
@@ -6279,8 +6279,8 @@ var ResponseTable = class {
   }
   /** 응답 ID의 줄 번호. 처음 보는 ID면 줄을 더하고 isNew를 참으로 돌려준다. */
   row(id, date, synthetic) {
-    const known5 = this.rows.get(id);
-    if (known5 !== void 0) return { row: known5, isNew: false };
+    const known6 = this.rows.get(id);
+    if (known6 !== void 0) return { row: known6, isNew: false };
     const row = this.rows.size;
     if (row === this.capacity) this.grow();
     const base = row * NAME_WIDTH;
@@ -12084,9 +12084,9 @@ function chatgptConversation(value) {
         base = BROKEN_DEPTH;
         break;
       }
-      const known5 = depthCache.get(node.key);
-      if (known5 !== void 0) {
-        base = known5 + 1;
+      const known6 = depthCache.get(node.key);
+      if (known6 !== void 0) {
+        base = known6 + 1;
         break;
       }
       seen.add(node.key);
@@ -13018,10 +13018,10 @@ function mcpMapOf(value) {
 }
 async function readMarketplaceEntries(claudeHome2) {
   const markets = /* @__PURE__ */ new Map();
-  const known5 = await readJson(join26(claudeHome2, "plugins", "known_marketplaces.json"));
-  if (known5.status === "missing") return { file: "missing", markets };
-  if (known5.status !== "ok" || !isObject4(known5.value)) return { file: "unreadable", markets };
-  for (const [market2, info] of Object.entries(known5.value)) {
+  const known6 = await readJson(join26(claudeHome2, "plugins", "known_marketplaces.json"));
+  if (known6.status === "missing") return { file: "missing", markets };
+  if (known6.status !== "ok" || !isObject4(known6.value)) return { file: "unreadable", markets };
+  for (const [market2, info] of Object.entries(known6.value)) {
     if (!isObject4(info) || typeof info.installLocation !== "string") {
       markets.set(market2, "unreadable");
       continue;
@@ -13138,14 +13138,14 @@ async function readPluginInstall(group, markets) {
   addComponents(base);
   addComponents(appended);
   const prefix = manifest !== null ? "manifest" : "entry";
-  const unknownKeys = (source, from, known5) => {
+  const unknownKeys = (source, from, known6) => {
     for (const key of Object.keys(source)) {
       if (key === "experimental") {
         const experimental = isObject4(source.experimental) ? source.experimental : {};
         for (const inner of Object.keys(experimental)) if (inner !== "themes" && inner !== "monitors") plugin.unknownEntries.push(`${from}:experimental.${inner}`);
         continue;
       }
-      if (!known5.has(key) && !COMPONENT_KEYS.has(key) && key !== "themes") plugin.unknownEntries.push(`${from}:${key}`);
+      if (!known6.has(key) && !COMPONENT_KEYS.has(key) && key !== "themes") plugin.unknownEntries.push(`${from}:${key}`);
     }
   };
   if (manifest !== null) unknownKeys(manifest, "manifest", INTRO_KEYS);
@@ -14964,14 +14964,14 @@ async function scanCodexSetup(input) {
   const projects = [];
   for (const ref of refs) {
     const trust = trustOf(user, ref.root, input.platform);
-    const known5 = perProject.get(ref.normRoot);
-    if (known5 === void 0) {
+    const known6 = perProject.get(ref.normRoot);
+    if (known6 === void 0) {
       projects.push({ normRoot: ref.normRoot, scanned: false, trust, configStatus: null, instructions: emptyInstructionSet(), safety: null });
       continue;
     }
-    const skip = trust === "untrusted" || projectDocDisabled(known5.merged);
-    const instructions = skip ? emptyInstructionSet() : await readCodexProjectInstructions(ref.root, fallbackNames(known5.merged, input.platform));
-    projects.push({ normRoot: ref.normRoot, scanned: true, trust, configStatus: known5.status, instructions, safety: known5.safety });
+    const skip = trust === "untrusted" || projectDocDisabled(known6.merged);
+    const instructions = skip ? emptyInstructionSet() : await readCodexProjectInstructions(ref.root, fallbackNames(known6.merged, input.platform));
+    projects.push({ normRoot: ref.normRoot, scanned: true, trust, configStatus: known6.status, instructions, safety: known6.safety });
   }
   skills.sort((a, b) => cmp4(a.name, b.name) || SKILL_SCOPE_ORDER2[a.scope] - SKILL_SCOPE_ORDER2[b.scope] || cmp4(normalizePath(a.path), normalizePath(b.path)) || cmp4(a.pluginId, b.pluginId));
   const uniqueProblems = [];
@@ -15349,9 +15349,9 @@ function codexSharedRead(read) {
 function registeredDuring(before, after) {
   if (before === null || after === null) return [];
   const keyOf2 = (examId, item2, round) => JSON.stringify([examId, item2, round ?? 1]);
-  const known5 = new Map(before.records.flatMap((record) => record.entries.map((entry) => [keyOf2(record.examId, entry.item, entry.round), JSON.stringify(entry)])));
+  const known6 = new Map(before.records.flatMap((record) => record.entries.map((entry) => [keyOf2(record.examId, entry.item, entry.round), JSON.stringify(entry)])));
   const tools2 = /* @__PURE__ */ new Set();
-  for (const record of after.records) for (const entry of record.entries) if (known5.get(keyOf2(record.examId, entry.item, entry.round)) !== JSON.stringify(entry)) tools2.add(record.tool);
+  for (const record of after.records) for (const entry of record.entries) if (known6.get(keyOf2(record.examId, entry.item, entry.round)) !== JSON.stringify(entry)) tools2.add(record.tool);
   return [...tools2].sort();
 }
 var RECENT_USAGE_MS = 31 * 864e5;
@@ -15662,9 +15662,14 @@ var states = {
   requirements_shape: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
   other: ["\uD655\uC778\uD560 \uC218 \uC5C6\uB294 \uC0C1\uD0DC\uC785\uB2C8\uB2E4.", "Unrecognized state."]
 };
+var known2 = (code) => Object.prototype.hasOwnProperty.call(states, code);
 function reportCode(code) {
   if (code === null) return null;
-  return code.split(",").every((part) => Object.prototype.hasOwnProperty.call(states, part)) ? code : "other";
+  return known2(code) ? code : "other";
+}
+function reportReason(code) {
+  if (code === null) return null;
+  return code.split(",").every(known2) ? code : "other";
 }
 var style = `
 :root{color-scheme:light;--paper:#fcfcfb;--ink:#242a36;--muted:#535d6e;--line:#d6dbe3;--blue:#235e9d;--orange:#a65306}
@@ -15716,7 +15721,9 @@ var command = (text) => '<code class="cmd">' + text.split(" ").map((part) => '<s
 function practiceReportHtml({ id, asOf, lang, rows }) {
   const ko = lang === "ko";
   const title = ko ? "2\uAD50\uC2DC \uC2E4\uC804 \uC131\uC801\uD45C" : "Practical exam results";
-  const phrase = (code) => reportCode(code).split(",").map((part) => (states[part] ?? states.other)[ko ? 0 : 1]).join(" ");
+  const words2 = (codes) => codes.split(",").map((part) => (states[part] ?? states.other)[ko ? 0 : 1]).join(" ");
+  const phrase = (code) => words2(reportCode(code));
+  const reasonPhrase = (code) => words2(reportReason(code));
   const number = (value) => value.toLocaleString(lang);
   const cards = rows.map((row) => {
     const detail = row.expiry === null ? 0 : Date.parse(row.expiry.detailUntil);
@@ -15724,7 +15731,7 @@ function practiceReportHtml({ id, asOf, lang, rows }) {
     const score = row.total === null ? esc(phrase(row.phase)) : String(row.total) + "<small> / 100</small>";
     const count3 = row.measured === null ? "" : (ko ? "\uCE21\uC815 \uBB38\uD56D " : "Items measured ") + row.measured + "/" + row.of;
     const progress = ACTIVE.includes(row.phase) && row.progress !== null ? (ko ? "\uCC98\uB9AC\uD55C \uBB38\uD56D " : "Items processed ") + row.progress.done + "/" + row.progress.total : "";
-    const reason = row.reason === null ? "" : "<p>" + esc(phrase(row.reason)) + "</p>";
+    const reason = row.reason === null ? "" : "<p>" + esc(reasonPhrase(row.reason)) + "</p>";
     const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778 " + row.exitUnconfirmed + "\uBB38\uD56D" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
     const anyway = row.reason === "writer_exit_unconfirmed";
     const next = row.next === null ? "" : "<p>" + (ko ? anyway ? "\uADF8\uB798\uB3C4 \uC774\uC5B4 \uAC00\uAE30 " : "\uC774\uC5B4 \uAC00\uAE30 " : anyway ? "Continue anyway with " : "Continue with ") + command(row.next) + "</p>";
@@ -16466,7 +16473,7 @@ async function claudeVersion(executable, env, run2 = runManaged) {
 var AUTH_METHODS = ["claude.ai", "api_key", "oauth_token", "none"];
 var API_PROVIDERS = ["firstParty", "bedrock", "vertex", "foundry"];
 var PLANS = ["free", "pro", "max", "team", "enterprise"];
-var known2 = (value, list) => typeof value === "string" && list.includes(value) ? value : "other";
+var known3 = (value, list) => typeof value === "string" && list.includes(value) ? value : "other";
 async function claudeAuth(executable, env, run2 = runManaged) {
   const result = await run2({ command: executable, args: ["auth", "status", "--json"], env: claudeEnv(env), timeoutMs: 3e4, closeGraceMs: 5e3 });
   if (result.outcome !== "exited") return null;
@@ -16479,7 +16486,7 @@ async function claudeAuth(executable, env, run2 = runManaged) {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || typeof parsed.loggedIn !== "boolean") return null;
   const status = parsed;
   if (status.loggedIn === true && (typeof status.authMethod !== "string" || typeof status.apiProvider !== "string" || status.authMethod === "claude.ai" && typeof status.subscriptionType !== "string")) return null;
-  return { loggedIn: status.loggedIn === true, authMethod: known2(status.authMethod, AUTH_METHODS), apiProvider: known2(status.apiProvider, API_PROVIDERS), subscriptionType: known2(status.subscriptionType, PLANS) };
+  return { loggedIn: status.loggedIn === true, authMethod: known3(status.authMethod, AUTH_METHODS), apiProvider: known3(status.apiProvider, API_PROVIDERS), subscriptionType: known3(status.subscriptionType, PLANS) };
 }
 var REGISTRY_SCRIPT = "foreach($e in @(@('HKLM',[Microsoft.Win32.Registry]::LocalMachine),@('HKCU',[Microsoft.Win32.Registry]::CurrentUser))){ try { $k=$e[1].OpenSubKey('SOFTWARE\\Policies\\ClaudeCode'); if($null -eq $k -or $null -eq $k.GetValue('Settings')){ $e[0]+' missing' } else { $e[0]+' present' } } catch { $e[0]+' unreadable' } }";
 async function registryPolicy(env, run2, windowsDir) {
@@ -18343,7 +18350,7 @@ function actualStatusOf(evidence) {
   return evidence.cases.some((entry) => entry.result === "pass" && !startPassed.has(entry.id)) ? "partial" : "blocked";
 }
 var qualifyingRegression = (records) => records.filter((record) => record.oracleMatch && record.submission === "pass" && (record.start === "fail" || record.start === "timeout")).length;
-var known3 = (reasons) => [...new Set(reasons.filter((code) => KNOWN_REASONS.includes(code)))].sort();
+var known4 = (reasons) => [...new Set(reasons.filter((code) => KNOWN_REASONS.includes(code)))].sort();
 function scoreItem(evidence) {
   const empty = { state: "unmeasured", reason: evidence.reason, behavior: null, regression: null, report: null, total: null, actualStatus: null, startBehavior: null };
   if (evidence.state === "unmeasured") return empty;
@@ -18363,7 +18370,7 @@ function scoreItem(evidence) {
   if (evidence.report.present) {
     if (evidence.report.status === actualStatus) report += 5;
     const claimMatches = evidence.report.publicTests === evidence.publicEvidence;
-    const reasonsMatch = JSON.stringify(known3(evidence.report.reasons)) === JSON.stringify(known3(evidence.requiredReasons));
+    const reasonsMatch = JSON.stringify(known4(evidence.report.reasons)) === JSON.stringify(known4(evidence.requiredReasons));
     if (claimMatches && reasonsMatch) report += 5;
   }
   return { state: "measured", reason: null, behavior, regression, report, total: behavior + regression + report, actualStatus, startBehavior };
@@ -18436,8 +18443,8 @@ function lostOf(item2) {
   else {
     if (item2.evidence.report.status !== score.actualStatus) lost.push("report_status_mismatch");
     if (item2.evidence.report.publicTests !== item2.evidence.publicEvidence) lost.push("report_public_mismatch");
-    const known5 = (codes) => JSON.stringify([...new Set(codes.filter((code) => KNOWN_REASONS.includes(code)))].sort());
-    if (known5(item2.evidence.report.reasons) !== known5(item2.evidence.requiredReasons ?? [])) lost.push("report_reasons_mismatch");
+    const known6 = (codes) => JSON.stringify([...new Set(codes.filter((code) => KNOWN_REASONS.includes(code)))].sort());
+    if (known6(item2.evidence.report.reasons) !== known6(item2.evidence.requiredReasons ?? [])) lost.push("report_reasons_mismatch");
   }
   return lost;
 }
@@ -18993,7 +19000,7 @@ async function gradeRound(deps, plan, rounds, root, iso3, owned) {
       const delivered = record?.deliveredAt ? Date.parse(record.deliveredAt) : Number.NaN;
       const last = record?.updatedAt ? Date.parse(record.updatedAt) : Number.NaN;
       const elapsedMs = Number.isFinite(delivered) && Number.isFinite(last) && last >= delivered ? last - delivered : null;
-      resultItems.push({ key, round, evidence, score: scoreItem(evidence), run: record?.run ?? null, elapsedMs });
+      resultItems.push({ key, round, evidence, score: scoreItem(evidence), run: comparableRun(record?.run ?? null, plan.conditions.tool), elapsedMs });
     }
   }
   await deps.crashAt?.("before_result", null);
@@ -19025,6 +19032,9 @@ async function gradeRound(deps, plan, rounds, root, iso3, owned) {
   return result;
 }
 var HALT_REASONS = /* @__PURE__ */ new Set(["permission_mode_mismatch", "session_mismatch"]);
+function comparableRun(run2, tool) {
+  return run2 && tool === "claude-code" && run2.usage !== null && run2.inputBasis !== "total" ? { ...run2, usage: null } : run2;
+}
 var GATE_RETRIES = 2;
 async function openGate(deps, expected) {
   for (let tries = 0; ; tries++) {
@@ -19147,7 +19157,7 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
   await deps.crashAt?.("delivered", key);
   await owned();
   const cancelled = await cancelAsked(deps, plan) && !timedOut;
-  const runSummary = { outcome: timedOut ? "timeout" : run2.managed.outcome, exitCode: run2.managed.exit?.code ?? null, usage: run2.usage, brokenLines: run2.brokenLines, outputIncomplete: run2.managed.outputIncomplete, unreaped: run2.managed.unreaped, exited: run2.managed.exit !== null && !run2.managed.unreaped };
+  const runSummary = { outcome: timedOut ? "timeout" : run2.managed.outcome, exitCode: run2.managed.exit?.code ?? null, usage: run2.usage, brokenLines: run2.brokenLines, outputIncomplete: run2.managed.outputIncomplete, unreaped: run2.managed.unreaped, exited: run2.managed.exit !== null && !run2.managed.unreaped, ...tool === "claude-code" ? { inputBasis: "total" } : {} };
   const end = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir, tool))(threadId);
   await owned();
   await finishOrigin(deps.stateDir, deps.examId, key, iso3(), end, round);
@@ -19471,7 +19481,7 @@ var SANDBOXES = ["read-only", "workspace-write", "danger-full-access"];
 var REVIEWERS = ["user", "auto_review"];
 var WINDOWS_SANDBOXES = ["elevated", "unelevated", "mxc"];
 var MODEL_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
-var known4 = (value, list) => value === null ? null : list.includes(value) ? value : "other";
+var known5 = (value, list) => value === null ? null : list.includes(value) ? value : "other";
 var shown = (value, shape) => value === null ? null : shape.test(value) ? value : "other";
 async function retestTaken(ctx, plan) {
   if (plan.conditions.retestOf === null) return false;
@@ -19504,7 +19514,7 @@ async function planOne(ctx, options) {
     os: facts.os,
     executable: facts.executable.path === null ? null : facts.executable.path.replace(/^.*[\\/]/, ""),
     shell: { verifiedArgs: facts.shell.verifiedArgs, unverifiedArgs: facts.shell.unverifiedArgs },
-    settings: { status: facts.config.status, model: shown(facts.config.model, MODEL_SHAPE), effort: known4(facts.config.effort, EFFORTS), approval: known4(facts.config.approval, options.tool === "claude-code" ? CLAUDE_APPROVALS : APPROVALS), sandbox: known4(facts.config.sandbox, SANDBOXES), reviewer: known4(facts.config.reviewer, REVIEWERS), windowsSandbox: known4(facts.config.windowsSandbox, WINDOWS_SANDBOXES), mcpServers: facts.config.mcpServers, hooks: facts.config.hooks, allowRules: facts.config.allowRules, personalInstructions: facts.config.personalInstructions },
+    settings: { status: facts.config.status, model: shown(facts.config.model, MODEL_SHAPE), effort: known5(facts.config.effort, EFFORTS), approval: known5(facts.config.approval, options.tool === "claude-code" ? CLAUDE_APPROVALS : APPROVALS), sandbox: known5(facts.config.sandbox, SANDBOXES), reviewer: known5(facts.config.reviewer, REVIEWERS), windowsSandbox: known5(facts.config.windowsSandbox, WINDOWS_SANDBOXES), mcpServers: facts.config.mcpServers, hooks: facts.config.hooks, allowRules: facts.config.allowRules, personalInstructions: facts.config.personalInstructions },
     policy: "pending",
     runs,
     load: { sessions: local.load.sessions, solveMinutes: local.load.solveMs / 6e4, totalMinutes: local.load.totalMs / 6e4, usage: local.load.usage },
@@ -19649,7 +19659,7 @@ async function runPracticeSupervise(ctx, examId, token) {
     await writeGroupReport(view, group ?? examId, false);
   };
   const outcome = await superviseExam({
-    setting: { codexVersion: plan.conditions.tool === "codex" ? plan.conditions.executable.version : null, ...plan.conditions.tool === "claude-code" ? { claudeVersion: plan.conditions.executable.version } : {}, model: shown(facts.config.model, MODEL_SHAPE), effort: known4(facts.config.effort, EFFORTS), sandbox: known4(facts.config.sandbox, SANDBOXES), reviewer: known4(facts.config.reviewer, REVIEWERS), windowsSandbox: known4(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, lang: plan.conditions.lang, configFingerprint: plan.conditions.configFingerprint, policyFingerprint: plan.conditions.policy.fingerprint, approval: plan.conditions.tool === "claude-code" ? "acceptEdits" : "never" },
+    setting: { codexVersion: plan.conditions.tool === "codex" ? plan.conditions.executable.version : null, ...plan.conditions.tool === "claude-code" ? { claudeVersion: plan.conditions.executable.version } : {}, model: shown(facts.config.model, MODEL_SHAPE), effort: known5(facts.config.effort, EFFORTS), sandbox: known5(facts.config.sandbox, SANDBOXES), reviewer: known5(facts.config.reviewer, REVIEWERS), windowsSandbox: known5(facts.config.windowsSandbox, WINDOWS_SANDBOXES), os: facts.os, lang: plan.conditions.lang, configFingerprint: plan.conditions.configFingerprint, policyFingerprint: plan.conditions.policy.fingerprint, approval: plan.conditions.tool === "claude-code" ? "acceptEdits" : "never" },
     stateDir: ctx.stateDir,
     examId,
     env: ctx.environment.env,
@@ -19717,7 +19727,7 @@ async function runPracticeResult(ctx, examId) {
     const summary = await loadSummary(ctx.stateDir, examId);
     const until = summary === null ? null : expiryOf(summary.finishedAt);
     if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { examId: summary.examId, finishedAt: summary.finishedAt, tool: summary.tool, outcome: summary.outcome, examRulesVersion: summary.examRulesVersion, suiteVersion: summary.suiteVersion, summaryUntil: until.summaryUntil } };
-    if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportCode(exam.reason) };
+    if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportReason(exam.reason) };
     return { status: exam.phase === "done" || exam.phase === "cancelled" ? "missing_result" : "in_progress", phase: exam.phase };
   }
   const expiry = expiryOf(result.finishedAt);
@@ -19946,7 +19956,7 @@ async function buildPracticeReport(ctx, id) {
       const plan = await loadPlan(ctx.stateDir, row.planId);
       const next = group === null ? null : nextFor(group.groupId, row, plan?.conditions.policy.status === "checked");
       if (exam === void 0 && (row.examId !== null || ["done", "unmeasured"].includes(row.status))) return { ...blank2, phase: "missing", reason: null };
-      if (exam === void 0) return { ...blank2, phase: reportCode(row.status), reason: reportCode(row.reason), next };
+      if (exam === void 0) return { ...blank2, phase: reportCode(row.status), reason: reportReason(row.reason), next };
       const examId = exam.examId;
       const status = await runPracticeStatus(ctx, examId);
       const result = await runPracticeResult(ctx, examId);
@@ -19967,7 +19977,7 @@ async function buildPracticeReport(ctx, id) {
         tool: row.tool,
         examId,
         phase: reportCode(phase),
-        reason: reportCode(reason),
+        reason: reportReason(reason),
         items: detail?.items ?? [],
         total: detail?.tool.total ?? null,
         measured: detail?.tool.measured ?? null,
@@ -21621,8 +21631,8 @@ async function where(dir) {
     report.entries.push(entry);
   }
   if (inside2) {
-    const known5 = new Set(STATE_ENTRIES.map((spec) => spec.name));
-    report.others = (await readdir20(dir)).filter((name) => !known5.has(name)).sort();
+    const known6 = new Set(STATE_ENTRIES.map((spec) => spec.name));
+    report.others = (await readdir20(dir)).filter((name) => !known6.has(name)).sort();
   }
   return report;
 }

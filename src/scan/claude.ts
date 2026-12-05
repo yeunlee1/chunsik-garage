@@ -1,7 +1,7 @@
 // Claude Code의 지금 셋팅을 읽어 셋팅 사실로 낸다. 설정 층·지침·스킬·플러그인·MCP 서버·권한과 훅의 겉모양을 프로젝트 목록과 함께 본다. 값과 글은 메모리에서 쓰고 버린다(설계 7.2, 10, 11.3, 19.1)
 import { basename, join, relative } from "node:path";
 import { claudeHome, normalizePath } from "../adapters/claude/locate.ts";
-import { claudeJsonPath, readClaudeJson, type ClaudeJsonProject } from "./claude-json.ts";
+import { claudeJsonPath, readClaudeJson, type ClaudeJsonProject, type UsageTimes } from "./claude-json.ts";
 import { entryInfo, readJson } from "./fs.ts";
 import { hookFingerprint } from "../adapters/common/hook-fingerprint.ts";
 import { hookCommandStrings, hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";
@@ -30,6 +30,8 @@ export interface ScanInput {
   salt: string;
   /** 관리 정책 폴더. 주지 않으면 OS의 자리다(시험에서 바꾼다) */
   managedDir?: string;
+  /** 도구가 세는 집계(skillUsage·pluginUsage)를 판정 전에 바꿔 본다(2교시 시험 몫을 가른다). 파일은 고치지 않는다 */
+  usage?: (usage: { skillUsage: UsageTimes; pluginUsage: UsageTimes }) => { skillUsage: UsageTimes; pluginUsage: UsageTimes };
 }
 
 /** 설정을 합쳐 볼 맥락 하나. 전역(사용자 설정만)이거나 목록의 프로젝트 하나(사용자, 프로젝트, 로컬)다. 관리 정책은 늘 맨 위다. */
@@ -154,7 +156,8 @@ async function defaultCopySecrets(input: ScanInput): Promise<SecretFact[]> {
 export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFacts> {
   const home = claudeHome(input.env, input.homedir);
   const claudeJsonFile = claudeJsonPath(input.env, input.homedir);
-  const claudeJson = await readClaudeJson(claudeJsonFile);
+  const read = await readClaudeJson(claudeJsonFile);
+  const claudeJson = read.status === "ok" && input.usage !== undefined ? { ...read, ...input.usage({ skillUsage: read.skillUsage, pluginUsage: read.pluginUsage }) } : read;
   const userLayer = await readLayer(join(home, "settings.json"));
   const managedLayer = await readManagedLayer(input.managedDir ?? managedSettingsDir(input.platform));
   const userView = viewOf(userLayer.value);

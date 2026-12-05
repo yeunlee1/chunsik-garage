@@ -10,6 +10,8 @@ import type { Runner } from "../../src/practice/codex.ts";
 import type { Dialog, PolicyQuery } from "../../src/practice/consent.ts";
 import { practiceLink, runPracticeResult } from "../../src/commands/practice.ts";
 import { loadGroup, updateGroupRows } from "../../src/practice/group.ts";
+import { readOrigins } from "../../src/practice/origin.ts";
+import { usageKey } from "../../src/practice/usage-attribution.ts";
 import { loadExam, loadItems, planPath, takeFileLock, takePracticeLock, takeReportLock } from "../../src/practice/state.ts";
 import type { ManagedResult } from "../../src/practice/process.ts";
 import { DESK_FILE, requestPublic } from "../../src/practice/public.ts";
@@ -488,6 +490,8 @@ describe("두 도구 접수", () => {
   }
 
   it("각 도구 동의를 받아 순차로 실행하고 접수 번호 하나로 두 성적표를 연다", async () => {
+    // Claude 문항은 띄우기 전 전역 집계의 모습을 등록부에 남긴다(Codex 문항은 남기지 않는다)
+    await writeFile(join(home, ".claude.json"), JSON.stringify({ skillUsage: { fixture: { lastUsedAt: 1_700_000_000_000 } } }));
     const { group, command, launched, calls, claudeCalls, openReport, supervise, planned } = await twoTools();
     expect((await command(["start", "--group", group])).body.status).toBe("confirm_required");
     expect((await command(["policy", "--plan", planned.body.tools[0].planId, "--confirm"])).body.status).toBe("group_required");
@@ -500,6 +504,13 @@ describe("두 도구 접수", () => {
     expect(launched).toHaveLength(2);
     expect((await supervise(1)).body.status).toBe("done");
     expect(calls.codex).toEqual(["ledger", "queue", "settle"]);
+    const origins = await readOrigins(stateOf());
+    const snapshot = { status: "ok", skills: { [usageKey("fixture")]: 1_700_000_000_000 }, plugins: {} };
+    // 시험 시계가 고정이라 두 회차 번호의 시각이 같아 등록부의 차례는 번호 꼬리에 달렸다. 도구로 묶어 본다
+    expect(Object.fromEntries(origins.records.map((record) => [record.tool, record.entries.map((entry) => entry.usageBefore ?? null)]))).toEqual({
+      "claude-code": [snapshot, snapshot, snapshot],
+      codex: [null, null, null],
+    });
     const report = await command(["result", group, "--open"]);
     expect(report.body.rows).toEqual([
       expect.objectContaining({ tool: "claude-code", total: expect.any(Number), measured: 3, phase: "done" }),
@@ -551,6 +562,8 @@ describe("두 도구 접수", () => {
     context.env = { ...context.env, CLAUDE_CODE_MANAGED_SETTINGS_PATH: policyDir };
     const plan = await run(["practice", "plan", "--tools", "claude-code,codex", "--lang", "ko"], context);
     expect(plan.body.tools[0]).toMatchObject({ status: "planned", unsupported: null, tool: "claude-code" });
+    // 계획의 설정 칸은 시험 세션이 쓰는 권한 모드를 그대로 보인다(Codex 목록에 없다고 other로 바꾸지 않는다)
+    expect(plan.body.tools[0].settings.approval).toBe("acceptEdits");
     expect(plan.body.tools[0].text.notes).toEqual(expect.arrayContaining(["claude.ai 계정에 연결한 MCP는 확인하지 못함", "시험이 자동 허용하는 것은 문제 폴더 안의 파일 편집(만들기·옮기기·지우기 명령 포함)과 공식 시험 명령이고, 승인이 필요한 다른 도구는 거절함"]));
     // Codex 문구(샌드박스)는 Claude 행에 나오지 않는다
     expect(plan.body.tools[0].text.notes.join("\n")).not.toContain("샌드박스");
@@ -565,6 +578,24 @@ describe("두 도구 접수", () => {
     expect(asked).toEqual([["--version"], ["auth", "status"], ["-NoLogo", "-NoProfile"]]);
     expect(calls.dialogs).toEqual(["policy", "policy"]);
     expect(JSON.stringify(policy.body)).not.toContain("fixture@");
+  });
+
+  it("Codex 정책이 여러 이유로 미지원이면 접수 행과 성적표에 이유가 모두 남고, 모르는 코드가 섞이면 원문 대신 other다", async () => {
+    const answers = ["codex_version_unverified,sandbox_read_only", "codex_version_unverified,C:\\aq-fixture\\secret"];
+    const policyQuery: PolicyQuery = async () => ({ status: "unsupported", reason: answers.shift()! });
+    const { context } = setup("yes", { policyQuery });
+    // Codex 하나만이면 0.7.0 단독 계획이므로 두 도구 접수로 본다(Claude Code 실행 파일이 없어 그 행은 계획에서 미지원)
+    const plan = await run(["practice", "plan", "--tools", "claude-code,codex", "--lang", "ko"], context);
+    const policy = await run(["practice", "policy", "--group", plan.body.groupId, "--confirm"], context);
+    expect(policy.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({ tool: "codex", phase: "unsupported", reason: "codex_version_unverified,sandbox_read_only" })]));
+    const html = await readFile(join(stateOf(), "practice", "groups", plan.body.groupId, "report.html"), "utf8");
+    expect(html).toContain("이 Codex 버전은 아직 확인하지 않았습니다.");
+    expect(html).toContain("Codex 샌드박스가 읽기 전용이라 문제 폴더에 쓸 수 없습니다.");
+    expect(html).not.toContain("확인할 수 없는 상태입니다.");
+    const other = await run(["practice", "plan", "--tools", "claude-code,codex", "--lang", "ko"], context);
+    const odd = await run(["practice", "policy", "--group", other.body.groupId, "--confirm"], context);
+    expect(odd.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({ tool: "codex", phase: "unsupported", reason: "other" })]));
+    expect(JSON.stringify(odd.body)).not.toContain("aq-fixture");
   });
 
   it("Claude Code 기본 정책 조회가 버전·로그인·관리 정책 없음을 확인하면 그 행은 정책 확인 완료가 되고, 접속 주소를 바꾼 PC는 계획에서 막힌다", async () => {

@@ -9,8 +9,8 @@ import { makeWindows } from "../adapters/common/dates.ts";
 import { codexExclusion, readOrigins } from "../practice/origin.ts";
 import { createGroup, groupDir, groupReportPath, isGroupId, listGroups, loadGroup, newGroupId, updateGroupRows, type GroupRow, type PracticeGroup } from "../practice/group.ts";
 import { openInBrowser } from "./open.ts";
-import { practiceReportHtml, reportCode, type PracticeReportRow } from "../report/practice.ts";
-import { claudePolicyQuery } from "../practice/claude.ts";
+import { practiceReportHtml, reportCode, reportReason, type PracticeReportRow } from "../report/practice.ts";
+import { CLAUDE_PERMISSION_MODE, claudePolicyQuery } from "../practice/claude.ts";
 import { codexPolicyQuery, type Runner } from "../practice/codex.ts";
 import { defaultDialog, dialogRequest, runPolicyStep, runStartStep, START_CONSENT, policyConsent, type Dialog, type PolicyQuery } from "../practice/consent.ts";
 import { conditionsFrom, costCapEnforcement, expectedLoad, makeLocalPlan, parseCostCap, readLocalFacts, unsupportedReason, type LocalFacts, type PlanEnvironment } from "../practice/plan.ts";
@@ -93,6 +93,8 @@ async function currentFor(ctx: PracticeContext, plan: PlanRecord): Promise<{ fin
 /** 계획에 보이는 설정 값: 알려진 값이면 그대로, 아니면 other로 바꿔 원문(경로 같은 것)이 섞이지 않게 한다 */
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
 const APPROVALS = ["untrusted", "on-failure", "on-request", "never"];
+/** Claude Code 계획의 승인 칸은 시험 세션이 쓰는 권한 모드다 */
+const CLAUDE_APPROVALS = [CLAUDE_PERMISSION_MODE];
 const SANDBOXES = ["read-only", "workspace-write", "danger-full-access"];
 const REVIEWERS = ["user", "auto_review"];
 const WINDOWS_SANDBOXES = ["elevated", "unelevated", "mxc"];
@@ -134,7 +136,7 @@ async function planOne(ctx: PracticeContext, options: { tool: PracticeTool; maxC
     os: facts.os,
     executable: facts.executable.path === null ? null : facts.executable.path.replace(/^.*[\\/]/, ""),
     shell: { verifiedArgs: facts.shell.verifiedArgs, unverifiedArgs: facts.shell.unverifiedArgs },
-    settings: { status: facts.config.status, model: shown(facts.config.model, MODEL_SHAPE), effort: known(facts.config.effort, EFFORTS), approval: known(facts.config.approval, APPROVALS), sandbox: known(facts.config.sandbox, SANDBOXES), reviewer: known(facts.config.reviewer, REVIEWERS), windowsSandbox: known(facts.config.windowsSandbox, WINDOWS_SANDBOXES), mcpServers: facts.config.mcpServers, hooks: facts.config.hooks, allowRules: facts.config.allowRules, personalInstructions: facts.config.personalInstructions },
+    settings: { status: facts.config.status, model: shown(facts.config.model, MODEL_SHAPE), effort: known(facts.config.effort, EFFORTS), approval: known(facts.config.approval, options.tool === "claude-code" ? CLAUDE_APPROVALS : APPROVALS), sandbox: known(facts.config.sandbox, SANDBOXES), reviewer: known(facts.config.reviewer, REVIEWERS), windowsSandbox: known(facts.config.windowsSandbox, WINDOWS_SANDBOXES), mcpServers: facts.config.mcpServers, hooks: facts.config.hooks, allowRules: facts.config.allowRules, personalInstructions: facts.config.personalInstructions },
     policy: "pending",
     runs,
     load: { sessions: local.load.sessions, solveMinutes: local.load.solveMs / 60_000, totalMinutes: local.load.totalMs / 60_000, usage: local.load.usage },
@@ -401,7 +403,7 @@ export async function runPracticeResult(ctx: ViewContext, examId: string) {
     const until = summary === null ? null : expiryOf(summary.finishedAt);
     if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { examId: summary.examId, finishedAt: summary.finishedAt, tool: summary.tool, outcome: summary.outcome, examRulesVersion: summary.examRulesVersion, suiteVersion: summary.suiteVersion, summaryUntil: until.summaryUntil } };
     // 사유는 정해 둔 것만 싣는다(깨진 기록의 원문이 나가지 않게)
-    if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportCode(exam.reason) };
+    if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportReason(exam.reason) };
     return { status: exam.phase === "done" || exam.phase === "cancelled" ? "missing_result" : "in_progress", phase: exam.phase };
   }
   const expiry = expiryOf(result.finishedAt);
@@ -679,7 +681,7 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
       const next = group === null ? null : nextFor(group.groupId, row, plan?.conditions.policy.status === "checked");
       // 회차가 있었는데(행에 번호가 있거나 끝난 상태) 보관 기한이 지나 지워졌으면 기록 없음이다. 옛 행 상태나 다시 시작 명령으로 되살리지 않는다
       if (exam === undefined && (row.examId !== null || ["done", "unmeasured"].includes(row.status))) return { ...blank, phase: "missing", reason: null };
-      if (exam === undefined) return { ...blank, phase: reportCode(row.status), reason: reportCode(row.reason), next };
+      if (exam === undefined) return { ...blank, phase: reportCode(row.status), reason: reportReason(row.reason), next };
       const examId = exam.examId;
       const status = await runPracticeStatus(ctx, examId);
       const result = await runPracticeResult(ctx, examId);
@@ -702,7 +704,7 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
         tool: row.tool,
         examId,
         phase: reportCode(phase),
-        reason: reportCode(reason),
+        reason: reportReason(reason),
         items: detail?.items ?? [],
         total: detail?.tool.total ?? null,
         measured: detail?.tool.measured ?? null,

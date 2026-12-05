@@ -61,6 +61,17 @@ const states: Record<string, [string, string]> = {
   permission_mode_mismatch: ["시험 세션의 권한 모드가 달라 멈췄습니다.", "Stopped because the exam session ran in a different permission mode."],
   session_mismatch: ["시험 세션의 출력인지 확인하지 못해 멈췄습니다.", "Stopped because the output could not be confirmed as the exam session's."],
   codex_not_found: ["Codex 실행 파일을 찾을 수 없습니다.", "Codex could not be found."],
+  codex_version_unverified: ["이 Codex 버전은 아직 확인하지 않았습니다.", "This Codex version has not been verified yet."],
+  managed_disallows_never: ["관리 정책이 무인 승인(never)을 허용하지 않습니다.", "A managed policy does not allow unattended approval (never)."],
+  managed_disallows_sandbox: ["관리 정책이 지금 샌드박스 설정을 허용하지 않습니다.", "A managed policy does not allow the current sandbox setting."],
+  sandbox_unconfirmed: ["Codex 샌드박스 설정을 확인하지 못했습니다.", "Could not confirm the Codex sandbox setting."],
+  sandbox_read_only: ["Codex 샌드박스가 읽기 전용이라 문제 폴더에 쓸 수 없습니다.", "The Codex sandbox is read-only, so it cannot write to the task folder."],
+  sandbox_unknown: ["알 수 없는 Codex 샌드박스 설정입니다.", "Unrecognized Codex sandbox setting."],
+  auto_review_recomputes: ["자동 검토(auto_review)를 쓰면 무인 응시 설정을 확정할 수 없습니다.", "With auto review on, the unattended exam settings cannot be confirmed."],
+  reviewer_unconfirmed: ["승인 검토자 설정을 확인하지 못했습니다.", "Could not confirm the approval reviewer setting."],
+  reviewer_unknown: ["알 수 없는 승인 검토자 설정입니다.", "Unrecognized approval reviewer setting."],
+  windows_sandbox_unconfirmed: ["Windows 샌드박스 설정을 확인하지 못했습니다.", "Could not confirm the Windows sandbox setting."],
+  windows_sandbox_unknown: ["알 수 없는 Windows 샌드박스 설정입니다.", "Unrecognized Windows sandbox setting."],
   os_not_supported_yet: ["이 운영체제는 아직 지원하지 않습니다.", "This operating system is not supported yet."],
   windows_version_not_supported: ["이 Windows 버전은 지원하지 않습니다.", "This Windows version is not supported."],
   config_unreadable: ["설정 파일을 읽을 수 없습니다.", "Could not read the settings file."],
@@ -90,18 +101,35 @@ const states: Record<string, [string, string]> = {
   storage_error: ["상태를 저장하지 못했습니다.", "Could not save the state."],
   failed: ["확인하지 못했습니다.", "The check failed."],
   app_server_exit: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
+  spawn_failed: ["프로그램을 띄우지 못했습니다.", "Could not start the program."],
+  initialize_rejected: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
+  app_server_exited: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
+  app_server_timeout: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
+  app_server_cancelled: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
+  app_server_output_limit: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
+  app_server_callback_error: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
   request_rejected: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
   config_shape: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
   requirements_shape: ["정책을 확인하지 못했습니다.", "Could not check the policy."],
   other: ["확인할 수 없는 상태입니다.", "Unrecognized state."],
 };
 
-/** 성적표·결과 JSON에 싣는 상태·사유 코드. 정해 둔 것만 그대로 두고 나머지(깨진 기록의 원문 같은 것)는 other로 바꾼다 */
+const known = (code: string): boolean => Object.prototype.hasOwnProperty.call(states, code);
+
+/** 성적표·결과 JSON에 싣는 상태 코드. 정해 둔 것 하나일 때만 그대로 두고 나머지(깨진 기록의 원문 같은 것)는 other로 바꾼다 */
 export function reportCode(code: string): string;
 export function reportCode(code: string | null): string | null;
 export function reportCode(code: string | null): string | null {
   if (code === null) return null;
-  return Object.prototype.hasOwnProperty.call(states, code) ? code : "other";
+  return known(code) ? code : "other";
+}
+
+/** 성적표·결과 JSON에 싣는 사유 코드. 쉼표로 이은 여러 사유(Codex 정책)는 모두 정해 둔 것일 때만 그대로 두고 나머지는 other로 바꾼다 */
+export function reportReason(code: string): string;
+export function reportReason(code: string | null): string | null;
+export function reportReason(code: string | null): string | null {
+  if (code === null) return null;
+  return code.split(",").every(known) ? code : "other";
 }
 
 const style = `
@@ -161,7 +189,9 @@ const command = (text: string): string => '<code class="cmd">' + text.split(" ")
 export function practiceReportHtml({ id, asOf, lang, rows }: { id: string; asOf: string; lang: PracticeLang; rows: PracticeReportRow[] }): string {
   const ko = lang === "ko";
   const title = ko ? "2교시 실전 성적표" : "Practical exam results";
-  const phrase = (code: string) => (states[reportCode(code)] ?? states.other!)[ko ? 0 : 1];
+  const words = (codes: string) => codes.split(",").map((part) => (states[part] ?? states.other!)[ko ? 0 : 1]).join(" ");
+  const phrase = (code: string) => words(reportCode(code));
+  const reasonPhrase = (code: string) => words(reportReason(code));
   const number = (value: number) => value.toLocaleString(lang);
   const cards = rows.map(row => {
     const detail = row.expiry === null ? 0 : Date.parse(row.expiry.detailUntil);
@@ -170,7 +200,7 @@ export function practiceReportHtml({ id, asOf, lang, rows }: { id: string; asOf:
     const count = row.measured === null ? "" : (ko ? "측정 문항 " : "Items measured ") + row.measured + "/" + row.of;
     const progress = ACTIVE.includes(row.phase) && row.progress !== null
       ? (ko ? "처리한 문항 " : "Items processed ") + row.progress.done + "/" + row.progress.total : "";
-    const reason = row.reason === null ? "" : "<p>" + esc(phrase(row.reason)) + "</p>";
+    const reason = row.reason === null ? "" : "<p>" + esc(reasonPhrase(row.reason)) + "</p>";
     const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "응시 프로그램 종료 미확인 " + row.exitUnconfirmed + "문항" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
     // 앞 도구가 띄운 다른 프로그램이 남았을 수 있는 대기에서 보이는 명령은 그 위험을 받아들이고 잇는 명령이다
     const anyway = row.reason === "writer_exit_unconfirmed";

@@ -7,6 +7,7 @@ import * as linesModule from "../../src/adapters/common/lines.ts";
 import { gatherCheckupInput } from "../../src/commands/checkup-input.ts";
 import { runCheckup, type CheckupOptions } from "../../src/commands/checkup.ts";
 import { attachThread, finishOrigin, registerOrigin } from "../../src/practice/origin.ts";
+import { usageKey } from "../../src/practice/usage-attribution.ts";
 import { stateDir as stateDirOf } from "../../src/state/folder.ts";
 import { newState } from "../../src/state/state.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
@@ -103,14 +104,14 @@ const inputOptions = (home: string) => ({
   stateDir: stateDirOf(home),
 });
 
-/** Claude 시험 세션 기록(스킬을 부르고 토큰을 많이 쓴 대화)을 만든다 */
-async function claudeExamLog(home: string, id: string, cwd: string): Promise<Buffer> {
+/** Claude 시험 세션 기록(스킬을 부르고 토큰을 많이 쓴 대화)을 만든다. skill이 거짓이면 스킬을 부르지 않은 대화다 */
+async function claudeExamLog(home: string, id: string, cwd: string, skill = true): Promise<Buffer> {
   const dir = join(home, ".claude", "projects", "-exam");
   await mkdir(dir, { recursive: true });
   const path = join(dir, `${id}.jsonl`);
   const lines = [
     user({ at: T, content: "표식 과제", origin: "human", extra: { cwd } }),
-    assistant({ id: `${id}-a`, at: T, cwd, usage: { input: 500, cacheRead: 0, cacheWrite: 0, output: 50 }, content: [{ type: "tool_use", id: `${id}-t`, name: "Skill", input: { skill: "fixture" } }] }),
+    assistant({ id: `${id}-a`, at: T, cwd, usage: { input: 500, cacheRead: 0, cacheWrite: 0, output: 50 }, content: skill ? [{ type: "tool_use", id: `${id}-t`, name: "Skill", input: { skill: "fixture" } }] : [] }),
   ];
   await writeFile(path, lines.join(String.fromCharCode(10)) + String.fromCharCode(10));
   await utimes(path, FILE_TIME / 1000, FILE_TIME / 1000);
@@ -244,6 +245,93 @@ describe("1교시 점검과 2교시 시험 기록", () => {
     const clean = await gatherCheckupInput(inputOptions(exam));
     expect(clean.practice.attribution).toBe("clean");
     expect(clean.practice.claudeUsageTouched).toBeUndefined();
+  });
+
+  /** 시험용 스킬 하나를 깔고 전역 집계의 그 스킬 마지막 사용 시각을 적는다 */
+  async function fixtureSkill(home: string, lastUsedAt: number): Promise<void> {
+    await mkdir(join(home, ".claude", "skills", "fixture"), { recursive: true });
+    await writeFile(join(home, ".claude", "skills", "fixture", "SKILL.md"), "---\nname: fixture\ndescription: 시험용\n---\n본문\n");
+    await writeFile(join(home, ".claude.json"), JSON.stringify({ skillUsage: { fixture: { lastUsedAt } } }));
+  }
+  const before = (lastUsedAt: number) => ({ status: "ok" as const, skills: { [usageKey("fixture")]: lastUsedAt }, plugins: {} });
+  const fixtureTime = (gathered: Awaited<ReturnType<typeof gatherCheckupInput>>) => gathered.facts.claude.skills.find((skill) => skill.name === "fixture")?.usageLastUsedMs;
+  const OLD_USE = NOW - 40 * 86_400_000;
+
+  it("31일 전에 쓴 스킬을 시험이 오늘로 바꿔도(문항이 끝나기 전 점검) 시험 전 모습으로 시험 몫을 돌려 그 점검을 저장한다", async () => {
+    const exam = await generalHome("exam");
+    const ws = join(root, "tmp", "aq-practice-claude-ledger");
+    await claudeExamLog(exam, "c-run", ws);
+    await registerOrigin(stateDirOf(exam), EXAM, { item: "ledger", workspace: ws, marker: "m", registeredAt: T, usageBefore: before(OLD_USE) }, "claude-code", "c-run");
+    await fixtureSkill(exam, Date.parse(T) + 1000);
+    const gathered = await gatherCheckupInput(inputOptions(exam));
+    expect(gathered.practice.attribution).toBe("clean");
+    expect(gathered.practice.claudeUsageTouched).toBeUndefined();
+    expect(fixtureTime(gathered)).toBe(OLD_USE);
+    expect((await runCheckup(options(exam))).run.saved).toBe(true);
+    // 집계 원본은 고치지 않는다
+    expect(JSON.parse(await readFile(join(exam, ".claude.json"), "utf8"))).toEqual({ skillUsage: { fixture: { lastUsedAt: Date.parse(T) + 1000 } } });
+  });
+
+  it("시험 구간에 바뀐 스킬 시각은 어느 기록에도 그 스킬의 사용이 없으면 보류하고, 일반 기록에 사용이 있으면 그대로 센다", async () => {
+    const exam = await generalHome("exam");
+    const ws = join(root, "tmp", "aq-practice-claude-ledger");
+    // 시험은 그 스킬을 부르지 않았다
+    await claudeExamLog(exam, "c-run", ws, false);
+    await registerOrigin(stateDirOf(exam), EXAM, { item: "ledger", workspace: ws, marker: "m", registeredAt: T, usageBefore: before(OLD_USE) }, "claude-code", "c-run");
+    const at = Date.parse(T) + 1000;
+    await fixtureSkill(exam, at);
+    // 로그 없는 변경: 시각 변화만으로 시험 몫이라 정하지 않는다
+    expect((await gatherCheckupInput(inputOptions(exam))).practice).toMatchObject({ attribution: "unknown", claudeUsageTouched: true });
+    // 시험 구간에 일반 세션이 그 스킬을 불렀다(동시 일반 사용)
+    const path = join(exam, ".claude", "projects", "-work", "s2.jsonl");
+    const proj = join(root, "work");
+    await writeFile(path, `${[user({ at: T, content: "정리해 줘", origin: "human", extra: { cwd: proj } }), assistant({ id: "g1", at: T, cwd: proj, usage: { input: 10, cacheRead: 0, cacheWrite: 0, output: 5 }, content: [{ type: "tool_use", id: "g1-t", name: "Skill", input: { skill: "fixture" } }] })].join("\n")}\n`);
+    await utimes(path, FILE_TIME / 1000, FILE_TIME / 1000);
+    const counted = await gatherCheckupInput(inputOptions(exam));
+    expect(counted.practice.attribution).toBe("clean");
+    expect(fixtureTime(counted)).toBe(at);
+  });
+
+  it("다른 시험에서 그 스킬을 쓴 기록은 이번 시험 구간에 바뀐 시각의 근거가 아니라 보류한다", async () => {
+    const exam = await generalHome("exam");
+    const state = stateDirOf(exam);
+    // 이틀 전 시험 A의 문항은 그 스킬을 불렀다
+    const examA = "2026-11-09T11-00-00-000Z-0a0a0a";
+    const atA = Date.parse("2026-11-09T03:00:00Z");
+    const wsA = join(root, "tmp", "aq-practice-claude-ledger-a");
+    const logA = await claudeExamLog(exam, "c-a", wsA);
+    await registerOrigin(state, examA, { item: "ledger", workspace: wsA, marker: "ma", registeredAt: new Date(atA).toISOString(), usageBefore: before(OLD_USE) }, "claude-code", "c-a");
+    await finishOrigin(state, examA, "ledger", new Date(atA + 3_600_000).toISOString(), { bytes: logA.length, digest: createHash("sha256").update(logA).digest("hex") });
+    // 이번 시험 B의 문항은 그 스킬을 부르지 않았는데, B 구간에 시각이 바뀌었다
+    const ws = join(root, "tmp", "aq-practice-claude-ledger");
+    await claudeExamLog(exam, "c-b", ws, false);
+    await registerOrigin(state, EXAM, { item: "ledger", workspace: ws, marker: "mb", registeredAt: T, usageBefore: before(atA + 1000) }, "claude-code", "c-b");
+    await fixtureSkill(exam, Date.parse(T) + 1000);
+    const gathered = await gatherCheckupInput(inputOptions(exam));
+    expect(gathered.practice).toMatchObject({ attribution: "unknown", claudeUsageTouched: true });
+    expect((await runCheckup(options(exam))).run.saved).toBe(false);
+  });
+
+  it("다른 문항의 첫 안내 표식이 남은 사본은 그 폴더의 문항에서 쓴 것으로 보지 않아 보류한다", async () => {
+    const exam = await generalHome("exam");
+    const state = stateDirOf(exam);
+    const ws = join(root, "tmp", "aq-practice-claude-ledger");
+    // 이번 문항은 그 스킬을 부르지 않았다
+    await claudeExamLog(exam, "c-b", ws, false);
+    await registerOrigin(state, EXAM, { item: "ledger", workspace: ws, marker: "aq-exam-bbbb", registeredAt: T, usageBefore: before(OLD_USE) }, "claude-code", "c-b");
+    await registerOrigin(state, "2026-11-09T11-00-00-000Z-0a0a0a", { item: "ledger", workspace: join(root, "tmp", "aq-practice-other"), marker: "aq-exam-aaaa", registeredAt: "2026-11-09T03:00:00Z" }, "claude-code", "c-a");
+    // 다른 시험 문항의 기록(첫 안내에 그 문항의 표식)을 이름을 바꿔 이번 문항 폴더에서 이어 쓴 사본이 그 스킬을 불렀다
+    const dir = join(exam, ".claude", "projects", "-copy");
+    await mkdir(dir, { recursive: true });
+    const copy = join(dir, "copied.jsonl");
+    const lines = [
+      user({ at: T, content: "표식 aq-exam-aaaa 과제", origin: "human", extra: { cwd: ws } }),
+      assistant({ id: "cp-a", at: T, cwd: ws, usage: { input: 5, cacheRead: 0, cacheWrite: 0, output: 1 }, content: [{ type: "tool_use", id: "cp-t", name: "Skill", input: { skill: "fixture" } }] }),
+    ];
+    await writeFile(copy, lines.join(String.fromCharCode(10)) + String.fromCharCode(10));
+    await utimes(copy, FILE_TIME / 1000, FILE_TIME / 1000);
+    await fixtureSkill(exam, Date.parse(T) + 1000);
+    expect((await gatherCheckupInput(inputOptions(exam))).practice).toMatchObject({ attribution: "unknown", claudeUsageTouched: true });
   });
 
   it("시험 기록만 더한 홈의 점수·단계·관측·이력·상태는 대조군과 같다", async () => {

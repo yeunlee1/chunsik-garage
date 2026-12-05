@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { PROGRAM_VERSION } from "../version.ts";
 import type { PolicyQuery } from "./consent.ts";
 import { runManaged, type ManagedResult, type ManagedSpec } from "./process.ts";
+import { withoutParentSession } from "./session-env.ts";
 import type { PlanRecord } from "./types.ts";
 
 export type Runner = (spec: ManagedSpec) => Promise<ManagedResult>;
@@ -21,11 +22,8 @@ export function codexExecArgs(launch: CodexLaunch, dir: string): string[] {
   return [...launch.shellArgs, "exec", "-c", 'approval_policy="never"', "--cd", dir, "--json", "-"];
 }
 
-const cleanEnv = (env: NodeJS.ProcessEnv): Record<string, string> => {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) if (typeof value === "string") out[key] = value;
-  return out;
-};
+/** 풀이·정책 조회에 넘기는 환경. 이 명령을 띄운 Claude Code 세션과 실행기(Orca)의 연결 변수는 뺀다(평소 새 터미널의 codex에는 없는 값이다) */
+const cleanEnv = (env: NodeJS.ProcessEnv): Record<string, string> => withoutParentSession(env).env;
 
 /** codex --version의 버전. 읽지 못하면 null이다 */
 export async function codexVersion(launch: CodexLaunch, env: NodeJS.ProcessEnv, run: Runner = runManaged): Promise<string | null> {

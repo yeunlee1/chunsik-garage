@@ -11,8 +11,9 @@ import { launchOf, runCodexItem, type CodexUsage, type Runner } from "./codex.ts
 import { gradeItem, prepareHidden } from "./grade.ts";
 import { loadGroup } from "./group.ts";
 import { ITEM_KEYS, type PracticeItemKey } from "./item-keys.ts";
-import { attachThread, finishOrigin, readOrigins, registerOrigin } from "./origin.ts";
+import { attachThread, finishOrigin, readOrigins, registerOrigin, type UsageSnapshot } from "./origin.ts";
 import { BUDGETS } from "./process.ts";
+import { readUsageSnapshot } from "./usage-attribution.ts";
 import { PublicDesk, readLedger } from "./public.ts";
 import { scoreItem, scoreTool, type ItemEvidence, type ItemScore } from "./score.ts";
 import { freezeSubmission, readFrozen } from "./submission.ts";
@@ -44,6 +45,8 @@ export interface SupervisorDeps {
   makeSeed?: () => string;
   /** 문항이 끝났을 때 그 스레드 기록의 바이트와 그 앞부분의 SHA-256 */
   rolloutBytes?: (threadId: string) => Promise<{ bytes: number; digest: string } | null>;
+  /** Claude 문항을 띄우기 직전 전역 집계(~/.claude.json의 스킬·플러그인 사용 시각)의 모습을 읽는다(시험에서 바꿔 끼운다) */
+  usageSnapshot?: () => Promise<UsageSnapshot>;
   cancelPollMs?: number;
   now?: () => number;
   /** 숨은 사례 준비와 채점(시험에서 바꿔 끼운다) */
@@ -402,7 +405,7 @@ async function gradeRound(deps: SupervisorDeps, plan: PlanRecord, rounds: number
       const delivered = record?.deliveredAt ? Date.parse(record.deliveredAt) : Number.NaN;
       const last = record?.updatedAt ? Date.parse(record.updatedAt) : Number.NaN;
       const elapsedMs = Number.isFinite(delivered) && Number.isFinite(last) && last >= delivered ? last - delivered : null;
-      resultItems.push({ key, round, evidence, score: scoreItem(evidence), run: record?.run ?? null, elapsedMs });
+      resultItems.push({ key, round, evidence, score: scoreItem(evidence), run: comparableRun(record?.run ?? null, plan.conditions.tool), elapsedMs });
     }
   }
   await deps.crashAt?.("before_result", null);
@@ -438,6 +441,14 @@ type ItemOutcome = "frozen" | "unmeasured" | "cancelled" | "writer_remains" | "c
 /** 시험 세션이 스스로 멈춘 이유(다른 권한 모드·시험 세션의 출력인지 확인하지 못함). 마감과 겹쳐도 채점하지 않는다 */
 const HALT_REASONS: ReadonlySet<string> = new Set(["permission_mode_mismatch", "session_mismatch"]);
 
+/**
+ * 옛 개발 버전은 Claude 문항의 입력을 새 입력만으로 셌다(지금은 Codex처럼 캐시 포함 전체). 그 버전이 끝낸 문항을 이어 간 회차에서는
+ * 입력 기준 표시가 없는 Claude 문항의 사용량을 뜻이 달라 모름으로 두고 합계에 넣지 않는다(옛 기록에는 캐시 쓰기 값이 없어 전체를 되살릴 수 없다)
+ */
+function comparableRun(run: ItemRecord["run"] | null, tool: PracticeTool): ItemRecord["run"] | null {
+  return run && tool === "claude-code" && run.usage !== null && run.inputBasis !== "total" ? { ...run, usage: null } : run;
+}
+
 /** 기동 관문을 바로 잡지 못했을 때 기다렸다가 조건을 다시 보는 횟수. 넘으면 저장소가 바쁜 것으로 본다 */
 const GATE_RETRIES = 2;
 
@@ -466,7 +477,9 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, expected: string,
   await owned();
   const tool = plan.conditions.tool;
   const sessionId = tool === "claude-code" ? randomUUID() : null;
-  await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker, registeredAt: iso() }, tool, sessionId);
+  // Claude 시험은 전역 집계의 스킬·플러그인 마지막 사용 시각을 바꿀 수 있다. 띄우기 전 모습을 함께 등록해 1교시가 시험 몫을 가른다
+  const usageBefore = tool === "claude-code" ? await (deps.usageSnapshot ?? (() => readUsageSnapshot(deps.env, deps.homedir)))() : undefined;
+  await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker, registeredAt: iso(), ...(usageBefore === undefined ? {} : { usageBefore }) }, tool, sessionId);
   let record: ItemRecord = { examId: deps.examId, key, round, phase: "registered", updatedAt: iso(), reason: null, workspace: workspace.dir, itemToken, threadId: null, deliveredAt: null, frozen: null, run: null, launchedAt: null, writerPid: null };
   let chain: Promise<void> = Promise.resolve();
   const persist = (next: ItemRecord): Promise<void> => {
@@ -565,6 +578,8 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, expected: string,
         const delivered = Promise.all([owned().then(() => attachThread(deps.stateDir, deps.examId, key, id, round)), persist({ ...record, phase: "delivered", threadId: id, deliveredAt: iso(), updatedAt: iso() })]).then(async () => {
           if (!abort.signal.aborted) await desk.start(200);
         });
+        // 실패(잠금을 잃음 같은 것)는 실행이 끝난 뒤 writes를 기다리는 쪽이 받는다. 실행 중에 먼저 실패해도 처리되지 않은 오류로 새어 감독자 프로세스가 죽지 않게 받을 곳을 바로 붙인다
+        void delivered.catch(() => undefined);
         writes.push(delivered);
       },
     });
@@ -581,7 +596,7 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, expected: string,
 
   await owned();
   const cancelled = (await cancelAsked(deps, plan)) && !timedOut;
-  const runSummary = { outcome: timedOut ? "timeout" : run.managed.outcome, exitCode: run.managed.exit?.code ?? null, usage: run.usage, brokenLines: run.brokenLines, outputIncomplete: run.managed.outputIncomplete, unreaped: run.managed.unreaped, exited: run.managed.exit !== null && !run.managed.unreaped };
+  const runSummary = { outcome: timedOut ? "timeout" : run.managed.outcome, exitCode: run.managed.exit?.code ?? null, usage: run.usage, brokenLines: run.brokenLines, outputIncomplete: run.managed.outputIncomplete, unreaped: run.managed.unreaped, exited: run.managed.exit !== null && !run.managed.unreaped, ...(tool === "claude-code" ? { inputBasis: "total" as const } : {}) };
   const end = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir, tool))(threadId);
   await owned();
   await finishOrigin(deps.stateDir, deps.examId, key, iso(), end, round);

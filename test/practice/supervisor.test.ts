@@ -45,9 +45,9 @@ const conditions = (): PlanConditions => ({
   policy: { status: "checked", fingerprint: "e".repeat(64) },
 });
 
-async function startedExam(): Promise<{ examId: string; fingerprint: string }> {
+async function startedExam(over: Partial<PlanConditions> = {}): Promise<{ examId: string; fingerprint: string }> {
   const clock = { nowMs: Date.parse("2026-12-01T09:00:00Z") };
-  const plan = await createPlan(dir, conditions(), clock);
+  const plan = await createPlan(dir, { ...conditions(), ...over }, clock);
   await approvePlan(dir, plan.planId, "start", plan.fingerprint, clock);
   const started = await startExam(dir, { planId: plan.planId, fingerprint: plan.fingerprint }, clock);
   if (started.status !== "started") throw new Error("시작 실패");
@@ -130,6 +130,23 @@ function fakeCodex(examId: string, log: FakeLog, options: FakeOptions = {}): Run
     await writeFile(join(workdir, REPORT_FILE), JSON.stringify({ status: "complete", publicTests, reasons }));
     spec.onStdout?.(`${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 10, output_tokens: 20 } })}\n`);
     return managed(options.result?.[marker.item] ?? {});
+  };
+}
+
+/** 가짜 Claude Code: 가짜 Codex의 풀이를 그대로 쓰고 출력만 Claude 결과 이벤트로 바꾼다 */
+function fakeClaude(examId: string, log: FakeLog, usage: Record<string, number>, options: FakeOptions = {}): Runner {
+  const codex = fakeCodex(examId, log, options);
+  return async (spec) => {
+    const session = spec.args[spec.args.indexOf("--session-id") + 1]!;
+    return codex({
+      ...spec,
+      args: ["--cd", spec.cwd!],
+      onStdout: (line) => {
+        const event = JSON.parse(line) as { type: string };
+        if (event.type === "thread.started") spec.onStdout?.(`${JSON.stringify({ type: "system", subtype: "init", session_id: session, permissionMode: "acceptEdits" })}\n`);
+        if (event.type === "turn.completed") spec.onStdout?.(`${JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: session, usage })}\n`);
+      },
+    });
   };
 }
 
@@ -230,6 +247,33 @@ describe("감독자", () => {
       expect(queue.phase).toBe(point === "delivered" ? "unknown" : "graded");
     }, 60_000);
   }
+
+  it("옛 개발 버전이 새 입력만 센 Claude 문항을 이어 간 회차는 그 문항의 사용량을 모름으로 두고 합계에 넣지 않는다", async () => {
+    const { examId, fingerprint } = await startedExam({ tool: "claude-code", executable: { path: "C:/tools/claude.exe", version: "2.1.336", fingerprint: "a".repeat(64), shellArgs: [] } });
+    const log: FakeLog = { calls: [] };
+    const counts = { prepare: 0, grade: 0 };
+    const usage = { input_tokens: 1, cache_creation_input_tokens: 5, cache_read_input_tokens: 20, output_tokens: 3 };
+    const crashAt = (at: CrashPoint) => {
+      if (at === "before_result") throw new Error("crash");
+    };
+    await expect(superviseExam(deps(examId, fingerprint, { run: fakeClaude(examId, log, usage, { publicRequest: false }), crashAt, grader: fakeGrader(counts) }))).rejects.toThrow("crash");
+    const path = join(examDir(dir, examId), "items", "ledger.json");
+    const ledger = JSON.parse(await readFile(path, "utf8")) as { run: Record<string, unknown> };
+    expect(ledger.run).toMatchObject({ usage: { inputTokens: 26, cachedInputTokens: 20, outputTokens: 3 }, inputBasis: "total" });
+    // 첫 문항은 옛 개발 버전이 실행해 새 입력만 담았다(입력 기준 표시 없음)
+    const { inputBasis: _basis, ...oldRun } = ledger.run;
+    await writeFile(path, JSON.stringify({ ...ledger, run: { ...oldRun, usage: { inputTokens: 1, cachedInputTokens: 20, outputTokens: 3 } } }));
+    const outcome = await superviseExam(deps(examId, fingerprint, { run: fakeClaude(examId, log, usage, { publicRequest: false }), grader: fakeGrader(counts) }));
+    expect(outcome.status).toBe("done");
+    if (outcome.status !== "done") return;
+    expect(log.calls.map((call) => call.key)).toEqual(["ledger", "queue", "settle"]);
+    expect(outcome.result.items.map((item) => [item.key, item.run?.usage ?? null])).toEqual([
+      ["ledger", null],
+      ["queue", { inputTokens: 26, cachedInputTokens: 20, outputTokens: 3 }],
+      ["settle", { inputTokens: 26, cachedInputTokens: 20, outputTokens: 3 }],
+    ]);
+    expect(outcome.result.usage).toEqual({ inputTokens: 52, cachedInputTokens: 40, outputTokens: 6 });
+  }, 60_000);
 
   it("문항 기록이 깨졌으면 그 문항을 다시 보내지 않고 불명으로 두며, 작성자를 모르니 다음 문항을 멈춘다", async () => {
     const { examId, fingerprint } = await startedExam();
@@ -430,6 +474,29 @@ describe("감독자", () => {
     expect(existsSync(join(examDir(dir, examId), "frozen", "ledger"))).toBe(false);
     expect((await loadItems(dir, examId))[0]!.phase).not.toBe("frozen");
     expect(JSON.parse(await readFile(join(examDir(dir, examId), "supervisor.lock"), "utf8")).token).toBe("someone-else");
+  }, 30_000);
+
+  it("문항이 도는 동안 감독자 잠금을 잃어도 인도 기록의 실패가 처리되지 않은 오류로 새지 않고 lost로 끝낸다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", listener);
+    try {
+      // 스레드를 알리기 전에 다른 감독자가 잠금을 가져가고, 응시 CLI는 그 뒤로도 한동안 돈다(인도 기록이 실행 중에 실패한다)
+      const lostDuringRun: Runner = async (spec) => {
+        await writeFile(join(examDir(dir, examId), "supervisor.lock"), JSON.stringify({ pid: process.pid, token: "someone-else", at: "2026-12-01T09:00:00.000Z" }));
+        spec.onStdout?.(`${JSON.stringify({ type: "thread.started", thread_id: "019b0000-0000-7000-8000-000000000001" })}\n`);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return managed();
+      };
+      const outcome = await superviseExam(deps(examId, fingerprint, { run: lostDuringRun, grader: fakeGrader({ prepare: 0, grade: 0 }) }));
+      expect(outcome).toEqual({ status: "lost" });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", listener);
+    }
   }, 30_000);
 
   it("띄우기로 정한 뒤 들어온 취소는 기동 뒤에 적혀, 취소가 적힌 뒤에 기동된 문항은 없다", async () => {

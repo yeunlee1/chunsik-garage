@@ -168,6 +168,11 @@ describe("판단", () => {
     expect(judgeClaudePolicy({ version: "1.9.999", auth: AUTH_OK, managed: NONE }).reasons).toEqual(["claude_version_too_old"]);
   });
 
+  it("실기기로 응시한 2.1.336도 확인한 버전이라 경고가 없다", () => {
+    expect(VERIFIED_CLAUDE_VERSIONS).toEqual(expect.arrayContaining(["2.1.335", "2.1.336"]));
+    expect(judgeClaudePolicy({ version: "2.1.336", auth: AUTH_OK, managed: NONE })).toMatchObject({ supported: true, reasons: [], warnings: [] });
+  });
+
   it("미리 보기 버전은 확인한 버전으로 보지 않는다(같은 번호면 그보다 앞, 높은 번호면 경고)", () => {
     expect(judgeClaudePolicy({ version: "2.1.335-preview.1", auth: AUTH_OK, managed: NONE }).reasons).toEqual(["claude_version_too_old"]);
     expect(judgeClaudePolicy({ version: "2.1.336-beta", auth: AUTH_OK, managed: NONE })).toMatchObject({ supported: true, warnings: ["claude_version_unverified"] });
@@ -240,12 +245,20 @@ describe("응시 세션", () => {
     const specs: ManagedSpec[] = [];
     const threads: string[] = [];
     const ran = await runClaudeItem(options(itemRunner([{ type: "system", subtype: "hook_started", session_id: SESSION }, init("acceptEdits"), OK_RESULT], specs), { onThread: id => threads.push(id) }), SESSION, 'node "C:\\aq-fixture\\aq.mjs" practice public');
-    expect(ran).toMatchObject({ threadId: SESSION, completed: true, failed: null, usage: { inputTokens: 10, cachedInputTokens: 2, outputTokens: 3 } });
+    expect(ran).toMatchObject({ threadId: SESSION, completed: true, failed: null, usage: { inputTokens: 12, cachedInputTokens: 2, outputTokens: 3 } });
     expect(threads).toEqual([SESSION]);
     expect(specs[0]!.args).toEqual(["-p", "--session-id", SESSION, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--allowedTools", 'Bash(node "C:\\aq-fixture\\aq.mjs" practice public)']);
     expect(specs[0]!.env).toEqual(claudeEnv(PARENT_ENV));
     expect(specs[0]!.signal?.aborted).toBe(false);
     expect(JSON.stringify(ran)).not.toContain("raw ");
+  });
+
+  it("입력은 Codex처럼 캐시를 포함한 전체 입력(새 입력·캐시 쓰기·캐시 읽기)으로 세고, 캐시 쓰기 칸이 없으면 0, 모양이 틀리면 사용량을 모름으로 둔다", async () => {
+    const usageOf = async (usage: Record<string, unknown>) => (await runClaudeItem(options(itemRunner([init("acceptEdits"), { ...OK_RESULT, usage }], [])), SESSION, "node aq.mjs practice public")).usage;
+    expect(await usageOf({ input_tokens: 10, cache_creation_input_tokens: 5, cache_read_input_tokens: 2, output_tokens: 3 })).toEqual({ inputTokens: 17, cachedInputTokens: 2, outputTokens: 3 });
+    expect(await usageOf({ input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 3 })).toEqual({ inputTokens: 12, cachedInputTokens: 2, outputTokens: 3 });
+    expect(await usageOf({ input_tokens: 10, cache_creation_input_tokens: -1, cache_read_input_tokens: 2, output_tokens: 3 })).toBeNull();
+    expect(await usageOf({ input_tokens: 10, cache_creation_input_tokens: "5", cache_read_input_tokens: 2, output_tokens: 3 })).toBeNull();
   });
 
   it("평소 설정이 권한 모드를 바꿨거나 모드를 알리지 않으면 인도하지 않고 그 세션을 바로 멈추며 감독자에게 알린다", async () => {

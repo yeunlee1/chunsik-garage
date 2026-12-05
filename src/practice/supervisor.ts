@@ -578,6 +578,8 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, expected: string,
         const delivered = Promise.all([owned().then(() => attachThread(deps.stateDir, deps.examId, key, id, round)), persist({ ...record, phase: "delivered", threadId: id, deliveredAt: iso(), updatedAt: iso() })]).then(async () => {
           if (!abort.signal.aborted) await desk.start(200);
         });
+        // 실패(잠금을 잃음 같은 것)는 실행이 끝난 뒤 writes를 기다리는 쪽이 받는다. 실행 중에 먼저 실패해도 처리되지 않은 오류로 새어 감독자 프로세스가 죽지 않게 받을 곳을 바로 붙인다
+        void delivered.catch(() => undefined);
         writes.push(delivered);
       },
     });

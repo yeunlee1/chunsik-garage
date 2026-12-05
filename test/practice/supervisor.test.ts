@@ -476,6 +476,29 @@ describe("감독자", () => {
     expect(JSON.parse(await readFile(join(examDir(dir, examId), "supervisor.lock"), "utf8")).token).toBe("someone-else");
   }, 30_000);
 
+  it("문항이 도는 동안 감독자 잠금을 잃어도 인도 기록의 실패가 처리되지 않은 오류로 새지 않고 lost로 끝낸다", async () => {
+    const { examId, fingerprint } = await startedExam();
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", listener);
+    try {
+      // 스레드를 알리기 전에 다른 감독자가 잠금을 가져가고, 응시 CLI는 그 뒤로도 한동안 돈다(인도 기록이 실행 중에 실패한다)
+      const lostDuringRun: Runner = async (spec) => {
+        await writeFile(join(examDir(dir, examId), "supervisor.lock"), JSON.stringify({ pid: process.pid, token: "someone-else", at: "2026-12-01T09:00:00.000Z" }));
+        spec.onStdout?.(`${JSON.stringify({ type: "thread.started", thread_id: "019b0000-0000-7000-8000-000000000001" })}\n`);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return managed();
+      };
+      const outcome = await superviseExam(deps(examId, fingerprint, { run: lostDuringRun, grader: fakeGrader({ prepare: 0, grade: 0 }) }));
+      expect(outcome).toEqual({ status: "lost" });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", listener);
+    }
+  }, 30_000);
+
   it("띄우기로 정한 뒤 들어온 취소는 기동 뒤에 적혀, 취소가 적힌 뒤에 기동된 문항은 없다", async () => {
     const { examId, fingerprint } = await startedExam();
     const log: FakeLog = { calls: [] };

@@ -19246,6 +19246,7 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
         const delivered = Promise.all([owned().then(() => attachThread(deps.stateDir, deps.examId, key, id, round)), persist({ ...record, phase: "delivered", threadId: id, deliveredAt: iso3(), updatedAt: iso3() })]).then(async () => {
           if (!abort.signal.aborted) await desk.start(200);
         });
+        void delivered.catch(() => void 0);
         writes.push(delivered);
       }
     });

@@ -11,18 +11,20 @@ import type { ToolCoverage } from "../adapters/types.ts";
 import { collectClaude, unreadableCount, type ClaudeCollectResult, type ClaudeReadStats, type EvalClock } from "../collect/claude.ts";
 import { codexUnreadableCount, collectCodex, type CodexCollectResult, type CodexReadStats } from "../collect/codex.ts";
 import { codexExclusion, readOrigins, type OriginIndex } from "../practice/origin.ts";
-import { BUDGETS } from "../practice/process.ts";
+import { attributeUsage, claudeExamSpans, RECENT_USAGE_MS, usageUnattributed, type UsageAttribution } from "../practice/usage-attribution.ts";
 import type { PracticeTool } from "../practice/types.ts";
 import { collectGemini, type GeminiCollectResult } from "../collect/gemini.ts";
 import { collectWeb, type WebCollectResult } from "../collect/web.ts";
 import { WEB_COVERAGE, WEB_OBSERVATION } from "../adapters/web/observation.ts";
 import type { WebExportEntry } from "../state/web-exports.ts";
 import type { EvaluationInput } from "../core/evaluate.ts";
+import { usedSkillNames } from "../core/installs/signals.ts";
 import type { SelfIdentity } from "../core/installs/candidates.ts";
 import type { CollectedTool } from "../core/result/tools.ts";
 import { scanClaudeSetup } from "../scan/claude.ts";
 import { scanCodexSetup } from "../scan/codex.ts";
 import { scanGeminiSetup } from "../scan/gemini.ts";
+import type { UsageTimes } from "../scan/claude-json.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts, GeminiSetupFacts } from "../scan/types.ts";
 import type { StateFile } from "../state/state.ts";
 
@@ -60,7 +62,8 @@ export interface CheckupInput {
   /**
    * 2교시 시험 기록 가르기. unknown이면 시험과 일반 사용이 섞였거나(문항이 끝난 뒤 바뀐 시험 기록) 출처 등록부를 읽지 못했거나
    * 수집하는 동안 새 문항이 등록돼 관측·AQ에 시험이 섞였을 수 있으므로 저장하지 않는다.
-   * claudeUncertain은 Claude 시험 기록이 끝난 뒤 바뀐 것, registeredDuring은 수집하는 동안 새로 등록된 문항의 도구다
+   * claudeUncertain은 Claude 시험 기록이 끝난 뒤 바뀐 것, registeredDuring은 수집하는 동안 새로 등록된 문항의 도구다.
+   * claudeUsageTouched는 Claude 시험 구간에 바뀐 전역 집계 시각을 시험 몫과 가르지 못했고 그 열쇠가 판정에 쓰이는 설치에 닿는 것이다
    */
   practice: { attribution: "clean" | "unknown"; excludedRecords: number; mixedSessions: number; brokenOrigins: number; claudeUncertain?: boolean; registeredDuring?: PracticeTool[]; claudeUsageTouched?: boolean };
 }
@@ -109,30 +112,6 @@ function registeredDuring(before: OriginIndex | null, after: OriginIndex | null)
   return [...tools].sort();
 }
 
-/** 마지막 사용 시각을 판정에 쓰는 기간(30일)보다 하루 넉넉하게 본다 */
-const RECENT_USAGE_MS = 31 * 86_400_000;
-/** 응시 프로그램이 끝날 무렵 전역 집계를 쓰는 지연을 넉넉하게 본다 */
-const USAGE_MARGIN_MS = 60_000;
-
-/**
- * Claude 전역 집계(~/.claude.json)의 스킬·플러그인 마지막 사용 시각이 최근 30일 안이고 Claude 시험 문항이 돈 구간(등록부터 끝까지, 끝을 모르면 회차 상한까지)에 들면,
- * 그 시각은 시험이 바꿨을 수 있다. 시험 전 값을 알 근거가 없으므로 그 판정·E5·정비 후보와 AQ를 확정하지 않는다(설계 4·5)
- */
-function usageTouchedByExam(facts: ClaudeSetupFacts, origins: OriginIndex | null, nowMs: number): boolean {
-  const spans = (origins?.records ?? [])
-    .filter((record) => record.tool === "claude-code")
-    .flatMap((record) => record.entries)
-    .map((entry) => {
-      const from = Date.parse(entry.registeredAt);
-      const ended = entry.endedAt === null ? Number.NaN : Date.parse(entry.endedAt);
-      return { from, to: (Number.isFinite(ended) ? ended : from + BUDGETS.toolTotalMs) + USAGE_MARGIN_MS };
-    })
-    .filter((span) => Number.isFinite(span.from));
-  if (spans.length === 0) return false;
-  const times = [...facts.skills, ...facts.plugins].map((fact) => fact.usageLastUsedMs);
-  return times.some((at) => at !== null && at >= nowMs - RECENT_USAGE_MS && spans.some((span) => at >= span.from - USAGE_MARGIN_MS && at <= span.to));
-}
-
 export async function gatherCheckupInput(options: CheckupInputOptions): Promise<CheckupInput> {
   const collectOptions = { env: options.env, homedir: options.homedir, clock: options.clock, cacheDir: options.cacheDir, rescan: options.rescan };
   const origins = options.stateDir === undefined ? null : await readOrigins(options.stateDir);
@@ -159,6 +138,16 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
   }
 
   const sortedCwds = [...cwds].sort();
+  // Claude 시험이 전역 집계의 스킬·플러그인 마지막 사용 시각을 바꿨을 수 있다. 문항을 띄우기 전 모습과 시험·일반 기록으로 시험 몫을 띄우기 전 값으로 돌려 판정하고,
+  // 가르지 못한 열쇠가 판정에 쓰이는 설치에 닿으면 그 점검의 판정·E5·정비 후보와 AQ를 확정하지 않는다(설계 「Claude 지원 전에 해결할 것」). 집계 파일은 고치지 않는다
+  const spans = claudeExamSpans(origins, options.clock.nowMs);
+  let unattributed: UsageAttribution["unattributed"] = { skills: [], plugins: [] };
+  const evidence = { exam: new Set(claude.practice?.examSkills ?? []), general: usedSkillNames(claude.summaries, makeWindows(options.clock.nowMs, options.clock.timeZone)).inCollect };
+  const attribute = (usage: { skillUsage: UsageTimes; pluginUsage: UsageTimes }) => {
+    const attributed = attributeUsage(usage, spans, evidence, options.clock.nowMs - RECENT_USAGE_MS);
+    unattributed = attributed.unattributed;
+    return { skillUsage: attributed.skillUsage, pluginUsage: attributed.pluginUsage };
+  };
   const claudeFacts = await scanClaudeSetup({
     env: options.env,
     homedir: options.homedir,
@@ -168,6 +157,7 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
     claudeAiNames: [...claudeAiNames].sort(),
     salt: options.state.salt,
     ...(options.managedDir === undefined ? {} : { managedDir: options.managedDir }),
+    ...(spans.length === 0 ? {} : { usage: attribute }),
   });
   const codexFacts = await scanCodexSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: sortedCwds, salt: options.state.salt });
   const geminiFacts = await scanGeminiSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: sortedCwds, salt: options.state.salt });
@@ -247,7 +237,7 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
   const originsAfter = options.stateDir === undefined ? null : await readOrigins(options.stateDir);
   const during = registeredDuring(origins, originsAfter);
   const claudeUncertain = claude.practice?.uncertain === true;
-  const usageTouched = usageTouchedByExam(claudeFacts, originsAfter ?? origins, options.clock.nowMs);
+  const usageTouched = usageUnattributed(claudeFacts, unattributed);
   const brokenOrigins = Math.max(origins?.broken.length ?? 0, originsAfter?.broken.length ?? 0);
   const practice = {
     attribution: brokenOrigins > 0 || codex.practice.mixedSessions > 0 || claudeUncertain || during.length > 0 || usageTouched ? ("unknown" as const) : ("clean" as const),

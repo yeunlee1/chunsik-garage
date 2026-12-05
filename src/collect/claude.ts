@@ -54,7 +54,8 @@ export interface ClaudeCollectResult {
   read: ClaudeReadStats;
   visibleFrom: LocalDate | null;
   overlappingSessions: number;
-  practice?: { excluded: number; uncertain: boolean };
+  /** 2교시 시험 기록을 가른 결과. examSkills는 시험 세션에서 사용 신호가 있었던 스킬 이름이다(전역 집계의 바뀐 시각을 시험 몫으로 가를 근거) */
+  practice?: { excluded: number; uncertain: boolean; examSkills?: string[] };
 }
 
 export const CLAUDE_PARSER_ID = `claude-code@${CLAUDE_PARSER_VERSION}`;
@@ -122,6 +123,27 @@ async function hasMarker(path: string, size: number, markers: readonly string[])
   return whole ? "no" : "unknown";
 }
 
+/** 요약에서 사용 신호(스킬 도구 호출·귀속·사람이 친 슬래시 명령·주입)가 있었던 스킬 이름. core의 usedSkillNames와 같은 신호다 */
+function signaledSkills(summary: SessionSummary): string[] {
+  return Object.values(summary.days).flatMap((day) =>
+    Object.keys(day.skillSignals).filter((name) => {
+      const counts = day.skillSignals[name]!;
+      return counts.tool + counts.attribution + counts.slash + counts.injected > 0;
+    }),
+  );
+}
+
+/** 이름으로 가른 시험 기록을 읽어 쓴 스킬 이름만 낸다(요약은 세지 않는다). 읽지 못하면 근거가 없는 것이다 */
+async function examSkillNames(file: LogFile, options: CollectOptions): Promise<string[]> {
+  try {
+    const parser = new ClaudeSessionParser({ sessionId: file.sessionId, kind: file.kind, parentSessionId: file.parentSessionId, timeZone: options.clock.timeZone });
+    const outcome = await readLines(file.path, options.clock.nowMs, { line: (text) => parser.line(text), tooLong: (found) => parser.tooLong(found) }, { markers: CLAUDE_USAGE_MARKERS });
+    return signaledSkills(parser.finish(outcome.tail, outcome.inProgress));
+  } catch {
+    return [];
+  }
+}
+
 /** 읽지 못한 파일의 경로에서 시험 세션을 찾는다(하위 세션은 부모 폴더 이름으로) */
 function examOfPath(path: string, byId: ReadonlyMap<string, OriginEntry>): OriginEntry | undefined {
   const dir = dirname(path);
@@ -155,6 +177,7 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
   let uncertain = false;
   let byName = 0;
   const ordinary: LogFile[] = [];
+  const examSkills = new Set<string>();
   for (const file of list.files) {
     const entry = byId.get(file.parentSessionId ?? file.sessionId);
     if (entry === undefined) {
@@ -163,6 +186,7 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
     }
     byName++;
     if (await changedAfterEnd(file, entry)) uncertain = true;
+    for (const name of await examSkillNames(file, options)) examSkills.add(name);
   }
   // 크기도 보지 못한 시험 기록은 빼되, 끝난 문항이면 끝난 뒤 바뀌었는지 알 수 없다
   const unreadableFiles: string[] = [];
@@ -206,7 +230,8 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
     return true;
   };
   const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options, byContent);
-  return { ...result, practice: { excluded: byName + (result.practice?.excluded ?? 0), uncertain: uncertain || copied > 0 || undecided > 0 } };
+  for (const name of result.practice?.examSkills ?? []) examSkills.add(name);
+  return { ...result, practice: { excluded: byName + (result.practice?.excluded ?? 0), uncertain: uncertain || copied > 0 || undecided > 0, examSkills: [...examSkills].sort() } };
 }
 
 /** 파일 목록을 받아 모은다. 목록의 차례와 상관없이 정규화한 경로 차례로 읽고 낸다. */
@@ -223,6 +248,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
   let inProgress = 0;
   let examFiles = 0;
   let examBytes = 0;
+  const examSkills = new Set<string>();
   const markUnreadable = (path: string, size: number): void => {
     unreadableFiles.push(path);
     unreadableFileBytes += size;
@@ -231,6 +257,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
     if (exam === undefined || !(await exam(summary, file))) return false;
     examFiles++;
     examBytes += file.size;
+    for (const name of signaledSkills(summary)) examSkills.add(name);
     return true;
   };
 
@@ -312,7 +339,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
     },
     visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]!),
     overlappingSessions: overlappingSessions(summaries),
-    ...(exam === undefined ? {} : { practice: { excluded: examFiles, uncertain: false } }),
+    ...(exam === undefined ? {} : { practice: { excluded: examFiles, uncertain: false, examSkills: [...examSkills].sort() } }),
   };
 }
 

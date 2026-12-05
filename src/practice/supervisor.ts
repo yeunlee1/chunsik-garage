@@ -11,8 +11,9 @@ import { launchOf, runCodexItem, type CodexUsage, type Runner } from "./codex.ts
 import { gradeItem, prepareHidden } from "./grade.ts";
 import { loadGroup } from "./group.ts";
 import { ITEM_KEYS, type PracticeItemKey } from "./item-keys.ts";
-import { attachThread, finishOrigin, readOrigins, registerOrigin } from "./origin.ts";
+import { attachThread, finishOrigin, readOrigins, registerOrigin, type UsageSnapshot } from "./origin.ts";
 import { BUDGETS } from "./process.ts";
+import { readUsageSnapshot } from "./usage-attribution.ts";
 import { PublicDesk, readLedger } from "./public.ts";
 import { scoreItem, scoreTool, type ItemEvidence, type ItemScore } from "./score.ts";
 import { freezeSubmission, readFrozen } from "./submission.ts";
@@ -44,6 +45,8 @@ export interface SupervisorDeps {
   makeSeed?: () => string;
   /** 문항이 끝났을 때 그 스레드 기록의 바이트와 그 앞부분의 SHA-256 */
   rolloutBytes?: (threadId: string) => Promise<{ bytes: number; digest: string } | null>;
+  /** Claude 문항을 띄우기 직전 전역 집계(~/.claude.json의 스킬·플러그인 사용 시각)의 모습을 읽는다(시험에서 바꿔 끼운다) */
+  usageSnapshot?: () => Promise<UsageSnapshot>;
   cancelPollMs?: number;
   now?: () => number;
   /** 숨은 사례 준비와 채점(시험에서 바꿔 끼운다) */
@@ -474,7 +477,9 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, expected: string,
   await owned();
   const tool = plan.conditions.tool;
   const sessionId = tool === "claude-code" ? randomUUID() : null;
-  await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker, registeredAt: iso() }, tool, sessionId);
+  // Claude 시험은 전역 집계의 스킬·플러그인 마지막 사용 시각을 바꿀 수 있다. 띄우기 전 모습을 함께 등록해 1교시가 시험 몫을 가른다
+  const usageBefore = tool === "claude-code" ? await (deps.usageSnapshot ?? (() => readUsageSnapshot(deps.env, deps.homedir)))() : undefined;
+  await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker, registeredAt: iso(), ...(usageBefore === undefined ? {} : { usageBefore }) }, tool, sessionId);
   let record: ItemRecord = { examId: deps.examId, key, round, phase: "registered", updatedAt: iso(), reason: null, workspace: workspace.dir, itemToken, threadId: null, deliveredAt: null, frozen: null, run: null, launchedAt: null, writerPid: null };
   let chain: Promise<void> = Promise.resolve();
   const persist = (next: ItemRecord): Promise<void> => {

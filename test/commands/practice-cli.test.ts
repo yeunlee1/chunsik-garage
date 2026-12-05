@@ -10,6 +10,8 @@ import type { Runner } from "../../src/practice/codex.ts";
 import type { Dialog, PolicyQuery } from "../../src/practice/consent.ts";
 import { practiceLink, runPracticeResult } from "../../src/commands/practice.ts";
 import { loadGroup, updateGroupRows } from "../../src/practice/group.ts";
+import { readOrigins } from "../../src/practice/origin.ts";
+import { usageKey } from "../../src/practice/usage-attribution.ts";
 import { loadExam, loadItems, planPath, takeFileLock, takePracticeLock, takeReportLock } from "../../src/practice/state.ts";
 import type { ManagedResult } from "../../src/practice/process.ts";
 import { DESK_FILE, requestPublic } from "../../src/practice/public.ts";
@@ -488,6 +490,8 @@ describe("두 도구 접수", () => {
   }
 
   it("각 도구 동의를 받아 순차로 실행하고 접수 번호 하나로 두 성적표를 연다", async () => {
+    // Claude 문항은 띄우기 전 전역 집계의 모습을 등록부에 남긴다(Codex 문항은 남기지 않는다)
+    await writeFile(join(home, ".claude.json"), JSON.stringify({ skillUsage: { fixture: { lastUsedAt: 1_700_000_000_000 } } }));
     const { group, command, launched, calls, claudeCalls, openReport, supervise, planned } = await twoTools();
     expect((await command(["start", "--group", group])).body.status).toBe("confirm_required");
     expect((await command(["policy", "--plan", planned.body.tools[0].planId, "--confirm"])).body.status).toBe("group_required");
@@ -500,6 +504,13 @@ describe("두 도구 접수", () => {
     expect(launched).toHaveLength(2);
     expect((await supervise(1)).body.status).toBe("done");
     expect(calls.codex).toEqual(["ledger", "queue", "settle"]);
+    const origins = await readOrigins(stateOf());
+    const snapshot = { status: "ok", skills: { [usageKey("fixture")]: 1_700_000_000_000 }, plugins: {} };
+    // 시험 시계가 고정이라 두 회차 번호의 시각이 같아 등록부의 차례는 번호 꼬리에 달렸다. 도구로 묶어 본다
+    expect(Object.fromEntries(origins.records.map((record) => [record.tool, record.entries.map((entry) => entry.usageBefore ?? null)]))).toEqual({
+      "claude-code": [snapshot, snapshot, snapshot],
+      codex: [null, null, null],
+    });
     const report = await command(["result", group, "--open"]);
     expect(report.body.rows).toEqual([
       expect.objectContaining({ tool: "claude-code", total: expect.any(Number), measured: 3, phase: "done" }),

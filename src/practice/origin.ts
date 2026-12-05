@@ -2,6 +2,7 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
+import { isDateMs } from "../scan/claude-json.ts";
 import { writeDurable } from "../tune/work.ts";
 import { isItemKey, type PracticeItemKey } from "./item-keys.ts";
 import { isPracticeTool, type PracticeTool } from "./types.ts";
@@ -24,6 +25,16 @@ export interface OriginEntry {
   endBytes: number | null;
   /** 끝났을 때 기록 앞부분(endBytes까지)의 SHA-256. 이것이 맞을 때만 뒤를 일반 재개로 나눈다 */
   endDigest?: string | null;
+  /** Claude 문항을 띄우기 직전 전역 집계의 모습. 없으면(Codex 문항, 이 칸 전의 기록) 시험 구간에 바뀐 집계 시각을 가르지 못한다 */
+  usageBefore?: UsageSnapshot;
+}
+
+/** Claude Code 전역 집계(~/.claude.json의 skillUsage·pluginUsage)의 모습. 열쇠는 집계 이름의 지문(SHA-256)이고 값은 마지막 사용 시각(시각을 읽을 수 없으면 null)이다 */
+export interface UsageSnapshot {
+  /** 집계 파일을 읽은 상태. ok와 missing(파일 없음)일 때만 아래 열쇠가 그때의 전부다 */
+  status: "ok" | "missing" | "unparsable" | "unreadable";
+  skills: Record<string, number | null>;
+  plugins: Record<string, number | null>;
 }
 
 export interface OriginRecord {
@@ -35,13 +46,22 @@ export interface OriginRecord {
 const originsDir = (stateDir: string): string => join(practiceDir(stateDir), "origins");
 const originPath = (stateDir: string, examId: string): string => join(originsDir(stateDir), `${examId}.json`);
 
+const SNAPSHOT_STATUS: ReadonlySet<string> = new Set(["ok", "missing", "unparsable", "unreadable"]);
+const isTimes = (value: unknown): value is Record<string, number | null> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) && Object.entries(value).every(([key, at]) => /^[0-9a-f]{64}$/.test(key) && (at === null || isDateMs(at)));
+const isSnapshot = (value: unknown): value is UsageSnapshot => {
+  const snapshot = value as UsageSnapshot | null;
+  return typeof snapshot === "object" && snapshot !== null && SNAPSHOT_STATUS.has(snapshot.status) && isTimes(snapshot.skills) && isTimes(snapshot.plugins);
+};
+
 const isEntry = (value: unknown): value is OriginEntry => {
   const entry = value as OriginEntry | null;
   return (
     typeof entry === "object" && entry !== null && isItemKey(entry.item) && typeof entry.workspace === "string" && typeof entry.marker === "string" && typeof entry.registeredAt === "string" &&
     (entry.threadId === null || typeof entry.threadId === "string") && (entry.endedAt === null || typeof entry.endedAt === "string") &&
     (entry.endBytes === undefined || entry.endBytes === null || (Number.isInteger(entry.endBytes) && entry.endBytes >= 0)) &&
-    (entry.endDigest === undefined || entry.endDigest === null || (typeof entry.endDigest === "string" && /^[0-9a-f]{64}$/.test(entry.endDigest)))
+    (entry.endDigest === undefined || entry.endDigest === null || (typeof entry.endDigest === "string" && /^[0-9a-f]{64}$/.test(entry.endDigest))) &&
+    (entry.usageBefore === undefined || isSnapshot(entry.usageBefore))
   );
 };
 

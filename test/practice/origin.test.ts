@@ -79,6 +79,28 @@ describe("출처 등록부", () => {
     expect(insideWorkspace(join(root, "ws", "src"), exclusion.workspaces)).toBe(true);
     expect(insideWorkspace(`${join(root, "ws")}-other`, exclusion.workspaces)).toBe(false);
   });
+
+  it("Claude 문항을 띄우기 전 전역 집계의 모습을 남기고, 그 모양이 틀리면 등록부를 읽지 못한 것으로 본다", async () => {
+    const dir = stateDir(root);
+    const examId = "2026-12-01T09-00-00-000Z-0b0b0b";
+    const usageBefore = { status: "ok" as const, skills: { ["a".repeat(64)]: 1_700_000_000_000, ["b".repeat(64)]: null }, plugins: {} };
+    await registerOrigin(dir, examId, { item: "ledger", workspace: join(root, "ws"), marker: "m1", registeredAt: T, usageBefore }, "claude-code", "c1");
+    await finishOrigin(dir, examId, "ledger", "2026-11-11T13:00:00Z");
+    expect((await readOrigins(dir)).records[0]!.entries[0]!.usageBefore).toEqual(usageBefore);
+    const path = join(dir, "practice", "origins", `${examId}.json`);
+    const stored = JSON.parse(await readFile(path, "utf8")) as { entries: Record<string, unknown>[] };
+    for (const bad of [
+      { ...usageBefore, status: "fine" },
+      { ...usageBefore, skills: { "skill-name": 1 } },
+      { ...usageBefore, plugins: { ["c".repeat(64)]: "yesterday" } },
+      { ...usageBefore, skills: [] },
+      { status: "ok", skills: {} },
+      null,
+    ]) {
+      await writeFile(path, JSON.stringify({ ...stored, entries: [{ ...stored.entries[0], usageBefore: bad }] }));
+      expect(await readOrigins(dir)).toEqual({ records: [], broken: [examId] });
+    }
+  });
 });
 
 describe("수집 전 가르기", () => {

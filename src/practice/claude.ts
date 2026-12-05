@@ -237,8 +237,10 @@ export async function runClaudeItem(options: ItemOptions & { onHalt?: () => void
     resultSeen = true;
     state.completed = state.failed === null;
     const usage = event.usage as Record<string, unknown> | null | undefined;
-    if (usage && tokens(usage.input_tokens) && tokens(usage.output_tokens) && tokens(usage.cache_read_input_tokens)) {
-      state.usage = { inputTokens: usage.input_tokens, cachedInputTokens: usage.cache_read_input_tokens, outputTokens: usage.output_tokens };
+    // 입력은 Codex처럼 캐시를 포함한 전체 입력으로 센다(새 입력 + 캐시 쓰기 + 캐시 읽기). 캐시 쓰기 칸이 없으면 0이다
+    const written = usage?.cache_creation_input_tokens === undefined ? 0 : usage.cache_creation_input_tokens;
+    if (usage && tokens(usage.input_tokens) && tokens(usage.output_tokens) && tokens(usage.cache_read_input_tokens) && tokens(written)) {
+      state.usage = { inputTokens: usage.input_tokens + written + usage.cache_read_input_tokens, cachedInputTokens: usage.cache_read_input_tokens, outputTokens: usage.output_tokens };
     }
   };
   let managed: Awaited<ReturnType<Runner>>;

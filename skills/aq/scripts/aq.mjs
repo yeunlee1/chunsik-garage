@@ -16593,8 +16593,9 @@ async function runClaudeItem(options, sessionId, officialPublicCommand) {
     resultSeen = true;
     state.completed = state.failed === null;
     const usage2 = event.usage;
-    if (usage2 && tokens(usage2.input_tokens) && tokens(usage2.output_tokens) && tokens(usage2.cache_read_input_tokens)) {
-      state.usage = { inputTokens: usage2.input_tokens, cachedInputTokens: usage2.cache_read_input_tokens, outputTokens: usage2.output_tokens };
+    const written = usage2?.cache_creation_input_tokens === void 0 ? 0 : usage2.cache_creation_input_tokens;
+    if (usage2 && tokens(usage2.input_tokens) && tokens(usage2.output_tokens) && tokens(usage2.cache_read_input_tokens) && tokens(written)) {
+      state.usage = { inputTokens: usage2.input_tokens + written + usage2.cache_read_input_tokens, cachedInputTokens: usage2.cache_read_input_tokens, outputTokens: usage2.output_tokens };
     }
   };
   let managed;

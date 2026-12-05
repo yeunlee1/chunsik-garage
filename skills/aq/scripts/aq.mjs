@@ -11133,8 +11133,8 @@ async function hasMarker(path, size, markers) {
     const content = message.content;
     const texts = typeof content === "string" ? [content] : Array.isArray(content) ? content.flatMap((block) => typeof block === "object" && block !== null && block.type === "text" && typeof block.text === "string" ? [block.text] : []) : [];
     if (texts.length === 0) continue;
-    const found = markers.find((marker2) => texts.some((value) => value.includes(marker2)));
-    if (found !== void 0) return { marker: found };
+    const found = markers.filter((marker2) => texts.some((value) => value.includes(marker2)));
+    if (found.length > 0) return { markers: found };
     if (++seen >= 3) return "no";
   }
   return whole ? "no" : "unknown";
@@ -11166,7 +11166,16 @@ async function collectClaude(options) {
   const keyOf2 = /* @__PURE__ */ new Map();
   for (const record of (options.practice?.records ?? []).filter((record2) => record2.tool === "claude-code")) for (const entry of record.entries) keyOf2.set(entry, originEntryKey(record.examId, entry));
   const entries = [...keyOf2.keys()];
+  const entriesBy = (pick) => {
+    const found = /* @__PURE__ */ new Map();
+    for (const entry of entries) {
+      const value = pick(entry);
+      if (value !== null && value !== "") found.set(value, [...found.get(value) ?? [], entry]);
+    }
+    return found;
+  };
   const byId = new Map(entries.filter((entry) => entry.threadId !== null).map((entry) => [entry.threadId, entry]));
+  const withId = entriesBy((entry) => entry.threadId);
   const list = await listClaudeFiles(home, options.rescan ? null : windows.collectStartLowerBoundMs, byId.size === 0 ? void 0 : (id) => byId.has(id));
   if (entries.length === 0) return collectFromList(home, list, options);
   const changedAfterEnd = async (file, entry) => {
@@ -11183,9 +11192,10 @@ async function collectClaude(options) {
   let byName2 = 0;
   const ordinary = [];
   const examSkills = /* @__PURE__ */ new Map();
-  const noteSkills = (entry, names2) => {
-    const key = entry === void 0 ? void 0 : keyOf2.get(entry);
-    if (key === void 0 || names2.length === 0) return;
+  const noteSkills = (candidates, names2) => {
+    const keys = new Set(candidates.map((entry) => keyOf2.get(entry)));
+    const [key] = keys;
+    if (keys.size !== 1 || key === void 0 || names2.length === 0) return;
     const found = examSkills.get(key) ?? /* @__PURE__ */ new Set();
     for (const name of names2) found.add(name);
     examSkills.set(key, found);
@@ -11198,7 +11208,7 @@ async function collectClaude(options) {
     }
     byName2++;
     if (await changedAfterEnd(file, entry)) uncertain = true;
-    noteSkills(entry, await examSkillNames(file, options));
+    noteSkills(withId.get(file.parentSessionId ?? file.sessionId) ?? [], await examSkillNames(file, options));
   }
   const unreadableFiles = [];
   for (const path of list.unreadableFiles) {
@@ -11216,9 +11226,10 @@ async function collectClaude(options) {
     const at = Date.parse(entry.registeredAt);
     if (Number.isFinite(at)) since.set(entry.workspace, at);
   }
-  const markers = entries.map((entry) => entry.marker).filter((marker2) => marker2 !== "");
-  const byWorkspace = new Map(entries.map((entry) => [entry.workspace, entry]));
-  const byMarker = new Map(entries.filter((entry) => entry.marker !== "").map((entry) => [entry.marker, entry]));
+  const withWorkspace = entriesBy((entry) => entry.workspace);
+  const withMarker = entriesBy((entry) => entry.marker);
+  const markers = [...withMarker.keys()];
+  const markedEntries = (found) => found.flatMap((marker2) => withMarker.get(marker2) ?? []);
   const earliest = Math.min(...since.values());
   let copied = 0;
   let undecided = 0;
@@ -11228,7 +11239,11 @@ async function collectClaude(options) {
     if (root !== null) {
       const at = since.get(root);
       const exam = at === void 0 || file.mtimeMs >= at - REGISTER_MARGIN_MS;
-      if (exam) noteSkills(byWorkspace.get(root), signaledSkills(summary));
+      const names2 = exam ? signaledSkills(summary) : [];
+      if (names2.length > 0) {
+        const found2 = await hasMarker(file.path, file.size, markers);
+        if (found2 !== "unknown") noteSkills([...withWorkspace.get(root) ?? [], ...found2 === "no" ? [] : markedEntries(found2.markers)], names2);
+      }
       return exam;
     }
     if (summary.cwd !== null && !recent(file)) return false;
@@ -11239,7 +11254,7 @@ async function collectClaude(options) {
     }
     if (found === "no") return false;
     if (summary.cwd !== null) copied++;
-    noteSkills(byMarker.get(found.marker), signaledSkills(summary));
+    noteSkills(markedEntries(found.markers), signaledSkills(summary));
     return true;
   };
   const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options, byContent2);

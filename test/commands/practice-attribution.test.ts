@@ -312,6 +312,28 @@ describe("1교시 점검과 2교시 시험 기록", () => {
     expect((await runCheckup(options(exam))).run.saved).toBe(false);
   });
 
+  it("다른 문항의 첫 안내 표식이 남은 사본은 그 폴더의 문항에서 쓴 것으로 보지 않아 보류한다", async () => {
+    const exam = await generalHome("exam");
+    const state = stateDirOf(exam);
+    const ws = join(root, "tmp", "aq-practice-claude-ledger");
+    // 이번 문항은 그 스킬을 부르지 않았다
+    await claudeExamLog(exam, "c-b", ws, false);
+    await registerOrigin(state, EXAM, { item: "ledger", workspace: ws, marker: "aq-exam-bbbb", registeredAt: T, usageBefore: before(OLD_USE) }, "claude-code", "c-b");
+    await registerOrigin(state, "2026-11-09T11-00-00-000Z-0a0a0a", { item: "ledger", workspace: join(root, "tmp", "aq-practice-other"), marker: "aq-exam-aaaa", registeredAt: "2026-11-09T03:00:00Z" }, "claude-code", "c-a");
+    // 다른 시험 문항의 기록(첫 안내에 그 문항의 표식)을 이름을 바꿔 이번 문항 폴더에서 이어 쓴 사본이 그 스킬을 불렀다
+    const dir = join(exam, ".claude", "projects", "-copy");
+    await mkdir(dir, { recursive: true });
+    const copy = join(dir, "copied.jsonl");
+    const lines = [
+      user({ at: T, content: "표식 aq-exam-aaaa 과제", origin: "human", extra: { cwd: ws } }),
+      assistant({ id: "cp-a", at: T, cwd: ws, usage: { input: 5, cacheRead: 0, cacheWrite: 0, output: 1 }, content: [{ type: "tool_use", id: "cp-t", name: "Skill", input: { skill: "fixture" } }] }),
+    ];
+    await writeFile(copy, lines.join(String.fromCharCode(10)) + String.fromCharCode(10));
+    await utimes(copy, FILE_TIME / 1000, FILE_TIME / 1000);
+    await fixtureSkill(exam, Date.parse(T) + 1000);
+    expect((await gatherCheckupInput(inputOptions(exam))).practice).toMatchObject({ attribution: "unknown", claudeUsageTouched: true });
+  });
+
   it("시험 기록만 더한 홈의 점수·단계·관측·이력·상태는 대조군과 같다", async () => {
     const control = await generalHome("control");
     const exam = await generalHome("exam");

@@ -77,7 +77,7 @@ const MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
  * 앞에서부터 한도만큼만 읽는다. 사람 입력 세 개를 보기 전에 한도에 닿았거나 읽지 못하면 가를 수 없어 unknown이다
  */
 /** 첫 사람 입력 세 줄 안에 표식이 있으면 찾은 표식을 낸다 */
-async function hasMarker(path: string, size: number, markers: readonly string[]): Promise<{ marker: string } | "no" | "unknown"> {
+async function hasMarker(path: string, size: number, markers: readonly string[]): Promise<{ markers: string[] } | "no" | "unknown"> {
   if (markers.length === 0) return "no";
   let text: string;
   let whole: boolean;
@@ -118,8 +118,9 @@ async function hasMarker(path: string, size: number, markers: readonly string[])
         : [];
     // 도구 결과만 든 줄은 사람 입력이 아니다
     if (texts.length === 0) continue;
-    const found = markers.find((marker) => texts.some((value) => value.includes(marker)));
-    if (found !== undefined) return { marker: found };
+    // 찾은 표식을 모두 낸다. 여럿이면 어느 문항의 기록인지 하나로 정할 수 없다
+    const found = markers.filter((marker) => texts.some((value) => value.includes(marker)));
+    if (found.length > 0) return { markers: found };
     if (++seen >= 3) return "no";
   }
   return whole ? "no" : "unknown";
@@ -163,7 +164,17 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
   const keyOf = new Map<OriginEntry, string>();
   for (const record of (options.practice?.records ?? []).filter((record) => record.tool === "claude-code")) for (const entry of record.entries) keyOf.set(entry, originEntryKey(record.examId, entry));
   const entries = [...keyOf.keys()];
+  /** 등록 문항을 그 값(세션 ID·문항 폴더·표식)으로 묶는다. 한 값에 문항이 여럿일 수 있다 */
+  const entriesBy = (pick: (entry: OriginEntry) => string | null): Map<string, OriginEntry[]> => {
+    const found = new Map<string, OriginEntry[]>();
+    for (const entry of entries) {
+      const value = pick(entry);
+      if (value !== null && value !== "") found.set(value, [...(found.get(value) ?? []), entry]);
+    }
+    return found;
+  };
   const byId = new Map(entries.filter((entry) => entry.threadId !== null).map((entry) => [entry.threadId!, entry]));
+  const withId = entriesBy((entry) => entry.threadId);
   const list = await listClaudeFiles(home, options.rescan ? null : windows.collectStartLowerBoundMs, byId.size === 0 ? undefined : (id) => byId.has(id));
   if (entries.length === 0) return collectFromList(home, list, options);
 
@@ -183,9 +194,12 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
   const ordinary: LogFile[] = [];
   // 문항마다 그 시험 세션에서 쓴 스킬 이름. 다른 문항(다른 시험)의 사용은 그 문항 구간에 바뀐 집계 시각의 근거가 아니다
   const examSkills = new Map<string, Set<string>>();
-  const noteSkills = (entry: OriginEntry | undefined, names: readonly string[]): void => {
-    const key = entry === undefined ? undefined : keyOf.get(entry);
-    if (key === undefined || names.length === 0) return;
+  // 기록이 가리키는 문항이 하나일 때만 그 문항의 근거로 남긴다. 이름·폴더·표식이 여러 문항에 겹치거나 폴더와 표식이 서로 다른 문항을 가리키면
+  // 어느 문항의 사용인지 정할 수 없다(기록은 그래도 시험 것이라 뺀다)
+  const noteSkills = (candidates: readonly OriginEntry[], names: readonly string[]): void => {
+    const keys = new Set(candidates.map((entry) => keyOf.get(entry)));
+    const [key] = keys;
+    if (keys.size !== 1 || key === undefined || names.length === 0) return;
     const found = examSkills.get(key) ?? new Set<string>();
     for (const name of names) found.add(name);
     examSkills.set(key, found);
@@ -198,7 +212,7 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
     }
     byName++;
     if (await changedAfterEnd(file, entry)) uncertain = true;
-    noteSkills(entry, await examSkillNames(file, options));
+    noteSkills(withId.get(file.parentSessionId ?? file.sessionId) ?? [], await examSkillNames(file, options));
   }
   // 크기도 보지 못한 시험 기록은 빼되, 끝난 문항이면 끝난 뒤 바뀌었는지 알 수 없다
   const unreadableFiles: string[] = [];
@@ -218,9 +232,10 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
     const at = Date.parse(entry.registeredAt);
     if (Number.isFinite(at)) since.set(entry.workspace, at);
   }
-  const markers = entries.map((entry) => entry.marker).filter((marker) => marker !== "");
-  const byWorkspace = new Map(entries.map((entry) => [entry.workspace, entry]));
-  const byMarker = new Map(entries.filter((entry) => entry.marker !== "").map((entry) => [entry.marker, entry]));
+  const withWorkspace = entriesBy((entry) => entry.workspace);
+  const withMarker = entriesBy((entry) => entry.marker);
+  const markers = [...withMarker.keys()];
+  const markedEntries = (found: readonly string[]): OriginEntry[] => found.flatMap((marker) => withMarker.get(marker) ?? []);
   const earliest = Math.min(...since.values());
   let copied = 0;
   // 시험 등록 뒤에 바뀌었는데 표식을 가를 수 없던 기록(앞부분이 너무 크거나 읽지 못함). 평소 사용으로 세되 귀속 불명이다
@@ -231,7 +246,13 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
     if (root !== null) {
       const at = since.get(root);
       const exam = at === undefined || file.mtimeMs >= at - REGISTER_MARGIN_MS;
-      if (exam) noteSkills(byWorkspace.get(root), signaledSkills(summary));
+      const names = exam ? signaledSkills(summary) : [];
+      if (names.length > 0) {
+        // 폴더로 가른 사본도 첫 안내의 표식이 다른 문항을 가리키면(다른 시험 기록을 이 폴더에서 이어 쓴 것 같은) 어느 문항의 사용인지 정할 수 없다.
+        // 표식을 확인하지 못했으면 근거로 쓰지 않는다
+        const found = await hasMarker(file.path, file.size, markers);
+        if (found !== "unknown") noteSkills([...(withWorkspace.get(root) ?? []), ...(found === "no" ? [] : markedEntries(found.markers))], names);
+      }
       return exam;
     }
     if (summary.cwd !== null && !recent(file)) return false;
@@ -243,7 +264,7 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
     if (found === "no") return false;
     // 다른 폴더가 적혀 있어도 시험 등록 뒤에 바뀐 기록에 첫 안내 표식이 남았으면 시험 기록의 사본이거나 재개한 것이다. 빼되, 일반 사용과 섞였을 수 있어 귀속 불명이다
     if (summary.cwd !== null) copied++;
-    noteSkills(byMarker.get(found.marker), signaledSkills(summary));
+    noteSkills(markedEntries(found.markers), signaledSkills(summary));
     return true;
   };
   const result = await collectFromList(home, { ...list, files: ordinary, unreadableFiles }, options, byContent);

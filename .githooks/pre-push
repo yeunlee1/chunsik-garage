@@ -1,0 +1,12 @@
+#!/bin/sh
+# 원격 main·develop으로 가는 올리기와 지우기를 거절한다. develop에는 작업 브랜치를, main에는 배포 산출물 브랜치(배포-산출물-<버전>)를 병합 요청으로만 합친다(2026-12-05 사용자 결정, 과제 78).
+while read -r local_ref local_sha remote_ref remote_sha
+do
+    case "$remote_ref" in
+        refs/heads/main|refs/heads/develop)
+            echo "원격 ${remote_ref#refs/heads/}에는 직접 올리거나 지우지 않습니다. 작업 브랜치를 올리고 병합 요청으로 합치세요(develop에는 작업 브랜치, main에는 배포-산출물-<버전> 브랜치)."
+            exit 1
+            ;;
+    esac
+done
+exit 0

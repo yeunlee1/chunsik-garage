@@ -9,7 +9,7 @@ import { makeWindows } from "../adapters/common/dates.ts";
 import { codexExclusion, readOrigins } from "../practice/origin.ts";
 import { createGroup, groupDir, groupReportPath, isGroupId, listGroups, loadGroup, newGroupId, updateGroupRows, type GroupRow, type PracticeGroup } from "../practice/group.ts";
 import { openInBrowser } from "./open.ts";
-import { practiceReportHtml, reportCode, type PracticeReportRow } from "../report/practice.ts";
+import { practiceReportHtml, reportCode, reportReason, type PracticeReportRow } from "../report/practice.ts";
 import { CLAUDE_PERMISSION_MODE, claudePolicyQuery } from "../practice/claude.ts";
 import { codexPolicyQuery, type Runner } from "../practice/codex.ts";
 import { defaultDialog, dialogRequest, runPolicyStep, runStartStep, START_CONSENT, policyConsent, type Dialog, type PolicyQuery } from "../practice/consent.ts";
@@ -403,7 +403,7 @@ export async function runPracticeResult(ctx: ViewContext, examId: string) {
     const until = summary === null ? null : expiryOf(summary.finishedAt);
     if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { examId: summary.examId, finishedAt: summary.finishedAt, tool: summary.tool, outcome: summary.outcome, examRulesVersion: summary.examRulesVersion, suiteVersion: summary.suiteVersion, summaryUntil: until.summaryUntil } };
     // 사유는 정해 둔 것만 싣는다(깨진 기록의 원문이 나가지 않게)
-    if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportCode(exam.reason) };
+    if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportReason(exam.reason) };
     return { status: exam.phase === "done" || exam.phase === "cancelled" ? "missing_result" : "in_progress", phase: exam.phase };
   }
   const expiry = expiryOf(result.finishedAt);
@@ -681,7 +681,7 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
       const next = group === null ? null : nextFor(group.groupId, row, plan?.conditions.policy.status === "checked");
       // 회차가 있었는데(행에 번호가 있거나 끝난 상태) 보관 기한이 지나 지워졌으면 기록 없음이다. 옛 행 상태나 다시 시작 명령으로 되살리지 않는다
       if (exam === undefined && (row.examId !== null || ["done", "unmeasured"].includes(row.status))) return { ...blank, phase: "missing", reason: null };
-      if (exam === undefined) return { ...blank, phase: reportCode(row.status), reason: reportCode(row.reason), next };
+      if (exam === undefined) return { ...blank, phase: reportCode(row.status), reason: reportReason(row.reason), next };
       const examId = exam.examId;
       const status = await runPracticeStatus(ctx, examId);
       const result = await runPracticeResult(ctx, examId);
@@ -704,7 +704,7 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
         tool: row.tool,
         examId,
         phase: reportCode(phase),
-        reason: reportCode(reason),
+        reason: reportReason(reason),
         items: detail?.items ?? [],
         total: detail?.tool.total ?? null,
         measured: detail?.tool.measured ?? null,

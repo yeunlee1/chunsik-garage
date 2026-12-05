@@ -114,12 +114,22 @@ const states: Record<string, [string, string]> = {
   other: ["확인할 수 없는 상태입니다.", "Unrecognized state."],
 };
 
-/** 성적표·결과 JSON에 싣는 상태·사유 코드. 정해 둔 것만 그대로 두고 나머지(깨진 기록의 원문 같은 것)는 other로 바꾼다. 쉼표로 이은 여러 사유(Codex 정책)는 모두 정해 둔 것일 때만 그대로 둔다 */
+const known = (code: string): boolean => Object.prototype.hasOwnProperty.call(states, code);
+
+/** 성적표·결과 JSON에 싣는 상태 코드. 정해 둔 것 하나일 때만 그대로 두고 나머지(깨진 기록의 원문 같은 것)는 other로 바꾼다 */
 export function reportCode(code: string): string;
 export function reportCode(code: string | null): string | null;
 export function reportCode(code: string | null): string | null {
   if (code === null) return null;
-  return code.split(",").every((part) => Object.prototype.hasOwnProperty.call(states, part)) ? code : "other";
+  return known(code) ? code : "other";
+}
+
+/** 성적표·결과 JSON에 싣는 사유 코드. 쉼표로 이은 여러 사유(Codex 정책)는 모두 정해 둔 것일 때만 그대로 두고 나머지는 other로 바꾼다 */
+export function reportReason(code: string): string;
+export function reportReason(code: string | null): string | null;
+export function reportReason(code: string | null): string | null {
+  if (code === null) return null;
+  return code.split(",").every(known) ? code : "other";
 }
 
 const style = `
@@ -179,7 +189,9 @@ const command = (text: string): string => '<code class="cmd">' + text.split(" ")
 export function practiceReportHtml({ id, asOf, lang, rows }: { id: string; asOf: string; lang: PracticeLang; rows: PracticeReportRow[] }): string {
   const ko = lang === "ko";
   const title = ko ? "2교시 실전 성적표" : "Practical exam results";
-  const phrase = (code: string) => reportCode(code).split(",").map((part) => (states[part] ?? states.other!)[ko ? 0 : 1]).join(" ");
+  const words = (codes: string) => codes.split(",").map((part) => (states[part] ?? states.other!)[ko ? 0 : 1]).join(" ");
+  const phrase = (code: string) => words(reportCode(code));
+  const reasonPhrase = (code: string) => words(reportReason(code));
   const number = (value: number) => value.toLocaleString(lang);
   const cards = rows.map(row => {
     const detail = row.expiry === null ? 0 : Date.parse(row.expiry.detailUntil);
@@ -188,7 +200,7 @@ export function practiceReportHtml({ id, asOf, lang, rows }: { id: string; asOf:
     const count = row.measured === null ? "" : (ko ? "측정 문항 " : "Items measured ") + row.measured + "/" + row.of;
     const progress = ACTIVE.includes(row.phase) && row.progress !== null
       ? (ko ? "처리한 문항 " : "Items processed ") + row.progress.done + "/" + row.progress.total : "";
-    const reason = row.reason === null ? "" : "<p>" + esc(phrase(row.reason)) + "</p>";
+    const reason = row.reason === null ? "" : "<p>" + esc(reasonPhrase(row.reason)) + "</p>";
     const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "응시 프로그램 종료 미확인 " + row.exitUnconfirmed + "문항" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
     // 앞 도구가 띄운 다른 프로그램이 남았을 수 있는 대기에서 보이는 명령은 그 위험을 받아들이고 잇는 명령이다
     const anyway = row.reason === "writer_exit_unconfirmed";

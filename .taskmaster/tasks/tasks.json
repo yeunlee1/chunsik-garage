@@ -1057,15 +1057,27 @@
         "priority": "medium",
         "subtasks": [],
         "updatedAt": "2026-12-21T08:14:13.931Z"
+      },
+      {
+        "id": 80,
+        "title": "AQ 채점 편향 완화와 실전 시험 반올림 수정",
+        "description": "79번 검토에서 재현된 등급 급변, 도구 성공과 사용량 반영, 표본과 중복 처리, 실전 점수 반올림을 개선하고 춘식이와 검증함.",
+        "details": "AQ 규칙 3.0.0에 설정 성공 여부, 프로젝트별·도구별 작업일과 지침 분량, 캐시와 오류의 합산 비율, 표본에 따라 달라지는 상한을 반영함. Claude Code의 완전한 사본을 한 번만 집계함. 실전 1.0.1은 평균의 끝자리 오차를 바로잡고 이전 계획과 재시험은 원시험 버전을 유지함.",
+        "testStrategy": "춘식이의 독립 검증과 로컬 npm run check 통과. 시험 2633건 통과, Windows 파일 링크 시험 1건 건너뜀. 실전 점수 조합 5001024건을 정수 계산과 비교해 새 버전 불일치 0건 확인함. 합성 자료로 실행 파일과 이고라이트의 화면을 확인함. 실제 응시와 사용자별 실력 대조는 하지 않음.",
+        "status": "done",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T02:09:59.554Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "created": "2026-11-12T10:51:53.246Z",
-      "lastModified": "2026-12-21T08:14:13.931Z",
-      "updated": "2026-12-02T01:19:54.355Z",
-      "taskCount": 79,
-      "completedCount": 71,
+      "lastModified": "2026-12-22T02:09:59.554Z",
+      "updated": "2026-12-22T02:09:59.554Z",
+      "taskCount": 80,
+      "completedCount": 72,
       "tags": [
         "master"
       ],

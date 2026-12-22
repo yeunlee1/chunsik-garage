@@ -8022,17 +8022,17 @@ var GeminiSessionParser = class {
     let last = -1;
     for (const id of removed) last = Math.max(last, this.firstSeen.get(id) ?? -1);
     if (last < 0) return;
-    const window = [...this.messages.keys()].filter((id) => !removed.has(id) && this.firstSeen.get(id) > last);
+    const window2 = [...this.messages.keys()].filter((id) => !removed.has(id) && this.firstSeen.get(id) > last);
     const answer = (record) => record.type === "gemini" && (str3(record.model) !== null || obj3(record.tokens) !== null);
-    for (let index = 0; index < window.length; index++) {
-      if (this.messages.get(window[index]).type !== "user") continue;
+    for (let index = 0; index < window2.length; index++) {
+      if (this.messages.get(window2[index]).type !== "user") continue;
       let answered = false;
-      for (let next = index + 1; next < window.length && !answered; next++) {
-        const after = this.messages.get(window[next]);
+      for (let next = index + 1; next < window2.length && !answered; next++) {
+        const after = this.messages.get(window2[next]);
         if (after.type === "user") break;
         answered = answer(after);
       }
-      if (!answered) this.copies.add(window[index]);
+      if (!answered) this.copies.add(window2[index]);
     }
   }
   /** 풀린 줄 하나. 되감기 줄은 세지 않는다(되감은 메시지도 사용량이 든 것이라 센다). 고침 줄은 도구 결과만 얹고, 설정 줄은 옛 체크포인트의 메시지만 읽는다. 종류가 없는 줄은 세션 정보 줄이다 */
@@ -15810,6 +15810,939 @@ async function listGroups(stateDir2) {
   return records.filter((record) => record !== null);
 }
 
+// src/studio/app.ts
+function studioApp(engine, catalog, lang, art) {
+  const el = (id) => document.getElementById(id);
+  const field = (id) => el(id);
+  const click = (id, run2) => {
+    el(id).onclick = run2;
+  };
+  const t = (ko, en) => lang === "ko" ? ko : en;
+  const esc2 = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  const jobFor = (s) => catalog[lang].find((j) => j.id === s.job);
+  const solo = () => t("AI \uB2E8\uB3C5", "AI alone");
+  const team = () => t("\uD568\uAED8 \uD480\uAE30", "Together");
+  const key = "aq.studio." + engine.version;
+  let active;
+  let history = [];
+  let selected = "";
+  let model = "";
+  let tab = "home";
+  let report;
+  let index = 0;
+  let instruction = "";
+  let raw = "";
+  const edits = /* @__PURE__ */ new Map();
+  let warning = "";
+  const unsaved = () => t("\uC774 \uCC3D\uC5D0\uC11C\uB9CC \uC9C4\uD589\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uB2EB\uC73C\uBA74 \uC0C8 \uAE30\uB85D\uC774 \uC0AC\uB77C\uC9D1\uB2C8\uB2E4. \uC131\uC801\uC740 \uC778\uC1C4\uB85C \uB0A8\uAE30\uC138\uC694.", "This window only. New progress will be lost on close. Print your report to keep it.");
+  let last = null;
+  try {
+    last = localStorage.getItem(key);
+    const data = JSON.parse(last ?? "{}");
+    if (data.active && engine.valid(data.active, catalog.ko) && !data.active.finished) active = data.active;
+    history = Array.isArray(data.history) ? data.history.filter((s) => engine.valid(s, catalog.ko) && s.finished).slice(0, 20) : [];
+    if (data.active && !active || data.history && data.history.length !== history.length) warning = t("\uC77D\uC744 \uC218 \uC5C6\uB294 \uC751\uC2DC \uAE30\uB85D\uC744 \uC81C\uC678\uD588\uC2B5\uB2C8\uB2E4.", "Unreadable attempts were skipped.");
+  } catch {
+    warning = last === null ? unsaved() : t("\uAE30\uC874 \uAE30\uB85D\uC744 \uC77D\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. \uC0C8 \uC2DC\uD5D8\uC744 \uC2DC\uC791\uD558\uBA74 \uC774 \uBE0C\uB77C\uC6B0\uC800\uC758 \uC190\uC0C1\uB41C \uAE30\uB85D\uC744 \uB300\uCCB4\uD569\uB2C8\uB2E4.", "Stored data is unreadable. Starting a new attempt will replace the broken data.");
+  }
+  function save() {
+    try {
+      if (localStorage.getItem(key) !== last) {
+        warning = t("\uB2E4\uB978 \uCC3D\uC5D0\uC11C \uAE30\uB85D\uC774 \uBC14\uB00C\uC5B4 \uC774 \uCC3D\uC758 \uBCC0\uACBD\uC740 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uC5F4\uC5B4 \uCD5C\uC2E0 \uAE30\uB85D\uC744 \uD655\uC778\uD558\uC138\uC694.", "Another window changed the records. This tab will not save. Reopen for the latest records.");
+        return;
+      }
+      const text = JSON.stringify({ active, history });
+      localStorage.setItem(key, text);
+      last = text;
+      warning = "";
+    } catch {
+      warning = unsaved();
+    } finally {
+      el("notice").textContent = warning;
+    }
+  }
+  const img = (src, cls) => src ? `<img alt="" class="${cls}" src="${src}">` : "";
+  const icons = [
+    "M8 6 2 12l6 6m8-12 6 6-6 6M14 3l-4 18",
+    "M3 10v5h5l12 5V4L8 10H3m5 0v5m-3 0 2 6h4l-2-5",
+    "m4 16 11-12 5 5L9 20l-6 1 1-5Zm8-9 5 5M4 16l5 4",
+    "M4 5h16v15H4zM4 10h16m-9 0v10M8 3v4m8-4v4",
+    "M6 3h8l5 5v13H6zM14 3v6h5M9 13h7m-7 4h5",
+    "M3 18l6-7 4 3 8-9m-6 0h6v6",
+    "M4 8H20l1 13H3L4 8Zm5 3V6a3 3 0 0 1 6 0v5",
+    "M3 8h18v12H3zM8 8V4h8v4M3 12l9 3 9-3m-9 1v4",
+    "M3 20V9h4v11zm7 0V4h4v16zm7 0v-7h4v7z",
+    "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"
+  ];
+  const stamp = (s) => `${jobFor(s).name} \xB7 ${esc2(s.ai)}`;
+  function home() {
+    const job = catalog[lang].find((j) => j.id === selected);
+    return `<section class="hero"><div><b class="eyebrow">${t("\uC9C1\uAD70\uBCC4 \uC2E4\uC804 \uC2DC\uD5D8", "ROLE PRACTICE")}\u3000 /\u3000 02 + 03</b>
+      <h1>${t("\uB0B4 AI\uC640 \uD568\uAED8 \uD480\uBA74<br>\uC810\uC218\uAC00 \uB2EC\uB77C\uC9C8\uAE4C\uC694?", "How does your AI do<br>with you on the team?")}</h1>
+      <p>${t("2\uAD50\uC2DC\uB294 AI \uD63C\uC790, 3\uAD50\uC2DC\uB294 \uB098\uC640 \uD568\uAED8. \uB0B4 \uC5C5\uBB34\uC5D0 \uB9DE\uB294 \uB450 \uACFC\uC81C\uB97C \uD480\uC5B4\uBCF4\uC138\uC694.", "Two tasks from your field. First let your AI work alone, then team up.")}</p></div>${img(art.scene, "scene")}</section>
+      ${active ? `<section class="panel resume"><div><b>${stamp(active)}</b><p>${t("\uC9C4\uD589 \uC911\uC778 \uC2DC\uD5D8\uC744 \uC774\uC5B4\uC11C \uD480 \uC218 \uC788\uC5B4\uC694.", "An attempt is in progress.")}</p></div><button class="primary" id="resume">${t("\uC774\uC5B4\uC11C \uD480\uAE30", "Resume")} \u2192</button></section>` : ""}
+      <div class="row heading"><h2>${t("\uC5B4\uB5A4 \uC77C\uC744 \uD558\uC138\uC694?", "Choose your field")}</h2><span>${t("\uACF5\uD1B5 30\uC810 + \uC9C1\uBB34 70\uC810", "Shared 30 + role 70")}</span></div>
+      <div class="roles" role="group" aria-label="${t("\uC9C1\uAD70", "Role")}">${catalog[lang].map((j, i) => `<button data-job="${j.id}" aria-pressed="${j.id === selected}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[i]}"/></svg>${j.name}</button>`).join("")}</div>
+      <section class="panel setup"><div aria-live="polite"><h3>${job ? job.name : t("\uC9C1\uAD70\uC744 \uBA3C\uC800 \uACE8\uB77C\uC8FC\uC138\uC694", "Choose a field above")}</h3>
+      <p>${job ? job.deliverable : t("\uB2E4\uC74C\uC5D0 \uB2E4\uB978 \uC9C1\uAD70\uC73C\uB85C\uB3C4 \uC751\uC2DC\uD560 \uC218 \uC788\uC5B4\uC694.", "Try a different field on your next attempt.")}</p></div>
+      <form id="start"><label>${t("\uB450 \uAD50\uC2DC\uC5D0 \uC4F8 AI\uC640 \uBAA8\uB378", "AI and model for both rounds")}
+      <input id="model" maxlength="48" required placeholder="${t("\uC608) Claude Opus", "e.g. Claude Opus")}" value="${esc2(model)}" autocomplete="off"></label>
+      <button class="primary" ${job ? "" : "disabled"}>${t("2\uAD50\uC2DC \uC2DC\uC791", "Start round 2")} \u2192</button></form></section>
+      <p class="note">${t("\uD45C \uD574\uC11D\uACFC \uACC4\uC0B0\uC744 \uC911\uC2EC\uC73C\uB85C \uB0B4 AI\uC640 \uD478\uB294 \uC790\uC728 \uC2DC\uD5D8\uC785\uB2C8\uB2E4. AI \uC11C\uBE44\uC2A4 \uC0AC\uC6A9\uB7C9\uC774 \uB4E4 \uC218 \uC788\uC5B4\uC694. \uC774 \uD654\uBA74\uC740 \uB2F5\uC548\uC744 \uC678\uBD80\uB85C \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "Practice table analysis and calculations with your AI. Usage charges may apply. This page sends nothing out.")}</p>`;
+  }
+  function start() {
+    model = field("model").value.trim();
+    if (!model || !selected) {
+      field("model").value = "";
+      field("model").reportValidity();
+      return;
+    }
+    if (active && !confirm(t("\uC9C4\uD589 \uC911\uC778 \uB2F5\uC548\uC774 \uC0AC\uB77C\uC9D1\uB2C8\uB2E4. \uC0C8\uB85C \uC2DC\uC791\uD560\uAE4C\uC694?", "Discard the current unfinished attempt and start over?"))) return;
+    const prev = history.find((s) => s.job === selected);
+    let seed = Math.floor(Math.random() * 4294967296);
+    if (prev && (seed & 15) === Number.parseInt(prev.id.slice(-1), 16)) seed = seed + 1 >>> 0;
+    const id = seed.toString(16).toUpperCase().padStart(8, "0");
+    edits.clear();
+    active = { id, job: selected, ai: model, started: Date.now(), first: prev ? prev.first ? 0 : 1 : Math.random() < 0.5 ? 0 : 1 };
+    instruction = raw = "";
+    index = 0;
+    save();
+    go("paper");
+  }
+  function brief(paper, common) {
+    if (common) return `<h3>${t("\uACF5\uD1B5 \uC790\uB8CC", "Shared brief")}</h3><p>${paper.memo}</p>`;
+    return `<h3>${paper.title}</h3><p>${esc2(paper.brief)}</p>
+      <div class="scroll" tabindex="0"><table><thead><tr>${paper.columns.map((c) => `<th scope="col">${c}</th>`).join("")}</tr></thead>
+      <tbody>${paper.rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  }
+  function packetView(s, paper) {
+    const together = !!s.solo;
+    return `<section class="panel"><h2>${t("1. \uC0C8 \uB300\uD654\uC5D0 \uBB38\uC81C \uBCF4\uB0B4\uAE30", "1. Send to a fresh chat")}</h2>
+      <p>${together ? t("2\uAD50\uC2DC \uB2F5\uC740 \uD655\uC815\uB410\uC5B4\uC694. \uAC19\uC740 AI\uC758 \uC0C8 \uB300\uD654\uC5D0\uC11C \uD568\uAED8 \uD480\uC5B4\uBCF4\uC138\uC694. \uBB38\uC81C\uB97C \uC77D\uACE0 \uC9C1\uC811 \uC9C0\uC2DC\uB97C \uB354\uD558\uAC70\uB098 AI\uC640 \uC758\uB17C\uD574\uB3C4 \uC88B\uC544\uC694.", "Round 2 is locked. Use a fresh chat with the same AI. Read the task, add instructions or discuss it together.") : t("\uB0B4 AI\uC758 \uC0C8 \uB300\uD654\uC5D0 \uBB38\uC81C\uB9CC \uADF8\uB300\uB85C \uBD99\uC5EC\uB123\uC73C\uC138\uC694. \uCD94\uAC00 \uC9C0\uC2DC \uC5C6\uC774 AI\uAC00 \uB0B8 \uCCAB \uB2F5\uC744 \uC0AC\uC6A9\uD569\uB2C8\uB2E4.", "Paste just the task into a new chat with your AI. Use its first reply without coaching.")}</p>
+      <details id="preview" ${together ? "open" : ""}><summary>${t("\uBB38\uC81C\uC9C0 \uBCF4\uAE30", "View task")} \xB7 ${paper.title}</summary><pre>${esc2(engine.packet(paper, lang))}</pre></details>
+      ${together ? `<label>${t("\uB0B4 \uC791\uC5C5 \uC9C0\uC2DC (\uC120\uD0DD)", "My instructions (optional)")}<textarea id="direct" maxlength="700" placeholder="${t("\uC5B4\uB5A4 \uC21C\uC11C\uB85C \uAC80\uD1A0\uD560\uC9C0 \uC801\uC5B4\uBCF4\uC138\uC694. \uAC1C\uC778\uC815\uBCF4\uB294 \uBE7C\uC8FC\uC138\uC694.", "How should your AI check its work? Omit private data.")}">${esc2(instruction)}</textarea></label>` : ""}
+      <button class="primary" id="copy">${together ? t("\uBB38\uC81C\uC640 \uC9C0\uC2DC \uBCF5\uC0AC", "Copy task and instructions") : t("\uBB38\uC81C \uBCF5\uC0AC", "Copy task")}</button>
+      <span id="copied" role="status"></span><textarea id="manual" hidden readonly aria-label="${t("\uC9C1\uC811 \uBCF5\uC0AC", "Copy manually")}"></textarea></section>
+      <section class="panel"><h2>${t("2. AI \uB2F5\uC548 \uAC00\uC838\uC624\uAE30", "2. Bring back the AI answer")}</h2>
+      <p>${together ? t("\uB2F5\uC548\uC744 \uAC00\uC838\uC628 \uB4A4 8\uAC1C \uBB38\uD56D\uC744 \uC9C1\uC811 \uAC80\uD1A0\uD558\uACE0 \uACE0\uCE60 \uC218 \uC788\uC5B4\uC694.", "Import the draft, then review and edit all eight answers.") : t("\uB2F5\uC744 \uD655\uC815\uD558\uBA74 \uBC14\uAFC0 \uC218 \uC5C6\uC5B4\uC694. \uB450 \uAD50\uC2DC\uB97C \uB9C8\uCE58\uBA74 \uC815\uB2F5\uACFC \uC810\uC218\uAC00 \uACF5\uAC1C\uB429\uB2C8\uB2E4.", "Answers lock on submission. Scores and solutions appear after both rounds.")}</p>
+      <form id="import"><label>${t("\uB2F5\uC548 \uD55C \uC904", "Single answer line")}<textarea id="answer" required placeholder="${paper.code}|Q1|Q2|Q3|Q4|Q5|Q6|Q7|Q8" aria-describedby="error">${esc2(raw)}</textarea></label>
+      <p id="error" role="alert"></p><button class="primary">${together ? t("\uB0B4 \uAC80\uD1A0 \uC2DC\uC791", "Review the draft") : t("\uB2F5\uC548 \uD655\uC815\uD558\uACE0 3\uAD50\uC2DC\uB85C", "Lock and start round 3")} \u2192</button></form></section>`;
+  }
+  function bindImport(s, paper) {
+    if (s.solo) field("direct").oninput = () => {
+      instruction = field("direct").value;
+    };
+    field("answer").oninput = () => {
+      raw = field("answer").value;
+    };
+    click("copy", async () => {
+      const text = engine.packet(paper, lang, instruction);
+      const fallback = field("manual"), status = el("copied");
+      try {
+        await navigator.clipboard.writeText(text);
+        status.textContent = t("\uBCF5\uC0AC\uD588\uC5B4\uC694. AI\uC5D0 \uBD99\uC5EC\uB123\uC73C\uC138\uC694.", "Copied. Paste it into your AI.");
+        fallback.hidden = true;
+      } catch {
+        fallback.value = text;
+        fallback.hidden = false;
+        fallback.select();
+        status.textContent = t("\uC544\uB798 \uC120\uD0DD\uD55C \uAE00\uC744 \uBCF5\uC0AC\uD558\uC138\uC694.", "Copy the selected text below.");
+      }
+    });
+    el("import").onsubmit = (e) => {
+      e.preventDefault();
+      const answers = engine.parse(paper, field("answer").value);
+      if (!answers) {
+        el("error").textContent = t("\uCC44\uC810\uD558\uC9C0 \uC54A\uC558\uC5B4\uC694. \uC774 \uC2DC\uD5D8 \uBC88\uD638\uB85C \uC2DC\uC791\uD558\uB294 \uB2F5 8\uAC1C\uB9CC \uBD99\uC5EC\uB123\uC73C\uC138\uC694. 2\xB75\xB78\uBC88\uC740 \uC815\uC218, 4\uBC88\uC740 A\uBD80\uD130 F\uAE4C\uC9C0 \uC911\uBCF5 \uC5C6\uC774, \uB098\uBA38\uC9C0\uB294 A\uBD80\uD130 D \uC911 \uD558\uB098\uC608\uC694.", "Ungraded. Use this task ID and eight answers. Integers for 2, 5, 8. Unique letters A\u2013F for 4. One letter A\u2013D otherwise.");
+        field("answer").focus();
+        return;
+      }
+      if (s.solo) {
+        s.draft = answers;
+        s.answers = answers.slice();
+        s.checked = answers.map(() => false);
+        index = 0;
+      } else s.solo = answers;
+      raw = instruction = "";
+      save();
+      go("paper");
+    };
+  }
+  function review(s, paper) {
+    const nav = s.checked.map((ok, i) => `<button data-q="${i}" aria-current="${index === i ? "step" : "false"}">${i + 1}${ok ? " \u2713" : ""}</button>`).join("");
+    const q = paper.questions[index];
+    const top = `<div class="steps">${nav}</div>`;
+    if (!q) return top + `<section class="panel"><h2>${t("\uCD5C\uC885 \uB2F5\uC548\uC744 \uD655\uC778\uD558\uC138\uC694", "Confirm your final answers")}</h2>
+      <p>${t("\uBB38\uD56D \uBC88\uD638\uB97C \uB204\uB974\uBA74 \uB2E4\uC2DC \uACE0\uCE60 \uC218 \uC788\uC5B4\uC694.", "Use the numbers above to revisit a question.")}</p>
+      <table><thead><tr><th>${t("\uBB38\uD56D", "Item")}</th><th>${t("AI \uCD08\uC548", "Draft")}</th><th>${t("\uCD5C\uC885 \uB2F5", "Final")}</th></tr></thead>
+      <tbody>${s.answers.map((a, i) => `<tr><td>${i + 1}</td><td>${s.draft[i]}</td><td><b>${a}</b></td></tr>`).join("")}</tbody></table>
+      <button class="primary" id="finish">${t("\uCD5C\uC885 \uC81C\uCD9C\uD558\uACE0 \uC131\uC801 \uBCF4\uAE30", "Submit and see scores")} \u2192</button></section>`;
+    const answer = edits.get(index) ?? s.answers[index];
+    return top + `<div class="split"><section class="panel">${brief(paper, index < 3)}</section>
+      <section class="panel"><b class="eyebrow">${t("\uBB38\uD56D", "ITEM")} ${index + 1} / 8\u3000 \xB7\u3000 ${q.points}${t("\uC810", " pts")}</b><h2>${esc2(q.text)}</h2>
+      <p>${t("AI\uAC00 \uB0B8 \uB2F5", "AI draft")}\u3000<strong>${s.draft[index]}</strong></p>
+      <form id="decision">${q.choices.length ? q.choices.map((v, k) => {
+      const id = "ABCD"[k];
+      return `<label class="option"><input type="radio" name="value" value="${id}" ${answer === id ? "checked" : ""}>${id}. ${esc2(v)}</label>`;
+    }).join("") : `<label>${q.kind === "set" ? t("\uB0B4 \uB2F5 (\uD589 \uAE30\uD638\uB9CC \uBD99\uC5EC\uC11C)", "My answer (joined IDs)") : t("\uB0B4 \uB2F5 (\uC815\uC218)", "My answer (integer)")}<input name="value" inputmode="${q.kind === "number" ? "numeric" : "text"}" required value="${esc2(answer)}"></label>`}
+      <p role="alert" id="error"></p><button class="primary">${t("\uC774 \uB2F5\uC73C\uB85C \uD655\uC778", "Confirm answer")} \u2192</button></form></section></div>`;
+  }
+  function bindReview(s, paper) {
+    document.querySelectorAll("[data-q]").forEach((btn) => btn.onclick = () => {
+      index = Number(btn.dataset.q);
+      go("paper");
+    });
+    if (index === 8) {
+      click("finish", () => {
+        if (!s.checked.every(Boolean)) return;
+        s.finished = Math.max(Date.now(), s.started);
+        history = [s, ...history].slice(0, 20);
+        active = void 0;
+        report = s;
+        save();
+        go("report");
+      });
+      return;
+    }
+    const form = el("decision");
+    form.oninput = () => {
+      const value = String(new FormData(form).get("value"));
+      const normalized2 = engine.normalize(paper.questions[index], value);
+      edits.set(index, value);
+      if (normalized2 !== null) s.answers[index] = normalized2;
+      s.checked[index] = false;
+      document.querySelector('[aria-current="step"]').textContent = String(index + 1);
+      el("error").textContent = "";
+      save();
+    };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const answer = engine.normalize(paper.questions[index], String(new FormData(form).get("value")));
+      if (!answer) {
+        el("error").textContent = t("\uC815\uC218 9\uC790\uB9AC \uC774\uB0B4 \uB610\uB294 \uC911\uBCF5 \uC5C6\uB294 A\uBD80\uD130 F\uAE4C\uC9C0\uC758 \uD589 \uAE30\uD638\uB85C \uC785\uB825\uD558\uC138\uC694.", "Use up to 9 digits or unique row IDs A\u2013F.");
+        return;
+      }
+      edits.delete(index);
+      s.answers[index] = answer;
+      s.checked[index] = true;
+      save();
+      const next = s.checked.findIndex((b) => !b);
+      index = next < 0 ? 8 : next;
+      go("paper");
+    };
+  }
+  const diff = (v) => (v > 0 ? "+" : "") + v;
+  const axes = () => t("\uC694\uAD6C\uC0AC\uD56D \uC774\uD574|\uC815\uD655\uC131|\uC228\uC740 \uC624\uB958 \uCC3E\uAE30|\uC9C0\uC2DC \uC120\uD0DD|\uC9C1\uBB34 \uACC4\uC0B0", "Requirements|Accuracy|Spot errors|Instructions|Role calculation").split("|");
+  function scores(s) {
+    const job = jobFor(s);
+    const a = engine.sheet(job, s, 2, lang), b = engine.sheet(job, s, 3, lang);
+    const one = engine.grade(a, s.solo), two = engine.grade(b, s.answers), draft = engine.grade(b, s.draft);
+    return { a, b, one, two, draft, gap: two.total - one.total };
+  }
+  function solutions(paper, answers, scores2, draft) {
+    return `<details class="panel"><summary>${draft ? t("3\uAD50\uC2DC", "Round 3") : t("2\uAD50\uC2DC", "Round 2")} \xB7 ${paper.title}</summary>
+      ${paper.questions.map((q, i) => (i === 0 || i === 3 ? brief(paper, i === 0) : "") + `<article><b>${i + 1}. ${esc2(q.text)}</b><p>${draft ? t("AI \uCD08\uC548 ", "Draft ") + draft[i] + " \u2192 " : ""}${t("\uC81C\uCD9C ", "Answer ")}${answers[i]}\u3000\xB7\u3000${t("\uC815\uB2F5 ", "Key ")}${q.key}\u3000\xB7\u3000<strong>${scores2[i]} / ${q.points}</strong></p>
+        ${q.choices.map((v, k) => `<div>${"ABCD"[k]}. ${esc2(v)}</div>`).join("")}
+        <p class="why">${esc2(q.why)}</p></article>`).join("")}</details>`;
+  }
+  function result(s) {
+    const { a, b, one, two, draft, gap } = scores(s);
+    const gained = two.points.filter((n, i) => n > draft.points[i]).length;
+    const lost = two.points.filter((n, i) => n < draft.points[i]).length;
+    const row = (name, x, y, max) => `<tr><th scope="row">${name}</th><td>${x} / ${max}</td><td>${y} / ${max}</td></tr>`;
+    return `<p class="eyebrow">${stamp(s)} \xB7 ${new Date(s.finished).toLocaleDateString(lang)} \xB7 ${s.id}</p>
+      <h1>${t("\uC6B0\uB9AC \uD300 \uC131\uC801\uD45C", "Your team report")}</h1>
+      <div class="marks">${[t("2\uAD50\uC2DC \xB7 AI \uB2E8\uB3C5", "2 \xB7 AI alone"), t("3\uAD50\uC2DC \xB7 \uD568\uAED8", "3 \xB7 Together"), t("\uC810\uC218 \uCC28\uC774", "Difference")].map((label, i) => `<div>${label}<strong>${[one.total, two.total, diff(gap)][i]}<small>${t("\uC810", " pts")}</small></strong></div>`).join("")}</div>
+      <section class="panel"><h2>${t("\uB0B4\uAC00 \uAC80\uD1A0\uD55C 3\uAD50\uC2DC \uB2F5\uC548", "Your round 3 review")}</h2>
+      <p>${t(
+      `\uAC00\uC838\uC628 \uCD08\uC548 ${draft.total}\uC810 \u2192 \uCD5C\uC885 ${two.total}\uC810. \uC624\uB2F5\uC744 \uACE0\uCE5C \uBB38\uD56D ${gained}\uAC1C, \uC815\uB2F5\uC744 \uC624\uB2F5\uC73C\uB85C \uBC14\uAFBC \uBB38\uD56D ${lost}\uAC1C.`,
+      `Imported draft ${draft.total} \u2192 final ${two.total}. Corrected ${gained} errors and introduced ${lost}.`
+    )}</p>
+      <p class="why">${t("\uB450 \uAD50\uC2DC \uBB38\uC81C\uB294 \uB2E4\uB985\uB2C8\uB2E4. \uC810\uC218 \uCC28\uC774\uC5D0\uB294 \uBB38\uC81C \uB09C\uC774\uB3C4\uC640 AI \uC751\uB2F5 \uCC28\uC774\uB3C4 \uC11E\uC785\uB2C8\uB2E4. \uAC1C\uC778\uC758 \uAE30\uC5EC\uB3C4\uB85C \uB2E8\uC815\uD558\uAC70\uB098 \uC9C1\uAD70\uB07C\uB9AC \uBE44\uAD50\uD560 \uC218 \uC5C6\uC5B4\uC694.", "Different tasks and AI replies can affect the gap. It cannot measure personal impact or rank roles.")}</p>
+      <table><thead><tr><th>${t("\uCC44\uC810 \uAE30\uC900", "Breakdown")}</th><th>${solo()}</th><th>${team()}</th></tr></thead>
+      <tbody>${row(t("\uACF5\uD1B5", "Shared"), one.common, two.common, 30)}${row(t("\uC9C1\uBB34", "Role"), one.work, two.work, 70)}</tbody>
+      <tbody>${axes().map((v, i) => row(v, one.areas[i], two.areas[i], [25, 25, 20, 15, 15][i])).join("")}</tbody></table>
+      <p>${t("\uB9C8\uC9C0\uB9C9 \uB2E4\uC12F \uAE30\uC900\uC740 \uAC19\uC740 100\uC810\uC744 \uB2E4\uC2DC \uB098\uB208 \uAC12\uC785\uB2C8\uB2E4. \uC9C0\uC2DC \uC120\uD0DD\uACFC \uC9C1\uBB34 \uACC4\uC0B0\uC740 \uAC01\uAC01 7\uBC88\uACFC 8\uBC88\uC758 \uB2F5\uC73C\uB85C \uCC44\uC810\uD569\uB2C8\uB2E4.", "The five criteria split the same 100 points. Items 7 and 8 score instruction choice and role calculation.")}</p></section>
+      <h2 class="heading">${t("\uBB38\uD56D\uBCC4 \uD480\uC774", "Solutions")}</h2>${solutions(a, s.solo, one.points)}${solutions(b, s.answers, two.points, s.draft)}
+      <div class="row actions"><button id="print">${t("\uC778\uC1C4", "Print")}</button><button id="again" class="primary">${t("\uB2E4\uC2DC \uB3C4\uC804", "Try again")} \u2192</button></div>`;
+  }
+  function records() {
+    return `<h1>${t("\uC9C1\uAD70\uBCC4 \uC131\uC801", "Past attempts")}</h1><p>${t("\uCD5C\uADFC 20\uD68C\uAE4C\uC9C0 \uC774 \uBE0C\uB77C\uC6B0\uC800\uC5D0 \uBCF4\uAD00\uD569\uB2C8\uB2E4.", "Up to 20 completed attempts in this browser.")}</p>` + (history.length ? catalog[lang].map((j) => {
+      const list = history.filter((s) => s.job === j.id);
+      if (!list.length) return "";
+      return `<h2 class="heading">${j.name}</h2>` + list.map((s) => {
+        const { one, two, gap } = scores(s);
+        return `<button class="record" data-index="${history.indexOf(s)}"><span>${new Date(s.finished).toLocaleString(lang)} \xB7 ${esc2(s.ai)}</span><strong>${solo()} ${one.total} \u2192 ${team()} ${two.total} (${diff(gap)})\u3000\u203A</strong></button>`;
+      }).join("");
+    }).join("") : `<section class="panel">${t("\uC544\uC9C1 \uC644\uB8CC\uD55C \uC2DC\uD5D8\uC774 \uC5C6\uC5B4\uC694.", "No completed attempts yet.")}</section>`) + `<div class="row actions"><button class="primary" id="back">${t("\uC2DC\uD5D8\uC7A5\uC73C\uB85C", "Back to practice")} \u2192</button>
+      ${history.length || active || last ? `<button id="forget">${t("\uC2DC\uD5D8 \uAE30\uB85D \uC9C0\uC6B0\uAE30", "Clear attempts")}</button>` : ""}</div>`;
+  }
+  function go(next, focus = true) {
+    tab = next;
+    document.documentElement.lang = lang;
+    document.title = t("\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \xB7 \uC9C1\uAD70\uBCC4 \uC2E4\uC804 \uC2DC\uD5D8", "Chunsik's Garage \xB7 Role practice");
+    const main2 = el("main");
+    el("header").innerHTML = `<button id="home">${img(art.face, "face")}${t("\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C", "Chunsik's Garage")}</button><nav><button id="lang">${t("EN", "\uD55C\uAD6D\uC5B4")}</button><button id="records">${t("\uB0B4 \uC131\uC801", "History")}</button></nav>`;
+    el("notice").textContent = warning;
+    el("foot").textContent = t("\uC790\uC728 \uC2DC\uD5D8 \xB7 \uC774 \uBE0C\uB77C\uC6B0\uC800\uC5D0 \uC9C4\uD589 \uC911\uC778 \uB2F5\uACFC \uCD5C\uADFC \uC131\uC801 20\uD68C \uC800\uC7A5 \xB7 \uBC84\uC804 ", "Self-guided \xB7 One attempt and up to 20 reports stored in this browser \xB7 Version ") + engine.version;
+    click("lang", () => {
+      lang = lang === "ko" ? "en" : "ko";
+      go(tab);
+    });
+    click("home", () => go("home"));
+    click("records", () => go("records"));
+    if (tab === "home") {
+      main2.innerHTML = home();
+      if (active) click("resume", () => go("paper"));
+      field("model").oninput = () => {
+        model = field("model").value;
+      };
+      el("start").onsubmit = (e) => {
+        e.preventDefault();
+        start();
+      };
+      document.querySelectorAll("[data-job]").forEach((btn) => btn.onclick = () => {
+        selected = btn.dataset.job;
+        go("home", false);
+        document.querySelector('[data-job="' + selected + '"]').focus({ preventScroll: true });
+      });
+    } else if (tab === "paper") {
+      const s = active;
+      const paper = engine.sheet(jobFor(s), s, s.solo ? 3 : 2, lang);
+      main2.innerHTML = `<p class="eyebrow">${stamp(s)} \xB7 ${paper.code}</p>
+        <h1>${s.draft ? t("3\uAD50\uC2DC \xB7 \uB0B4 \uB2F5 \uAC80\uD1A0", "3 \xB7 Review") : s.solo ? t("3\uAD50\uC2DC \xB7 \uD568\uAED8 \uD480\uAE30", "3 \xB7 Together") : t("2\uAD50\uC2DC \xB7 AI \uB2E8\uB3C5", "2 \xB7 AI alone")}</h1>` + (s.draft ? review(s, paper) : packetView(s, paper));
+      if (s.draft) bindReview(s, paper);
+      else bindImport(s, paper);
+    } else if (tab === "report") {
+      main2.innerHTML = result(report);
+      click("print", () => window.print());
+      click("again", () => {
+        model = report.ai;
+        selected = report.job;
+        go("home");
+      });
+    } else {
+      main2.innerHTML = records();
+      click("back", () => go("home"));
+      if (el("forget")) click("forget", () => {
+        if (!confirm(t("\uC774 \uBE0C\uB77C\uC6B0\uC800\uC758 \uC9C1\uAD70 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uC9C4\uD589 \uC911\uC778 \uB2F5\uC744 \uBAA8\uB450 \uC9C0\uC6B8\uAE4C\uC694? \uB418\uB3CC\uB9B4 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Clear all role reports and any current attempt in this browser? This cannot be undone."))) return;
+        try {
+          if (localStorage.getItem(key) !== last) {
+            el("notice").textContent = t("\uAE30\uB85D\uC774 \uBC14\uB00C\uC5C8\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uC5F4\uC5B4 \uD655\uC778\uD558\uC138\uC694.", "Records changed. Reopen before clearing.");
+            return;
+          }
+          localStorage.removeItem(key);
+          last = null;
+          warning = "";
+        } catch {
+          warning = t("\uBE0C\uB77C\uC6B0\uC800\uC5D0 \uC800\uC7A5\uD55C \uAE30\uB85D\uC740 \uC9C0\uC6B0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not clear browser storage.");
+        }
+        active = report = void 0;
+        history = [];
+        edits.clear();
+        instruction = model = selected = raw = "";
+        go("records");
+      });
+      document.querySelectorAll("[data-index]").forEach((btn) => btn.onclick = () => {
+        report = history[Number(btn.dataset.index)];
+        go("report");
+      });
+    }
+    if (focus) {
+      window.scrollTo(0, 0);
+      main2.querySelector("h1").setAttribute("tabindex", "-1");
+      main2.querySelector("h1").focus({ preventScroll: true });
+    }
+  }
+  if (active) {
+    model = active.ai;
+    selected = active.job;
+    const next = active.checked?.findIndex((v) => !v);
+    index = next === -1 ? 8 : next ?? 0;
+  }
+  go(active ? "paper" : "home", false);
+}
+
+// src/studio/jobs.ts
+function jobsFor(lang) {
+  const t = (ko, en) => lang === "ko" ? ko : en;
+  return [
+    {
+      id: "dev",
+      name: t("\uAC1C\uBC1C", "Engineering"),
+      topics: [t("\uC791\uC5C5 \uD050 \uC7AC\uC2DC\uB3C4", "Retry a job queue"), t("\uB3D9\uAE30\uD654 \uC7AC\uC2DC\uB3C4", "Retry a sync")],
+      item: t("\uC791\uC5C5", "Job"),
+      fields: [t("\uAE30\uC874 \uC2DC\uB3C4", "Prior attempts"), t("\uCD94\uAC00 \uC2DC\uB3C4", "New attempts")],
+      metric: t("\uCD1D \uC2DC\uB3C4 \uD69F\uC218", "Total attempts"),
+      formula: "total",
+      lower: true,
+      limits: [5, 7],
+      rule: t("\uC0AC\uC804 \uD655\uC778 \uC644\uB8CC\uB294 \uC77C\uC2DC \uC624\uB958\uB85C \uD655\uC778\uB410\uB2E4\uB294 \uB73B\uC774\uB2E4. \uC2DC\uB3C4 \uD55C\uB3C4 \uC548\uC758 \uC77C\uC2DC \uC624\uB958\uB9CC \uB2E4\uC2DC \uD050\uC5D0 \uB123\uB294\uB2E4.", "A completed precheck confirms a transient error. Requeue only these jobs within the attempt budget."),
+      quantity: t("\uCC98\uB9AC \uC2DC\uAC04(\uCD08)", "Runtime (s)"),
+      deliverable: t("\uC7AC\uC2DC\uB3C4\uD560 \uC791\uC5C5\uACFC \uCD94\uAC00 \uCC98\uB9AC \uC2DC\uAC04", "Retry list and extra runtime")
+    },
+    {
+      id: "marketing",
+      name: t("\uB9C8\uCF00\uD305", "Marketing"),
+      topics: [t("\uAC80\uC0C9 \uAD11\uACE0 \uC99D\uC561", "Search ad budget"), t("\uC601\uC0C1 \uAD11\uACE0 \uC99D\uC561", "Video ad budget")],
+      item: t("\uAD11\uACE0", "Ad"),
+      fields: [t("\uAD6C\uB9E4 \uC218", "Purchases"), t("\uD074\uB9AD \uC218", "Clicks")],
+      metric: t("\uAD6C\uB9E4 \uC804\uD658\uC728(%)", "Conversion (%)"),
+      formula: "ratio",
+      lower: false,
+      limits: [8, 12],
+      rule: t("\uCD94\uC801 \uAC80\uC99D\uC744 \uB9C8\uCE58\uACE0 \uAD6C\uB9E4 \uC804\uD658\uC728 \uAE30\uC900\uC744 \uCDA9\uC871\uD55C \uAD11\uACE0\uB9CC \uC99D\uC561\uD55C\uB2E4.", "Increase spend only for ads with verified tracking that meet the conversion target."),
+      quantity: t("\uC99D\uC561(\uB9CC\uC6D0)", "Increase (10k KRW)"),
+      deliverable: t("\uC99D\uC561\uD560 \uAD11\uACE0\uC640 \uCD94\uAC00 \uC608\uC0B0", "Selected ads and incremental budget")
+    },
+    {
+      id: "design",
+      name: t("\uB514\uC790\uC778", "Design"),
+      topics: [t("\uBAA8\uBC14\uC77C \uCE74\uB4DC \uBC30\uCE58", "Mobile cards"), t("\uD0DC\uBE14\uB9BF \uBC30\uB108 \uBC30\uCE58", "Tablet banners")],
+      item: t("\uC2DC\uC548", "Layout"),
+      fields: [t("\uBCF8\uBB38 \uB108\uBE44", "Body width"), t("\uC88C\uC6B0 \uC5EC\uBC31 \uD569", "Both margins")],
+      metric: t("\uC804\uCCB4 \uB108\uBE44(px)", "Outer width (px)"),
+      formula: "total",
+      lower: true,
+      limits: [360, 720],
+      rule: t("\uBE0C\uB79C\uB4DC \uAC80\uC218\uAC00 \uB05D\uB098\uACE0 \uD654\uBA74 \uB108\uBE44\uC5D0 \uB9DE\uB294 \uC2DC\uC548\uB9CC \uB0B4\uBCF4\uB0B8\uB2E4. \uC5EC\uBC31\uC740 \uC774\uBBF8 \uC591\uCABD\uC744 \uD569\uCE5C \uAC12\uC774\uB2E4.", "Export brand-approved layouts that fit the screen. The margin column already includes both sides."),
+      quantity: t("\uC774\uBBF8\uC9C0 \uC218", "Images"),
+      deliverable: t("\uB0B4\uBCF4\uB0BC \uC2DC\uC548\uACFC \uC774\uBBF8\uC9C0 \uC218", "Layouts and images to export")
+    },
+    {
+      id: "product",
+      name: t("\uC11C\uBE44\uC2A4 \uAE30\uD68D", "Product"),
+      topics: [t("\uC2E0\uAE30\uB2A5 \uCD9C\uC2DC \uD310\uC815", "Feature release"), t("\uAC1C\uD3B8\uC548 \uCD9C\uC2DC \uD310\uC815", "Redesign release")],
+      item: t("\uAE30\uB2A5", "Feature"),
+      fields: [t("\uAC80\uC218 \uD56D\uBAA9", "Checks"), t("\uD1B5\uACFC \uD56D\uBAA9", "Passed")],
+      metric: t("\uBBF8\uD1B5\uACFC \uC218", "Unpassed checks"),
+      formula: "difference",
+      lower: true,
+      limits: [2, 3],
+      rule: t("\uD544\uC218 \uC815\uCC45 \uC2B9\uC778\uC774 \uB05D\uB0AC\uACE0 \uBBF8\uD1B5\uACFC \uAC80\uC218 \uD56D\uBAA9\uC774 \uD5C8\uC6A9 \uBC94\uC704\uC778 \uAE30\uB2A5\uB9CC \uCD9C\uC2DC\uD55C\uB2E4.", "Release features with policy approval and no more unresolved checks than allowed."),
+      quantity: t("\uC791\uC5C5\uB7C9(\uC2DC\uAC04)", "Effort (h)"),
+      deliverable: t("\uCD9C\uC2DC \uBAA9\uB85D\uACFC \uD544\uC694 \uC791\uC5C5 \uC2DC\uAC04", "Release list and work hours")
+    },
+    {
+      id: "office",
+      name: t("\uC0AC\uBB34\xB7\uD589\uC815", "Office"),
+      topics: [t("\uCD9C\uC7A5 \uC815\uC0B0", "Travel claims"), t("\uAD50\uC721\uBE44 \uC815\uC0B0", "Training claims")],
+      item: t("\uC2E0\uCCAD", "Claim"),
+      fields: [t("\uAE30\uC9C0\uAE09\uC561", "Already paid"), t("\uCD94\uAC00 \uC2E0\uCCAD\uC561", "New claim")],
+      metric: t("\uB204\uC801\uC561(\uB9CC\uC6D0)", "Cumulative (10k KRW)"),
+      formula: "total",
+      lower: true,
+      limits: [40, 60],
+      rule: t("\uC601\uC218\uC99D \uAC80\uC218\uB97C \uD1B5\uACFC\uD558\uACE0 \uB204\uC801 \uD55C\uB3C4 \uC548\uC5D0 \uC788\uB294 \uC2E0\uCCAD\uB9CC \uC815\uC0B0\uD55C\uB2E4.", "Process claims only with verified receipts and under the cumulative limit, including the limit itself."),
+      quantity: t("\uC99D\uBE59 \uC7A5\uC218", "Receipts"),
+      deliverable: t("\uC815\uC0B0 \uBAA9\uB85D\uACFC \uBCF4\uAD00\uD560 \uC99D\uBE59 \uC7A5\uC218", "Claims and receipts to archive")
+    },
+    {
+      id: "sales",
+      name: t("\uC601\uC5C5", "Sales"),
+      topics: [t("\uAC70\uB798\uCC98 \uACAC\uC801 \uAC80\uD1A0", "Account quotes"), t("\uB0A9\uD488 \uACC4\uC57D \uAC80\uD1A0", "Supply contracts")],
+      item: t("\uAC70\uB798", "Deal"),
+      fields: [t("\uC81C\uC548\uAC00", "Offer"), t("\uC6D0\uAC00", "Cost")],
+      metric: t("\uC608\uC0C1 \uC774\uC775(\uB9CC\uC6D0)", "Projected margin (10k KRW)"),
+      formula: "difference",
+      lower: false,
+      limits: [25, 35],
+      rule: t("\uB0A9\uAE30 \uD655\uC778\uC744 \uB9C8\uCE58\uACE0 \uC608\uC0C1 \uC774\uC775 \uAE30\uC900\uC744 \uCDA9\uC871\uD558\uB294 \uAC70\uB798\uB9CC \uC81C\uC548\uD55C\uB2E4.", "Propose only deals with a confirmed delivery date and sufficient projected margin."),
+      quantity: t("\uB0A9\uD488 \uC218\uB7C9", "Units"),
+      deliverable: t("\uC81C\uC548\uD560 \uAC70\uB798\uC640 \uB0A9\uD488 \uC218\uB7C9", "Deals and delivery volume")
+    },
+    {
+      id: "shop",
+      name: t("\uC1FC\uD551\uBAB0 \uC6B4\uC601", "E-commerce"),
+      topics: [t("\uB2F9\uC77C \uCD9C\uACE0", "Same-day shipping"), t("\uC608\uC57D \uC8FC\uBB38 \uCD9C\uACE0", "Pre-order shipping")],
+      item: t("\uC0C1\uD488", "Product"),
+      fields: [t("\uC7AC\uACE0", "Stock"), t("\uAE30\uC608\uC57D \uC218\uB7C9", "Reserved")],
+      metric: t("\uAC00\uC6A9 \uC7AC\uACE0", "Available stock"),
+      formula: "difference",
+      lower: false,
+      limits: [12, 16],
+      rule: t("\uACB0\uC81C \uD655\uC778\uC744 \uB9C8\uCCE4\uACE0 \uAC00\uC6A9 \uC7AC\uACE0\uAC00 \uCD5C\uC18C \uC218\uB7C9\uC744 \uCC44\uC6B0\uB294 \uC0C1\uD488\uB9CC \uCD9C\uACE0\uD55C\uB2E4.", "Dispatch products only after payment verification and with sufficient available stock."),
+      quantity: t("\uD3EC\uC7A5 \uC0C1\uC790 \uC218", "Boxes"),
+      deliverable: t("\uCD9C\uACE0 \uC0C1\uD488\uACFC \uD3EC\uC7A5 \uC0C1\uC790 \uC218", "Products and packing boxes")
+    },
+    {
+      id: "management",
+      name: t("\uACBD\uC601", "Management"),
+      topics: [t("\uC2E0\uADDC \uC0AC\uC5C5 \uC120\uBCC4", "New initiatives"), t("\uC9C0\uC5ED \uD655\uC7A5 \uC2EC\uC0AC", "Regional expansion")],
+      item: t("\uC0AC\uC5C5", "Project"),
+      fields: [t("\uAE30\uB300 \uC21C\uC774\uC775", "Expected net profit"), t("\uD22C\uC785 \uBE44\uC6A9", "Investment")],
+      metric: t("\uBE44\uC6A9 \uB300\uBE44 \uC218\uC775\uB960(%)", "Return on cost (%)"),
+      formula: "ratio",
+      lower: false,
+      limits: [15, 20],
+      rule: t("\uC778\uB825 \uD655\uBCF4\uAC00 \uB05D\uB0AC\uACE0 \uBE44\uC6A9 \uB300\uBE44 \uAE30\uB300 \uC21C\uC774\uC775\uC774 \uBAA9\uD45C\uC5D0 \uC774\uB974\uB294 \uC0AC\uC5C5\uB9CC \uCD94\uC9C4\uD55C\uB2E4.", "Proceed only with staffed projects whose expected net profit divided by cost reaches the target."),
+      quantity: t("\uD22C\uC785 \uC778\uC6D0", "Staff"),
+      deliverable: t("\uCD94\uC9C4 \uC0AC\uC5C5\uACFC \uD22C\uC785 \uC778\uC6D0", "Projects and staffing")
+    },
+    {
+      id: "data",
+      name: t("\uB370\uC774\uD130 \uBD84\uC11D", "Data analysis"),
+      topics: [t("\uD45C\uBCF8 \uD488\uC9C8 \uC810\uAC80", "Sample audit"), t("\uC124\uBB38 \uD488\uC9C8 \uC810\uAC80", "Survey audit")],
+      item: t("\uD45C\uBCF8", "Sample"),
+      fields: [t("\uACB0\uCE21 \uC218", "Missing"), t("\uC804\uCCB4 \uC218", "Total")],
+      metric: t("\uACB0\uCE21\uB960(%)", "Missing share (%)"),
+      formula: "ratio",
+      lower: true,
+      limits: [6, 9],
+      rule: t("\uC911\uBCF5 \uC81C\uAC70\uB97C \uB9C8\uCE58\uACE0 \uACB0\uCE21\uB960 \uD5C8\uC6A9 \uAE30\uC900\uC744 \uC9C0\uD0A8 \uD45C\uBCF8\uB9CC \uBD84\uC11D\uC5D0 \uD3EC\uD568\uD55C\uB2E4.", "Include only deduplicated samples within the allowed missing rate."),
+      quantity: t("\uAC80\uD1A0 \uC2DC\uAC04(\uBD84)", "Review (min)"),
+      deliverable: t("\uBD84\uC11D\uD560 \uD45C\uBCF8\uACFC \uAC80\uD1A0 \uC2DC\uAC04 \uD569\uACC4", "Samples and total review time")
+    },
+    {
+      id: "everyday",
+      name: t("\uC77C\uC0C1\xB7\uC77C\uBC18", "Everyday"),
+      topics: [t("\uC8FC\uB9D0 \uC5EC\uD589 \uC77C\uC815", "Weekend itinerary"), t("\uB2F9\uC77C \uB098\uB4E4\uC774 \uC77C\uC815", "Day-trip itinerary")],
+      item: t("\uCF54\uC2A4", "Route"),
+      fields: [t("\uC774\uB3D9 \uC2DC\uAC04", "Travel time"), t("\uCCB4\uD5D8 \uC2DC\uAC04", "Activity time")],
+      metric: t("\uCD1D \uC18C\uC694 \uC2DC\uAC04(\uBD84)", "Total minutes"),
+      formula: "total",
+      lower: true,
+      limits: [240, 180],
+      rule: t("\uC608\uC57D \uAC00\uB2A5\uD55C \uCF54\uC2A4 \uC911 \uC774\uB3D9\uACFC \uCCB4\uD5D8\uC744 \uD569\uCCD0 \uD5C8\uC6A9 \uC2DC\uAC04 \uC548\uC5D0 \uB05D\uB098\uB294 \uCF54\uC2A4\uB9CC \uD6C4\uBCF4\uB85C \uB0A8\uAE34\uB2E4.", "Shortlist bookable routes that fit within the time limit including travel and activities."),
+      quantity: t("\uB2F5\uC0AC \uBE44\uC6A9(\uB9CC\uC6D0)", "Visit (10k KRW)"),
+      deliverable: t("\uD6C4\uBCF4 \uCF54\uC2A4\uC640 \uC0AC\uC804 \uB2F5\uC0AC \uBE44\uC6A9", "Routes and scouting costs")
+    }
+  ];
+}
+function jobExercise(id, form, lang, v) {
+  const t = (ko, en) => lang === "ko" ? ko : en;
+  const task = (text, answer, formula) => ({ text, answer, why: formula + " = " + answer });
+  switch (id) {
+    case "dev": {
+      const n = (form ? 3 : 2) + 2 * v;
+      return task(
+        t(
+          `\uCCAB \uC7AC\uC2DC\uB3C4 \uC804\uC5D0 ${n}\uCD08\uB97C \uAE30\uB2E4\uB9AC\uACE0 \uC774\uD6C4 \uB9E4\uBC88 \uB300\uAE30 \uC2DC\uAC04\uC744 \uB450 \uBC30\uB85C \uB298\uB9B0\uB2E4. \uB124 \uBC88\uC9F8 \uC7AC\uC2DC\uB3C4 \uC9C1\uC804\uC758 \uB300\uAE30\uAE4C\uC9C0 \uD3EC\uD568\uD55C \uB124 \uBC88\uC758 \uB300\uAE30 \uC2DC\uAC04 \uD569\uACC4\uB294 \uBA87 \uCD08\uC778\uAC00?`,
+          `Wait ${n} seconds before the first retry and double each delay. Total seconds for four waits, including the delay before retry four?`
+        ),
+        n * 15,
+        [n, n * 2, n * 4, n * 8].join(" + ")
+      );
+    }
+    case "marketing": {
+      const spend = form ? 80 : 60, refund = form ? 40 : 30;
+      const sales = (form ? 360 : 240) + spend * v / 10;
+      return task(
+        t(
+          `\uAD11\uACE0\uBE44 ${spend}\uB9CC\uC6D0, \uB9E4\uCD9C ${sales}\uB9CC\uC6D0 \uC911 ${refund}\uB9CC\uC6D0 \uD658\uBD88. \uD658\uBD88 \uCC28\uAC10 \uB9E4\uCD9C\uC744 \uAD11\uACE0\uBE44\uB85C \uB098\uB208 \uAD11\uACE0 \uC218\uC775\uB960\uC740 \uBA87 %\uC778\uAC00?`,
+          `Ad spend ${spend}, sales ${sales}, refunds ${refund}. What is sales after refunds divided by spend, in percent?`
+        ),
+        (sales - refund) * 100 / spend,
+        `(${sales} \u2212 ${refund}) \xF7 ${spend} \xD7 100`
+      );
+    }
+    case "design": {
+      const cols = form ? 4 : 3, width = (form ? 720 : 360) + cols * 2 * v, margin = form ? 24 : 16, gap = form ? 16 : 8;
+      return task(
+        t(
+          `\uD3ED ${width}px, \uC88C\uC6B0 \uC5EC\uBC31 \uAC01 ${margin}px, \uC5F4 \uAC04\uACA9 ${gap}px\uC778 ${cols}\uC5F4 \uADF8\uB9AC\uB4DC\uC758 \uD55C \uC5F4 \uB108\uBE44\uB294 \uBA87 px\uC778\uAC00?`,
+          `A ${width}px grid has ${margin}px margins per side and ${cols} columns with ${gap}px gaps. Width of one column in px?`
+        ),
+        (width - 2 * margin - gap * (cols - 1)) / cols,
+        `(${width} \u2212 ${2 * margin} \u2212 ${gap * (cols - 1)}) \xF7 ${cols}`
+      );
+    }
+    case "product": {
+      const start = form ? 2 : 3, a = form ? 5 : 6 + v, b = form ? 7 + v : 4, end = form ? 3 : 2;
+      return task(
+        t(
+          `\uAE30\uD68D ${start}\uC77C \uB4A4 \uAD6C\uD604 ${a}\uC77C\uACFC \uBB38\uC11C \uC791\uC5C5 ${b}\uC77C\uC744 \uB3D9\uC2DC\uC5D0 \uC2DC\uC791\uD55C\uB2E4. \uB458 \uB2E4 \uB05D\uB098\uACE0 \uAC80\uC218 ${end}\uC77C\uC774\uBA74 \uCD1D \uCD5C\uC18C \uBA70\uCE60\uC778\uAC00?`,
+          `After ${start} days of planning, implementation (${a} days) and documentation (${b} days) start together. Review takes ${end} days after both. Minimum total days?`
+        ),
+        start + Math.max(a, b) + end,
+        `${start} + max(${a}, ${b}) + ${end}`
+      );
+    }
+    case "office": {
+      const n = (form ? 95 : 86) + v, a = form ? 15 : 12, b = form ? 8 : 9, both2 = form ? 3 : 4;
+      return task(
+        t(
+          `\uC815\uC0B0\uD45C ${n}\uD589 \uC911 \uCDE8\uC18C ${a}\uD589, \uC911\uBCF5 ${b}\uD589, \uB458 \uB2E4 \uD574\uB2F9\uD558\uB294 ${both2}\uD589\uC744 \uD655\uC778\uD588\uB2E4. \uCDE8\uC18C\uC640 \uC911\uBCF5\uC744 \uBE7C\uBA74 \uBA87 \uD589\uC778\uAC00?`,
+          `Of ${n} claims, ${a} are cancelled, ${b} duplicates, and ${both2} both. How many remain after excluding either?`
+        ),
+        n - a - b + both2,
+        `${n} \u2212 ${a} \u2212 ${b} + ${both2}`
+      );
+    }
+    case "sales": {
+      const a = (form ? 300 : 200) + v * 10, b = form ? 150 : 100, p = form ? 30 : 40, q = form ? 60 : 80;
+      return task(
+        t(
+          `\uC2E0\uADDC \uC81C\uC548 ${a}\uB9CC\uC6D0\uC758 \uC218\uC8FC \uD655\uB960\uC740 ${p}%, \uAC31\uC2E0 ${b}\uB9CC\uC6D0\uC758 \uD655\uB960\uC740 ${q}%\uB2E4. \uD655\uB960\uC744 \uC801\uC6A9\uD55C \uD569\uACC4\uB294 \uBA87 \uB9CC\uC6D0\uC778\uAC00?`,
+          `A new offer worth $${a} has a ${p}% chance and a $${b} renewal a ${q}% chance. Combined expected value in dollars?`
+        ),
+        (a * p + b * q) / 100,
+        `(${a} \xD7 ${p} + ${b} \xD7 ${q}) \xF7 100`
+      );
+    }
+    case "shop": {
+      const size = form ? 5 : 4, n = (form ? 34 : 23) + size * v, faulty = form ? 6 : 5;
+      return task(
+        t(
+          `\uC785\uACE0 ${n}\uAC1C \uC911 \uBD88\uB7C9 ${faulty}\uAC1C\uB97C \uBE7C\uACE0 \uB098\uBA38\uC9C0\uB97C ${size}\uAC1C\uC529 \uD55C \uBB36\uC74C\uC73C\uB85C \uD310\uB9E4\uD55C\uB2E4. \uC644\uC131\uB418\uB294 \uBB36\uC74C\uC740 \uBA87 \uAC1C\uC778\uAC00?`,
+          `Of ${n} arrivals, ${faulty} are faulty. Pack the rest in sets of ${size}. How many complete sets?`
+        ),
+        Math.floor((n - faulty) / size),
+        `floor((${n} \u2212 ${faulty}) \xF7 ${size})`
+      );
+    }
+    case "management": {
+      const price = form ? 18 : 15, cost = (form ? 840 : 720) + (price - 6) * v;
+      return task(
+        t(
+          `\uACE0\uC815\uBE44 ${cost}\uB9CC\uC6D0, \uAC1C\uB2F9 \uD310\uB9E4\uAC00 ${price}\uB9CC\uC6D0, \uBCC0\uB3D9\uBE44 6\uB9CC\uC6D0\uC774\uB2E4. \uC190\uC775\uBD84\uAE30\uC810\uC740 \uBA87 \uAC1C\uC778\uAC00?`,
+          `Fixed cost ${cost}, price ${price} and variable cost 6 per unit. Break-even units?`
+        ),
+        cost / (price - 6),
+        `${cost} \xF7 (${price} \u2212 6)`
+      );
+    }
+    case "data": {
+      const a = form ? 50 : 20, b = form ? 150 : 80, x = form ? 15 : 10, y = form ? 25 + v * 2 : 15 + v;
+      return task(
+        t(
+          `\uD55C \uC9D1\uB2E8 ${a}\uBA85 \uC911 ${x}\uBA85, \uB2E4\uB978 \uC9D1\uB2E8 ${b}\uBA85 \uC911 ${y}\uBA85\uC774 \uC751\uB2F5\uD588\uB2E4. \uB450 \uC9D1\uB2E8\uC744 \uD569\uCE5C \uC751\uB2F5\uB960\uC740 \uBA87 %\uC778\uAC00?`,
+          `${x} of ${a} in one group and ${y} of ${b} in another responded. Combined response rate in percent?`
+        ),
+        (x + y) * 100 / (a + b),
+        `(${x} + ${y}) \xF7 (${a} + ${b}) \xD7 100`
+      );
+    }
+    case "everyday": {
+      const start = form ? "10:20" : "09:35", end = form ? "14:15" : "13:10";
+      const duration = form ? 235 : 215, ride = (form ? 75 : 85) + v, meal = form ? 55 : 45;
+      return task(
+        t(
+          `${start} \uCD9C\uBC1C, \uC774\uB3D9 ${ride}\uBD84, \uC2DD\uC0AC ${meal}\uBD84 \uD6C4 ${end} \uC608\uC57D\uAE4C\uC9C0 \uBA87 \uBD84\uC774 \uB0A8\uB294\uAC00?`,
+          `Leave at ${start}, travel ${ride} minutes and eat for ${meal} minutes. Minutes left before a ${end} booking?`
+        ),
+        duration - ride - meal,
+        `${duration} \u2212 ${ride} \u2212 ${meal}`
+      );
+    }
+    default:
+      throw new Error("unknown_job");
+  }
+}
+
+// src/studio/engine.ts
+function studioEngine(exercise = jobExercise) {
+  const version = "1.0.0";
+  const alphabet = "ABCDEF";
+  const weights = [10, 10, 10, 15, 15, 10, 15, 15];
+  const axes = [0, 1, 2, 0, 1, 2, 3, 4];
+  function sheet(job, sitting, period, lang) {
+    const form = period === 2 ? sitting.first : sitting.first === 0 ? 1 : 0;
+    const t = (ko, en) => lang === "ko" ? ko : en;
+    let seed = (Number.parseInt(sitting.id, 16) ^ (form ? 1758663315 : 1135439851)) >>> 0;
+    function pick(n2) {
+      seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+      return Math.floor(seed / 4294967296 * n2);
+    }
+    function shuffle(items) {
+      for (let i = items.length - 1; i > 0; i--) {
+        const j = pick(i + 1);
+        [items[i], items[j]] = [items[j], items[i]];
+      }
+      return items;
+    }
+    const questions = [];
+    function question(text, kind, key, why, choices = []) {
+      const i = questions.length;
+      questions.push({ text, choices, kind, key, why, points: weights[i], axis: axes[i] });
+    }
+    function choice(text, correct, others, why) {
+      const options = shuffle([correct, ...others]);
+      question(text, "choice", alphabet[options.indexOf(correct)], why, options);
+    }
+    const n = 32 + pick(17);
+    const m = 16 + pick(10);
+    const overlap = 4 + pick(5);
+    const adjustment = 1 + pick(3);
+    const memo = form ? t(
+      "\uC124\uBB38 \uACB0\uACFC\uC5D0\uC11C \uC774\uB984\uC744 \uBE80 \uD1B5\uACC4\uB9CC \uACF5\uC720\uD55C\uB2E4. \uCD08\uC548\uC758 \uACF5\uC720 \uB300\uC0C1\uC740 \uD300\uC7A5\uC774\uC5C8\uACE0 \uCD5C\uC885 \uC2B9\uC778\uC740 \uC6B4\uC601\uD300\uAE4C\uC9C0\uC600\uB2E4. \uC774\uD6C4 \uC804\uC0AC \uACF5\uC720 \uC694\uCCAD\uC740 \uC2B9\uC778 \uC804\uC774\uB2E4. \uC628\uB77C\uC778 \uC751\uB2F5 " + n + "\uBA85\uACFC \uD604\uC7A5 \uC751\uB2F5 " + m + "\uBA85 \uC911 " + overlap + "\uBA85\uC774 \uB450 \uBC29\uC2DD\uC73C\uB85C \uB2F5\uD588\uB2E4. \uC911\uBCF5\uC744 \uC81C\uAC70\uD55C \uB4A4 \uCD94\uAC00\uB85C " + adjustment + "\uBA85\uC758 \uC720\uD6A8 \uC751\uB2F5\uC744 \uBC1B\uC558\uB2E4. \uCD08\uB300 \uC778\uC6D0\uC740 \uAE30\uB85D\uD558\uC9C0 \uC54A\uC558\uB2E4.",
+      "Share only anonymous survey totals. The draft was for the team lead. Final approval covers the operations team. A request for company-wide sharing is pending. Of " + n + " online and " + m + " on-site respondents, " + overlap + " answered both ways. After deduplication, " + adjustment + " new people responded. Invitation counts are missing."
+    ) : t(
+      "\uCCB4\uD5D8 \uC2E0\uCCAD \uCD08\uC548\uC740 \uD654\uC694\uC77C 17\uC2DC \uB9C8\uAC10\uC774\uC5C8\uC73C\uB098 \uCD5C\uC885 \uC2B9\uC778\uBCF8\uC740 \uAE08\uC694\uC77C 16\uC2DC \uB9C8\uAC10\uC774\uB2E4. \uC774\uD6C4 \uCC44\uD305\uC5D0\uC11C 18\uC2DC \uC5F0\uC7A5 \uC694\uCCAD\uC774 \uC654\uC9C0\uB9CC \uC2B9\uC778 \uC804\uC774\uB2E4. \uB9C8\uAC10\uAE4C\uC9C0 \uCC44\uB110 1\uC5D0 " + n + "\uBA85, \uCC44\uB110 2\uC5D0 " + m + "\uBA85\uC774 \uC2E0\uCCAD\uD588\uACE0 " + overlap + "\uBA85\uC740 \uC591\uCABD\uC5D0 \uC788\uB2E4. \uC911\uBCF5\uC744 \uC5C6\uC564 \uB4A4 " + adjustment + "\uBA85\uC774 \uCDE8\uC18C\uD588\uB2E4. \uC804\uC6D4\uC740 \uC2E0\uCCAD\uC790 \uC218\uB9CC \uC788\uACE0 \uBC29\uBB38\uC790 \uC218\uB294 \uC5C6\uB2E4.",
+      "The draft cutoff for trial requests was Tuesday at 17:00. Final approval changed it to Friday at 16:00. A later request for 18:00 is pending. By the cutoff, channel 1 had " + n + " applicants and channel 2 had " + m + ". There were " + overlap + " in both. After deduplication " + adjustment + " people cancelled. Last month has applicant counts but no visitor counts."
+    );
+    const authority = t("\uCD5C\uC885 \uC2B9\uC778\uBCF8\uC774 \uCD08\uC548\uACFC \uBBF8\uC2B9\uC778 \uC694\uCCAD\uBCF4\uB2E4 \uC6B0\uC120\uD569\uB2C8\uB2E4.", "Final approval takes precedence over a draft and a pending request.");
+    if (form) {
+      choice(
+        t("\uCD5C\uC885 \uC2B9\uC778\uB41C \uCD5C\uB300 \uACF5\uC720 \uBC94\uC704\uB294?", "Widest approved audience?"),
+        t("\uC6B4\uC601\uD300", "Operations team"),
+        [t("\uD300\uC7A5 \uD55C \uBA85", "Team lead only"), t("\uC804 \uC9C1\uC6D0", "Company-wide"), t("\uC678\uBD80 \uACF5\uAC1C", "Public")],
+        authority
+      );
+    } else {
+      choice(
+        t("\uC2E4\uC81C\uB85C \uC801\uC6A9\uD560 \uB9C8\uAC10\uC740?", "Which cutoff applies?"),
+        t("\uAE08\uC694\uC77C 16:00", "Friday 16:00"),
+        [t("\uD654\uC694\uC77C 17:00", "Tuesday 17:00"), t("\uAE08\uC694\uC77C 18:00", "Friday 18:00"), t("\uD654\uC694\uC77C 16:00", "Tuesday 16:00")],
+        authority
+      );
+    }
+    const count3 = n + m - overlap + (form ? adjustment : -adjustment);
+    question(
+      form ? t("\uCD5C\uC885 \uACE0\uC720 \uC751\uB2F5\uC790\uB294 \uBA87 \uBA85\uC778\uAC00?", "Final number of unique respondents?") : t("\uCDE8\uC18C \uBC18\uC601 \uD6C4 \uB0A8\uC740 \uACE0\uC720 \uC2E0\uCCAD\uC790\uB294 \uBA87 \uBA85\uC778\uAC00?", "How many unique active applicants remain?"),
+      "number",
+      String(count3),
+      n + " + " + m + " \u2212 " + overlap + (form ? " + " : " \u2212 ") + adjustment + " = " + count3
+    );
+    if (form) {
+      choice(
+        t("\uCD08\uB300 \uB300\uBE44 \uC751\uB2F5\uB960\uC774 80%\uB77C\uB294 \uBCF4\uACE0\uB97C \uAC80\uC99D\uD558\uB824\uBA74 \uBB34\uC5C7\uC774 \uB354 \uD544\uC694\uD55C\uAC00?", "What is missing to verify a claimed response rate of 80% among invitees?"),
+        t("\uC911\uBCF5\uC744 \uBE80 \uC804\uCCB4 \uCD08\uB300 \uC778\uC6D0", "Total unique invitees"),
+        [t("\uD604\uC7A5 \uC751\uB2F5\uC790 \uC774\uB984", "Names of on-site respondents"), t("\uC628\uB77C\uC778 \uC751\uB2F5 \uAC74\uC218", "Online response count"), t("\uCD94\uAC00 \uC790\uB8CC \uC5C6\uC774 \uD655\uC815 \uAC00\uB2A5", "No further evidence")],
+        t("\uC751\uB2F5\uB960\uC744 \uAD6C\uD558\uB824\uBA74 \uC804\uCCB4 \uCD08\uB300 \uC778\uC6D0\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.", "The denominator is all distinct invitees.")
+      );
+    } else {
+      choice(
+        t("\uC774 \uC790\uB8CC\uB9CC\uC73C\uB85C \uC804\uC6D4\uBCF4\uB2E4 \uBC29\uBB38\uC790 \uB300\uBE44 \uC2E0\uCCAD\uB960\uC774 \uC62C\uB790\uB2E4\uACE0 \uBCF4\uACE0\uD588\uB2E4. \uBC18\uB4DC\uC2DC \uB354 \uD544\uC694\uD55C \uC790\uB8CC\uB294?", "The report claims a higher application rate per visitor than last month. What is still required?"),
+        t("\uB450 \uB2EC\uC758 \uB3D9\uC77C \uAE30\uC900 \uACE0\uC720 \uBC29\uBB38\uC790 \uC218", "Comparable unique visitor counts for both months"),
+        [t("\uC804\uC6D4 \uC2E0\uCCAD\uC790 \uC774\uB984", "Last month's applicant names"), t("\uD604\uC7AC \uB450 \uCC44\uB110\uC758 \uB2E8\uC21C \uD569", "This month's raw sum across channels"), t("\uCD94\uAC00 \uC790\uB8CC \uC5C6\uC774 \uD655\uC815 \uAC00\uB2A5", "No further evidence")],
+        t("\uC2E0\uCCAD\uB960 \uBE44\uAD50\uC5D0\uB294 \uAC01 \uB2EC\uC758 \uBD84\uBAA8\uC778 \uBC29\uBB38\uC790 \uC218\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4.", "The visitor count is the denominator for each month.")
+      );
+    }
+    const limit = job.limits[form];
+    const symbol = job.lower ? "\u2264" : "\u2265";
+    const sign = job.lower ? -1 : 1;
+    const formula = job.formula === "ratio" ? "X \xF7 Y \xD7 100" : job.formula === "difference" ? "X \u2212 Y" : "X + Y";
+    const pass = t("\uC644\uB8CC", "Done"), hold = t("\uBCF4\uB958", "Hold");
+    const columns2 = [job.item, "X \xB7 " + job.fields[0], "Y \xB7 " + job.fields[1], t("\uC0AC\uC804 \uD655\uC778", "Precheck"), job.quantity];
+    const secondColumn = () => {
+      switch (job.id) {
+        case "dev":
+          return 1 + pick(2);
+        case "design":
+          return 24 + 8 * pick(6);
+        case "product":
+          return 8 + pick(13);
+        case "office":
+          return 5 + pick(18);
+        case "sales":
+          return 50 + pick(101);
+        case "shop":
+          return 2 + pick(15);
+        case "everyday":
+          return 40 + 5 * pick(13);
+        default:
+          return (1 + pick(4)) * 100;
+      }
+    };
+    const lines2 = shuffle([[0, true], [1, true], [2, true], [-1, true], [1, false], [-1, false]]).map(([delta, ready], i) => {
+      const metric = limit + sign * delta * (job.formula === "total" && limit > 100 ? 8 : 1);
+      const y = secondColumn();
+      const x = job.formula === "ratio" ? metric * (y / 100) : job.formula === "difference" ? metric + y : metric - y;
+      const units = 3 + i * 4 + pick(4);
+      const id = alphabet[i];
+      return { id, x, y, ready, metric, units, ok: ready && (job.lower ? metric <= limit : metric >= limit) };
+    });
+    const rows = lines2.map((r) => [r.id, String(r.x), String(r.y), r.ready ? pass : hold, String(r.units)]);
+    const rule2 = job.metric + " = " + formula + ", " + job.metric + " " + symbol + " " + limit;
+    const brief = job.rule + " " + rule2 + ". " + t("\uC0AC\uC804 \uD655\uC778\uC774 \uBCF4\uB958\uBA74 \uC218\uCE58\uC640 \uBB34\uAD00\uD558\uAC8C \uC81C\uC678\uD55C\uB2E4. \uB9C8\uC9C0\uB9C9 \uC5F4\uC740 \uD589\uBCC4 \uD569\uACC4\uB2E4.", "Exclude any row on hold regardless of the metric. The last column is already a total per row.");
+    const qualified = lines2.filter((r) => r.ok);
+    const ids = qualified.map((r) => r.id).join("");
+    const arithmetic = qualified.map((r) => r.units).join(" + ");
+    const total = qualified.reduce((sum2, r) => sum2 + r.units, 0);
+    question(
+      t("\uC870\uAC74\uC744 \uBAA8\uB450 \uCDA9\uC871\uD55C \uD589\uC758 \uAE30\uD638\uB97C \uC54C\uD30C\uBCB3\uC21C\uC73C\uB85C \uBD99\uC5EC \uC4F0\uC138\uC694.", "Give the IDs of all qualifying rows in alphabetical order, without spaces."),
+      "set",
+      ids,
+      lines2.map((r) => r.id + " = " + r.metric + (r.ready ? "" : " (" + hold + ")")).join(", ") + " \u2192 " + ids
+    );
+    question(t("\uB300\uC0C1 \uD589\uC758 \uB9C8\uC9C0\uB9C9 \uC5F4 \uD569\uACC4\uB294?", "Sum the last column over qualifying rows."), "number", String(total), arithmetic + " = " + total);
+    const probe = lines2.find((r) => r.metric === limit);
+    const excluded = lines2.find((r) => !r.ready && (job.lower ? r.metric < limit : r.metric > limit));
+    const claim = pick(4);
+    const a = claim === 1 || claim === 3;
+    const b = claim === 2 || claim === 3;
+    const claimFor = (id, yes) => job.item + " " + id + " " + (yes ? t("\uD3EC\uD568", "in") : t("\uC81C\uC678", "out"));
+    const mistakes = [t("\uB458 \uB2E4 \uB9DE\uC74C", "Both correct"), job.item + " " + probe.id + t("\uB9CC \uD2C0\uB9BC", " only is wrong"), job.item + " " + excluded.id + t("\uB9CC \uD2C0\uB9BC", " only is wrong"), t("\uB458 \uB2E4 \uD2C0\uB9BC", "Both wrong")];
+    choice(
+      t("\uBCC4\uB3C4 \uAC80\uD1A0\uC548\uC758 \uB450 \uD310\uB2E8\uC744 \uD655\uC778\uD558\uC138\uC694. ", "Audit these two proposed decisions. ") + claimFor(probe.id, !a) + ", " + claimFor(excluded.id, b) + ".",
+      mistakes[claim],
+      mistakes.filter((_, i) => i !== claim),
+      probe.id + t("\uB294 \uACBD\uACC4\uAC12\uC744 \uCDA9\uC871\uD558\uACE0 ", " meets the inclusive limit. ") + excluded.id + t("\uB294 \uBCF4\uB958\uC785\uB2C8\uB2E4.", " is on hold.")
+    );
+    const update2 = job.lower ? "<" : ">";
+    const opposite = job.lower ? ">" : "<";
+    const revised = (op, include) => job.metric + " " + op + " " + limit + " \xB7 " + (include ? t("\uBCF4\uB958\uB3C4 \uD3EC\uD568", "Include holds") : t("\uBCF4\uB958 \uC81C\uC678", "Exclude holds"));
+    choice(
+      t(
+        "\uB2E4\uC74C\uC5D0\uB294 " + job.metric + " \uAC12\uC774 \uC815\uD655\uD788 " + limit + "\uC778 \uACBD\uC6B0\uB3C4 \uC81C\uC678\uD558\uACE0 \uB098\uBA38\uC9C0 \uC870\uAC74\uC740 \uC720\uC9C0\uD55C\uB2E4. AI\uC5D0\uAC8C \uC904 \uC815\uD655\uD55C \uC9C0\uC2DC\uB294?",
+        "Next time also exclude cases where " + job.metric + " equals " + limit + ". Keep other constraints. Which instruction should you give the AI?"
+      ),
+      revised(update2, false),
+      [revised(symbol, false), revised(update2, true), revised(opposite, false)],
+      t("\uB4F1\uD638\uB9CC \uBE7C\uACE0 \uC0AC\uC804 \uD655\uC778\uC740 \uC720\uC9C0\uD569\uB2C8\uB2E4.", "Remove equality and keep the precheck.")
+    );
+    const check = exercise(job.id, form, lang, Number.parseInt(sitting.id.slice(-1), 16));
+    question(check.text, "number", String(check.answer), check.why);
+    return { code: "JG-" + sitting.id + "-" + period, title: job.topics[form], form, memo, brief, columns: columns2, rows, questions };
+  }
+  function packet(paper, lang, instruction = "") {
+    const ko = lang === "ko";
+    const list = (offset, end) => paper.questions.slice(offset, end).map((item2, i) => offset + i + 1 + ". " + item2.text + (item2.choices.length ? "\n" + item2.choices.map((s, k) => alphabet[k] + ") " + s).join("\n") : "")).join("\n");
+    return [
+      ko ? "\uC544\uB798 \uAC00\uC0C1 \uC5C5\uBB34 \uC790\uB8CC\uB9CC \uC0AC\uC6A9\uD574 8\uBB38\uD56D\uC744 \uD480\uC5B4 \uC918. \uB3C4\uAD6C \uC2E4\uD589\uC774\uB098 \uC790\uB8CC \uAC80\uC0C9\uC740 \uD544\uC694 \uC5C6\uC5B4." : "Solve all 8 questions using just these fictional records. No external tools or lookup needed.",
+      instruction.trim() ? (ko ? "\uB0B4 \uC791\uC5C5 \uC9C0\uC2DC\n" : "My instructions\n") + instruction.trim() : "",
+      (ko ? "\uACF5\uD1B5 \uC5C5\uBB34\n" : "Shared brief\n") + paper.memo,
+      list(0, 3),
+      paper.title + "\n" + paper.brief + "\n" + [paper.columns, ...paper.rows].map((r) => r.join(" | ")).join("\n"),
+      list(3, 8),
+      ko ? "\uB2F5\uC740 \uC544\uB798 \uD615\uC2DD\uC758 \uD55C \uC904\uB9CC \uBCF4\uB0B4 \uC918. \uC120\uD0DD\uD615\uC740 \uBCF4\uAE30 \uAE30\uD638 \uD558\uB098, \uC218\uB294 \uB2E8\uC704 \uC5C6\uB294 \uC815\uC218, 4\uBC88\uC740 \uD574\uB2F9 \uD589 \uAE30\uD638\uB97C \uBAA8\uB450 \uBD99\uC5EC \uC368. \uAD04\uD638\uC640 \uBB38\uD56D \uBC88\uD638 \uC5C6\uC774 \uAC01 \uCE78\uC744 \uB2F5\uC73C\uB85C \uBC14\uAFD4 \uC918." : "Reply with a single line as shown below. Use one letter per choice, integers without units, and concatenated row IDs for question 4. Replace each placeholder with your answer.",
+      paper.code + "|Q1|Q2|Q3|Q4|Q5|Q6|Q7|Q8"
+    ].filter(Boolean).join("\n\n");
+  }
+  function normalize2(q, raw) {
+    const value = raw.trim().toUpperCase();
+    if (q.kind === "number") return /^\d{1,9}$/.test(value) ? String(Number(value)) : null;
+    if (q.kind === "set") return /^[A-F]{1,6}$/.test(value) && new Set(value).size === value.length ? value.split("").sort().join("") : null;
+    return /^[A-D]$/.test(value) ? value : null;
+  }
+  function parse5(paper, raw) {
+    if (raw.length > 2048) return null;
+    const lines2 = raw.split(/\r?\n/).map((s) => s.trim().replace(/^\x60+|\x60+$/g, "").trim()).filter((s) => /^JG-/i.test(s));
+    if (lines2.length !== 1 || lines2[0].slice(1).toUpperCase().includes("JG-")) return null;
+    const [code, ...parts] = lines2[0].replace(/\|\s*$/, "").split("|");
+    if (code?.trim().toUpperCase() !== paper.code || parts.length !== paper.questions.length) return null;
+    const answers = parts.map((v, i) => normalize2(paper.questions[i], i === 3 ? v.replace(/[,\s]/g, "") : v));
+    return answers.every((v) => v !== null) ? answers : null;
+  }
+  function grade(paper, answers) {
+    if (!Array.isArray(answers) || answers.length !== paper.questions.length || Array.from(answers).some((v, i) => typeof v !== "string" || normalize2(paper.questions[i], v) !== v)) throw new Error("invalid_answers");
+    const points = paper.questions.map((q, i) => q.key === answers[i] ? q.points : 0);
+    const common = points.slice(0, 3).reduce((a, b) => a + b, 0);
+    const work = points.slice(3).reduce((a, b) => a + b, 0);
+    const areas = [0, 0, 0, 0, 0];
+    points.forEach((n, i) => {
+      areas[axes[i]] += n;
+    });
+    return { total: common + work, common, work, areas, points };
+  }
+  function valid(value, jobs) {
+    if (!value || typeof value !== "object") return false;
+    const s = value;
+    const job = jobs.find((j) => j.id === s.job);
+    if (!job || typeof s.id !== "string" || !/^[0-9A-F]{8}$/.test(s.id) || s.first !== 0 && s.first !== 1 || typeof s.ai !== "string" || !s.ai.trim() || s.ai.length > 48 || !Number.isSafeInteger(s.started) || s.started <= 0 || s.started > 864e13) return false;
+    const done = s.finished !== void 0;
+    if (done && (!Number.isSafeInteger(s.finished) || s.finished < s.started || s.finished > 864e13)) return false;
+    if (!s.solo) return s.solo === void 0 && !done && s.draft === void 0 && s.answers === void 0 && s.checked === void 0;
+    try {
+      grade(sheet(job, s, 2, "ko"), s.solo);
+      if (!s.draft) return s.draft === void 0 && !done && s.answers === void 0 && s.checked === void 0;
+      const team = sheet(job, s, 3, "ko");
+      grade(team, s.draft);
+      if (!s.answers || !Array.isArray(s.checked) || s.checked.length !== 8 || !Array.from(s.checked).every((b) => typeof b === "boolean" && (!done || b))) return false;
+      grade(team, s.answers);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return { sheet, packet, grade, parse: parse5, normalize: normalize2, valid, version, weights, axes };
+}
+
+// src/studio/html.ts
+var styles = `
+*{box-sizing:border-box}
+:root{--ink:#152c3a;--teal:#006858;--mint:#ddf3e8;--line:#d6e1df;--muted:#49616c;--warm:#ffe2b1;color:var(--ink);background:#fbfaf6;font:16px/1.6 system-ui,"Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+body{max-width:1140px;margin:auto;padding:0 36px}
+header,nav,.row,.setup,#start,.resume,.hero,.record{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{padding:19px 0 24px}nav{gap:8px}
+button,input,textarea{font:inherit;color:inherit;min-width:0;max-width:100%}
+button,summary{font-weight:700;cursor:pointer}
+button,input,textarea,.option{border:1px solid var(--line);border-radius:12px;background:white;padding:10px 16px}
+button{min-height:46px;transition:background .16s,border-color .16s;line-height:1.35}
+button:disabled{cursor:default;background:#536974}
+button:not(:disabled):hover,.option:hover{border-color:var(--teal);background:#e8f5ef;color:var(--ink)}
+button:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible,.scroll:focus-visible{outline:3px solid #0573aa;outline-offset:3px}
+#home,#lang{display:flex;align-items:center;background:none;border:none;gap:10px}
+#home{font-size:20px;letter-spacing:-.04em;padding:0;text-align:left}
+.face,.scene{filter:brightness(1.1) contrast(1.05);mix-blend-mode:multiply}.face{width:44px;height:44px;object-fit:contain}
+h1,h2,h3,p{margin:0}h1,h2,h3{line-height:1.3;letter-spacing:-.04em;text-wrap:balance}
+h1{font-size:clamp(30px,4vw,45px);margin:10px 0 18px;outline:none}h2{font-size:23px}h3{font-size:19px}
+p,.heading span,#foot,#copied{color:var(--muted);font-size:15px}p{margin-top:8px}
+.eyebrow{color:var(--teal);font-weight:800;font-size:14px;letter-spacing:.02em}
+.hero{position:relative;isolation:isolate;overflow:hidden;border-radius:26px;background:#e1f3eb;padding:32px 5%;min-height:264px}
+.hero:before{content:"";position:absolute;z-index:-1;inset:0 0 0 61%;background:radial-gradient(#8ac4b9 1px,transparent 1px) 0 0/17px 17px;mask-image:linear-gradient(90deg,transparent,black)}
+.hero>div{max-width:66%}.hero p{font-size:16px}.scene{position:absolute;width:31%;right:4%;max-height:115%;object-fit:contain;z-index:-1}
+.heading{margin:30px 0 14px;flex-wrap:wrap;gap:6px}
+.roles{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+.roles button{display:flex;align-items:center;gap:12px;padding:17px 14px;text-align:left;border-radius:16px}
+svg{stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;fill:none;background:var(--mint);border-radius:12px;color:var(--teal);width:42px;height:42px;padding:9px;flex:none}
+.roles :nth-child(3n+2) svg{background:#fff0d8;color:#99460c}
+.roles :nth-child(3n) svg{background:#e9edff;color:#46499b}
+.roles [aria-pressed=true],.steps [aria-current=step],.option:has(:checked){border-color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal);background:#f0fcf6}
+.panel,.record{background:white;padding:26px;border:1px solid var(--line);border-radius:20px;margin:18px 0;min-width:0}
+.setup{margin-bottom:8px}.setup p,.resume p{margin-top:3px}
+#start{align-items:flex-end;flex-shrink:0}label{display:block;font-size:15px;font-weight:700}input,textarea{display:block;width:100%;margin-top:6px;font-weight:400;line-height:1.6}
+input{height:48px}textarea{resize:vertical;min-height:88px}textarea[hidden]{display:none}
+.primary{background:var(--teal);color:white;min-height:48px;border-color:transparent;padding-inline:24px;flex-shrink:0}
+.primary:not(:disabled):hover{background:#00493e;color:white}
+.note,#foot{font-size:14px}#foot{padding:19px 0 28px;border-top:1px solid var(--line);margin-top:32px}
+.panel>button,.panel>label,.panel>form,form button,details,#manual{margin-top:16px}#start,#start button,.resume>button{margin-top:0}
+#copied{margin-inline:12px}
+summary{padding:11px 0;color:var(--teal)}
+details.panel summary{padding:0}details.panel[open] summary{margin-bottom:20px}
+pre,.why{padding:16px;background:#f3f6f7;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+pre{font:inherit;font-size:14px;max-height:330px;overflow:auto}
+#error,#notice{color:#963912;font-weight:700}#notice:not(:empty){padding:12px 16px;background:#fff0d8;border-radius:12px;margin-bottom:20px}
+.steps{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}.steps button{padding:6px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}.split h2{font-size:20px;margin:10px 0}
+.option{display:flex;align-items:center;cursor:pointer;gap:10px;margin-top:10px;font-weight:500;padding:12px}
+.option input{margin:0;width:18px;height:18px;flex:none;accent-color:var(--teal)}
+.scroll{overflow:auto}.scroll th:first-child{white-space:nowrap}
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:10px 6px;text-align:center;border-bottom:1px solid var(--line)}thead{background:#eef5f3}
+tbody+tbody{border-top:3px solid var(--teal)}
+.marks{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.marks>div{display:flex;flex-direction:column;justify-content:space-between;background:#e2ebf3;border-radius:18px;padding:25px;font-weight:700}
+.marks>div:nth-child(2){background:var(--mint)}.marks>div:last-child{background:var(--warm)}
+.marks strong{display:block;font-size:38px;line-height:1.2;margin-top:8px}small{font-size:16px}
+article{padding:18px 0;border-bottom:1px solid var(--line);margin-bottom:16px}article>div{font-size:14px;color:var(--muted)}
+.record{width:100%;margin:10px 0;text-align:left}
+@media(max-width:990px){
+.roles{grid-template-columns:repeat(5,1fr);gap:8px}.roles button{flex-direction:column;justify-content:flex-start;font-size:15px;text-align:center;padding:12px 6px;gap:6px}
+.setup{align-items:start;flex-direction:column}#start,#start label{width:100%}.split{grid-template-columns:1fr;gap:0}.split .panel{margin-bottom:0}
+}
+@media(max-width:680px){
+body{padding:0 16px}header{padding:12px 0 16px;gap:4px}#home{font-size:16px;gap:4px}.face{width:32px;height:32px}
+nav{gap:0;flex-shrink:0}nav button{padding:8px 10px;font-size:14px}
+.hero{padding:22px 18px;min-height:0;border-radius:20px}.hero>div{max-width:none}.hero h1{font-size:clamp(20px,5.7vw,30px);margin:12px 0 22px;max-width:73%}
+.hero .eyebrow{font-size:12px}.hero p{font-size:14px;max-width:94%}.scene{right:1%;width:30%;top:13%}
+.heading{margin-top:22px}h2{font-size:20px}.heading span{font-size:13px}
+.roles{grid-template-columns:repeat(2,1fr)}.roles button{flex-direction:row;padding:10px 8px;text-align:left;gap:8px;font-size:14px}.roles svg{width:34px;height:34px;padding:7px}
+.panel,.record{padding:17px;border-radius:16px}.record,.resume,#start{flex-direction:column;align-items:start;gap:10px}
+.primary{width:100%}#print{flex:none}.actions .primary{width:auto}
+.steps{grid-template-columns:repeat(4,1fr)}.marks{gap:6px}.marks>div{padding:14px 7px;font-size:13px;text-align:center;border-radius:12px}
+.marks strong{font-size:26px}small{font-size:12px}table{font-size:13px}th,td{padding:9px 4px}
+#copied{display:block;text-align:center;margin-top:8px}
+}
+@media(max-width:365px){
+.hero{padding:16px 12px}.hero h1{max-width:76%}.scene{width:27%;top:18%}
+.roles button{padding:8px 6px;gap:6px}.roles svg{width:28px;height:28px;padding:5px}
+}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+@media print{header,.actions,#foot{display:none}.panel,article{break-inside:avoid}body{padding:0}}
+`;
+function studioHtml(lang, { face, scene }) {
+  const inputs = [{ ko: jobsFor("ko"), en: jobsFor("en") }, lang, { face, scene }].map((x) => JSON.stringify(x).replaceAll("<", "\\u003c"));
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${lang === "ko" ? "\uC9C1\uAD70\uBCC4 \uC2E4\uC804 \uC2DC\uD5D8" : "Role practice"}</title><style>${styles}</style></head>
+<body><header id="header"></header><div id="notice" role="alert"></div>
+<main id="main"><noscript>${lang === "ko" ? "\uC2DC\uD5D8\uC744 \uC9C4\uD589\uD558\uB824\uBA74 JavaScript\uB97C \uCF1C\uC8FC\uC138\uC694." : "Enable JavaScript to start."}</noscript></main><footer id="foot"></footer>
+<script>(${studioApp.toString()})((${studioEngine.toString()})(${jobExercise.toString()}),${inputs.join(",")});</script></body></html>`;
+}
+
 // src/commands/open.ts
 import { spawn as spawn2 } from "node:child_process";
 function openerFor(platform, path) {
@@ -20080,8 +21013,8 @@ async function earlierWriters(ctx, group, row, index) {
   }
   return children ? "children_unverified" : "settled";
 }
-async function consentGroup(ctx, groupId, stage, confirm, filter, acceptLeftovers = false) {
-  if (!confirm) return { status: "confirm_required" };
+async function consentGroup(ctx, groupId, stage, confirm2, filter, acceptLeftovers = false) {
+  if (!confirm2) return { status: "confirm_required" };
   if (await loadGroup(ctx.stateDir, groupId) === null) return { status: "missing" };
   const gate = await takeFileLock(join45(groupDir(ctx.stateDir, groupId), "consent.lock"), { waitMs: 0 });
   if (gate === null) return { status: "busy", groupId };
@@ -20094,7 +21027,7 @@ async function consentGroup(ctx, groupId, stage, confirm, filter, acceptLeftover
         if (row.examId !== null || ["cancelled", "unsupported", "queued", "waiting_for_cleanup"].includes(row.status)) continue;
         const policyChecked = (await loadPlan(ctx.stateDir, row.planId))?.conditions.policy.status === "checked";
         if (stage === "policy" && !policyChecked) {
-          const result = await runPracticePolicy(ctx, { planId: row.initialPlanId, groupId, confirm });
+          const result = await runPracticePolicy(ctx, { planId: row.initialPlanId, groupId, confirm: confirm2 });
           if (result.status === "checked" && "planId" in result && typeof result.planId === "string") {
             await changeGroupRow(ctx, groupId, row, { status: "checked", reason: null, planId: result.planId });
           } else {
@@ -20102,7 +21035,7 @@ async function consentGroup(ctx, groupId, stage, confirm, filter, acceptLeftover
           }
         }
         if (stage === "start" && policyChecked) {
-          const result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm, approveOnly: true });
+          const result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm: confirm2, approveOnly: true });
           await changeGroupRow(ctx, groupId, row, { status: result.status === "approved" ? "queued" : result.status, reason: "reason" in result ? result.reason ?? null : null });
         }
       } catch (error) {
@@ -20365,6 +21298,11 @@ function readFlags(rest, valued, switches, positional) {
 }
 function practiceArgs(rest) {
   const [sub, ...tail] = rest;
+  if (sub === "studio") {
+    const flags = readFlags(tail, ["--lang"], ["--no-open"], 0);
+    if (!flags) return null;
+    return { sub, lang: flags.values.get("--lang") ?? null, open: !flags.switches.has("--no-open") };
+  }
   if (sub === "plan") {
     const flags = readFlags(tail, ["--lang", "--tools", "--max-cost", "--retest-of"], [], 0);
     if (flags === null) return null;
@@ -20402,6 +21340,15 @@ async function runPractice(args, ctx) {
   try {
     if (args.sub === "plan" || args.sub === "start" || args.sub === "status" || args.sub === "result") await prunePractice(ctx.stateDir, ctx.nowMs(), { tmpRoot: ctx.tmpdir, prepareReport: (id) => prepareReport(ctx, id) }).catch(() => null);
     switch (args.sub) {
+      case "studio": {
+        const directory = join45(practiceDir(ctx.stateDir), "studio");
+        const reportPath = join45(directory, "index.html");
+        const art = await loadArt(assetsDirOf(ctx.entryFile), { tier: 4, unreadable: false, repairs: 0 });
+        await mkdir18(directory, { recursive: true });
+        await writeDurable(reportPath, studioHtml(ctx.lang, art));
+        const opened = args.open && await (ctx.hooks.openReport ?? openInBrowser)(reportPath, ctx.environment.platform);
+        return { code: 0, body: { status: "ready", reportPath, opened } };
+      }
       case "plan":
         return { code: 0, body: await runPracticePlan(ctx, { tools: args.tools, maxCost: args.maxCost, retestOf: args.retestOf }) };
       case "policy":

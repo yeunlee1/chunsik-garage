@@ -53,6 +53,16 @@ What runs on your PC: the skill runs `skills/aq/scripts/aq.mjs` with Node.js, an
 - The setup stage counts only what your records and settings confirm. Codex leaves no other sign of a skill in use, so a command that reads the SKILL.md of an installed skill counts when its output shows that skill's header (its name and a description), even if it only read it; printing, searching for, copying, or checking the path does not, and neither does a failed read. Gemini CLI skills count when activate_skill succeeded, except its built-in skills and this tool's own skill name (`aq`). A hook counts only when its command belongs to someone other than this tool in your current settings, and a hook from project settings or from a plugin turned on only in some projects only in those projects; managed hooks and hooks whose owner cannot be told do not count. An MCP server counts only when it is turned on in a settings file (a project server only in that project), so claude.ai connectors do not count; only successful MCP calls and hooks earn usage credit. Failed calls remain visible to maintenance. If some records or settings could not be read or parsed, the days found are shown as a lower bound, not as zero. Days are dates in your time zone.
 - ChatGPT and Claude.ai exports are read when you add them: the zip from the service, the folder you unzipped it to, or the `conversations.json` in it. Split files such as `conversations-000.json` are read too. The formats were checked against public tools that read these exports, not yet on a real export. The checkup does not measure settings or token use for web chats, so they count only toward the days of use and the requests per day, and an export covers chats up to the day it was made. If only web chats were used in the last 30 days, no AQ is given.
 
+## Practice with your own AI
+
+Ask for "role practice" or run `node skills/aq/scripts/aq.mjs practice studio --lang en` from this repository. Add `--no-open` to create the file without opening it.
+
+Choose one of ten roles and enter your AI model. In round 2, paste the task into a fresh chat and submit its first unassisted answer. In round 3, start a fresh chat with the same AI on a different task. Give directions, discuss the work, and review each answer. Each round has three shared items (30 points) and five role items (70 points). Role items use work-specific data and rules for table analysis and decisions (55 points) and a separate calculation (15 points). Items 7 and 8 test instruction selection and role calculation. The report separates the difference between rounds from edits to the imported draft.
+
+This is self-guided practice. It does not authenticate participants or models or grade conversations. Difficulty has yet to be calibrated, so avoid ranking roles or attributing the gap solely to the person. Scores are separate from AQ and the coding exam. Your AI chats may consume quota and count as ordinary use.
+
+The page sends no requests. The same browser and file location can retain one attempt and up to 20 reports with role, AI label, times, task identifiers and answers. Instructions and raw replies are not saved. Moving the file or clearing browser storage may remove access to records.
+
 ## Practical exam (pilot)
 
 A separate exam for Claude Code and Codex on Windows 11. Each tool takes the same three small tasks in its own fresh sessions and gets its own score; the two scores are never added together. Today the exam runs with Codex 0.172.0. Claude Code shows as not supported on the plan and the report until its exam run and the separation of its exam records have been checked on a real PC. It goes in three steps, and each step only does what is listed:
@@ -72,9 +82,11 @@ The AI cannot approve the dialog boxes for you.
 
 ## What it leaves and how to remove it
 
-Everything lives in `~/.chunsik-garage/`: the cache, the reports, the score history, the state, the notice markers, the tune-up records, the badge, the list of web chat exports you added (only where each file is), and the practical exam data. Removing the plugin does not remove this folder.
+Browser records for role practice can remain after cleanup. Use **History** and **Clear attempts** on the practice page to remove them.
 
-The only exception is a checkup run without saving. Its report page and result file (`chunsik-garage-report-<time>.html`, `chunsik-garage-result-<time>.json`) go to your OS temp folder, and this tool does not delete them. The result file lists the names of your skills, MCP servers, and projects, so delete it yourself when you no longer need it.
+The program stores the following files in `~/.chunsik-garage/` — the cache, the reports, the score history, the state, the notice markers, the tune-up records, the badge, the list of web chat exports you added (only where each file is), and the practical exam data. Removing the plugin does not remove this folder.
+
+A checkup run without saving uses temporary storage. Its report page and result file (`chunsik-garage-report-<time>.html`, `chunsik-garage-result-<time>.json`) go to your OS temp folder, and this tool does not delete them. The result file lists the names of your skills, MCP servers, and projects, so delete it yourself when you no longer need it.
 
 - Ask "where does the AQ checkup keep its files" to see the folder and its size.
 - Ask to clean up: the cache and older reports are removed, and the latest report stays.

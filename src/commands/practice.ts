@@ -8,6 +8,8 @@ import { collectCodex } from "../collect/codex.ts";
 import { makeWindows } from "../adapters/common/dates.ts";
 import { codexExclusion, readOrigins } from "../practice/origin.ts";
 import { createGroup, groupDir, groupReportPath, isGroupId, listGroups, loadGroup, newGroupId, updateGroupRows, type GroupRow, type PracticeGroup } from "../practice/group.ts";
+import { studioHtml } from "../studio/html.ts";
+import { assetsDirOf, loadArt } from "../report/assets.ts";
 import { openInBrowser } from "./open.ts";
 import { practiceReportHtml, reportCode, reportReason, type PracticeReportRow } from "../report/practice.ts";
 import { CLAUDE_PERMISSION_MODE, claudePolicyQuery } from "../practice/claude.ts";
@@ -825,6 +827,7 @@ export async function practiceLink(ctx: ViewContext, save: boolean): Promise<{ h
 
 /** aq practice의 인자 */
 export type PracticeArgs =
+  | { sub: "studio"; lang: string | null; open: boolean }
   | { sub: "plan"; lang: string | null; tools: string | null; maxCost: string | null; retestOf: string | null }
   | { sub: "policy" | "start"; lang: string | null; planId: string; confirm: boolean; group?: boolean; tool?: PracticeTool | null; acceptLeftovers?: boolean }
   | { sub: "public" }
@@ -856,6 +859,11 @@ function readFlags(rest: readonly string[], valued: readonly string[], switches:
 
 export function practiceArgs(rest: readonly string[]): PracticeArgs | null {
   const [sub, ...tail] = rest;
+  if (sub === "studio") {
+    const flags = readFlags(tail, ["--lang"], ["--no-open"], 0);
+    if (!flags) return null;
+    return { sub, lang: flags.values.get("--lang") ?? null, open: !flags.switches.has("--no-open") };
+  }
   if (sub === "plan") {
     const flags = readFlags(tail, ["--lang", "--tools", "--max-cost", "--retest-of"], [], 0);
     if (flags === null) return null;
@@ -897,6 +905,15 @@ export async function runPractice(args: PracticeArgs, ctx: PracticeContext): Pro
     // 시작·조회 때 보관 기한이 지난 자료를 지운다(못 지워도 조회는 만료분을 보이지 않는다)
     if (args.sub === "plan" || args.sub === "start" || args.sub === "status" || args.sub === "result") await prunePractice(ctx.stateDir, ctx.nowMs(), { tmpRoot: ctx.tmpdir, prepareReport: (id) => prepareReport(ctx, id) }).catch(() => null);
     switch (args.sub) {
+      case "studio": {
+        const directory = join(practiceDir(ctx.stateDir), "studio");
+        const reportPath = join(directory, "index.html");
+        const art = await loadArt(assetsDirOf(ctx.entryFile), { tier: 4, unreadable: false, repairs: 0 });
+        await mkdir(directory, { recursive: true });
+        await writeDurable(reportPath, studioHtml(ctx.lang, art));
+        const opened = args.open && await (ctx.hooks.openReport ?? openInBrowser)(reportPath, ctx.environment.platform);
+        return { code: 0, body: { status: "ready", reportPath, opened } };
+      }
       case "plan":
         return { code: 0, body: await runPracticePlan(ctx, { tools: args.tools, maxCost: args.maxCost, retestOf: args.retestOf }) };
       case "policy":

@@ -2,7 +2,7 @@
 import { ruleSpec, type Axis, type RuleId } from "./rules.ts";
 import { AXES, aqOfAxes, axisScore, axisValue } from "./scoreboard.ts";
 import { gradeOf, settleScore, type Grade } from "./score.ts";
-import { CEILINGS, type Stage, type StageCondition, type StageResult } from "./stage.ts";
+import { CEILINGS, ceilingAt, type Stage, type StageCondition, type StageResult } from "./stage.ts";
 
 /** 차례를 이만큼까지 낸다 */
 export const NEXT_GRADE_STEPS = 5;
@@ -84,7 +84,7 @@ export function nextGrade(
   if ((score.ceiling ?? 100) < target.at && stages !== null) {
     const goal = ([1, 2, 3, 4] as const).find((s) => s > current && CEILINGS[s] >= target.at)!;
     const conditions = ([1, 2, 3, 4] as const).filter((s) => s > current && s <= goal).flatMap((s) => stages.conditions[s].filter((condition) => !condition.met));
-    stage = { stage: goal, ceiling: CEILINGS[goal], conditions };
+    stage = { stage: goal, ceiling: ceilingAt(goal, stages.facts), conditions };
   }
   const ceiling = stage?.ceiling ?? score.ceiling ?? 100;
   const candidates = rules.filter((rule) => rule.score !== null && settleScore(rule.score) < 1 && !exclude.has(rule.ruleId));

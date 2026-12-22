@@ -144,7 +144,7 @@ function nextPath(view: ReportView, lang: Lang): string {
   const last = plan.steps.at(-1);
   const lead = textsOf((l) =>
     plan.stage !== null
-      ? fill((plan.stage.stage === 4 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling })
+      ? fill((plan.stage.ceiling === 100 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling })
       : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === undefined ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`),
   );
   // 천장이 막으면 채울 셋팅 단계 조건을 먼저 보인다. 규칙 차례가 없으면(평균은 이미 닿음) 그 사실을 한 줄로 적는다(규칙 2.0.0)
@@ -192,7 +192,7 @@ function howScore(): string {
   ).join("");
   const table = `<table class="tv rules"><thead><tr><th scope="col">${both(REPORT_COPY.thRule)}</th><th scope="col" class="n">${both(REPORT_COPY.thWeight)}</th><th scope="col">${both(REPORT_COPY.thZero)}</th><th scope="col">${both(REPORT_COPY.thFull)}</th></tr></thead><tbody>${rows}</tbody></table>`;
   const stageRows = ([0, 1, 2, 3, 4] as const)
-    .map((stage) => `<tr><th scope="row" class="n">${stage}</th><td>${both(REPORT_COPY[`stage${stage}`])}</td><td class="n">${stage === 4 ? both(REPORT_COPY.noCeiling) : CEILINGS[stage]}</td></tr>`)
+    .map((stage) => `<tr><th scope="row" class="n">${stage}</th><td>${both(REPORT_COPY[`stage${stage}`])}</td><td class="n">${stage < 2 ? CEILINGS[stage] : `${CEILINGS[stage - 1]! + 1}–${CEILINGS[stage]}`}</td></tr>`)
     .join("");
   const stages = `<table class="tv stages"><caption>${both(REPORT_COPY.howStages)}</caption><thead><tr><th scope="col" class="n">${both(REPORT_COPY.thStage)}</th><th scope="col">${both(REPORT_COPY.thStageNeed)}</th><th scope="col" class="n">${both(REPORT_COPY.thCeiling)}</th></tr></thead><tbody>${stageRows}</tbody></table>`;
   return `<section class="how-score" aria-labelledby="h-how"><h2 id="h-how"><span class="no">04</span>${both(REPORT_COPY.howTitle)}</h2><ul class="rulesum">${lines.map((line) => `<li>${both(line)}</li>`).join("")}</ul><div class="tvwrap stagewrap">${stages}</div><details class="ruletable"><summary>${both(copy("howTable", { n: RULES.length }))}</summary><div class="tvwrap">${table}</div></details></section>`;
@@ -288,7 +288,7 @@ function hero(view: ReportView, art: ReportArt, lang: Lang): string {
     scored && stage !== null && view.score.ceiling !== null
       ? `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.stageLabel)}</b>${both(
           textsOf((l) => {
-            const line = stage === 4 ? REPORT_COPY.stageTop[l] : fill(REPORT_COPY.stageLine[l], { stage, ceiling: view.score.ceiling! });
+            const line = view.score.ceiling === 100 ? REPORT_COPY.stageTop[l] : fill(REPORT_COPY.stageLine[l], { stage, ceiling: view.score.ceiling! });
             return view.score.mean !== null && view.score.aq !== null && view.score.mean > view.score.aq ? `${line} · ${fill(REPORT_COPY.stageCapped[l], { mean: view.score.mean })}` : line;
           }),
         )}</span></div>`

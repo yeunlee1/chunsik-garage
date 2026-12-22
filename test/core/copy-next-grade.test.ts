@@ -16,7 +16,7 @@ describe("셋팅 단계가 막을 때의 문장", () => {
   });
   it("숫자 조건은 지금 값과 필요한 값을 넣고, 근거가 없으면 모름 문장을 쓴다", () => {
     expect(stageConditionText({ id: "cli_days", met: false, unknown: false, current: 9, need: 12 }, "ko")).toBe("30일 가운데 CLI를 쓴 날 12일 이상(지금 9일)");
-    expect(stageConditionText({ id: "efficiency", met: false, unknown: true, current: null, need: 70 }, "ko")).toBe("관문 효율을 낼 기록 쌓기(셸 밖 도구 결과 50개 이상)");
+    expect(stageConditionText({ id: "efficiency", met: false, unknown: true, current: null, need: 70 }, "ko")).toBe("관문 효율을 낼 기록 쌓기(셸 밖 도구 결과)");
   });
 });
 

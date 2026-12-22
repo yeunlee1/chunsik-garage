@@ -148,7 +148,7 @@ export function skillHeaderNames(text: string): string[] {
 /** 읽은 스킬 파일 하나의 열쇠 글. 자리(끝 셋)와 출력에 나온 머리말 이름을 잇는다. 지문으로만 남긴다 */
 export const skillReadKeyText = (place: string, name: string): string => `${place}|${name}`;
 
-export const CODEX_PARSER_VERSION = 7;
+export const CODEX_PARSER_VERSION = 8;
 
 /** 기록 하나의 지문. 항목의 item.id, 호출 층의 call_id, 옛 구간의 누적값, 새 구간의 response_id를 해시로 둔다(원문은 되살릴 수 없다) */
 export interface CodexFingerprints {
@@ -494,7 +494,10 @@ export class CodexSessionParser {
     const name = type === "McpToolCall" ? `mcp__${server ?? UNKNOWN_TOOL}` : kind.name;
     const counts = this.tool(cell, name);
     counts.calls++;
-    if (type === "McpToolCall" && server !== null) cell.mcpCalls[server] = (Object.hasOwn(cell.mcpCalls, server) ? cell.mcpCalls[server]! : 0) + 1;
+    if (server !== null) {
+      cell.mcpCalls[server] = (cell.mcpCalls[server] ?? 0) + 1;
+      if (item.status === "completed") cell.mcpSuccesses[server] = (cell.mcpSuccesses[server] ?? 0) + 1;
+    }
     if (!kind.status) return;
     counts.results++;
     const failed = type === "CommandExecution" ? typeof item.exit_code === "number" && item.exit_code !== 0 : item.status === "failed";

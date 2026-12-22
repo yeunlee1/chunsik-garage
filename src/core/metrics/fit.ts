@@ -3,13 +3,9 @@ import type { ToolId } from "../../adapters/types.ts";
 import type { InstructionSet } from "../../scan/instructions.ts";
 import type { ProjectFact } from "../../scan/types.ts";
 import { scored, unmeasured, type Measurement } from "../measure.ts";
-import type { ProjectUsage, ProjectUse } from "../projects.ts";
+import type { ProjectUsage } from "../projects.ts";
 import { projectSettingsUnread, unread } from "../readability.ts";
-import type { ToolSetup } from "./setup.ts";
-
-/** 점수 구간에 주 세션이 이만큼이면 자주 쓰는 프로젝트이고, 그 프로젝트에서 주로 쓴 도구다(설계 11.3 F3) */
-/** 그 프로젝트에서 주 세션이 이만큼의 서로 다른 날에 있으면 자주 쓰는 프로젝트다. 세션을 어떻게 묶어도 같다(규칙 2.0.0, 짝 1·2차) */
-export const FREQUENT_DAYS = 3;
+import { MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type ToolSetup } from "./setup.ts";
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -48,7 +44,7 @@ export function toolProjects(tool: ToolSetup): ToolProject[] {
   return projects.sort((a, b) => byText(a.normRoot, b.normRoot));
 }
 
-/** 지침이 없다고 센 프로젝트와, 주로 쓴 도구 가운데 그 도구가 읽는 지침이 없는 도구(도구 식별자 차례) */
+/** 프로젝트 전용 지침이 기준에 못 미친 프로젝트와 도구(도구 식별자 차례) */
 export interface MissingInstructions {
   normRoot: string;
   /** 프로젝트 폴더의 이름(ProjectFact.name) */
@@ -69,27 +65,33 @@ function hasInstructionFiles(set: InstructionSet): boolean {
 }
 /** 깃 저장소가 아니어도 프로젝트 지침이나 프로젝트 쪽 설정이 이미 있는 폴더는 프로젝트로 다루는 폴더다 */
 const treatedAsProject = (project: ProjectFact): boolean => hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings;
-/** 내용이 있는 지침 파일이 하나라도 있다. 빈 파일과 읽지 못한 파일은 세지 않는다 */
-const hasInstructions = (project: ToolProject | undefined): boolean => project?.instructions.files.some((file) => file.hasContent) ?? false;
-
-/** 그 프로젝트에서 사흘 이상 일한 도구와, 일한 날이 가장 많은 도구(날 수가 같으면 그 도구들 모두) */
-function mainTools(use: ProjectUse): string[] {
-  const most = Math.max(...Object.values(use.days).map((dates) => dates.length));
-  return Object.keys(use.days).filter((tool) => use.days[tool]!.length >= FREQUENT_DAYS || use.days[tool]!.length === most);
-}
 
 function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Measurement; missing: MissingInstructions[] } {
   const byId = new Map<string, Map<string, ToolProject>>(tools.map((tool) => [tool.tool, new Map(toolProjects(tool).map((project) => [project.normRoot, project]))]));
   const missing: MissingInstructions[] = [];
+  const projectBytes = projectBytesOf(tools);
+  let days = 0;
+  let coveredDays = 0;
   let targets = 0;
   let unreadTargets = 0;
   for (const use of usage.projects) {
     const { project } = use;
-    if (use.dayCount < FREQUENT_DAYS || !scanned(project)) continue;
+    if (use.dayCount < 1 || !scanned(project)) continue;
     if (project.kind !== "git" && !treatedAsProject(project) && ![...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)) continue;
-    const without = mainTools(use).filter((tool) => !hasInstructions(byId.get(tool)?.get(project.normRoot)));
-    // 지침이 없다고 본 도구가 모두 지침 파일을 읽지 못한 것이면 없는 것이 아니라 모르는 것이다. 대상에서 빼고 센다(못 본 것을 0으로 치지 않기, 짝 4차 5번)
-    if (without.length > 0 && without.every((tool) => { const instructions = byId.get(tool)?.get(project.normRoot)?.instructions; return instructions !== undefined && instructionsUnread(instructions); })) {
+    // 같은 프로젝트에서 다른 도구를 하루 썼다고 모든 날을 그 도구 기준으로 재지 않는다.
+    // 도구마다 실제 작업일 수로 가중하고, 읽지 못해 판단할 수 없는 도구의 날은 뺀다.
+    const without: string[] = [];
+    let measured = false;
+    for (const [tool, dates] of Object.entries(use.days)) {
+      const set = byId.get(tool)?.get(project.normRoot)?.instructions;
+      const share = set ? Math.min(1, projectBytes(set) / MIN_GLOBAL_INSTRUCTION_BYTES) : 0;
+      if (share < 1 && set && instructionsUnread(set)) continue;
+      measured = true;
+      days += dates.length;
+      coveredDays += dates.length * share;
+      if (share < 1) without.push(tool);
+    }
+    if (!measured) {
       unreadTargets++;
       continue;
     }
@@ -100,7 +102,7 @@ function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Me
   const evidence = { targets, withInstructions, unreadTargets };
   // 대상이 없는 것은 기록이 모자란 것이 아니라 해당하지 않는 것이다(설계 11.4 「F3과 I4」)
   if (targets === 0 && unreadTargets > 0) return { measurement: unmeasured("unreadable", evidence), missing };
-  return { measurement: targets === 0 ? unmeasured("not_applicable", evidence) : scored(withInstructions / targets, evidence), missing };
+  return { measurement: targets === 0 ? unmeasured("not_applicable", evidence) : scored(coveredDays / days, evidence), missing };
 }
 
 const instructionsUnread = (set: InstructionSet): boolean => set.unreadable.length > 0 || set.unreadableDirs.length > 0;

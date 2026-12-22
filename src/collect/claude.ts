@@ -282,6 +282,15 @@ export async function collectFromList(home: string, list: FileList, options: Col
   const cacheDir = options.cacheDir === null ? null : join(options.cacheDir, "claude-code");
   const files = [...list.files].sort((a, b) => (a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0));
   const summaries: SessionSummary[] = [];
+  const seen = new Set<string>();
+  const include = (summary: SessionSummary): void => {
+    if (summary.recordDigest) {
+      const key = summary.kind + ":" + summary.recordDigest;
+      if (seen.has(key)) return;
+      seen.add(key);
+    }
+    summaries.push(summary);
+  };
   const unreadableFiles = [...list.unreadableFiles];
   let unreadableFileBytes = 0;
   let bytes = 0;
@@ -309,7 +318,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
           const hit = await loadCached(cacheDir, key);
           if (hit !== null) {
             if (await isExam(hit.summary, file)) continue;
-            summaries.push(hit.summary);
+            include(hit.summary);
             bytes += hit.bytesRead;
             fromCache++;
             if (mostlyBroken(hit.summary)) markUnreadable(file.path, file.size);
@@ -317,6 +326,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
           }
         }
       }
+      const digest = createHash("sha256");
       const parser = new ClaudeSessionParser({
         sessionId: file.sessionId,
         kind: file.kind,
@@ -331,12 +341,13 @@ export async function collectFromList(home: string, list: FileList, options: Col
           line: (text) => parser.line(text),
           tooLong: (found) => parser.tooLong(found),
         },
-        { markers: CLAUDE_USAGE_MARKERS },
+        { markers: CLAUDE_USAGE_MARKERS, onChunk: (chunk) => { digest.update(chunk); } },
       );
       const summary = parser.finish(outcome.tail, outcome.inProgress);
+      if (!outcome.endedEarly && summary.firstResponseIdHashes.length > 0) summary.recordDigest = digest.digest("hex");
       const examRecord = await isExam(summary, file);
       if (!examRecord) {
-        summaries.push(summary);
+        include(summary);
         bytes += outcome.bytesRead;
         // 읽는 동안 줄어 연 크기까지 읽지 못했으면 앞부분만 읽은 것이라 읽지 못한 파일로도 센다(관측이 빠짐없다고 하지 않게)
         if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);

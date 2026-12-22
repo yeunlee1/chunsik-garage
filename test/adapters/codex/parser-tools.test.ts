@@ -310,6 +310,11 @@ describe("그 밖의 지표", () => {
     expect(cell).toMatchObject({ autoCompactions: 1, interruptedTurns: 1 });
   });
 
+  it("실행 실패와 성공 모두 정비 기록에 남기고 완료된 호출만 점수에 쓴다", () => {
+    const result = day([meta(), item({ type: "McpToolCall", id: "1", server: "db", status: "failed" }), item({ type: "McpToolCall", id: "2", server: "db", status: "completed" })]);
+    expect(result.mcpCalls).toEqual({ db: 2 });
+    expect(result.mcpSuccesses).toEqual({ db: 1 });
+  });
   it("MCP 호출은 McpToolCall의 server로 센다", () => {
     expect(day([meta(), item({ type: "McpToolCall", id: "1", server: "github", status: "completed" }), item({ type: "McpToolCall", id: "2", server: "github", status: "completed" })]).mcpCalls).toEqual({ github: 2 });
   });

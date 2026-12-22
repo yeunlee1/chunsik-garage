@@ -197,6 +197,8 @@ describe("MCP 연결 실패와 훅", () => {
     ]);
     expect(s.days[D1]!.hookCommands).toEqual({ [hookFingerprint(secret)!]: 3, [hookFingerprint(other)!]: 1, [NO_HOOK_COMMAND]: 1 });
     // 실패 표지가 있는 막음은 실행이라 세고, 가릴 수 없는 막음은 실행이 아니라 세지 않는다
+    expect(s.days[D1]!.hookSuccesses).toEqual({ [hookFingerprint(secret)!]: 2, [hookFingerprint(other)!]: 1, [NO_HOOK_COMMAND]: 1 });
+    expect(s.days[D2]!.hookSuccesses).toEqual({});
     expect(s.days[D2]!.hookCommands).toEqual({ [hookFingerprint(other)!]: 1 });
     expect(JSON.stringify(s)).not.toContain("secret-home");
   });

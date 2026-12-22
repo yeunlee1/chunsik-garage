@@ -285,7 +285,7 @@ describe("gatherCheckupInput의 Gemini CLI(설계 「0.4.0에서 정한 것」)"
     ]);
     const finding = (id: string) => result.findings.find((f) => f.ruleId === id)!;
     expect(finding("E1").tools.find((value) => value.tool === "gemini")).toMatchObject({ status: "scored", value: 0.4 });
-    expect(finding("S2")).toMatchObject({ status: "scored", value: 0.5, evidence: { guarded: 1, tools: 2, unreadTools: 0 } });
+    expect(finding("S2")).toMatchObject({ status: "scored", value: 2 / 3, evidence: { guarded: 1, tools: 2, unreadTools: 0 } });
     // 스킬 폴더를 훑지 않는 제미나이의 F5는 읽지 못함이 아니라 잴 수 없음이다(짝 검토 2차 참고 3)
     expect(finding("F5").tools.find((value) => value.tool === "gemini")).toMatchObject({ status: "unmeasured", reason: "unsupported" });
 
@@ -349,7 +349,7 @@ describe("모은 입력으로 평가한 결과", () => {
     expect(finding("S2")).toMatchObject({ status: "scored", value: 1 });
     expect(finding("I1")).toMatchObject({ value: 1 });
     expect(finding("I4")).toMatchObject({ value: 1, evidence: { projects: 1, unlinkedSessions: 0 } });
-    expect(finding("F3")).toMatchObject({ status: "unmeasured", reason: "not_applicable" });
+    expect(finding("F3")).toMatchObject({ status: "scored", value: Buffer.byteLength("이저장소에서는계획문서를먼저읽고시험을돌린다.") / 200 });
     expect(result.score).toMatchObject({ aq: null, withheld: ["too_few_requests", "too_few_days"] });
   });
   it("캐시를 켜고 끈 경우와 연달아 두 번 돌린 경우에 글자 하나 다르지 않다", async () => {

@@ -80,6 +80,8 @@ export function personaInput(p: Persona): EvaluationInput {
     efforts: { high: 1000 - p.highEffort, xhigh: p.highEffort },
     skillSignals: Object.fromEntries(usedSkills.map((name) => [name, { tool: 1 }])),
     mcpCalls: Object.fromEntries(calledServers.map((name) => [name, 1])),
+    mcpSuccesses: Object.fromEntries(calledServers.map((name) => [name, 1])),
+    skillSuccesses: Object.fromEntries(usedSkills.map((name) => [name, 1])),
   };
   const sessions: SummaryInput[] = Array.from({ length: SESSIONS }, (_, i) => {
     // 날짜를 세션에 돌아가며 나눈다. 사용한 날이 세션보다 많으면 남는 날은 첫 세션이 쓴다
@@ -89,12 +91,14 @@ export function personaInput(p: Persona): EvaluationInput {
       responses: 1,
       skillSignals: Object.fromEntries(usedSkills.map((name) => [name, { tool: 1 }])),
       mcpCalls: Object.fromEntries(calledServers.map((name) => [name, 1])),
-      hookCommands: { [hookFingerprint(USER_HOOK)!]: 1 },
+      mcpSuccesses: Object.fromEntries(calledServers.map((name) => [name, 1])),
+      skillSuccesses: Object.fromEntries(usedSkills.map((name) => [name, 1])),
+      hookSuccesses: { [hookFingerprint(USER_HOOK)!]: 1 }, hookCommands: { [hookFingerprint(USER_HOOK)!]: 1 },
     });
     const days: Record<string, DayInput> = Object.fromEntries(own.map((date) => [date, daily()]));
     const first = own[0]!;
     days[first] = {
-      ...(i === 0 ? { ...bulk, hookCommands: { [hookFingerprint(USER_HOOK)!]: 1 } } : daily()),
+      ...(i === 0 ? { ...bulk, hookSuccesses: { [hookFingerprint(USER_HOOK)!]: 1 }, hookCommands: { [hookFingerprint(USER_HOOK)!]: 1 } } : daily()),
       autoCompactions: Math.floor(p.compactions / SESSIONS) + (i < p.compactions % SESSIONS ? 1 : 0),
       subagentCalls: i < p.delegatedSessions ? 1 : 0,
       mcpConnectionFailure: i < p.mcpFailedSessions,

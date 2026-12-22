@@ -1,14 +1,13 @@
-// 셋팅 단계와 천장을 낸다. 사용자가 맞춘 도구(훅·스킬·MCP)를 실제로 쓴 날, 지침, CLI 사용일, 관문 효율·강도, 안전장치를 확인된 것만으로 센다(순수 함수, 규칙 2.0.0)
+// 셋팅 단계와 천장을 낸다. 사용자가 맞춘 도구(훅·스킬·MCP)를 실제로 쓴 날, 지침, CLI 사용일, 관문 효율·강도, 안전장치를 확인된 것만으로 센다(순수 함수, 규칙 3.0.0)
 import type { LocalDate, Windows } from "../adapters/common/dates.ts";
 import type { DayCell, SessionSummary } from "../adapters/types.ts";
-import type { InstructionSet } from "../scan/instructions.ts";
 import type { FileStatus, HookCommandOwner, McpFact, SkillFact } from "../scan/types.ts";
 import type { SelfIdentity } from "./installs/candidates.ts";
 import { fingerprint64 } from "./fingerprint.ts";
 import { anyIn } from "./installs/signals.ts";
 import { scored, unmeasured, type Measurement } from "./measure.ts";
 import { toolProjects } from "./metrics/fit.ts";
-import { globalInstructionPresence, instructionKey, MIN_GLOBAL_INSTRUCTION_BYTES, uniqueContentBytes, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
+import { globalInstructionPresence, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
 import type { ProjectLookup, ProjectUsage } from "./projects.ts";
 import type { ToolTotals } from "./totals.ts";
 import type { ToolCoverage } from "../adapters/types.ts";
@@ -30,10 +29,10 @@ export const CEILINGS = [49, 64, 79, 89, 100] as const;
 export type Stage = 0 | 1 | 2 | 3 | 4;
 /** 이만큼의 서로 다른 날 쓰면 꾸준히 쓴 종류다 */
 export const STEADY_DAYS = 2;
-/** 3단계의 CLI 사용일, 4단계의 셋팅을 쓴 날 */
+/** 천장 100점을 위한 CLI 사용일과 셋팅을 쓴 날 */
 export const STEADY_CLI_DAYS = 12;
 export const SETUP_DAYS_FOR_TOP = 12;
-/** 3단계의 관문 효율과 관문 강도 */
+/** 천장 100점을 위한 관문 효율과 관문 강도 */
 export const GATE_EFFICIENCY = 70;
 export const GATE_INTENSITY = 60;
 
@@ -88,7 +87,8 @@ function usedSkillNamesOf(tool: ToolSetup, cell: DayCell): string[] {
   if (tool.tool === "claude-code") {
     return Object.keys(cell.skillSignals).filter((name) => {
       const counts = cell.skillSignals[name]!;
-      return counts.tool + counts.attribution + counts.slash + counts.injected > 0;
+      // 호출이 보이면 그 결과를 우선한다. 응답의 귀속 표지만으로 실패를 성공으로 바꾸지 않는다.
+      return counts.injected > 0 || (counts.tool > 0 ? (cell.skillSuccesses[name] ?? 0) > 0 : counts.attribution > 0);
     });
   }
   if (tool.tool === "codex") return positiveNames(cell.skillReads);
@@ -187,7 +187,7 @@ export function customUse(
       for (const [date, cell] of Object.entries(summary.days)) {
         if (!score.has(date)) continue;
         if (tool.tool === "claude-code") {
-          for (const [fingerprint, runs] of Object.entries(cell.hookCommands)) {
+          for (const [fingerprint, runs] of Object.entries(cell.hookSuccesses)) {
             if (runs <= 0) continue;
             const verdict = hookVerdict(fingerprint, owners, ids, self, root);
             if (verdict === "other") days.hooks.add(date);
@@ -210,7 +210,7 @@ export function customUse(
         }
         if (clean) days.skills.add(date);
         else if (mixed) ambiguousSkill.add(date);
-        const called = new Set([...positiveNames(cell.mcpCalls), ...positiveNames(cell.mcpAttributions)]);
+        const called = new Set(positiveNames(cell.mcpSuccesses));
         if (called.size > 0 && servers.some((server) => anyIn(server.recordNames, called))) days.mcp.add(date);
       }
     }
@@ -257,14 +257,14 @@ export function steadiness(use: CustomUse): { steadyKinds: number; setupDays: nu
 }
 
 /**
- * S6 손에 맞춘 도구를 꾸준히 쓴다. 값은 꾸준히 쓴 종류 수에, 셋팅을 쓴 날이 12일 이상이면 1을 더한 것(2에서 자름)이다.
+ * S6 손에 맞춘 도구를 꾸준히 쓴다. 값은 꾸준히 쓴 종류 수에, 셋팅을 쓴 날 2일부터 12일까지 0~1을 더한 것(2에서 자름)이다.
  * 한 종류를 거의 매일 쓰는 사람도 만점이 된다(MCP 하나만 볼 수 있는 도구를 위한 대체 근거). 셋팅 도구가 없으면 no_data다
  */
 export function s6(tools: number, use: CustomUse, complete = true): Measurement {
   const { steadyKinds, setupDays } = steadiness(use);
   const evidence = { hookDays: use.days.hooks.length, skillDays: use.days.skills.length, mcpDays: use.days.mcp.length, setupDays, steadyKinds, ambiguousHookRuns: use.ambiguousHookRuns, unknownHookRuns: use.unknownHookRuns };
   if (tools === 0) return unmeasured("no_data", evidence);
-  const value = Math.min(2, steadyKinds + (setupDays >= SETUP_DAYS_FOR_TOP ? 1 : 0));
+  const value = steadyKinds === 0 ? 0 : Math.min(2, steadyKinds + (setupDays - STEADY_DAYS) / (SETUP_DAYS_FOR_TOP - STEADY_DAYS));
   // 기록을 다 읽지 못해 사용 신호를 놓쳤을 수 있으면 만점 아래의 값은 확정할 수 없다. 확인된 날만으로 만점이면 그대로 낸다(짝 4차 5번)
   if (!complete && value < 2) return unmeasured("incomplete", evidence);
   return scored(value, evidence);
@@ -272,16 +272,6 @@ export function s6(tools: number, use: CustomUse, complete = true): Measurement 
 
 /** 여럿을 합친 지침의 상태. 하나라도 있으면 있음, 없는데 모르는 것이 있으면 모름이다 */
 const mergePresence = (states: readonly InstructionPresence[]): InstructionPresence => (states.includes("present") ? "present" : states.includes("unknown") ? "unknown" : "absent");
-
-/**
- * 도구 하나의 프로젝트 지침이 있는가. 공백을 뺀 글이 200바이트 이상(같은 내용은 한 번)이고, 전역 지침과 같은 파일(링크·같은 실제 경로)이나 같은 내용(하드 링크·복사)이 아닌 파일들로 본다.
- * 전역 지침을 프로젝트 자리에 걸거나 베껴 둔 것은 프로젝트에 맞춘 지침이 아니다(짝 5차). global은 셋팅 도구 모두의 전역 지침 파일의 실제 경로와 내용 지문이다
- */
-function projectPresence(set: InstructionSet, global: { realPaths: ReadonlySet<string>; keys: ReadonlySet<string> }): InstructionPresence {
-  const own = set.files.filter((file) => !file.sameAsGlobal && !(file.realPath !== null && global.realPaths.has(file.realPath)) && !global.keys.has(instructionKey(file)));
-  if (uniqueContentBytes(own) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
-  return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
-}
 
 export interface InstructionFacts {
   global: InstructionPresence;
@@ -292,14 +282,16 @@ export interface InstructionFacts {
 export function instructionFacts(tools: readonly ToolSetup[], usage: ProjectUsage): InstructionFacts {
   const global = mergePresence(tools.map((tool) => globalInstructionPresence(tool.setup.globalInstructions)));
   const states: InstructionPresence[] = [];
-  const globalFiles = tools.flatMap((tool) => tool.setup.globalInstructions.files);
-  const globals = { realPaths: new Set(globalFiles.flatMap((file) => (file.realPath === null ? [] : [file.realPath]))), keys: new Set(globalFiles.map(instructionKey)) };
+  const projectBytes = projectBytesOf(tools);
   for (const tool of tools) {
     const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
     for (const use of usage.projects) {
       if (!(tool.tool in use.sessions)) continue;
       const project = projects.get(use.project.normRoot);
-      if (project !== undefined) states.push(projectPresence(project.instructions, globals));
+      if (project !== undefined) {
+        const set = project.instructions;
+        states.push(projectBytes(set) >= MIN_GLOBAL_INSTRUCTION_BYTES ? "present" : set.unreadable.length || set.unreadableDirs.length ? "unknown" : "absent");
+      }
     }
   }
   return { global, project: mergePresence(states) };
@@ -311,6 +303,8 @@ export type StageConditionId =
   | "steady_tool"
   | "efficiency"
   | "cli_days"
+  | "cli_requests"
+  | "results"
   | "intensity"
   | "global_instructions"
   | "project_instructions"
@@ -327,7 +321,7 @@ export interface StageCondition {
   need: number | null;
   /** 기록이나 설정을 다 읽지 못해 찾은 만큼만 셌다(current는 아래 경계). 이때만 있다(짝 5차) */
   partial?: true;
-  /** 관문 효율을 내지 못한 까닭. 토큰 기록이 없는지(cache), 셸 밖 결과가 50개에 못 미치는지(results)다. 관문 효율을 모를 때만 있다(짝 5차) */
+  /** 관문 효율을 내지 못한 까닭. 토큰 기록이 없는지(cache), 셸 밖 결과가 없는지(results)다. 관문 효율을 모를 때만 있다(짝 5차) */
   missing?: ("cache" | "results")[];
 }
 
@@ -336,6 +330,8 @@ export interface StageFacts {
   steadyKinds: number;
   setupDays: number;
   cliDays: number;
+  cliRequests: number;
+  gateResults: number;
   /** 사용자가 맞춘 도구를 쓴 날을 빠짐없이 볼 수 있었다. 거짓이면 셋팅을 쓴 날은 찾은 만큼만이다(짝 5차) */
   useComplete: boolean;
   /** 관문 효율(CLI 도구의 E1·E2만, 0에서 100). 둘 가운데 하나라도 못 쟀으면 null */
@@ -364,20 +360,54 @@ const flag = (id: StageConditionId, met: boolean, unknown = false): StageConditi
 /** 쓴 날을 다 보지 못했으면 못 채운 조건은 모름이고, 센 값은 찾은 만큼(아래 경계)이다. 확인된 미사용과 가른다(짝 5차) */
 const partialIf = (condition: StageCondition, incomplete: boolean): StageCondition => (incomplete && !condition.met ? { ...condition, unknown: true, partial: true } : condition);
 
+// 각 항목의 시작점에서는 79점, 목표에서는 100점이다. 캐시와 오류 중 한쪽이
+// 0점이면 다른 쪽만으로 관문 효율이 50점을 넘을 수 없으므로 A에 닿지 않는다.
+const range = 100 - CEILINGS[2];
+const setupRange = 100 - CEILINGS[1];
+const gateValues = (facts: StageFacts) => [
+  ["efficiency", facts.gateEfficiency, 50, GATE_EFFICIENCY],
+  ["cli_days", facts.cliDays, STEADY_CLI_DAYS / 2, STEADY_CLI_DAYS],
+  ["intensity", facts.gateIntensity, GATE_INTENSITY / 2, GATE_INTENSITY],
+  ["cli_requests", facts.cliRequests, 50, 100],
+  ["results", facts.gateResults, MIN_TOOL_RESULTS / 2, MIN_TOOL_RESULTS],
+] as const;
+const needFor = (target: number, start: number, full: number) => start + Math.ceil((full - start) * (target - CEILINGS[2]) / range);
+const daysFor = (target: number) => 1 + Math.ceil((target - CEILINGS[1]) * (SETUP_DAYS_FOR_TOP - 1) / setupRange);
+
+/** 해당 단계의 최소 조건까지 부족분만 채웠을 때의 천장. 현재 단계라면 그대로 산출된다. */
+export function ceilingAt(stage: Stage, facts: StageFacts): number {
+  if (stage < 2) return CEILINGS[stage];
+  const target = CEILINGS[stage - 1]! + 1;
+  const days = Math.max(facts.setupDays, daysFor(target));
+  const bySetup = CEILINGS[1] + Math.floor(setupRange * (days - 1) / (SETUP_DAYS_FOR_TOP - 1));
+  const byGates = gateValues(facts).map(([, value, start, full]) => {
+    const projected = Math.max(value ?? 0, stage >= 3 ? needFor(target, start, full) : start);
+    return CEILINGS[2] + Math.floor(range * (projected - start) / (full - start));
+  });
+  return Math.min(CEILINGS[stage], bySetup, ...byGates);
+}
+
 export function stageOf(facts: StageFacts): StageResult {
   const instructed = facts.instructions.global === "present" || facts.instructions.project === "present";
   const instructionsUnknown = !instructed && (facts.instructions.global === "unknown" || facts.instructions.project === "unknown");
   const useIncomplete = !facts.useComplete;
-  const efficiency = atLeast("efficiency", facts.gateEfficiency, GATE_EFFICIENCY);
+  // 64~100점은 설정 사용일, 79~100점은 관측량과 관문 점수에 따라 선형으로 올린다.
+  // 각 단계 진입 조건도 똑같은 식을 거꾸로 풀어 구한다.
+  const gateNeeds = (target: number) => gateValues(facts).map(([id, value, start, full]) => {
+    const condition = atLeast(id, value, needFor(target, start, full));
+    return id === "efficiency" && condition.unknown ? { ...condition, missing: facts.gateEfficiencyMissing } : condition;
+  });
+  const setupNeed = (target: number) => partialIf(atLeast("setup_days", facts.setupDays, daysFor(target)), useIncomplete);
   const conditions: StageResult["conditions"] = {
     // 지침을 읽지 못한 것이 까닭이면 그 문장을 쓴다. 지침이 확인되게 없고 쓴 날만 다 보지 못했으면 찾은 만큼만 센 것이다
     1: [instructionsUnknown ? flag("instructions_or_tool", instructed || facts.steadyKinds >= 1, true) : partialIf(flag("instructions_or_tool", instructed || facts.steadyKinds >= 1), useIncomplete)],
     2: [flag("instructions", instructed, instructionsUnknown), partialIf(atLeast("steady_tool", facts.steadyKinds, 1), useIncomplete)],
-    3: [efficiency.unknown ? { ...efficiency, missing: facts.gateEfficiencyMissing } : efficiency, atLeast("cli_days", facts.cliDays, STEADY_CLI_DAYS), atLeast("intensity", facts.gateIntensity, GATE_INTENSITY)],
+    3: [...gateNeeds(80), setupNeed(80)],
     4: [
       flag("global_instructions", facts.instructions.global === "present", facts.instructions.global === "unknown"),
       flag("project_instructions", facts.instructions.project === "present", facts.instructions.project === "unknown"),
-      partialIf(atLeast("setup_days", facts.setupDays, SETUP_DAYS_FOR_TOP), useIncomplete),
+      setupNeed(90),
+      ...gateNeeds(90),
       flag("safeguards", facts.safeguardsConfirmed, facts.safeguardsUnknown),
       flag("all_axes", facts.allAxesMeasured),
     ],
@@ -387,7 +417,7 @@ export function stageOf(facts: StageFacts): StageResult {
     if (!conditions[next].every((condition) => condition.met)) break;
     stage = next;
   }
-  return { stage, ceiling: CEILINGS[stage], facts, conditions };
+  return { stage, ceiling: ceilingAt(stage, facts), facts, conditions };
 }
 
 /** 안전장치가 도구마다 확인됐는지. 정하지 못한 도구(null)가 있으면 모름이다 */
@@ -399,7 +429,7 @@ export function safeguardFacts(safeguards: readonly ToolSafeguard[]): { confirme
 
 /**
  * 관문 효율. CLI 도구들의 캐시 읽기와 입력(E1의 식), 셸 밖 도구 결과와 오류(E2의 식)를 도구를 합쳐 더한 뒤 E1·E2와 같은 기준으로 점수를 내고,
- * 둘을 같은 무게로 평균해 100을 곱한다. 도구를 나눠 써도 표본이 사라지지 않는다(짝 4차). 입력이 0이거나 셸 밖 결과가 50개에 못 미치면 null(근거 부족)이다
+ * 둘을 같은 무게로 평균해 100을 곱한다. 도구를 나눠 써도 표본이 사라지지 않는다(짝 4차). 입력이 0이거나 셸 밖 결과가 없으면 null(근거 부족)이다
  */
 export function gateEfficiency(tools: readonly { tool: ToolSetup["tool"]; totals: ToolTotals; coverage: ToolCoverage }[]): {
   value: number | null;
@@ -425,7 +455,7 @@ export function gateEfficiency(tools: readonly { tool: ToolSetup["tool"]; totals
     }
   }
   const cacheShare = all > 0 ? cacheRead / all : null;
-  const errorShare = results >= MIN_TOOL_RESULTS ? errors / results : null;
+  const errorShare = results > 0 ? errors / results : null;
   const missing: ("cache" | "results")[] = [...(cacheShare === null ? (["cache"] as const) : []), ...(errorShare === null ? (["results"] as const) : [])];
   if (cacheShare === null || errorShare === null) return { value: null, cacheShare, errorShare, results, missing };
   const e1 = ruleSpec("E1");

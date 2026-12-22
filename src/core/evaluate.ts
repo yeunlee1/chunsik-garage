@@ -166,6 +166,8 @@ export function evaluate(input: EvaluationInput): Evaluation {
     ...steadiness(use),
     useComplete,
     cliDays: cliDays(setups),
+    cliRequests: setups.reduce((sum, tool) => sum + tool.totals.humanRequests, 0),
+    gateResults: gate.results,
     gateEfficiency: gate.value,
     gateEfficiencyMissing: gate.missing,
     gateIntensity: gateIntensity(intensityRules(setups.map((tool): ToolUsage => ({ tool: tool.tool, totals: tool.totals, coverage: tool.coverage })), usage)),

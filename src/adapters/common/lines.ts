@@ -30,6 +30,8 @@ export interface ReadOutcome {
 }
 
 export interface ReadOptions {
+  /** 같은 메모리를 다시 쓰기 전에 읽은 부분을 즉시 처리한다. */
+  onChunk?: (view: Buffer) => void;
   maxLineBytes?: number;
   chunkBytes?: number;
   /** 시험용. 파일을 연 직후에 부른다. */
@@ -212,7 +214,9 @@ export async function readLines(path: string, nowMs: number, sink: LineSink, opt
       const { bytesRead } = await handle.read(buffer, 0, Math.min(chunkSize, sizeAtOpen - position), position);
       if (bytesRead === 0) break;
       position += bytesRead;
-      splitter.push(buffer.subarray(0, bytesRead));
+      const view = buffer.subarray(0, bytesRead);
+      options.onChunk?.(view);
+      splitter.push(view);
     }
 
     const tail = splitter.finish();

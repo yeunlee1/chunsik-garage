@@ -13,7 +13,7 @@ import type { WebExportEntry } from "../state/web-exports.ts";
 import { visibleFrom, type ClaudeReadStats, type CollectOptions } from "./claude.ts";
 
 /** 해석이 바뀌면 올린다. 캐시의 열쇠에 든다 */
-export const WEB_PARSER_VERSION = 2;
+export const WEB_PARSER_VERSION = 3;
 export const WEB_PARSER_ID = `web@${WEB_PARSER_VERSION}`;
 
 /** 내보내기 파일의 상태. 평가 결과의 알림이 쓴다 */

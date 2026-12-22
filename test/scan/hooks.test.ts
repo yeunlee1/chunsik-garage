@@ -2,6 +2,15 @@
 import { describe, expect, it } from "vitest";
 import { coversShell, hookCommandTexts, hookFileEvents, ifTool, inlineHookEvents, matcherMatches, preToolUseGuards, hookCommandStrings } from "../../src/scan/hooks.ts";
 
+it("성공만 반환하는 명령은 실제 작업이나 셸 실행 방지로 세지 않는다", () => {
+  for (const command of ["true", "  : ", "exit 0", "cmd /c exit /b 0", "EXIT 0;"]) {
+    const events = { PreToolUse: [{ hooks: [{ type: "command", command }] }] };
+    expect(hookCommandStrings(events)).toEqual([]);
+    expect(preToolUseGuards(events, "user", null)[0]!.canBlock).toBe(false);
+  }
+  expect(hookCommandStrings({ Stop: [{ hooks: [{ type: "command", command: "lint || true" }] }] })).toEqual(["lint || true"]);
+});
+
 describe("매처", () => {
   it("Bash|PowerShell, ^(Bash|PowerShell)$, 매처 없음은 셋 다 셸 명령 도구에 맞는다", () => {
     for (const matcher of ["Bash|PowerShell", "^(Bash|PowerShell)$", undefined, "", "*"]) {

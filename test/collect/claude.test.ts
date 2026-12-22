@@ -44,6 +44,20 @@ const sampleLines = (prefix: string): string[] => [
 ];
 
 describe("collectClaude", () => {
+  it("파일 이름이 다른 완전한 사본은 한 번만 세고 앞부분만 같은 기록은 남긴다", async () => {
+    const rows = sampleLines("same");
+    await session("a", "original", rows);
+    await session("b", "copy", rows);
+    await session("c", "continued", [...rows, ...sampleLines("extra")]);
+    const cached = options({ cacheDir: join(root, "cache") });
+    for (const input of [options(), cached, cached, { ...cached, rescan: true }]) {
+      const result = await collectClaude(input);
+      expect(result.summaries.map((s) => s.sessionId)).toEqual(["original", "continued"]);
+      expect(result.overlappingSessions).toBe(2);
+      expect(result.read.files).toBe(3);
+    }
+  });
+
   it("등록된 실전 세션을 빼고 이어 쓴 기록은 귀속 불명으로 남긴다", async () => {
     const stateDir = join(root, "state");
     const examId = "2026-11-11T00-00-00-000Z-abcdef";
@@ -741,7 +755,7 @@ describe("collectClaude", () => {
   });
   it("같은 응답이 다른 세션 파일에 복사돼 있으면 겹친 세션 수를 센다", async () => {
     await session("p", "s1", sampleLines("same"));
-    await session("p", "s2", sampleLines("same"));
+    await session("p", "s2", [...sampleLines("same"), ...sampleLines("continued")]);
     await session("p", "s3", sampleLines("other"));
     const result = await collectClaude(options());
     expect(result.overlappingSessions).toBe(2);
@@ -790,7 +804,7 @@ describe("collectClaude", () => {
   });
   it("요약의 차례를 섞어도 볼 수 있는 날짜 범위와 겹친 세션 수가 같다", async () => {
     await session("p", "s1", sampleLines("same"));
-    await session("p", "s2", sampleLines("same"));
+    await session("p", "s2", [...sampleLines("same"), ...sampleLines("continued")]);
     await session("q", "s3", ['{"type":"api-request","timestamp":"2026-10-25T05:00:00Z"}', ...sampleLines("other")]);
     const result = await collectClaude(options());
     const reversed = [...result.summaries].reverse();

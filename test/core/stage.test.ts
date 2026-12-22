@@ -35,14 +35,23 @@ describe("옛 공통 훅 명령", () => {
 });
 
 describe("사용자가 맞춘 도구를 쓴 날", () => {
+  it("슬래시 입력과 실패한 호출의 귀속만으로는 성공을 확인할 수 없다", () => {
+    const sessions = [
+      on("2026-11-09", { skillSignals: { helper: { slash: 1 } } }),
+      on("2026-11-10", { skillSignals: { helper: { attribution: 1, tool: 1 } } }),
+      on("2026-11-11", { skillSignals: { helper: { attribution: 1 } } }),
+      on("2026-11-12", { skillSignals: { helper: { injected: 1 } } }),
+    ];
+    expect(customUse([claude({ skills: [skill("helper")] }, sessions)], windows, SELF).days.skills).toEqual(["2026-11-11", "2026-11-12"]);
+  });
   it("claude.ai 연결은 기록에서 만들어진 것이라 셋팅 증거로 세지 않는다. 설정 파일의 서버만 센다(짝 4차)", () => {
     const servers = [mcpServer("claude.ai Gmail", { scope: "claude-ai", recordNames: ["claude.ai Gmail", "claude_ai_Gmail"] }), mcpServer("ctx")];
-    const use = customUse([claude({ mcpServers: servers }, [on("2026-11-10", { mcpCalls: { claude_ai_Gmail: 1 } }), on("2026-11-11", { mcpCalls: { ctx: 1 } })])], windows, SELF);
+    const use = customUse([claude({ mcpServers: servers }, [on("2026-11-10", { mcpSuccesses: { claude_ai_Gmail: 1 } }), on("2026-11-11", { mcpSuccesses: { ctx: 1 } })])], windows, SELF);
     expect(use.days.mcp).toEqual(["2026-11-11"]);
   });
   it("이 도구의 이름(aq)을 가진 스킬은 누가 깔았든 자기 것으로 보고 세지 않는다(정비 후보의 자기 가리기와 같은 기준). 남의 스킬은 센다", () => {
     const skills = [skill("aq", { scope: "plugin", pluginId: "chunsik-garage@chunsik-garage" }), skill("aq", { path: "/home/u/.claude/skills/aq-copy", realPath: "/home/u/.claude/skills/aq-copy" }), skill("helper")];
-    const use = customUse([claude({ skills }, [on("2026-11-10", { skillSignals: { aq: { tool: 1 } } }), on("2026-11-11", { skillSignals: { helper: { tool: 1 } } })])], windows, SELF);
+    const use = customUse([claude({ skills }, [on("2026-11-10", { skillSignals: { aq: { tool: 1 } }, skillSuccesses: { aq: 1 } }), on("2026-11-11", { skillSignals: { helper: { tool: 1 } }, skillSuccesses: { helper: 1 } })])], windows, SELF);
     expect(use.days.skills).toEqual(["2026-11-11"]);
   });
   it("Codex는 읽은 SKILL.md의 자리와 출력에 나온 머리말 이름의 짝을 깐 스킬의 자리·이름과 맞춘다. 이름만 같은 다른 자리, 다른 스킬의 머리말, 깔지 않은 이름은 세지 않는다(짝 5·7차)", () => {
@@ -87,11 +96,11 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     const fp = (command: string) => hookFingerprint(command)!;
     const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("lint-a"), inUserSettings: false, projectRoots: ["/work/a"], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] }, { fingerprint: fp("guard-all"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] }] };
     const servers = [mcpServer("db", { scope: "project", projectRoot: "/work/a" })];
-    const cell = { responses: 1, hookCommands: { [fp("lint-a")]: 1 }, mcpCalls: { db: 1 } };
+    const cell = { responses: 1, hookSuccesses: { [fp("lint-a")]: 1 }, mcpSuccesses: { db: 1 } };
     const sessions: SummaryInput[] = [
       { cwd: "/work/a", days: { "2026-11-10": cell } },
       { cwd: "/work/b", days: { "2026-11-11": cell } },
-      { cwd: "/work/b", days: { "2026-11-12": { responses: 1, hookCommands: { [fp("guard-all")]: 1 } } } },
+      { cwd: "/work/b", days: { "2026-11-12": { responses: 1, hookSuccesses: { [fp("guard-all")]: 1 } } } },
     ];
     const roots: Record<string, string> = { "/work/a": "/work/a", "/work/b": "/work/b" };
     const lookup = (cwd: string | null) => (cwd !== null && cwd in roots ? project(roots[cwd]!) : null);
@@ -104,7 +113,7 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
   it("몇 프로젝트에서만 켜진 플러그인의 훅은 그 프로젝트의 세션에서만 그 플러그인의 것이다(짝 6차)", () => {
     const fp = (command: string) => hookFingerprint(command)!;
     const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("plugin-lint"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [{ id: "lint@m", roots: ["/work/a"] }], pluginOffRoots: [] }] };
-    const cell = { responses: 1, hookCommands: { [fp("plugin-lint")]: 1 } };
+    const cell = { responses: 1, hookSuccesses: { [fp("plugin-lint")]: 1 } };
     const sessions: SummaryInput[] = [
       { cwd: "/work/a", days: { "2026-11-10": cell } },
       { cwd: "/work/b", days: { "2026-11-11": cell } },
@@ -117,7 +126,7 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
   it("전역에서 켰어도 그 프로젝트가 끈 플러그인의 훅은 그 프로젝트의 세션에서 그 플러그인의 것이 아니다(짝 7차)", () => {
     const fp = (command: string) => hookFingerprint(command)!;
     const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("plugin-format"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["fmt@m"], projectPlugins: [], pluginOffRoots: [{ id: "fmt@m", roots: ["/work/b"] }] }] };
-    const cell = { responses: 1, hookCommands: { [fp("plugin-format")]: 1 } };
+    const cell = { responses: 1, hookSuccesses: { [fp("plugin-format")]: 1 } };
     const sessions: SummaryInput[] = [
       { cwd: "/work/a", days: { "2026-11-10": cell } },
       { cwd: "/work/b", days: { "2026-11-11": cell } },
@@ -129,11 +138,11 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
   });
   it("꺼 둔 MCP 서버는 지금 셋팅이 아니라 세지 않는다(짝 6차)", () => {
     const servers = [mcpServer("db", { enabled: false }), mcpServer("ctx")];
-    const use = customUse([claude({ mcpServers: servers }, [on("2026-11-10", { mcpCalls: { db: 1 } }), on("2026-11-11", { mcpCalls: { ctx: 1 } })])], windows, SELF);
+    const use = customUse([claude({ mcpServers: servers }, [on("2026-11-10", { mcpSuccesses: { db: 1 } }), on("2026-11-11", { mcpSuccesses: { ctx: 1 } })])], windows, SELF);
     expect(use.days.mcp).toEqual(["2026-11-11"]);
   });
   it("점수 구간 밖의 날은 세지 않는다", () => {
-    const use = customUse([claude({ mcpServers: [mcpServer("ctx")] }, [on("2026-10-01", { mcpCalls: { ctx: 1 } })])], windows, SELF);
+    const use = customUse([claude({ mcpServers: [mcpServer("ctx")] }, [on("2026-10-01", { mcpSuccesses: { ctx: 1 } })])], windows, SELF);
     expect(use.days.mcp).toEqual([]);
   });
 });
@@ -175,10 +184,10 @@ describe("안전장치, 관문 효율, CLI 사용일", () => {
     expect(safeguardFacts([{ tool: "claude-code", guardHook: false, permissionChecks: true }, { tool: "codex", guardHook: null, permissionChecks: null }])).toEqual({ confirmed: false, unknown: true });
     expect(safeguardFacts([])).toEqual({ confirmed: false, unknown: false });
   });
-  it("관문 효율은 도구를 합친 표본으로 낸다. 셸 밖 결과가 합쳐 50개에 못 미치면 근거 부족이다", () => {
+  it("관문 효율은 도구를 합친 표본으로 낸다. 셸 밖 결과가 50개 미만이어도 표본 수와 효율을 함께 낸다", () => {
     const tool = (results: number, errors: number, cacheRead: number) => claude({}, [{ days: { "2026-11-10": { responses: 1, tokens: { input: 100 - cacheRead, cacheRead }, tools: { Read: { calls: results, results, errors } } } } }]).setup;
     expect(gateEfficiency([tool(36, 0, 95), tool(36, 0, 95)])).toMatchObject({ value: 100, results: 72 });
-    expect(gateEfficiency([tool(24, 0, 95), tool(24, 0, 95)])).toMatchObject({ value: null, results: 48 });
+    expect(gateEfficiency([tool(24, 0, 95), tool(24, 0, 95)])).toMatchObject({ value: 100, results: 48 });
   });
   it("CLI 사용일은 주 세션에 응답이 있었던 날이다. 하위 세션만 있던 날은 넣지 않는다", () => {
     const tool = claude({}, [{ kind: "main", days: { "2026-11-10": { responses: 1 } } }, { kind: "sub", sessionId: "child", parentSessionId: "s", days: { "2026-11-11": { responses: 5 } } }]).setup;
@@ -187,13 +196,33 @@ describe("안전장치, 관문 효율, CLI 사용일", () => {
 });
 
 describe("단계", () => {
-  const FULL: StageFacts = { instructions: { global: "present", project: "present" }, steadyKinds: 2, setupDays: 20, useComplete: true, cliDays: 20, gateEfficiency: 95, gateEfficiencyMissing: [], gateIntensity: 90, safeguardsConfirmed: true, safeguardsUnknown: false, allAxesMeasured: true };
+  const FULL: StageFacts = { instructions: { global: "present", project: "present" }, steadyKinds: 2, setupDays: 20, useComplete: true, cliDays: 20, cliRequests: 400, gateResults: 200, gateEfficiency: 95, gateEfficiencyMissing: [], gateIntensity: 90, safeguardsConfirmed: true, safeguardsUnknown: false, allAxesMeasured: true };
+  it("각 수치 조건과 실제 천장이 모든 경계에서 일치한다", () => {
+    for (const [key, id, full] of [
+      ["setupDays", "setup_days", 12], ["cliDays", "cli_days", 12], ["cliRequests", "cli_requests", 100],
+      ["gateResults", "results", 50], ["gateEfficiency", "efficiency", 70], ["gateIntensity", "intensity", 60],
+    ] as const) {
+      let previous = 0;
+      for (let value = key === "setupDays" ? 2 : 0; value <= full + 1; value++) {
+        const result = stageOf({ ...FULL, [key]: value });
+        expect(result.ceiling).toBeGreaterThanOrEqual(previous);
+        previous = result.ceiling;
+        for (const [stage, target] of [[3, 80], [4, 90]] as const) {
+          const condition = result.conditions[stage].find((item) => item.id === id)!;
+          expect(result.ceiling >= target).toBe(value >= condition.need!);
+          expect(condition.met).toBe(result.ceiling >= target);
+        }
+      }
+      expect(stageOf({ ...FULL, [key]: full }).ceiling).toBe(100);
+      expect(stageOf({ ...FULL, [key]: full - 1 }).ceiling).toBeLessThan(100);
+    }
+  });
   it("앞 단계의 조건을 모두 채워야 다음 단계다", () => {
     expect([
       stageOf({ ...FULL, instructions: { global: "absent", project: "absent" }, steadyKinds: 0 }).stage,
       stageOf({ ...FULL, steadyKinds: 0 }).stage,
-      stageOf({ ...FULL, cliDays: 11 }).stage,
-      stageOf({ ...FULL, setupDays: 11 }).stage,
+      stageOf({ ...FULL, cliDays: 6 }).stage,
+      stageOf({ ...FULL, setupDays: 8 }).stage,
       stageOf(FULL).stage,
       // 3단계 조건이 모자라면 4단계 조건을 다 채워도 2단계다
       stageOf({ ...FULL, gateEfficiency: null }).stage,
@@ -208,7 +237,7 @@ describe("단계", () => {
     const partial = stageOf({ ...FULL, steadyKinds: 0, setupDays: 3, useComplete: false });
     expect(partial.stage).toBe(1);
     expect(partial.conditions[2][1]).toEqual({ id: "steady_tool", met: false, unknown: true, partial: true, current: 0, need: 1 });
-    expect(partial.conditions[4][2]).toEqual({ id: "setup_days", met: false, unknown: true, partial: true, current: 3, need: 12 });
+    expect(partial.conditions[4][2]).toEqual({ id: "setup_days", met: false, unknown: true, partial: true, current: 3, need: 9 });
     expect(stageOf({ ...FULL, useComplete: false }).conditions[2][1]).toEqual({ id: "steady_tool", met: true, unknown: false, current: 2, need: 1 });
     const none = stageOf({ ...FULL, instructions: { global: "absent", project: "absent" }, steadyKinds: 0, useComplete: false });
     expect(none.conditions[1]).toEqual([{ id: "instructions_or_tool", met: false, unknown: true, partial: true, current: null, need: null }]);
@@ -216,10 +245,10 @@ describe("단계", () => {
   });
   it("관문 효율을 모르면 무엇이 모자란지(토큰 기록, 셸 밖 결과) 조건에 싣는다(짝 5차)", () => {
     const cache = stageOf({ ...FULL, gateEfficiency: null, gateEfficiencyMissing: ["cache"] }).conditions[3][0]!;
-    expect(cache).toEqual({ id: "efficiency", met: false, unknown: true, current: null, need: 70, missing: ["cache"] });
+    expect(cache).toEqual({ id: "efficiency", met: false, unknown: true, current: null, need: 51, missing: ["cache"] });
     expect(stageConditionText(cache, "ko")).toBe("관문 효율을 낼 기록 쌓기(토큰 기록이 있는 응답)");
-    expect(stageConditionText({ ...cache, missing: ["cache", "results"] }, "en")).toBe("build up records for the gate efficiency (responses with token records, 50 or more non-shell tool results)");
-    expect(stageOf(FULL).conditions[3][0]).toEqual({ id: "efficiency", met: true, unknown: false, current: 95, need: 70 });
+    expect(stageConditionText({ ...cache, missing: ["cache", "results"] }, "en")).toBe("build up records for the gate efficiency (responses with token records, non-shell tool results)");
+    expect(stageOf(FULL).conditions[3][0]).toEqual({ id: "efficiency", met: true, unknown: false, current: 95, need: 51 });
   });
 });
 

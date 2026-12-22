@@ -49,6 +49,8 @@ export const STAGE_CONDITION_COPY: Texts<Record<StageConditionId, { todo: string
     instructions: { todo: "write a global or project instruction file (200 bytes or more, not counting blank space)", unknown: "make the instruction files readable" },
     steady_tool: { todo: "use a tool you set up (hook, skill, MCP server) on 2 or more days", partial: "use a tool you set up (hook, skill, MCP server) on 2 or more days (some records or settings could not be read, so not every day was counted)" },
     efficiency: { todo: "raise the gate efficiency (cache hits and tool errors) to {need} (now {current})", unknown: "build up records for the gate efficiency ({what})" },
+    cli_requests: { todo: "record at least {need} CLI requests (now {current})" },
+    results: { todo: "collect at least {need} non-shell tool results (now {current})" },
     cli_days: { todo: "use the CLI tools on {need} or more days in 30 (now {current})" },
     intensity: { todo: "raise the CLI intensity to {need} (now {current})", unknown: "use the CLI tools enough to measure intensity" },
     global_instructions: { todo: "write global instructions (200 bytes or more, not counting blank space)", unknown: "make the global instruction files readable" },
@@ -66,6 +68,8 @@ export const STAGE_CONDITION_COPY: Texts<Record<StageConditionId, { todo: string
     instructions: { todo: "전역이나 프로젝트 지침 파일 만들기(공백을 뺀 글 200바이트 이상)", unknown: "지침 파일을 읽을 수 있게 하기" },
     steady_tool: { todo: "직접 맞춘 도구(훅·스킬·MCP 서버)를 이틀 이상 쓰기", partial: "직접 맞춘 도구(훅·스킬·MCP 서버)를 이틀 이상 쓰기(기록이나 설정을 다 읽지 못해 쓴 날을 다 세지 못함)" },
     efficiency: { todo: "관문 효율(캐시 적중과 도구 오류)을 {need} 이상으로(지금 {current})", unknown: "관문 효율을 낼 기록 쌓기({what})" },
+    cli_requests: { todo: "CLI 요청 {need}건 이상(지금 {current}건)" },
+    results: { todo: "셸 밖 도구 결과 {need}건 이상(지금 {current}건)" },
     cli_days: { todo: "30일 가운데 CLI를 쓴 날 {need}일 이상(지금 {current}일)" },
     intensity: { todo: "CLI 강도를 {need} 이상으로(지금 {current})", unknown: "강도를 잴 만큼 CLI 쓰기" },
     global_instructions: { todo: "전역 지침 만들기(공백을 뺀 글 200바이트 이상)", unknown: "전역 지침 파일을 읽을 수 있게 하기" },
@@ -78,8 +82,8 @@ export const STAGE_CONDITION_COPY: Texts<Record<StageConditionId, { todo: string
 
 /** 관문 효율에 모자란 기록. 캐시 적중을 낼 토큰 기록과 도구 오류를 낼 셸 밖 결과 50개다(짝 5차) */
 const EFFICIENCY_GAP: Texts<Record<"cache" | "results", string>> = {
-  en: { cache: "responses with token records", results: "50 or more non-shell tool results" },
-  ko: { cache: "토큰 기록이 있는 응답", results: "셸 밖 도구 결과 50개 이상" },
+  en: { cache: "responses with token records", results: "non-shell tool results" },
+  ko: { cache: "토큰 기록이 있는 응답", results: "셸 밖 도구 결과" },
 };
 
 /** 단계 조건 하나의 문장 */
@@ -99,7 +103,7 @@ export function nextGradeText(next: NextGrade, nameOf: (ruleId: RuleId) => strin
   const steps = next.steps.map((step) => fill(copy.step, { name: nameOf(step.ruleId), aq: step.aq })).join(copy.join);
   if (next.stage === null) return fill(next.reaches ? copy.reaches : copy.partial, { need: next.need, grade: next.grade, steps, last: next.steps.at(-1)!.aq });
   const conditions = next.stage.conditions.map((condition) => stageConditionText(condition, lang)).join(copy.join);
-  const ceiling = next.stage.stage === 4 ? copy.noCeiling : fill(copy.ceiling, { ceiling: next.stage.ceiling });
+  const ceiling = next.stage.ceiling === 100 ? copy.noCeiling : fill(copy.ceiling, { ceiling: next.stage.ceiling });
   const head = fill(copy.stage, { need: next.need, grade: next.grade, stage: next.stage.stage, ceiling, conditions });
   // 차례가 없으면 평균이 이미 닿았거나, 고칠 수 있는 규칙이 남지 않았다(그대로 두기로 했거나 잴 수 없음). 둘을 가른다(짝 5차)
   if (next.steps.length === 0) return head + " " + (next.reaches ? copy.stageOnly : fill(copy.stageShort, { mean: next.mean }));

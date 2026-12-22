@@ -114,6 +114,10 @@ function dayCell(user: LadderUser, tool: LadderTool, index: number): DayInput {
     else cell.skillSignals = { ...cell.skillSignals, [tool === "claude-code" ? "chunsik-garage:aq" : "aq"]: { tool: 1 } };
   }
   if (within(user.hookDays)) cell.hookCommands = { [fp(HOOK_COMMAND[user.hook ?? "user"])]: 1 };
+  // 이 도우미의 호출은 모두 성공한 기록이다.
+  cell.mcpSuccesses = { ...cell.mcpCalls };
+  cell.hookSuccesses = { ...cell.hookCommands };
+  cell.skillSuccesses = Object.fromEntries(Object.keys(cell.skillSignals ?? {}).map((name) => [name, 1]));
   return cell;
 }
 

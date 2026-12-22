@@ -395,14 +395,14 @@ describe("다음 등급으로 가는 셋팅 방법(0.3.0, 사용자 추가 요�
     expect(section).toContain(esc("Codex 지금 100% → 목표 60% · 95%보다 줄여야 점수가 오르기 시작합니다."));
   });
 
-  it("지금 값과 목표 뒤에 점수가 오르기 시작하는 값을 붙일 때 가운뎃점으로 나눠 숫자 둘이 붙지 않는다", () => {
-    // I3(요청 하나에 도구 호출)이 0회로 0점 기준(1회)보다 나쁘다. 다른 차례 후보는 그대로 두기로 해 I3만 남긴다
+  it("요청당 한 번이면 충분하고 여러 번 호출하라는 안내가 없다", () => {
+    // I3(요청 하나에 도구 호출)이 0회로 0점 기준과 같다. 다른 차례 후보는 그대로 두기로 해 I3만 남긴다
     const input = evaluationInput([claudeTool({ sessions: enough })]);
     const checked = checkupResult({ input, evaluation: evaluate(input), collected: [collected()], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false }, ignored: ["S1", "S6", "I1", "I2"] });
     expect(checked.nextGrade!.steps.map((step) => step.ruleId)).toEqual(["I3"]);
     const section = between(reportHtml(viewOf(checked), art), '<section class="next"', "</section>");
-    expect(section).toContain(esc("지금 0회/요청 → 목표 8회/요청 · 1회/요청보다 늘려야 점수가 오르기 시작합니다."));
-    expect(section).toContain(esc("Now 0 calls per request → aim for 8 calls per request · The score starts to rise above 1 call per request."));
+    expect(section).toContain(esc("지금 0회/요청 → 목표 1회/요청"));
+    expect(section).toContain(esc("Now 0 calls per request → aim for 1 call per request"));
   });
 });
 
@@ -473,7 +473,7 @@ describe("셋팅 단계(규칙 2.0.0)", () => {
   });
   it("다음 등급 칸에 채울 단계 조건을 먼저 보인다", () => {
     const checked = capped();
-    expect(checked.nextGrade!.stage).toMatchObject({ stage: 2, ceiling: 79 });
+    expect(checked.nextGrade!.stage).toMatchObject({ stage: 2, ceiling: 67 });
     const section = between(reportHtml(viewOf(checked), art), '<section class="next"', "</section>");
     expect(section).toContain('<div class="need">');
     expect(section).toContain(esc("셋팅 2단계 조건"));
@@ -482,7 +482,7 @@ describe("셋팅 단계(규칙 2.0.0)", () => {
   it("점수 매기는 법에 단계 다섯 줄과 천장을 표로 보인다", () => {
     const section = between(reportHtml(viewOf(capped()), art), '<section class="how-score"', "</section>");
     expect(count(section, '<tr><th scope="row" class="n">')).toBe(5);
-    for (const ceiling of [49, 64, 79, 89]) expect(section).toContain(`<td class="n">${ceiling}</td>`);
+    for (const ceiling of [49, 64, "65–79", "80–89", "90–100"]) expect(section).toContain(`<td class="n">${ceiling}</td>`);
     expect(section).toContain(esc("셋팅 단계와 천장"));
   });
 });

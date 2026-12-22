@@ -95,7 +95,7 @@ describe("저장하는 점검", () => {
     for (const form of [root, root.replaceAll("\\", "/")]) expect(html).not.toContain(form);
     const history = (await readFile(join(stateDir, "history.jsonl"), "utf8")).trim().split("\n");
     expect(history).toHaveLength(1);
-    expect(JSON.parse(history[0]!)).toMatchObject({ at: "2026-11-12T03:00:00.000Z", rulesVersion: "2.0.0" });
+    expect(JSON.parse(history[0]!)).toMatchObject({ at: "2026-11-12T03:00:00.000Z", rulesVersion: "3.0.0" });
     const state = JSON.parse(await readFile(join(stateDir, "state.json"), "utf8"));
     expect(state.lastCheckupAt).toBe("2026-11-12T03:00:00.000Z");
     expect(state.installs.length).toBeGreaterThan(0);

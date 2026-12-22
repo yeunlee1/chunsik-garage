@@ -44,7 +44,7 @@ describe("evaluate", () => {
   it("규칙 스물셋을 한 번씩 재고, 구간과 점수에 넣는 도구를 함께 낸다", () => {
     const result = evaluate(INPUT());
     expect(result.findings.map((f) => f.ruleId).sort()).toEqual(RULES.map((rule) => rule.id).sort());
-    expect(result.rulesVersion).toBe("2.0.0");
+    expect(result.rulesVersion).toBe("3.0.0");
     expect(result.windows).toEqual({ today: "2026-11-13", score: { from: "2026-10-15", to: "2026-11-13" }, collect: { from: "2026-10-10", to: "2026-11-13" } });
     expect(result.tools.map((tool) => [tool.tool, tool.scored, tool.inCalendar, tool.totals.responses])).toEqual([["claude-code", true, true, 60]]);
   });

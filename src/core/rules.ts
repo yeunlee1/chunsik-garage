@@ -1,6 +1,7 @@
-// 규칙 표. 규칙 스물셋의 기준, 값의 종류, 0점 기준과 만점 기준, 무게, 계산 단위, 득점·위생을 자료로 둔다(설계 11.1, 11.3, 규칙 2.0.0). 기준값을 고치면 규칙 버전을 올린다
+// 규칙 표. 규칙 스물셋의 기준, 값의 종류, 0점 기준과 만점 기준, 무게, 계산 단위, 득점·위생을 자료로 둔다(설계 11.1, 11.3, 규칙 3.0.0). 기준값을 고치면 규칙 버전을 올린다
 /** 2.0.0: 셋팅 단계가 등급 천장을 정하고, 셋팅·상황 적합은 득점 몫 × 위생 몫이며, S6을 더했다(2026-11-30 사용자 결정) */
-export const RULES_VERSION = "2.0.0";
+/** 3.0.0에서 설정 성공 기록, 사용량에 따른 비율, 표본 수에 따른 천장을 적용한다. */
+export const RULES_VERSION = "3.0.0";
 
 export type Axis = "setup" | "efficiency" | "fit" | "intensity";
 /** 잰 값의 종류. share는 몫(0에서 1), rate는 횟수(1을 넘을 수 있다), count는 개수, amount는 어림한 양이다 */
@@ -39,7 +40,7 @@ export const RULES: readonly RuleSpec[] = [
   rule("S3", "setup", "count", 3, 0, 2, "merged", "hygiene"),
   rule("S4", "setup", "share", 0.1, 0.01, 2, "perTool", "hygiene"),
   rule("S5", "setup", "share", 0.3, 0.02, 2, "perTool", "hygiene"),
-  rule("S6", "setup", "count", 0, 2, 3, "merged", "earn"),
+  rule("S6", "setup", "rate", 0, 2, 3, "merged", "earn"),
   rule("E1", "efficiency", "share", 0.5, 0.9, 3, "perTool", "hygiene"),
   rule("E2", "efficiency", "share", 0.12, 0.02, 3, "perTool", "hygiene"),
   rule("E3", "efficiency", "rate", 3, 0.2, 3, "perTool", "hygiene"),
@@ -55,7 +56,7 @@ export const RULES: readonly RuleSpec[] = [
   rule("F6", "fit", "count", 3, 0, 2, "merged", "hygiene"),
   rule("I1", "intensity", "count", 2, 20, 3, "merged", "earn"),
   rule("I2", "intensity", "rate", 3, 40, 3, "merged", "earn"),
-  rule("I3", "intensity", "rate", 1, 8, 2, "merged", "earn"),
+  rule("I3", "intensity", "rate", 0, 1, 2, "merged", "earn"),
   rule("I4", "intensity", "count", 1, 4, 1, "merged", "earn"),
 ];
 

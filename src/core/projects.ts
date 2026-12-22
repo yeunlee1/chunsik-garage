@@ -29,7 +29,7 @@ export interface ProjectUse {
   sessions: Record<string, number>;
   /** sessions의 합 */
   total: number;
-  /** 점수 구간에 그 도구의 주 세션 응답이 있었던 날(도구 식별자 차례, 날은 오래된 날부터). F3의 대상과 주 사용 도구를 정한다(규칙 2.0.0) */
+  /** 점수 구간에 그 도구의 주 세션 응답이 있었던 날(도구 식별자 차례, 날은 오래된 날부터). F3의 도구별 가중치다(규칙 3.0.0) */
   days: Record<string, string[]>;
   /** days를 도구를 합쳐 센 날 수(같은 날은 하나) */
   dayCount: number;

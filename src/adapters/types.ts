@@ -86,9 +86,13 @@ export interface DayCell {
   mcpFailedServers: Record<string, number>;
   skillSignals: Record<string, SkillSignalCounts>;
   mcpCalls: Record<string, number>;
+  /** 설정 사용 점수 전용 성공 건수. 정비가 보는 호출·실패 이력은 별도로 보존한다. */
+  mcpSuccesses: Record<string, number>;
+  skillSuccesses: Record<string, number>;
+  hookSuccesses: Record<string, number>;
   mcpAttributions: Record<string, number>;
   hooks: Record<string, HookCounts>;
-  /** 훅 실행을 명령의 지문(hookFingerprint)별로 센 것. 명령이 없는 실행은 NO_HOOK_COMMAND로 센다. 셋팅 단계의 훅 주인 가리기가 쓴다(규칙 2.0.0) */
+  /** 훅 실행을 명령의 지문(hookFingerprint)별로 센 것. 명령이 없는 실행은 NO_HOOK_COMMAND로 센다. 실패도 포함한다. */
   hookCommands: Record<string, number>;
   /** Codex 실행 명령 호출에 나온 skills/<이름>/SKILL.md의 이름의 지문(fnv1a64)과 그것을 연 호출의 수. Codex는 스킬을 쓸 때 그 파일을 연다. 셋팅 단계의 스킬 종류가 쓴다(규칙 2.0.0) */
   skillReads: Record<string, number>;
@@ -135,6 +139,8 @@ export interface SessionSummary {
   initialMcpServers: string[] | null;
   missing: MissingCounts;
   firstResponseIdHashes: string[];
+  /** 전체를 읽었고 응답 식별자가 있는 Claude 기록의 사본 대조용 지문 */
+  recordDigest?: string;
   /** 알림에 쓰는 수. 모르는 종류의 훅 첨부는 세지 않고 종류별 수만 낸다(설계 9.5 「훅」) */
   notes: { syntheticResponses: number; responsesWithoutId: number; undatedLines: number; unknownHookKinds: Record<string, number> };
   /** Codex만. 기록 파일의 식별자, 정체 모름인 thread_source의 값(열쇠가 없으면 "(없음)"), 세션 ID를 기록 파일의 식별자로 대신 쓴 까닭(대신 쓰지 않았으면 null)(설계 「5단계 계획 전 결정」 1·7번) */
@@ -175,6 +181,9 @@ export function emptyDay(): DayCell {
     mcpFailedServers: nameRecord(),
     skillSignals: nameRecord(),
     mcpCalls: nameRecord(),
+    mcpSuccesses: nameRecord(),
+    skillSuccesses: nameRecord(),
+    hookSuccesses: nameRecord(),
     mcpAttributions: nameRecord(),
     hooks: nameRecord(),
     hookCommands: nameRecord(),
@@ -199,6 +208,9 @@ export function canonicalDay(day: DayCell): DayCell {
     mcpFailedServers: sortedRecord(day.mcpFailedServers),
     skillSignals: sortedRecord(day.skillSignals),
     mcpCalls: sortedRecord(day.mcpCalls),
+    mcpSuccesses: sortedRecord(day.mcpSuccesses),
+    skillSuccesses: sortedRecord(day.skillSuccesses),
+    hookSuccesses: sortedRecord(day.hookSuccesses),
     mcpAttributions: sortedRecord(day.mcpAttributions),
     hooks: sortedRecord(day.hooks),
     hookCommands: sortedRecord(day.hookCommands),
@@ -233,6 +245,9 @@ const DAY_SHAPE: Record<keyof DayCell, Shape> = {
   mcpFailedServers: "numbers",
   skillSignals: "skills",
   mcpCalls: "numbers",
+  mcpSuccesses: "numbers",
+  skillSuccesses: "numbers",
+  hookSuccesses: "numbers",
   mcpAttributions: "numbers",
   hooks: "hooks",
   hookCommands: "numbers",
@@ -422,6 +437,7 @@ export function reviveSummary(value: unknown): SessionSummary | null {
       undatedLines: notes.undatedLines!,
       unknownHookKinds,
     },
+    ...(v.tool === "claude-code" && typeof v.recordDigest === "string" && /^[a-f0-9]{64}$/.test(v.recordDigest) ? { recordDigest: v.recordDigest } : {}),
     ...(codex === undefined ? {} : { codex }),
   };
 }

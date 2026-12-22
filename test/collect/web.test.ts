@@ -104,7 +104,7 @@ describe("collectWeb", () => {
   });
 
   it("응답을 세는 법을 바꾼 해석기 버전이다. 앞 버전의 캐시는 쓰지 않는다(짝 검토 5 필수 2)", () => {
-    expect(WEB_PARSER_ID).toBe("web@2");
+    expect(WEB_PARSER_ID).toBe("web@3");
   });
 
   it("폴더 안 파일의 크기와 수정 시각이 같아도 내용이 바뀌면 다시 읽는다(짝 검토 5 필수 4)", async () => {

@@ -49,9 +49,22 @@ describe("도구", () => {
     ]);
     const day = s.days[D1]!;
     expect(day.mcpCalls).toEqual({ srv_a: 1 });
+    expect(day.mcpSuccesses).toEqual({ srv_a: 1 });
+    expect(day.skillSuccesses).toEqual({});
     expect(day.tools["mcp__srv_a"]!.calls).toBe(1);
     expect(day.subagentCalls).toBe(1);
     expect(day.skillSignals.review!.tool).toBe(1);
+  });
+  it("자정 뒤 받은 성공도 호출한 날에만 넣고 실패한 스킬은 정비 기록에만 남긴다", () => {
+    const s = parseLines([
+      assistant({ id: "m1", at: "2026-11-10T14:59:59Z", content: [toolUse("a", "Skill", { skill: "review" }), toolUse("b", "Skill", { skill: "fix" }), toolUse("c", "mcp__ctx__read")] }),
+      user({ at: "2026-11-10T15:00:01Z", content: [toolResult("a", true), toolResult("b"), toolResult("c")] }),
+    ], { timeZone: "Asia/Seoul" });
+    const days = Object.values(s.days);
+    expect(days[0]!.skillSuccesses).toEqual({ fix: 1 });
+    expect(days[0]!.skillSignals.review!.tool).toBe(1);
+    expect(days[0]!.mcpSuccesses).toEqual({ ctx: 1 });
+    expect(days[1]!.mcpSuccesses).toEqual({});
   });
   it("거절되거나 끊긴 MCP 호출은 서버에 닿지 않아 부른 서버로 세지 않는다. 결과가 온 호출만 센다(짝 7·8차)", () => {
     const s = parseLines([
@@ -64,6 +77,7 @@ describe("도구", () => {
     const day = s.days[D1]!;
     // d는 오류로 끝났지만 서버에 닿았다. e는 결과 줄 없이 끝나 닿았는지 모른다(이어받은 다른 기록에 결과가 있으면 그 기록이 센다)
     expect(day.mcpCalls).toEqual({ ctx: 1 });
+    expect(day.mcpSuccesses).toEqual({});
     expect(day.tools["mcp__db"]).toMatchObject({ calls: 3, deniedByUser: 1, deniedByPermission: 1, interrupted: 1 });
   });
 });

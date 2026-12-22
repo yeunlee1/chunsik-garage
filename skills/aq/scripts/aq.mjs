@@ -105,6 +105,99 @@ function badgeSvg(score) {
 import { appendFile, mkdir, open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+// src/core/measure.ts
+var scored = (value, evidence) => ({ status: "scored", value, evidence });
+var unmeasured = (reason, evidence) => ({ status: "unmeasured", reason, evidence });
+var blank = (evidence) => Object.fromEntries(Object.keys(evidence).map((key) => [key, null]));
+function countGate(sees2, denominator, minimum, evidence) {
+  if (!sees2) return unmeasured("unsupported", blank(evidence));
+  if (denominator <= 0) return unmeasured("no_data", evidence);
+  if (denominator < minimum) return unmeasured("too_little", evidence);
+  return null;
+}
+
+// src/core/metrics/usage.ts
+var EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+var HIGH_EFFORT = /* @__PURE__ */ new Set(["xhigh", "max"]);
+var MIN_HOOK_RUNS = 100;
+var MIN_TOOL_RESULTS = 50;
+var MIN_MAIN_SESSIONS = 3;
+var MIN_HUMAN_REQUESTS = 20;
+var MIN_KNOWN_EFFORT = 50;
+var MIN_COMPACTED_SESSIONS = 3;
+var sees = (coverage, ...keys) => keys.every((key) => coverage[key] !== "unsupported");
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+function s4(totals2, coverage) {
+  const evidence = { failures: totals2.hookFailures, runs: totals2.hookRuns, unclassifiedBlocks: totals2.hookUnclassified };
+  return countGate(sees(coverage, "mcpFailuresAndHooks"), totals2.hookRuns, MIN_HOOK_RUNS, evidence) ?? scored(totals2.hookFailures / totals2.hookRuns, evidence);
+}
+function cacheParts(totals2, tool) {
+  const { input, cacheRead, cacheWrite } = totals2.tokens;
+  return { cacheRead, all: tool === "codex" || tool === "gemini" ? input : input + cacheRead + cacheWrite };
+}
+function e1(totals2, coverage, tool) {
+  const { input, cacheRead, cacheWrite } = totals2.tokens;
+  const { all } = cacheParts(totals2, tool);
+  const evidence = { cacheRead, cacheWrite, input };
+  return countGate(sees(coverage, "responsesAndTokens"), all, 1, evidence) ?? scored(cacheRead / all, evidence);
+}
+function e2(totals2, coverage) {
+  const evidence = { errors: totals2.nonShellErrors, results: totals2.nonShellResults };
+  return countGate(sees(coverage, "toolErrors"), totals2.nonShellResults, 1, evidence) ?? scored(totals2.nonShellErrors / totals2.nonShellResults, evidence);
+}
+function e3(totals2, coverage) {
+  const autoCompactions = totals2.mainSessions.reduce((sum2, session) => sum2 + session.autoCompactions, 0);
+  const evidence = { autoCompactions, mainSessions: totals2.mainSessions.length };
+  return countGate(sees(coverage, "autoCompaction"), totals2.mainSessions.length, MIN_MAIN_SESSIONS, evidence) ?? scored(autoCompactions / totals2.mainSessions.length, evidence);
+}
+function e4(totals2, coverage) {
+  const sample = totals2.mainSessions.flatMap((session) => session.instructionTokens === null ? [] : [session.instructionTokens]);
+  const evidence = { sampledSessions: sample.length, skippedSessions: totals2.mainSessions.length - sample.length };
+  return countGate(sees(coverage, "instructionSize"), sample.length, 1, evidence) ?? scored(median(sample), evidence);
+}
+function e7(totals2, coverage) {
+  const evidence = { denied: totals2.denied, humanRequests: totals2.humanRequests, interruptedTurns: totals2.interruptedTurns, lengthStops: totals2.lengthStops };
+  const stopped = totals2.denied + totals2.interruptedTurns + totals2.lengthStops;
+  return countGate(sees(coverage, "deniedAndLengthStops", "interruptedTurns"), totals2.humanRequests, MIN_HUMAN_REQUESTS, evidence) ?? scored(stopped / totals2.humanRequests, evidence);
+}
+function f1(totals2, coverage) {
+  let knownEffort = 0;
+  let highEffort = 0;
+  let unknownLevel = 0;
+  const levels = new Set(EFFORT_LEVELS);
+  for (const [level, count3] of Object.entries(totals2.efforts)) {
+    if (!levels.has(level)) unknownLevel += count3;
+    else {
+      knownEffort += count3;
+      if (HIGH_EFFORT.has(level)) highEffort += count3;
+    }
+  }
+  const evidence = { highEffort, knownEffort, unknownEffort: totals2.unknownEffort, unknownLevel };
+  return countGate(sees(coverage, "effort"), knownEffort, MIN_KNOWN_EFFORT, evidence) ?? scored(highEffort / knownEffort, evidence);
+}
+function f2(totals2, coverage) {
+  const compacted = totals2.mainSessions.filter((session) => session.autoCompactions > 0);
+  const delegatedSessions = compacted.filter((session) => session.subagentCalls > 0).length;
+  const evidence = { compactedSessions: compacted.length, delegatedSessions };
+  return countGate(sees(coverage, "subagents", "autoCompaction"), compacted.length, MIN_COMPACTED_SESSIONS, evidence) ?? scored(delegatedSessions / compacted.length, evidence);
+}
+function usageRules(totals2, coverage, tool) {
+  return {
+    S4: s4(totals2, coverage),
+    E1: e1(totals2, coverage, tool),
+    E2: e2(totals2, coverage),
+    E3: e3(totals2, coverage),
+    E4: e4(totals2, coverage),
+    E7: e7(totals2, coverage),
+    F1: f1(totals2, coverage),
+    F2: f2(totals2, coverage)
+  };
+}
+
 // src/core/reasons.ts
 var REASONS = ["unsupported", "unreadable", "not_applicable", "incomplete", "no_data", "too_little", "watching"];
 var RESOLVABLE = /* @__PURE__ */ new Set(["unreadable", "incomplete", "no_data", "too_little", "watching"]);
@@ -117,7 +210,7 @@ function ruleReason(toolReasons) {
 }
 
 // src/core/rules.ts
-var RULES_VERSION = "2.0.0";
+var RULES_VERSION = "3.0.0";
 var rule = (id, axis, kind, zeroAt, fullAt, weight, unit, role, tunable = false) => ({ id, axis, kind, zeroAt, fullAt, weight, unit, role, tunable });
 var RULES = [
   rule("S1", "setup", "share", 0, 1, 3, "merged", "earn"),
@@ -125,7 +218,7 @@ var RULES = [
   rule("S3", "setup", "count", 3, 0, 2, "merged", "hygiene"),
   rule("S4", "setup", "share", 0.1, 0.01, 2, "perTool", "hygiene"),
   rule("S5", "setup", "share", 0.3, 0.02, 2, "perTool", "hygiene"),
-  rule("S6", "setup", "count", 0, 2, 3, "merged", "earn"),
+  rule("S6", "setup", "rate", 0, 2, 3, "merged", "earn"),
   rule("E1", "efficiency", "share", 0.5, 0.9, 3, "perTool", "hygiene"),
   rule("E2", "efficiency", "share", 0.12, 0.02, 3, "perTool", "hygiene"),
   rule("E3", "efficiency", "rate", 3, 0.2, 3, "perTool", "hygiene"),
@@ -141,7 +234,7 @@ var RULES = [
   rule("F6", "fit", "count", 3, 0, 2, "merged", "hygiene"),
   rule("I1", "intensity", "count", 2, 20, 3, "merged", "earn"),
   rule("I2", "intensity", "rate", 3, 40, 3, "merged", "earn"),
-  rule("I3", "intensity", "rate", 1, 8, 2, "merged", "earn"),
+  rule("I3", "intensity", "rate", 0, 1, 2, "merged", "earn"),
   rule("I4", "intensity", "count", 1, 4, 1, "merged", "earn")
 ];
 function ruleSpec(id) {
@@ -172,6 +265,23 @@ function rateTools(spec, id, tools2) {
   });
   const measured2 = values.filter((value) => value.status === "scored");
   if (measured2.length === 0) return { status: "unmeasured", reason: ruleReason(values.map((value) => value.reason)), value: null, score: null, evidence: {}, tools: values };
+  if (id === "E1" || id === "E2") {
+    let numerator = 0;
+    let denominator = 0;
+    for (const { tool, evidence: e } of measured2) {
+      if (id === "E2") {
+        numerator += e.errors ?? 0;
+        denominator += e.results ?? 0;
+      } else {
+        numerator += e.cacheRead ?? 0;
+        denominator += (e.input ?? 0) + (tool === "claude-code" ? (e.cacheRead ?? 0) + (e.cacheWrite ?? 0) : 0);
+      }
+    }
+    if (denominator > 0) {
+      const value = numerator / denominator;
+      return { status: "scored", reason: null, value, score: ruleScore(value, spec.zeroAt, spec.fullAt), evidence: {}, tools: values };
+    }
+  }
   const weight = measured2.reduce((sum2, value) => sum2 + responses.get(value.tool), 0);
   const mean = (pick) => measured2.reduce((sum2, value) => sum2 + pick(value) * responses.get(value.tool), 0) / weight;
   return { status: "scored", reason: null, value: mean((value) => value.value), score: mean((value) => value.score), evidence: {}, tools: values };
@@ -182,6 +292,7 @@ function categoryOf(spec, rated, candidates) {
   const fromUnmeasuredTool = rated.tools.some((tool) => tool.status === "unmeasured" && tool.candidates.length > 0);
   if (spec.tunable && (fromUnmeasuredTool || score !== null && score < 1 && candidates.length > 0)) return "repair";
   if (score === null) return "unmeasured";
+  if (spec.id === "S2" && (rated.evidence.guarded ?? 0) < (rated.evidence.tools ?? 0)) return "repair";
   return score >= 0.8 ? "strength" : score >= 0.6 ? "average" : "repair";
 }
 function severityOf(category, rawScore, weight) {
@@ -222,15 +333,17 @@ function compareFindings(a, b, order) {
 function scoreboard(measured2) {
   const tools2 = [...measured2.tools].sort((a, b) => byText(a.tool, b.tool));
   const rated = new Map(RULES.map((spec) => [spec.id, isMerged(spec.id) ? rateMerged(spec, measured2.merged[spec.id]) : rateTools(spec, spec.id, tools2)]));
-  const scores = new Map(AXES.map((axis) => [axis, axisScore(RULES.filter((spec) => spec.axis === axis).map((spec) => ({ weight: spec.weight, score: rated.get(spec.id).score, role: spec.role })))]));
+  const results = rated.get("E2").tools.reduce((sum2, t) => sum2 + (t.evidence.results ?? 0), 0);
+  const weightOf = (spec) => spec.id === "E2" && results > 0 ? spec.weight * Math.min(1, results / MIN_TOOL_RESULTS) : spec.weight;
+  const scores = new Map(AXES.map((axis) => [axis, axisScore(RULES.filter((spec) => spec.axis === axis).map((spec) => ({ weight: weightOf(spec), score: rated.get(spec.id).score, role: spec.role })))]));
   const findings = RULES.map((spec) => {
     const rule2 = rated.get(spec.id);
     const candidates = rule2.tools.flatMap((tool) => tool.candidates);
     const category = categoryOf(spec, rule2, candidates);
-    const raised = RULES.filter((other) => other.axis === spec.axis).map((other) => ({ weight: other.weight, score: other.id === spec.id ? 1 : rated.get(other.id).score, role: other.role }));
+    const raised = RULES.filter((other) => other.axis === spec.axis).map((other) => ({ weight: weightOf(other), score: other.id === spec.id ? 1 : rated.get(other.id).score, role: other.role }));
     const [after, before] = [axisScore(raised), scores.get(spec.axis)];
     const gain = rule2.score !== null && settleScore(rule2.score) < 1 && after !== null && before !== null ? after - before : null;
-    return { ruleId: spec.id, axis: spec.axis, kind: spec.kind, weight: spec.weight, status: rule2.status, reason: rule2.reason, value: rule2.value, score: rule2.score, category, severity: severityOf(category, rule2.score, spec.weight), gain, evidence: rule2.evidence, tools: rule2.tools, candidates };
+    return { ruleId: spec.id, axis: spec.axis, kind: spec.kind, weight: weightOf(spec), status: rule2.status, reason: rule2.reason, value: rule2.value, score: rule2.score, category, severity: severityOf(category, rule2.score, weightOf(spec)), gain, evidence: rule2.evidence, tools: rule2.tools, candidates };
   });
   const axes = AXES.map((axis) => {
     const own = findings.filter((finding) => finding.axis === axis);
@@ -486,17 +599,6 @@ function candidatesOf(tool, skills, servers, day3, self) {
     if (sameName.every((other) => other.verdict === "unused" && other.excluded === null)) a3.add(server.name);
   }
   return [...make(tool, "A1", "E5", a1), ...make(tool, "A2", "E5", a2), ...make(tool, "A3", "E6", a3)];
-}
-
-// src/core/measure.ts
-var scored = (value, evidence) => ({ status: "scored", value, evidence });
-var unmeasured = (reason, evidence) => ({ status: "unmeasured", reason, evidence });
-var blank = (evidence) => Object.fromEntries(Object.keys(evidence).map((key) => [key, null]));
-function countGate(sees2, denominator, minimum, evidence) {
-  if (!sees2) return unmeasured("unsupported", blank(evidence));
-  if (denominator <= 0) return unmeasured("no_data", evidence);
-  if (denominator < minimum) return unmeasured("too_little", evidence);
-  return null;
 }
 
 // src/core/installs/gate.ts
@@ -787,239 +889,6 @@ function judgeSkills(tool, context) {
   return { measurement: measureInstalls(counted, context.complete, MIN_JUDGED_SKILLS), bundles };
 }
 
-// src/core/metrics/fit.ts
-var FREQUENT_DAYS = 3;
-var byText5 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-var scanned = (project) => project.exists && !project.excluded;
-function toolProjects(tool) {
-  const projects = tool.tool === "codex" ? tool.setup.projects.filter((project) => project.scanned).map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.configStatus !== null && project.configStatus !== "missing" })) : tool.tool === "gemini" ? tool.setup.projects.filter((project) => project.scanned).map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.settingsStatus !== null && project.settingsStatus !== "missing" })) : tool.setup.projects.filter(scanned).map((project) => ({ normRoot: project.normRoot, name: project.name, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings }));
-  return projects.sort((a, b) => byText5(a.normRoot, b.normRoot));
-}
-function hasInstructionFiles(set) {
-  return set.files.length > 0 || set.unreadable.length > 0 || set.unreadableDirs.length > 0;
-}
-var treatedAsProject = (project) => hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings;
-var hasInstructions = (project) => project?.instructions.files.some((file) => file.hasContent) ?? false;
-function mainTools(use) {
-  const most = Math.max(...Object.values(use.days).map((dates) => dates.length));
-  return Object.keys(use.days).filter((tool) => use.days[tool].length >= FREQUENT_DAYS || use.days[tool].length === most);
-}
-function f3(tools2, usage2) {
-  const byId = new Map(tools2.map((tool) => [tool.tool, new Map(toolProjects(tool).map((project) => [project.normRoot, project]))]));
-  const missing = [];
-  let targets = 0;
-  let unreadTargets = 0;
-  for (const use of usage2.projects) {
-    const { project } = use;
-    if (use.dayCount < FREQUENT_DAYS || !scanned(project)) continue;
-    if (project.kind !== "git" && !treatedAsProject(project) && ![...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)) continue;
-    const without = mainTools(use).filter((tool) => !hasInstructions(byId.get(tool)?.get(project.normRoot)));
-    if (without.length > 0 && without.every((tool) => {
-      const instructions = byId.get(tool)?.get(project.normRoot)?.instructions;
-      return instructions !== void 0 && instructionsUnread(instructions);
-    })) {
-      unreadTargets++;
-      continue;
-    }
-    targets++;
-    if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without });
-  }
-  const withInstructions = targets - missing.length;
-  const evidence = { targets, withInstructions, unreadTargets };
-  if (targets === 0 && unreadTargets > 0) return { measurement: unmeasured("unreadable", evidence), missing };
-  return { measurement: targets === 0 ? unmeasured("not_applicable", evidence) : scored(withInstructions / targets, evidence), missing };
-}
-var instructionsUnread = (set) => set.unreadable.length > 0 || set.unreadableDirs.length > 0;
-function f4(tools2, names2) {
-  let unreadable = false;
-  let globalLines = 0;
-  let comparedProjects = 0;
-  let worst = null;
-  for (const tool of [...tools2].sort((a, b) => byText5(a.tool, b.tool))) {
-    const global = tool.setup.globalInstructions;
-    const projects = toolProjects(tool);
-    if (instructionsUnread(global) || projects.some((project) => instructionsUnread(project.instructions))) unreadable = true;
-    const lines2 = new Set(global.lineHashes);
-    globalLines += lines2.size;
-    if (global.files.length === 0 || lines2.size === 0) continue;
-    for (const project of projects) {
-      if (!project.instructions.files.some((file) => !file.sameAsGlobal)) continue;
-      comparedProjects++;
-      const overlapping = new Set(project.instructions.lineHashes.filter((hash) => lines2.has(hash))).size;
-      const name = project.name ?? names2.get(project.normRoot) ?? project.normRoot;
-      if (worst === null || overlapping * worst.globalLines > worst.overlapping * lines2.size) worst = { tool: tool.tool, normRoot: project.normRoot, name, overlapping, globalLines: lines2.size };
-    }
-  }
-  if (unreadable) return { measurement: unmeasured("unreadable", { comparedProjects: null, globalLines: null, overlappingLines: null }), worst: null };
-  if (worst === null) return { measurement: unmeasured("not_applicable", { comparedProjects: 0, globalLines, overlappingLines: 0 }), worst: null };
-  const evidence = { comparedProjects, globalLines: worst.globalLines, overlappingLines: worst.overlapping };
-  return { measurement: scored(worst.overlapping / worst.globalLines, evidence), worst: { tool: worst.tool, normRoot: worst.normRoot, name: worst.name } };
-}
-function f5(tool) {
-  if (tool.tool === "gemini") return unmeasured("unsupported", { differingCopies: null, identicalCopies: null, skillKinds: null });
-  const places = tool.setup.unreadableSkillPlaces;
-  if (places.user || places.projects.length > 0) return unmeasured("unreadable", { differingCopies: null, identicalCopies: null, skillKinds: null });
-  const hashesByName = /* @__PURE__ */ new Map();
-  for (const skill of tool.setup.skills) {
-    if (skill.scope === "plugin") continue;
-    let copies = hashesByName.get(skill.name);
-    if (copies === void 0) hashesByName.set(skill.name, copies = /* @__PURE__ */ new Map());
-    if (!skill.isLink) copies.set(skill.realPath ?? skill.path, skill.contentHash);
-  }
-  let identicalCopies = 0;
-  let differingCopies = 0;
-  for (const copies of hashesByName.values()) {
-    const spare = copies.size - 1;
-    if (spare <= 0) continue;
-    const hashes = [...copies.values()];
-    if (hashes.every((hash) => hash !== null && hash === hashes[0])) identicalCopies += spare;
-    else differingCopies += spare;
-  }
-  const evidence = { differingCopies, identicalCopies, skillKinds: hashesByName.size };
-  if (hashesByName.size === 0) return unmeasured("not_applicable", evidence);
-  return scored((identicalCopies + 2 * differingCopies) / hashesByName.size, evidence);
-}
-function f6(tools2) {
-  let unreadable = false;
-  let conflicts = 0;
-  let projectsWithSettings = 0;
-  for (const tool of tools2) {
-    if (tool.tool !== "claude-code") continue;
-    if (unread(tool.setup.settings.user) || projectSettingsUnread(tool.setup)) unreadable = true;
-    for (const project of tool.setup.projects.filter(scanned)) {
-      if (!project.hasSettings && !project.hasLocalSettings) continue;
-      projectsWithSettings++;
-      conflicts += project.permissionConflicts;
-    }
-  }
-  if (unreadable) return unmeasured("unreadable", { conflicts: null, projectsWithSettings: null });
-  const evidence = { conflicts, projectsWithSettings };
-  return projectsWithSettings === 0 ? unmeasured("not_applicable", evidence) : scored(conflicts, evidence);
-}
-function mergedFitRules(tools2, usage2, projects) {
-  const guides = f3(tools2, usage2);
-  const overlap = f4(tools2, new Map(projects.map((project) => [project.normRoot, project.name])));
-  return { F3: guides.measurement, F4: overlap.measurement, F6: f6(tools2), missingInstructions: guides.missing, worstOverlap: overlap.worst };
-}
-function fitToolRules(tool) {
-  return { F5: f5(tool) };
-}
-
-// src/core/metrics/usage.ts
-var EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
-var HIGH_EFFORT = /* @__PURE__ */ new Set(["xhigh", "max"]);
-var MIN_HOOK_RUNS = 100;
-var MIN_TOOL_RESULTS = 50;
-var MIN_MAIN_SESSIONS = 3;
-var MIN_HUMAN_REQUESTS = 20;
-var MIN_KNOWN_EFFORT = 50;
-var MIN_COMPACTED_SESSIONS = 3;
-var sees = (coverage, ...keys) => keys.every((key) => coverage[key] !== "unsupported");
-function median(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-}
-function s4(totals2, coverage) {
-  const evidence = { failures: totals2.hookFailures, runs: totals2.hookRuns, unclassifiedBlocks: totals2.hookUnclassified };
-  return countGate(sees(coverage, "mcpFailuresAndHooks"), totals2.hookRuns, MIN_HOOK_RUNS, evidence) ?? scored(totals2.hookFailures / totals2.hookRuns, evidence);
-}
-function cacheParts(totals2, tool) {
-  const { input, cacheRead, cacheWrite } = totals2.tokens;
-  return { cacheRead, all: tool === "codex" || tool === "gemini" ? input : input + cacheRead + cacheWrite };
-}
-function e1(totals2, coverage, tool) {
-  const { input, cacheRead, cacheWrite } = totals2.tokens;
-  const { all } = cacheParts(totals2, tool);
-  const evidence = { cacheRead, cacheWrite, input };
-  return countGate(sees(coverage, "responsesAndTokens"), all, 1, evidence) ?? scored(cacheRead / all, evidence);
-}
-function e2(totals2, coverage) {
-  const evidence = { errors: totals2.nonShellErrors, results: totals2.nonShellResults };
-  return countGate(sees(coverage, "toolErrors"), totals2.nonShellResults, MIN_TOOL_RESULTS, evidence) ?? scored(totals2.nonShellErrors / totals2.nonShellResults, evidence);
-}
-function e3(totals2, coverage) {
-  const autoCompactions = totals2.mainSessions.reduce((sum2, session) => sum2 + session.autoCompactions, 0);
-  const evidence = { autoCompactions, mainSessions: totals2.mainSessions.length };
-  return countGate(sees(coverage, "autoCompaction"), totals2.mainSessions.length, MIN_MAIN_SESSIONS, evidence) ?? scored(autoCompactions / totals2.mainSessions.length, evidence);
-}
-function e4(totals2, coverage) {
-  const sample = totals2.mainSessions.flatMap((session) => session.instructionTokens === null ? [] : [session.instructionTokens]);
-  const evidence = { sampledSessions: sample.length, skippedSessions: totals2.mainSessions.length - sample.length };
-  return countGate(sees(coverage, "instructionSize"), sample.length, 1, evidence) ?? scored(median(sample), evidence);
-}
-function e7(totals2, coverage) {
-  const evidence = { denied: totals2.denied, humanRequests: totals2.humanRequests, interruptedTurns: totals2.interruptedTurns, lengthStops: totals2.lengthStops };
-  const stopped = totals2.denied + totals2.interruptedTurns + totals2.lengthStops;
-  return countGate(sees(coverage, "deniedAndLengthStops", "interruptedTurns"), totals2.humanRequests, MIN_HUMAN_REQUESTS, evidence) ?? scored(stopped / totals2.humanRequests, evidence);
-}
-function f1(totals2, coverage) {
-  let knownEffort = 0;
-  let highEffort = 0;
-  let unknownLevel = 0;
-  const levels = new Set(EFFORT_LEVELS);
-  for (const [level, count3] of Object.entries(totals2.efforts)) {
-    if (!levels.has(level)) unknownLevel += count3;
-    else {
-      knownEffort += count3;
-      if (HIGH_EFFORT.has(level)) highEffort += count3;
-    }
-  }
-  const evidence = { highEffort, knownEffort, unknownEffort: totals2.unknownEffort, unknownLevel };
-  return countGate(sees(coverage, "effort"), knownEffort, MIN_KNOWN_EFFORT, evidence) ?? scored(highEffort / knownEffort, evidence);
-}
-function f2(totals2, coverage) {
-  const compacted = totals2.mainSessions.filter((session) => session.autoCompactions > 0);
-  const delegatedSessions = compacted.filter((session) => session.subagentCalls > 0).length;
-  const evidence = { compactedSessions: compacted.length, delegatedSessions };
-  return countGate(sees(coverage, "subagents", "autoCompaction"), compacted.length, MIN_COMPACTED_SESSIONS, evidence) ?? scored(delegatedSessions / compacted.length, evidence);
-}
-function usageRules(totals2, coverage, tool) {
-  return {
-    S4: s4(totals2, coverage),
-    E1: e1(totals2, coverage, tool),
-    E2: e2(totals2, coverage),
-    E3: e3(totals2, coverage),
-    E4: e4(totals2, coverage),
-    E7: e7(totals2, coverage),
-    F1: f1(totals2, coverage),
-    F2: f2(totals2, coverage)
-  };
-}
-
-// src/core/metrics/intensity.ts
-var seeing = (tools2, ...keys) => tools2.filter((tool) => keys.every((key) => tool.coverage[key] !== "unsupported"));
-var anySees = (all, seen) => seen.length > 0 || all.length === 0;
-var activeDays = (tools2) => new Set(tools2.flatMap((tool) => tool.totals.activeDates)).size;
-var sum = (tools2, pick) => tools2.reduce((total, tool) => total + pick(tool), 0);
-function i1(tools2) {
-  const days = activeDays(tools2);
-  return scored(days, { activeDays: days });
-}
-function i2(tools2) {
-  const seen = seeing(tools2, "humanRequests");
-  const days = activeDays(seen);
-  const humanRequests = sum(seen, (tool) => tool.totals.humanRequests);
-  const evidence = { activeDays: days, humanRequests };
-  return countGate(anySees(tools2, seen), days, 1, evidence) ?? scored(humanRequests / days, evidence);
-}
-function i3(tools2) {
-  const seen = seeing(tools2, "humanRequests", "toolCalls");
-  const humanRequests = sum(seen, (tool) => tool.totals.humanRequests);
-  const toolCalls = sum(seen, (tool) => tool.totals.toolCalls);
-  const evidence = { humanRequests, toolCalls };
-  return countGate(anySees(tools2, seen), humanRequests, MIN_HUMAN_REQUESTS, evidence) ?? scored(toolCalls / humanRequests, evidence);
-}
-function i4(usage2) {
-  const excludedFolders = usage2.projects.filter((use) => use.project.excluded).length;
-  const projects = usage2.projects.length - excludedFolders;
-  const evidence = { excludedFolders, projects, unlinkedSessions: usage2.unlinkedSessions };
-  return countGate(true, projects, 1, evidence) ?? scored(projects, evidence);
-}
-function intensityRules(tools2, usage2) {
-  return { I1: i1(tools2), I2: i2(tools2), I3: i3(tools2), I4: i4(usage2) };
-}
-
 // src/adapters/common/version.ts
 function parseVersion(text) {
   if (typeof text !== "string") return null;
@@ -1102,21 +971,38 @@ function safeguardOf(tool) {
   const bypass = mode === "bypass" || old && setup.projects.some((project) => project.bypassInProject || project.bypassInLocal);
   return { tool: tool.tool, guardHook, permissionChecks: !bypass };
 }
+function projectBytesOf(tools2) {
+  const files = tools2.flatMap((tool) => tool.setup.globalInstructions.files);
+  const paths = new Set(files.flatMap((file) => file.realPath === null ? [] : [file.realPath]));
+  const keys = new Set(files.map(instructionKey));
+  return (set) => uniqueContentBytes(set.files.filter((file) => !file.sameAsGlobal && !(file.realPath !== null && paths.has(file.realPath)) && !keys.has(instructionKey(file))));
+}
+function responseShare(tools2, states2) {
+  let total = 0;
+  let covered = 0;
+  for (const [i, tool] of tools2.entries()) {
+    if (states2[i] === null) continue;
+    const weight = Math.max(1, tool.totals.responses);
+    total += weight;
+    if (states2[i]) covered += weight;
+  }
+  return covered / total;
+}
 function s1(tools2) {
   const presence2 = tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions));
   const known6 = presence2.filter((state) => state !== "unknown").length;
   const withInstructions = presence2.filter((state) => state === "present").length;
   const evidence = { tools: known6, withInstructions, unreadTools: tools2.length - known6 };
   if (known6 === 0 && tools2.length > 0) return unmeasured("unreadable", evidence);
-  return countGate(true, known6, 1, evidence) ?? scored(withInstructions / known6, evidence);
+  return countGate(true, known6, 1, evidence) ?? scored(responseShare(tools2, presence2.map((state) => state === "unknown" ? null : state === "present")), evidence);
 }
-function s2(safeguards) {
+function s2(tools2, safeguards) {
   const readable = safeguards.filter((safeguard) => safeguard.permissionChecks !== null);
   const unreadTools = safeguards.length - readable.length;
   if (readable.length === 0 && unreadTools > 0) return unmeasured("unreadable", { guarded: null, tools: 0, unreadTools });
   const guarded = readable.filter((safeguard) => safeguard.guardHook === true || safeguard.permissionChecks === true).length;
   const evidence = { guarded, tools: readable.length, unreadTools };
-  return countGate(true, readable.length, 1, evidence) ?? scored(guarded / readable.length, evidence);
+  return countGate(true, readable.length, 1, evidence) ?? scored(responseShare(tools2, safeguards.map((s) => s.permissionChecks === null ? null : s.guardHook === true || s.permissionChecks)), evidence);
 }
 var PROBLEM_COUNTERS = { danglingLink: "danglingLinks", noFrontmatter: "noFrontmatter", unparsable: "unparsable" };
 function countedProblems(tools2) {
@@ -1154,10 +1040,165 @@ function mergedSetupRules(tools2) {
   const safeguards = tools2.map(safeguardOf);
   const setupProblems = countedProblems(tools2);
   const S3 = tools2.length === 0 ? unmeasured("no_data", { danglingLinks: 0, noFrontmatter: 0, problems: 0, unparsable: 0 }) : s3(setupProblems);
-  return { S1: s1(tools2), S2: s2(safeguards), S3, safeguards, setupProblems };
+  return { S1: s1(tools2), S2: s2(tools2, safeguards), S3, safeguards, setupProblems };
 }
 function setupToolRules(tool) {
   return { S5: s5(tool) };
+}
+
+// src/core/metrics/fit.ts
+var byText5 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+var scanned = (project) => project.exists && !project.excluded;
+function toolProjects(tool) {
+  const projects = tool.tool === "codex" ? tool.setup.projects.filter((project) => project.scanned).map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.configStatus !== null && project.configStatus !== "missing" })) : tool.tool === "gemini" ? tool.setup.projects.filter((project) => project.scanned).map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.settingsStatus !== null && project.settingsStatus !== "missing" })) : tool.setup.projects.filter(scanned).map((project) => ({ normRoot: project.normRoot, name: project.name, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings }));
+  return projects.sort((a, b) => byText5(a.normRoot, b.normRoot));
+}
+function hasInstructionFiles(set) {
+  return set.files.length > 0 || set.unreadable.length > 0 || set.unreadableDirs.length > 0;
+}
+var treatedAsProject = (project) => hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings;
+function f3(tools2, usage2) {
+  const byId = new Map(tools2.map((tool) => [tool.tool, new Map(toolProjects(tool).map((project) => [project.normRoot, project]))]));
+  const missing = [];
+  const projectBytes = projectBytesOf(tools2);
+  let days = 0;
+  let coveredDays = 0;
+  let targets = 0;
+  let unreadTargets = 0;
+  for (const use of usage2.projects) {
+    const { project } = use;
+    if (use.dayCount < 1 || !scanned(project)) continue;
+    if (project.kind !== "git" && !treatedAsProject(project) && ![...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)) continue;
+    const without = [];
+    let measured2 = false;
+    for (const [tool, dates] of Object.entries(use.days)) {
+      const set = byId.get(tool)?.get(project.normRoot)?.instructions;
+      const share2 = set ? Math.min(1, projectBytes(set) / MIN_GLOBAL_INSTRUCTION_BYTES) : 0;
+      if (share2 < 1 && set && instructionsUnread(set)) continue;
+      measured2 = true;
+      days += dates.length;
+      coveredDays += dates.length * share2;
+      if (share2 < 1) without.push(tool);
+    }
+    if (!measured2) {
+      unreadTargets++;
+      continue;
+    }
+    targets++;
+    if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without });
+  }
+  const withInstructions = targets - missing.length;
+  const evidence = { targets, withInstructions, unreadTargets };
+  if (targets === 0 && unreadTargets > 0) return { measurement: unmeasured("unreadable", evidence), missing };
+  return { measurement: targets === 0 ? unmeasured("not_applicable", evidence) : scored(coveredDays / days, evidence), missing };
+}
+var instructionsUnread = (set) => set.unreadable.length > 0 || set.unreadableDirs.length > 0;
+function f4(tools2, names2) {
+  let unreadable = false;
+  let globalLines = 0;
+  let comparedProjects = 0;
+  let worst = null;
+  for (const tool of [...tools2].sort((a, b) => byText5(a.tool, b.tool))) {
+    const global = tool.setup.globalInstructions;
+    const projects = toolProjects(tool);
+    if (instructionsUnread(global) || projects.some((project) => instructionsUnread(project.instructions))) unreadable = true;
+    const lines2 = new Set(global.lineHashes);
+    globalLines += lines2.size;
+    if (global.files.length === 0 || lines2.size === 0) continue;
+    for (const project of projects) {
+      if (!project.instructions.files.some((file) => !file.sameAsGlobal)) continue;
+      comparedProjects++;
+      const overlapping = new Set(project.instructions.lineHashes.filter((hash) => lines2.has(hash))).size;
+      const name = project.name ?? names2.get(project.normRoot) ?? project.normRoot;
+      if (worst === null || overlapping * worst.globalLines > worst.overlapping * lines2.size) worst = { tool: tool.tool, normRoot: project.normRoot, name, overlapping, globalLines: lines2.size };
+    }
+  }
+  if (unreadable) return { measurement: unmeasured("unreadable", { comparedProjects: null, globalLines: null, overlappingLines: null }), worst: null };
+  if (worst === null) return { measurement: unmeasured("not_applicable", { comparedProjects: 0, globalLines, overlappingLines: 0 }), worst: null };
+  const evidence = { comparedProjects, globalLines: worst.globalLines, overlappingLines: worst.overlapping };
+  return { measurement: scored(worst.overlapping / worst.globalLines, evidence), worst: { tool: worst.tool, normRoot: worst.normRoot, name: worst.name } };
+}
+function f5(tool) {
+  if (tool.tool === "gemini") return unmeasured("unsupported", { differingCopies: null, identicalCopies: null, skillKinds: null });
+  const places = tool.setup.unreadableSkillPlaces;
+  if (places.user || places.projects.length > 0) return unmeasured("unreadable", { differingCopies: null, identicalCopies: null, skillKinds: null });
+  const hashesByName = /* @__PURE__ */ new Map();
+  for (const skill of tool.setup.skills) {
+    if (skill.scope === "plugin") continue;
+    let copies = hashesByName.get(skill.name);
+    if (copies === void 0) hashesByName.set(skill.name, copies = /* @__PURE__ */ new Map());
+    if (!skill.isLink) copies.set(skill.realPath ?? skill.path, skill.contentHash);
+  }
+  let identicalCopies = 0;
+  let differingCopies = 0;
+  for (const copies of hashesByName.values()) {
+    const spare = copies.size - 1;
+    if (spare <= 0) continue;
+    const hashes = [...copies.values()];
+    if (hashes.every((hash) => hash !== null && hash === hashes[0])) identicalCopies += spare;
+    else differingCopies += spare;
+  }
+  const evidence = { differingCopies, identicalCopies, skillKinds: hashesByName.size };
+  if (hashesByName.size === 0) return unmeasured("not_applicable", evidence);
+  return scored((identicalCopies + 2 * differingCopies) / hashesByName.size, evidence);
+}
+function f6(tools2) {
+  let unreadable = false;
+  let conflicts = 0;
+  let projectsWithSettings = 0;
+  for (const tool of tools2) {
+    if (tool.tool !== "claude-code") continue;
+    if (unread(tool.setup.settings.user) || projectSettingsUnread(tool.setup)) unreadable = true;
+    for (const project of tool.setup.projects.filter(scanned)) {
+      if (!project.hasSettings && !project.hasLocalSettings) continue;
+      projectsWithSettings++;
+      conflicts += project.permissionConflicts;
+    }
+  }
+  if (unreadable) return unmeasured("unreadable", { conflicts: null, projectsWithSettings: null });
+  const evidence = { conflicts, projectsWithSettings };
+  return projectsWithSettings === 0 ? unmeasured("not_applicable", evidence) : scored(conflicts, evidence);
+}
+function mergedFitRules(tools2, usage2, projects) {
+  const guides = f3(tools2, usage2);
+  const overlap = f4(tools2, new Map(projects.map((project) => [project.normRoot, project.name])));
+  return { F3: guides.measurement, F4: overlap.measurement, F6: f6(tools2), missingInstructions: guides.missing, worstOverlap: overlap.worst };
+}
+function fitToolRules(tool) {
+  return { F5: f5(tool) };
+}
+
+// src/core/metrics/intensity.ts
+var seeing = (tools2, ...keys) => tools2.filter((tool) => keys.every((key) => tool.coverage[key] !== "unsupported"));
+var anySees = (all, seen) => seen.length > 0 || all.length === 0;
+var activeDays = (tools2) => new Set(tools2.flatMap((tool) => tool.totals.activeDates)).size;
+var sum = (tools2, pick) => tools2.reduce((total, tool) => total + pick(tool), 0);
+function i1(tools2) {
+  const days = activeDays(tools2);
+  return scored(days, { activeDays: days });
+}
+function i2(tools2) {
+  const seen = seeing(tools2, "humanRequests");
+  const days = activeDays(seen);
+  const humanRequests = sum(seen, (tool) => tool.totals.humanRequests);
+  const evidence = { activeDays: days, humanRequests };
+  return countGate(anySees(tools2, seen), days, 1, evidence) ?? scored(humanRequests / days, evidence);
+}
+function i3(tools2) {
+  const seen = seeing(tools2, "humanRequests", "toolCalls");
+  const humanRequests = sum(seen, (tool) => tool.totals.humanRequests);
+  const toolCalls = sum(seen, (tool) => tool.totals.toolCalls);
+  const evidence = { humanRequests, toolCalls };
+  return countGate(anySees(tools2, seen), humanRequests, MIN_HUMAN_REQUESTS, evidence) ?? scored(toolCalls / humanRequests, evidence);
+}
+function i4(usage2) {
+  const excludedFolders = usage2.projects.filter((use) => use.project.excluded).length;
+  const projects = usage2.projects.length - excludedFolders;
+  const evidence = { excludedFolders, projects, unlinkedSessions: usage2.unlinkedSessions };
+  return countGate(true, projects, 1, evidence) ?? scored(projects, evidence);
+}
+function intensityRules(tools2, usage2) {
+  return { I1: i1(tools2), I2: i2(tools2), I3: i3(tools2), I4: i4(usage2) };
 }
 
 // src/core/projects.ts
@@ -1267,7 +1308,7 @@ function usedSkillNamesOf(tool, cell) {
   if (tool.tool === "claude-code") {
     return Object.keys(cell.skillSignals).filter((name) => {
       const counts = cell.skillSignals[name];
-      return counts.tool + counts.attribution + counts.slash + counts.injected > 0;
+      return counts.injected > 0 || (counts.tool > 0 ? (cell.skillSuccesses[name] ?? 0) > 0 : counts.attribution > 0);
     });
   }
   if (tool.tool === "codex") return positiveNames(cell.skillReads);
@@ -1323,7 +1364,7 @@ function customUse(tools2, windows, self, lookup = () => null) {
       for (const [date, cell] of Object.entries(summary.days)) {
         if (!score.has(date)) continue;
         if (tool.tool === "claude-code") {
-          for (const [fingerprint, runs] of Object.entries(cell.hookCommands)) {
+          for (const [fingerprint, runs] of Object.entries(cell.hookSuccesses)) {
             if (runs <= 0) continue;
             const verdict = hookVerdict(fingerprint, owners, ids, self, root);
             if (verdict === "other") days.hooks.add(date);
@@ -1345,7 +1386,7 @@ function customUse(tools2, windows, self, lookup = () => null) {
         }
         if (clean2) days.skills.add(date);
         else if (mixed) ambiguousSkill.add(date);
-        const called = /* @__PURE__ */ new Set([...positiveNames(cell.mcpCalls), ...positiveNames(cell.mcpAttributions)]);
+        const called = new Set(positiveNames(cell.mcpSuccesses));
         if (called.size > 0 && servers.some((server) => anyIn(server.recordNames, called))) days.mcp.add(date);
       }
     }
@@ -1383,27 +1424,24 @@ function s6(tools2, use, complete = true) {
   const { steadyKinds, setupDays } = steadiness(use);
   const evidence = { hookDays: use.days.hooks.length, skillDays: use.days.skills.length, mcpDays: use.days.mcp.length, setupDays, steadyKinds, ambiguousHookRuns: use.ambiguousHookRuns, unknownHookRuns: use.unknownHookRuns };
   if (tools2 === 0) return unmeasured("no_data", evidence);
-  const value = Math.min(2, steadyKinds + (setupDays >= SETUP_DAYS_FOR_TOP ? 1 : 0));
+  const value = steadyKinds === 0 ? 0 : Math.min(2, steadyKinds + (setupDays - STEADY_DAYS) / (SETUP_DAYS_FOR_TOP - STEADY_DAYS));
   if (!complete && value < 2) return unmeasured("incomplete", evidence);
   return scored(value, evidence);
 }
 var mergePresence = (states2) => states2.includes("present") ? "present" : states2.includes("unknown") ? "unknown" : "absent";
-function projectPresence(set, global) {
-  const own = set.files.filter((file) => !file.sameAsGlobal && !(file.realPath !== null && global.realPaths.has(file.realPath)) && !global.keys.has(instructionKey(file)));
-  if (uniqueContentBytes(own) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
-  return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
-}
 function instructionFacts(tools2, usage2) {
   const global = mergePresence(tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions)));
   const states2 = [];
-  const globalFiles = tools2.flatMap((tool) => tool.setup.globalInstructions.files);
-  const globals = { realPaths: new Set(globalFiles.flatMap((file) => file.realPath === null ? [] : [file.realPath])), keys: new Set(globalFiles.map(instructionKey)) };
+  const projectBytes = projectBytesOf(tools2);
   for (const tool of tools2) {
     const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
     for (const use of usage2.projects) {
       if (!(tool.tool in use.sessions)) continue;
       const project = projects.get(use.project.normRoot);
-      if (project !== void 0) states2.push(projectPresence(project.instructions, globals));
+      if (project !== void 0) {
+        const set = project.instructions;
+        states2.push(projectBytes(set) >= MIN_GLOBAL_INSTRUCTION_BYTES ? "present" : set.unreadable.length || set.unreadableDirs.length ? "unknown" : "absent");
+      }
     }
   }
   return { global, project: mergePresence(states2) };
@@ -1411,20 +1449,47 @@ function instructionFacts(tools2, usage2) {
 var atLeast = (id, current, need) => ({ id, met: current !== null && current >= need, unknown: current === null, current, need });
 var flag = (id, met, unknown = false) => ({ id, met, unknown: !met && unknown, current: null, need: null });
 var partialIf = (condition, incomplete) => incomplete && !condition.met ? { ...condition, unknown: true, partial: true } : condition;
+var range = 100 - CEILINGS[2];
+var setupRange = 100 - CEILINGS[1];
+var gateValues = (facts) => [
+  ["efficiency", facts.gateEfficiency, 50, GATE_EFFICIENCY],
+  ["cli_days", facts.cliDays, STEADY_CLI_DAYS / 2, STEADY_CLI_DAYS],
+  ["intensity", facts.gateIntensity, GATE_INTENSITY / 2, GATE_INTENSITY],
+  ["cli_requests", facts.cliRequests, 50, 100],
+  ["results", facts.gateResults, MIN_TOOL_RESULTS / 2, MIN_TOOL_RESULTS]
+];
+var needFor = (target, start, full) => start + Math.ceil((full - start) * (target - CEILINGS[2]) / range);
+var daysFor = (target) => 1 + Math.ceil((target - CEILINGS[1]) * (SETUP_DAYS_FOR_TOP - 1) / setupRange);
+function ceilingAt(stage, facts) {
+  if (stage < 2) return CEILINGS[stage];
+  const target = CEILINGS[stage - 1] + 1;
+  const days = Math.max(facts.setupDays, daysFor(target));
+  const bySetup = CEILINGS[1] + Math.floor(setupRange * (days - 1) / (SETUP_DAYS_FOR_TOP - 1));
+  const byGates = gateValues(facts).map(([, value, start, full]) => {
+    const projected = Math.max(value ?? 0, stage >= 3 ? needFor(target, start, full) : start);
+    return CEILINGS[2] + Math.floor(range * (projected - start) / (full - start));
+  });
+  return Math.min(CEILINGS[stage], bySetup, ...byGates);
+}
 function stageOf(facts) {
   const instructed = facts.instructions.global === "present" || facts.instructions.project === "present";
   const instructionsUnknown = !instructed && (facts.instructions.global === "unknown" || facts.instructions.project === "unknown");
   const useIncomplete = !facts.useComplete;
-  const efficiency = atLeast("efficiency", facts.gateEfficiency, GATE_EFFICIENCY);
+  const gateNeeds = (target) => gateValues(facts).map(([id, value, start, full]) => {
+    const condition = atLeast(id, value, needFor(target, start, full));
+    return id === "efficiency" && condition.unknown ? { ...condition, missing: facts.gateEfficiencyMissing } : condition;
+  });
+  const setupNeed = (target) => partialIf(atLeast("setup_days", facts.setupDays, daysFor(target)), useIncomplete);
   const conditions = {
     // 지침을 읽지 못한 것이 까닭이면 그 문장을 쓴다. 지침이 확인되게 없고 쓴 날만 다 보지 못했으면 찾은 만큼만 센 것이다
     1: [instructionsUnknown ? flag("instructions_or_tool", instructed || facts.steadyKinds >= 1, true) : partialIf(flag("instructions_or_tool", instructed || facts.steadyKinds >= 1), useIncomplete)],
     2: [flag("instructions", instructed, instructionsUnknown), partialIf(atLeast("steady_tool", facts.steadyKinds, 1), useIncomplete)],
-    3: [efficiency.unknown ? { ...efficiency, missing: facts.gateEfficiencyMissing } : efficiency, atLeast("cli_days", facts.cliDays, STEADY_CLI_DAYS), atLeast("intensity", facts.gateIntensity, GATE_INTENSITY)],
+    3: [...gateNeeds(80), setupNeed(80)],
     4: [
       flag("global_instructions", facts.instructions.global === "present", facts.instructions.global === "unknown"),
       flag("project_instructions", facts.instructions.project === "present", facts.instructions.project === "unknown"),
-      partialIf(atLeast("setup_days", facts.setupDays, SETUP_DAYS_FOR_TOP), useIncomplete),
+      setupNeed(90),
+      ...gateNeeds(90),
       flag("safeguards", facts.safeguardsConfirmed, facts.safeguardsUnknown),
       flag("all_axes", facts.allAxesMeasured)
     ]
@@ -1434,7 +1499,7 @@ function stageOf(facts) {
     if (!conditions[next].every((condition) => condition.met)) break;
     stage = next;
   }
-  return { stage, ceiling: CEILINGS[stage], facts, conditions };
+  return { stage, ceiling: ceilingAt(stage, facts), facts, conditions };
 }
 function safeguardFacts(safeguards) {
   const unknown = safeguards.some((safeguard) => safeguard.permissionChecks === null && safeguard.guardHook !== true);
@@ -1458,7 +1523,7 @@ function gateEfficiency(tools2) {
     }
   }
   const cacheShare = all > 0 ? cacheRead / all : null;
-  const errorShare = results >= MIN_TOOL_RESULTS ? errors / results : null;
+  const errorShare = results > 0 ? errors / results : null;
   const missing = [...cacheShare === null ? ["cache"] : [], ...errorShare === null ? ["results"] : []];
   if (cacheShare === null || errorShare === null) return { value: null, cacheShare, errorShare, results, missing };
   const e12 = ruleSpec("E1");
@@ -1629,6 +1694,8 @@ function evaluate(input) {
     ...steadiness(use),
     useComplete,
     cliDays: cliDays(setups),
+    cliRequests: setups.reduce((sum2, tool) => sum2 + tool.totals.humanRequests, 0),
+    gateResults: gate.results,
     gateEfficiency: gate.value,
     gateEfficiencyMissing: gate.missing,
     gateIntensity: gateIntensity(intensityRules(setups.map((tool) => ({ tool: tool.tool, totals: tool.totals, coverage: tool.coverage })), usage2)),
@@ -1800,7 +1867,7 @@ var EFFICIENCY_COPY = {
       fix: "Keep the start of sessions stable",
       problem: "{value} of input was read from the cache.",
       prescription: "Keep one task in one session, and avoid turning MCP servers on and off in the middle of a session. After a long pause the cache expires and is built again.",
-      method: "Share of input read from the cache. For Claude Code, the whole input is plain input plus cache reads plus cache writes.",
+      method: "Total cache reads divided by total input across tools. For Claude Code, the whole input is plain input plus cache reads plus cache writes.",
       evidence: "Cache reads {cacheRead} \xB7 input {input} \xB7 cache writes {cacheWrite} (tokens)",
       unit: "%",
       reasons: { no_data: { text: "No input tokens were recorded in the scoring window." } }
@@ -1812,7 +1879,7 @@ var EFFICIENCY_COPY = {
       fix: "\uC138\uC158\uC758 \uC55E\uBD80\uBD84\uC744 \uC790\uC8FC \uBC14\uAFB8\uC9C0 \uC54A\uAE30",
       problem: "\uC785\uB825 \uAC00\uC6B4\uB370 \uCE90\uC2DC\uC5D0\uC11C \uC77D\uC740 \uBAAB\uC774 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uD55C \uAC00\uC9C0 \uC77C\uC740 \uD55C \uC138\uC158\uC5D0\uC11C \uC774\uC5B4 \uD558\uACE0, \uC138\uC158 \uB3C4\uC911\uC5D0 MCP \uC11C\uBC84\uB97C \uCF1C\uACE0 \uB044\uB294 \uC77C\uC744 \uC904\uC774\uC138\uC694. \uC624\uB798 \uC26C\uBA74 \uCE90\uC2DC\uAC00 \uB9CC\uB8CC\uB418\uC5B4 \uB2E4\uC2DC \uB9CC\uB4E4\uC5B4\uC9D1\uB2C8\uB2E4.",
-      method: "\uC785\uB825 \uAC00\uC6B4\uB370 \uCE90\uC2DC\uC5D0\uC11C \uC77D\uC740 \uBAAB\uC785\uB2C8\uB2E4. Claude Code\uB294 \uC785\uB825, \uCE90\uC2DC \uC77D\uAE30, \uCE90\uC2DC \uC4F0\uAE30\uB97C \uB354\uD55C \uAC83\uC774 \uC804\uCCB4 \uC785\uB825\uC785\uB2C8\uB2E4.",
+      method: "\uB3C4\uAD6C\uBCC4 \uCE90\uC2DC \uC77D\uAE30\uB97C \uB354\uD55C \uB4A4 \uC804\uCCB4 \uC785\uB825 \uD569\uACC4\uB85C \uB098\uB215\uB2C8\uB2E4. Claude Code\uB294 \uC785\uB825, \uCE90\uC2DC \uC77D\uAE30, \uCE90\uC2DC \uC4F0\uAE30\uB97C \uB354\uD55C \uAC83\uC774 \uC804\uCCB4 \uC785\uB825\uC785\uB2C8\uB2E4.",
       evidence: "\uCE90\uC2DC \uC77D\uAE30 {cacheRead} \xB7 \uC785\uB825 {input} \xB7 \uCE90\uC2DC \uC4F0\uAE30 {cacheWrite} (\uD1A0\uD070)",
       unit: "%",
       reasons: { no_data: { text: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC785\uB825 \uD1A0\uD070\uC774 \uAE30\uB85D\uB418\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." } }
@@ -1826,7 +1893,7 @@ var EFFICIENCY_COPY = {
       fix: "Reduce tool errors",
       problem: "{value} of tool results ended in an error.",
       prescription: "Look at which tools fail most often. Reading a file that has moved, editing text that has already changed, and an MCP server that does not answer are examples. If the same cause keeps coming back, such as an old path in your instructions, fix that cause.",
-      method: "Share of tool results that ended in an error. Shell commands, and results that were denied or interrupted, are left out of both counts.",
+      method: "Errors divided by results across tools. The weight grows with the sample up to 50 results. Shell commands, and results that were denied or interrupted, are left out of both counts.",
       evidence: "Errors {errors} \xB7 tool results {results}",
       unit: "%",
       reasons: {
@@ -1841,7 +1908,7 @@ var EFFICIENCY_COPY = {
       fix: "\uB3C4\uAD6C \uC624\uB958 \uC904\uC774\uAE30",
       problem: "\uB3C4\uAD6C \uACB0\uACFC \uAC00\uC6B4\uB370 {value}\uAC00 \uC624\uB958\uB85C \uB05D\uB0AC\uC2B5\uB2C8\uB2E4.",
       prescription: "\uC5B4\uB290 \uB3C4\uAD6C\uAC00 \uC790\uC8FC \uC2E4\uD328\uD558\uB294\uC9C0 \uBCF4\uC138\uC694. \uC62E\uACA8\uC9C4 \uD30C\uC77C\uC744 \uC77D\uAC70\uB098, \uC774\uBBF8 \uBC14\uB010 \uAE00\uC744 \uACE0\uCE58\uB824 \uD558\uAC70\uB098, MCP \uC11C\uBC84\uAC00 \uC751\uB2F5\uD558\uC9C0 \uC54A\uB294 \uAC83\uC774 \uADF8\uB7F0 \uC608\uC785\uB2C8\uB2E4. \uC9C0\uCE68\uC5D0 \uB0A8\uC740 \uC61B \uACBD\uB85C\uCC98\uB7FC \uAC19\uC740 \uAE4C\uB2ED\uC774 \uB418\uD480\uC774\uB418\uBA74 \uADF8 \uAE4C\uB2ED\uC744 \uACE0\uCE58\uC138\uC694.",
-      method: "\uB3C4\uAD6C \uACB0\uACFC \uAC00\uC6B4\uB370 \uC624\uB958\uB85C \uB05D\uB09C \uBAAB\uC785\uB2C8\uB2E4. \uC178 \uBA85\uB839\uACFC, \uAC70\uC808\uB418\uAC70\uB098 \uB04A\uACA8\uC11C \uB05D\uB09C \uACB0\uACFC\uB294 \uB450 \uC218\uC5D0\uC11C \uBAA8\uB450 \uBE8D\uB2C8\uB2E4.",
+      method: "\uC5EC\uB7EC \uB3C4\uAD6C\uC758 \uC624\uB958 \uAC74\uC218 \uD569\uACC4\uB97C \uACB0\uACFC \uAC74\uC218 \uD569\uACC4\uB85C \uB098\uB215\uB2C8\uB2E4. \uACB0\uACFC\uAC00 50\uAC74\uC774 \uB420 \uB54C\uAE4C\uC9C0 \uAC74\uC218\uC5D0 \uBE44\uB840\uD574 \uAC00\uC911\uCE58\uB97C \uB192\uC785\uB2C8\uB2E4. \uC178 \uBA85\uB839\uACFC, \uAC70\uC808\uB418\uAC70\uB098 \uB04A\uACA8\uC11C \uB05D\uB09C \uACB0\uACFC\uB294 \uB450 \uC218\uC5D0\uC11C \uBAA8\uB450 \uBE8D\uB2C8\uB2E4.",
       evidence: "\uC624\uB958 {errors} \xB7 \uB3C4\uAD6C \uACB0\uACFC {results}",
       unit: "%",
       reasons: {
@@ -2128,13 +2195,13 @@ var FIT_COPY = {
       good: "Projects you use often have their own instructions",
       why: "Project instructions give the tool a reference for how a project is built and run. This rule checks whether often-used projects have those instructions.",
       fix: "Add instructions to projects you use often",
-      problem: "{value} of the projects you use often have project instructions.",
+      problem: "Project instruction coverage is {value}, weighted by active days.",
       prescription: "In a project you use often, run /init to create a CLAUDE.md, then keep only what that project needs.",
-      method: "Among target projects worked in on 3 or more days in the scoring window, the share that have project instructions for each tool mainly used there (a tool used there on 3 or more days, or on the most days). Targets are folders on this PC that are Git repositories or have project instructions or settings. Folders not treated as projects, such as the home folder, are left out.",
-      evidence: "Projects with instructions {withInstructions} \xB7 projects used often {targets} \xB7 left out with unreadable instructions {unreadTargets}",
+      method: "Each project counts from day one, weighted by days worked. Count up to 200 non-whitespace bytes of distinct project instructions, excluding copies of global files. Weight each tool by its days on that project. Omit tool-days with unreadable instructions.",
+      evidence: "Projects meeting the full target {withInstructions} \xB7 projects measured {targets} \xB7 left out with unreadable instructions {unreadTargets}",
       unit: "%",
       reasons: {
-        not_applicable: { text: "No target project was worked in on 3 or more days in the scoring window. Folders that are gone or not treated as projects are not targets." },
+        not_applicable: { text: "No target project was worked in in the scoring window. Folders that are gone or not treated as projects are not targets." },
         unreadable: { text: "The instruction files of the projects used often could not be read, so this was not measured." }
       }
     },
@@ -2143,13 +2210,13 @@ var FIT_COPY = {
       good: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uC9C0\uCE68\uC744 \uB460",
       why: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC740 \uD504\uB85C\uC81D\uD2B8\uB97C \uC5B4\uB5BB\uAC8C \uBE4C\uB4DC\uD558\uACE0 \uC2E4\uD589\uD558\uB294\uC9C0 \uCC38\uACE0\uD560 \uB0B4\uC6A9\uC744 \uC90D\uB2C8\uB2E4. \uC774 \uD56D\uBAA9\uC740 \uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uADF8\uB7F0 \uC9C0\uCE68\uC774 \uC788\uB294\uC9C0 \uBD05\uB2C8\uB2E4.",
       fix: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uC9C0\uCE68 \uB450\uAE30",
-      problem: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8 \uAC00\uC6B4\uB370 \uC9C0\uCE68\uC774 \uC788\uB294 \uD504\uB85C\uC81D\uD2B8\uB294 {value}\uC785\uB2C8\uB2E4.",
+      problem: "\uC791\uC5C5\uC77C \uC218\uB97C \uBC18\uC601\uD55C \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uCDA9\uC871\uB3C4\uB294 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C /init\uC73C\uB85C CLAUDE.md\uB97C \uB9CC\uB4E4\uACE0 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694.",
-      method: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC0AC\uD758 \uC774\uC0C1 \uC77C\uD55C \uB300\uC0C1 \uD504\uB85C\uC81D\uD2B8 \uAC00\uC6B4\uB370, \uAC70\uAE30\uC11C \uC8FC\uB85C \uC4F4 \uB3C4\uAD6C(\uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC0AC\uD758 \uC774\uC0C1, \uB610\uB294 \uAC00\uC7A5 \uB9CE\uC740 \uB0A0 \uC4F4 \uB3C4\uAD6C)\uB9C8\uB2E4 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC774 \uC788\uB294 \uD504\uB85C\uC81D\uD2B8\uC758 \uBAAB\uC785\uB2C8\uB2E4. \uB300\uC0C1\uC740 \uC9C0\uAE08 \uC774 PC\uC5D0 \uC788\uACE0 \uAE43 \uC800\uC7A5\uC18C\uC774\uAC70\uB098 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\xB7\uC124\uC815\uC774 \uC788\uB294 \uD3F4\uB354\uC785\uB2C8\uB2E4. \uD648 \uD3F4\uB354\uCC98\uB7FC \uD504\uB85C\uC81D\uD2B8\uB85C \uBCF4\uC9C0 \uC54A\uB294 \uD3F4\uB354\uB294 \uBE8D\uB2C8\uB2E4.",
-      evidence: "\uC9C0\uCE68\uC774 \uC788\uB294 \uD504\uB85C\uC81D\uD2B8 {withInstructions} \xB7 \uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8 {targets} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uD504\uB85C\uC81D\uD2B8 {unreadTargets}",
+      method: "\uCCAB\uB0A0\uBD80\uD130 \uD504\uB85C\uC81D\uD2B8\uB9C8\uB2E4 \uC77C\uD55C \uB0A0 \uC218\uB85C \uAC00\uC911\uD569\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68 \uC0AC\uBCF8\uACFC \uC911\uBCF5, \uACF5\uBC31\uC744 \uBE80 \uC804\uC6A9 \uC9C0\uCE68\uC744 200\uBC14\uC774\uD2B8\uAE4C\uC9C0 \uBD84\uB7C9\uC5D0 \uBE44\uB840\uD574 \uBC18\uC601\uD569\uB2C8\uB2E4. \uD55C \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC5EC\uB7EC \uB3C4\uAD6C\uB97C \uC37C\uB2E4\uBA74 \uB3C4\uAD6C\uB9C8\uB2E4 \uC791\uC5C5\uC77C \uC218\uB97C \uC149\uB2C8\uB2E4. \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uD310\uB2E8\uD560 \uC218 \uC5C6\uB294 \uB3C4\uAD6C\uC758 \uC791\uC5C5\uC77C\uC740 \uBE8D\uB2C8\uB2E4.",
+      evidence: "\uC9C0\uCE68 \uAE30\uC900\uC744 \uCC44\uC6B4 \uD504\uB85C\uC81D\uD2B8 {withInstructions} \xB7 \uCE21\uC815\uD55C \uD504\uB85C\uC81D\uD2B8 {targets} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uD504\uB85C\uC81D\uD2B8 {unreadTargets}",
       unit: "%",
       reasons: {
-        not_applicable: { text: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC0AC\uD758 \uC774\uC0C1 \uC77C\uD55C \uB300\uC0C1 \uD504\uB85C\uC81D\uD2B8\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. \uC791\uC5C5 \uD3F4\uB354\uAC00 \uC9C0\uAE08 \uC5C6\uAC70\uB098 \uD504\uB85C\uC81D\uD2B8\uB85C \uBCF4\uC9C0 \uC54A\uB294 \uD3F4\uB354\uB294 \uB300\uC0C1\uC5D0\uC11C \uBE8D\uB2C8\uB2E4." },
+        not_applicable: { text: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC77C\uD55C \uB300\uC0C1 \uD504\uB85C\uC81D\uD2B8\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. \uC791\uC5C5 \uD3F4\uB354\uAC00 \uC9C0\uAE08 \uC5C6\uAC70\uB098 \uD504\uB85C\uC81D\uD2B8\uB85C \uBCF4\uC9C0 \uC54A\uB294 \uD3F4\uB354\uB294 \uB300\uC0C1\uC5D0\uC11C \uBE8D\uB2C8\uB2E4." },
         unreadable: { text: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC758 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." }
       }
     }
@@ -2306,9 +2373,9 @@ var INTENSITY_COPY = {
   },
   I3: {
     en: {
-      name: "Depth per request",
-      good: "Lets each request run several steps",
-      why: "Tool calls per request show how much one request carries, such as reading, editing, and testing in one go.",
+      name: "Tool calls per request",
+      good: "Uses tools during work",
+      why: "This measures tool use. An average of one call per request receives full credit. Repeated calls earn no extra credit.",
       fix: "Hand over whole tasks",
       problem: "Tool calls averaged {value}.",
       prescription: 'Instead of asking for one small step at a time, describe the whole task and how to check it, such as "fix this bug and run the tests".',
@@ -2321,9 +2388,9 @@ var INTENSITY_COPY = {
       }
     },
     ko: {
-      name: "\uD55C \uBC88\uC5D0 \uB9E1\uAE30\uB294 \uAE4A\uC774",
-      good: "\uD55C \uBC88\uC5D0 \uC5EC\uB7EC \uB2E8\uACC4\uB97C \uB9E1\uAE40",
-      why: "\uC694\uCCAD \uD558\uB098\uC5D0 \uB3C4\uAD6C \uD638\uCD9C\uC774 \uBA87 \uBC88 \uC788\uC5C8\uB294\uC9C0\uB85C, \uC77D\uACE0 \uACE0\uCE58\uACE0 \uC2DC\uD5D8\uD558\uB294 \uC77C\uC744 \uD55C \uBC88\uC5D0 \uC5BC\uB9C8\uB098 \uB9E1\uAE30\uB294\uC9C0 \uBD05\uB2C8\uB2E4.",
+      name: "\uC694\uCCAD\uB2F9 \uB3C4\uAD6C \uD638\uCD9C",
+      good: "\uC791\uC5C5\uC5D0 \uB3C4\uAD6C\uB97C \uC0AC\uC6A9\uD568",
+      why: "\uC694\uCCAD\uB2F9 \uD3C9\uADE0 \uD55C \uBC88\uC774\uBA74 \uB9CC\uC810\uC785\uB2C8\uB2E4. \uD638\uCD9C\uC744 \uBC18\uBCF5\uD574\uB3C4 \uCD94\uAC00 \uC810\uC218\uB294 \uC5C6\uC2B5\uB2C8\uB2E4.",
       fix: "\uC77C\uC744 \uD1B5\uC9F8\uB85C \uB9E1\uAE30\uAE30",
       problem: "\uC694\uCCAD \uD558\uB098\uC5D0 \uB3C4\uAD6C \uD638\uCD9C\uC774 \uD3C9\uADE0 {value}\uC785\uB2C8\uB2E4.",
       prescription: '\uC791\uC740 \uB2E8\uACC4\uB97C \uD558\uB098\uC529 \uC2DC\uD0A4\uAE30\uBCF4\uB2E4 "\uC774 \uBC84\uADF8\uB97C \uACE0\uCE58\uACE0 \uC2DC\uD5D8\uC744 \uB3CC\uB824 \uC918"\uCC98\uB7FC \uD560 \uC77C\uACFC \uD655\uC778 \uBC29\uBC95\uC744 \uD55C \uBC88\uC5D0 \uC54C\uB824 \uC8FC\uC138\uC694.',
@@ -2376,9 +2443,9 @@ var SETUP_COPY = {
       good: "Keeps instructions that load everywhere",
       why: "Global instructions load in every session, in every project. Writing your working style and rules there once means you do not repeat them in each project.",
       fix: "Write global instructions",
-      problem: "{value} of the tools you use have global instructions.",
+      problem: "Tools with global instructions account for {value} of measured responses.",
       prescription: "For Claude Code, write at least 200 bytes in CLAUDE.md in its config folder (~/.claude by default). A few lines on how you work and what to avoid are enough.",
-      method: "Share of the tools you use that have global instructions (200 bytes or more of instruction text, not counting blank space). A tool whose instructions could not be read, with less than that confirmed, is left out.",
+      method: "Share of responses from tools with global instructions (200 bytes or more of instruction text, not counting blank space). A tool whose instructions could not be read, with less than that confirmed, is left out.",
       evidence: "Tools with global instructions {withInstructions} \xB7 tools measured {tools} \xB7 tools left out with unreadable instructions {unreadTools}",
       unit: "%",
       reasons: { no_data: NO_TOOL.en, unreadable: { text: "Global instruction files could not be read, so this was not measured." } }
@@ -2388,9 +2455,9 @@ var SETUP_COPY = {
       good: "\uC5B4\uB514\uC11C\uB098 \uC2E4\uB9AC\uB294 \uC804\uC5ED \uC9C0\uCE68\uC744 \uB460",
       why: "\uC804\uC5ED \uC9C0\uCE68\uC740 \uC5B4\uB290 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C\uB4E0 \uC138\uC158\uB9C8\uB2E4 \uC2E4\uB9BD\uB2C8\uB2E4. \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uC9C0\uD0AC \uADDC\uCE59\uC744 \uD55C\uACF3\uC5D0 \uC801\uC5B4 \uB450\uBA74 \uD504\uB85C\uC81D\uD2B8\uB9C8\uB2E4 \uB2E4\uC2DC \uC801\uC9C0 \uC54A\uC544\uB3C4 \uB429\uB2C8\uB2E4.",
       fix: "\uC804\uC5ED \uC9C0\uCE68 \uC4F0\uAE30",
-      problem: "\uC4F0\uB294 \uB3C4\uAD6C \uAC00\uC6B4\uB370 \uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C\uB294 {value}\uC785\uB2C8\uB2E4.",
+      problem: "\uCE21\uC815\uD55C \uC751\uB2F5 \uC911 \uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBE44\uC911\uC740 {value}\uC785\uB2C8\uB2E4.",
       prescription: "Claude Code\uB294 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.claude)\uC758 CLAUDE.md\uC5D0 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC2B5\uB2C8\uB2E4. \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 \uBA87 \uC904 \uC801\uC73C\uBA74 \uB429\uB2C8\uB2E4.",
-      method: "\uC4F0\uB294 \uB3C4\uAD6C \uAC00\uC6B4\uB370 \uC804\uC5ED \uC9C0\uCE68(\uACF5\uBC31\uC744 \uBE80 \uC9C0\uCE68 \uAE00\uC774 200\uBC14\uC774\uD2B8 \uC774\uC0C1)\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBAAB\uC785\uB2C8\uB2E4. \uD655\uC778\uB41C \uC9C0\uCE68\uC774 \uBAA8\uC790\uB77C\uB294\uB370 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD55C \uB3C4\uAD6C\uB294 \uBE8D\uB2C8\uB2E4.",
+      method: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uC751\uB2F5 \uBE44\uC728\uC785\uB2C8\uB2E4. \uACF5\uBC31\uACFC \uC911\uBCF5\uC744 \uBE80 \uAE00\uC774 200\uBC14\uC774\uD2B8 \uC774\uC0C1\uC774\uC5B4\uC57C \uD569\uB2C8\uB2E4. \uD655\uC778\uB41C \uC9C0\uCE68\uC774 \uBAA8\uC790\uB77C\uB294\uB370 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD55C \uB3C4\uAD6C\uB294 \uBE8D\uB2C8\uB2E4.",
       evidence: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C {withInstructions} \xB7 \uC7B0 \uB3C4\uAD6C {tools} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uB3C4\uAD6C {unreadTools}",
       unit: "%",
       reasons: { no_data: NO_TOOL.ko, unreadable: { text: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." } }
@@ -2402,14 +2469,14 @@ var SETUP_COPY = {
       good: "Has a safeguard on shell commands",
       why: "This looks at whether each tool has something that can stop a shell command you did not mean to run. In Claude Code that is permission checks in the default mode or a confirming hook that can block commands, in Codex it is asking for approval or a sandbox limit, and in Gemini CLI it is asking before each shell command or a sandbox. What a hook actually filters is not checked.",
       fix: "Add a safeguard on shell commands",
-      problem: "{value} of the tools whose settings were read have a safeguard. A tool can run shell commands without asking first.",
+      problem: "Tools with a safeguard account for {value} of measured responses. A tool can run shell commands without asking first.",
       prescription: "Add a check before shell commands in each tool that has no safeguard.",
       prescriptionByTool: {
         "claude-code": "In Claude Code, add an enabled PreToolUse hook in your user settings that can block shell commands (Bash or PowerShell) before they run, or choose a default mode that does not bypass permissions. If you keep bypassing permissions, use the blocking hook.",
         codex: "In Codex, if you set the approval policy to never, do not give the sandbox full access (danger-full-access). If you need full access, set the approval policy to on-request. Both your user config.toml and the settings of trusted projects count.",
         gemini: "In Gemini CLI, take run_shell_command out of tools.allowed, or turn on the sandbox (tools.sandbox). Your user settings, the system settings, and the settings of trusted projects all count."
       },
-      method: "Share of the tools whose settings were read that have a safeguard. Claude Code has one if its default mode does not bypass permissions, or if a PreToolUse hook that can block covers shell commands. Codex has one if no place (the user settings or a trusted project) combines no approval with full sandbox access. Gemini CLI has one if no place (the user and system settings or a trusted project) lets shell commands run without asking (run_shell_command in tools.allowed) while the sandbox is off. Approving everything (--yolo) is turned on only when Gemini CLI starts, so the settings cannot show it. A tool whose deciding settings could not be read is left out.",
+      method: "Share of responses from tools with a safeguard. Claude Code has one if its default mode does not bypass permissions, or if a PreToolUse hook that can block covers shell commands. Codex has one if no place (the user settings or a trusted project) combines no approval with full sandbox access. Gemini CLI has one if no place (the user and system settings or a trusted project) lets shell commands run without asking (run_shell_command in tools.allowed) while the sandbox is off. Approving everything (--yolo) is turned on only when Gemini CLI starts, so the settings cannot show it. A tool whose deciding settings could not be read is left out.",
       evidence: "Tools with a safeguard {guarded} \xB7 tools measured {tools} \xB7 tools left out with unreadable settings {unreadTools}",
       unit: "%",
       reasons: {
@@ -2422,14 +2489,14 @@ var SETUP_COPY = {
       good: "\uC178 \uBA85\uB839\uC5D0 \uC548\uC804\uC7A5\uCE58\uB97C \uB460",
       why: "\uB3C4\uAD6C\uB9C8\uB2E4 \uB73B\uD558\uC9C0 \uC54A\uC740 \uC178 \uBA85\uB839\uC744 \uBA48\uCD9C \uC790\uB9AC\uAC00 \uC788\uB294\uC9C0 \uBD05\uB2C8\uB2E4. Claude Code\uB294 \uAE30\uBCF8 \uBAA8\uB4DC\uC758 \uAD8C\uD55C \uD655\uC778\uC774\uB098 \uC2E4\uD589\uC744 \uB9C9\uC744 \uC218 \uC788\uB294 \uD655\uC778 \uD6C5\uC774\uACE0, Codex\uB294 \uC2B9\uC778 \uC694\uCCAD\uC774\uB098 \uC0CC\uB4DC\uBC15\uC2A4 \uC81C\uD55C\uC774\uACE0, Gemini CLI\uB294 \uC178 \uBA85\uB839\uB9C8\uB2E4 \uBB3B\uB294 \uD655\uC778\uC774\uB098 \uC0CC\uB4DC\uBC15\uC2A4\uC785\uB2C8\uB2E4. \uD6C5\uC774 \uBB34\uC5C7\uC744 \uAC78\uB7EC \uB0B4\uB294\uC9C0\uB294 \uBCF4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       fix: "\uC178 \uBA85\uB839\uC5D0 \uC548\uC804\uC7A5\uCE58 \uB450\uAE30",
-      problem: "\uC124\uC815\uC744 \uC77D\uC740 \uB3C4\uAD6C \uAC00\uC6B4\uB370 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uB3C4\uAD6C\uB294 {value}\uC785\uB2C8\uB2E4. \uBB3B\uC9C0 \uC54A\uACE0 \uC178 \uBA85\uB839\uC744 \uC2E4\uD589\uD560 \uC218 \uC788\uB294 \uB3C4\uAD6C\uAC00 \uC788\uC2B5\uB2C8\uB2E4.",
+      problem: "\uCE21\uC815\uD55C \uC751\uB2F5 \uC911 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBE44\uC911\uC740 {value}\uC785\uB2C8\uB2E4. \uBB3B\uC9C0 \uC54A\uACE0 \uC178 \uBA85\uB839\uC744 \uC2E4\uD589\uD560 \uC218 \uC788\uB294 \uB3C4\uAD6C\uAC00 \uC788\uC2B5\uB2C8\uB2E4.",
       prescription: "\uC548\uC804\uC7A5\uCE58\uAC00 \uC5C6\uB294 \uB3C4\uAD6C\uB9C8\uB2E4 \uC178 \uBA85\uB839 \uC55E\uC5D0 \uD655\uC778\uC744 \uB450\uC138\uC694.",
       prescriptionByTool: {
         "claude-code": "Claude Code\uC5D0\uC11C \uC178 \uBA85\uB839(Bash \uB610\uB294 PowerShell)\uC758 \uC2E4\uD589 \uC804\uC5D0 \uACB0\uACFC\uB97C \uAE30\uB2E4\uB9AC\uBA70 \uC2E4\uD589\uC744 \uB9C9\uC744 \uC218 \uC788\uB294 PreToolUse \uD6C5\uC744 \uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0 \uB450\uACE0 \uCF1C\uAC70\uB098, \uAE30\uBCF8 \uBAA8\uB4DC\uB97C \uAD8C\uD55C \uC6B0\uD68C\uAC00 \uC544\uB2CC \uAC83\uC73C\uB85C \uBC14\uAFB8\uC138\uC694. \uAD8C\uD55C \uC6B0\uD68C \uBAA8\uB4DC\uB97C \uACC4\uC18D \uC4F0\uB824\uBA74 \uC2E4\uD589\uC744 \uB9C9\uC744 \uC218 \uC788\uB294 \uD655\uC778 \uD6C5\uC744 \uB450\uC138\uC694.",
         codex: "Codex\uC5D0\uC11C \uC2B9\uC778 \uC815\uCC45\uC744 never\uB85C \uB450\uB824\uBA74 \uC0CC\uB4DC\uBC15\uC2A4\uB97C \uC804\uBA74 \uD574\uC81C(danger-full-access)\uD558\uC9C0 \uB9C8\uC138\uC694. \uC804\uBA74 \uD574\uC81C\uAC00 \uD544\uC694\uD558\uBA74 \uC2B9\uC778 \uC815\uCC45\uC744 on-request\uB85C \uB450\uC138\uC694. \uC0AC\uC6A9\uC790 config.toml\uACFC \uC2E0\uB8B0\uD55C \uD504\uB85C\uC81D\uD2B8\uC758 \uC124\uC815\uC744 \uBAA8\uB450 \uBD05\uB2C8\uB2E4.",
         gemini: "Gemini CLI\uC5D0\uC11C tools.allowed\uC5D0\uC11C run_shell_command\uB97C \uBE7C\uAC70\uB098 \uC0CC\uB4DC\uBC15\uC2A4(tools.sandbox)\uB97C \uCF1C\uC138\uC694. \uC0AC\uC6A9\uC790 \uC124\uC815, \uC2DC\uC2A4\uD15C \uC124\uC815, \uC2E0\uB8B0\uD55C \uD504\uB85C\uC81D\uD2B8\uC758 \uC124\uC815\uC744 \uBAA8\uB450 \uBD05\uB2C8\uB2E4."
       },
-      method: "\uC124\uC815\uC744 \uC77D\uC740 \uB3C4\uAD6C \uAC00\uC6B4\uB370 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBAAB\uC785\uB2C8\uB2E4. Claude Code\uB294 \uAE30\uBCF8 \uBAA8\uB4DC\uAC00 \uAD8C\uD55C \uC6B0\uD68C\uAC00 \uC544\uB2C8\uAC70\uB098, \uC178 \uBA85\uB839\uC5D0 \uAC78\uB9AC\uACE0 \uC2E4\uD589\uC744 \uB9C9\uC744 \uC218 \uC788\uB294 \uB3C4\uAD6C \uC2E4\uD589 \uC804 \uD655\uC778 \uD6C5\uC774 \uC788\uC73C\uBA74 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uAC83\uC73C\uB85C \uBD05\uB2C8\uB2E4. Codex\uB294 \uC0AC\uC6A9\uC790 \uC124\uC815\uACFC \uC2E0\uB8B0\uD55C \uD504\uB85C\uC81D\uD2B8 \uAC00\uC6B4\uB370 \uC2B9\uC778 \uC5C6\uC74C\uACFC \uC0CC\uB4DC\uBC15\uC2A4 \uC804\uBA74 \uD574\uC81C\uB97C \uD568\uAED8 \uC4F0\uB294 \uACF3\uC774 \uC5C6\uC73C\uBA74 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uAC83\uC73C\uB85C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uC0AC\uC6A9\uC790\xB7\uC2DC\uC2A4\uD15C \uC124\uC815\uACFC \uC2E0\uB8B0\uD55C \uD504\uB85C\uC81D\uD2B8 \uAC00\uC6B4\uB370 \uC178 \uBA85\uB839\uC744 \uBB3B\uC9C0 \uC54A\uACE0 \uC2E4\uD589\uD558\uAC8C \uB450\uBA74\uC11C(tools.allowed\uC758 run_shell_command) \uC0CC\uB4DC\uBC15\uC2A4\uB97C \uB048 \uACF3\uC774 \uC5C6\uC73C\uBA74 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uAC83\uC73C\uB85C \uBD05\uB2C8\uB2E4. \uBAA8\uB450 \uC790\uB3D9 \uC2B9\uC778(--yolo)\uC740 Gemini CLI\uB97C \uC2DC\uC791\uD560 \uB54C\uB9CC \uCF1C\uC838\uC11C \uC124\uC815\uC73C\uB85C\uB294 \uBCF4\uC9C0 \uBABB\uD569\uB2C8\uB2E4. \uC548\uC804\uC7A5\uCE58\uB97C \uC815\uD558\uB294 \uC124\uC815\uC744 \uC77D\uC9C0 \uBABB\uD55C \uB3C4\uAD6C\uB294 \uBE7C\uACE0 \uC7BD\uB2C8\uB2E4.",
+      method: "\uC124\uC815\uC744 \uC77D\uC740 \uB3C4\uAD6C\uC758 \uC751\uB2F5 \uC911 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBAAB\uC785\uB2C8\uB2E4. Claude Code\uB294 \uAE30\uBCF8 \uBAA8\uB4DC\uAC00 \uAD8C\uD55C \uC6B0\uD68C\uAC00 \uC544\uB2C8\uAC70\uB098, \uC178 \uBA85\uB839\uC5D0 \uAC78\uB9AC\uACE0 \uC2E4\uD589\uC744 \uB9C9\uC744 \uC218 \uC788\uB294 \uB3C4\uAD6C \uC2E4\uD589 \uC804 \uD655\uC778 \uD6C5\uC774 \uC788\uC73C\uBA74 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uAC83\uC73C\uB85C \uBD05\uB2C8\uB2E4. Codex\uB294 \uC0AC\uC6A9\uC790 \uC124\uC815\uACFC \uC2E0\uB8B0\uD55C \uD504\uB85C\uC81D\uD2B8 \uAC00\uC6B4\uB370 \uC2B9\uC778 \uC5C6\uC74C\uACFC \uC0CC\uB4DC\uBC15\uC2A4 \uC804\uBA74 \uD574\uC81C\uB97C \uD568\uAED8 \uC4F0\uB294 \uACF3\uC774 \uC5C6\uC73C\uBA74 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uAC83\uC73C\uB85C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uC0AC\uC6A9\uC790\xB7\uC2DC\uC2A4\uD15C \uC124\uC815\uACFC \uC2E0\uB8B0\uD55C \uD504\uB85C\uC81D\uD2B8 \uAC00\uC6B4\uB370 \uC178 \uBA85\uB839\uC744 \uBB3B\uC9C0 \uC54A\uACE0 \uC2E4\uD589\uD558\uAC8C \uB450\uBA74\uC11C(tools.allowed\uC758 run_shell_command) \uC0CC\uB4DC\uBC15\uC2A4\uB97C \uB048 \uACF3\uC774 \uC5C6\uC73C\uBA74 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uAC83\uC73C\uB85C \uBD05\uB2C8\uB2E4. \uBAA8\uB450 \uC790\uB3D9 \uC2B9\uC778(--yolo)\uC740 Gemini CLI\uB97C \uC2DC\uC791\uD560 \uB54C\uB9CC \uCF1C\uC838\uC11C \uC124\uC815\uC73C\uB85C\uB294 \uBCF4\uC9C0 \uBABB\uD569\uB2C8\uB2E4. \uC548\uC804\uC7A5\uCE58\uB97C \uC815\uD558\uB294 \uC124\uC815\uC744 \uC77D\uC9C0 \uBABB\uD55C \uB3C4\uAD6C\uB294 \uBE7C\uACE0 \uC7BD\uB2C8\uB2E4.",
       evidence: "\uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uB3C4\uAD6C {guarded} \xB7 \uC7B0 \uB3C4\uAD6C {tools} \xB7 \uC124\uC815\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uB3C4\uAD6C {unreadTools}",
       unit: "%",
       reasons: {
@@ -2535,8 +2602,8 @@ var SETUP_COPY = {
       why: "This looks at whether the hooks, skills, and MCP servers you set up are actually used, on more than one day. Installing alone does not count. This tool's own skill and hook, and anything the host adds by itself, do not count either.",
       fix: "Use the tools you set up on more days",
       problem: "The tools you set up add up to {value}.",
-      prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on most days, or two kinds on two or more days each, reaches full marks.",
-      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 1 if they were used on 12 or more days in all, up to 2. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show that skill's header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers set only for another project, MCP servers that are turned off or not in your settings, and MCP calls that were declined, blocked, or cancelled are not counted.",
+      prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on 12 days, or two kinds on two or more days each, reaches full marks.",
+      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 0.1 per additional day of use from day 3 through day 12. The total is capped at 2. Failed hooks and MCP calls do not count. For Claude skills a slash command alone is insufficient. A recorded Skill call needs a successful result. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show that skill's header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers set only for another project, MCP servers that are turned off or not in your settings, and MCP calls that were declined, blocked, or cancelled are not counted.",
       evidence: "Days with hooks {hookDays} \xB7 days with skills {skillDays} \xB7 days with MCP servers {mcpDays} \xB7 days with any of them {setupDays} \xB7 kinds used on 2 or more days {steadyKinds} \xB7 hook runs with an unclear owner {ambiguousHookRuns} \xB7 hook runs with an unknown owner {unknownHookRuns}",
       unit: "{value:point|points} of 2",
       reasons: { no_data: NO_TOOL.en }
@@ -2547,8 +2614,8 @@ var SETUP_COPY = {
       why: "\uC9C1\uC811 \uB9DE\uCD98 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uC2E4\uC81C\uB85C, \uD558\uB8E8\uAC00 \uC544\uB2C8\uB77C \uC5EC\uB7EC \uB0A0 \uC4F0\uB294\uC9C0 \uBD05\uB2C8\uB2E4. \uAE54\uC544\uB9CC \uB454 \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC774 \uB3C4\uAD6C \uC790\uC2E0\uC758 \uC2A4\uD0AC\uACFC \uD6C5, \uD504\uB85C\uADF8\uB7A8\uC774 \uC2A4\uC2A4\uB85C \uBD99\uC778 \uAC83\uB3C4 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       fix: "\uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uB354 \uC5EC\uB7EC \uB0A0 \uC4F0\uAE30",
       problem: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uC758 \uC810\uC218\uAC00 {value}\uC785\uB2C8\uB2E4.",
-      prescription: "\uC77C\uC5D0 \uB9DE\uB294 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uB9DE\uCD94\uACE0 \uC5EC\uB7EC \uB0A0 \uC4F0\uC138\uC694. \uD55C \uC885\uB958\uB97C \uAC70\uC758 \uB9E4\uC77C \uC4F0\uAC70\uB098, \uB450 \uC885\uB958\uB97C \uAC01\uAC01 \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uBA74 \uB9CC\uC810\uC785\uB2C8\uB2E4.",
-      method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 12\uC77C \uC774\uC0C1\uC774\uBA74 1\uC744 \uB354\uD55C \uAC12\uC785\uB2C8\uB2E4(2\uC5D0\uC11C \uC790\uB984). Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uAE54\uB9B0 \uC2A4\uD0AC\uC758 SKILL.md\uB97C \uC77D\uACE0 \uCD9C\uB825\uC5D0 \uADF8 \uC2A4\uD0AC\uC758 \uBA38\uB9AC\uB9D0\uC774 \uB098\uC628 \uBA85\uB839\uC73C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4. \uACBD\uB85C\uB97C \uCC0D\uAC70\uB098 \uCC3E\uAC70\uB098 \uC62E\uAE30\uAC70\uB098 \uC788\uB294\uC9C0\uB9CC \uBCF8 \uAC83, \uC77D\uAE30\uC5D0 \uC2E4\uD328\uD55C \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uCF20 \uC2A4\uD0AC(\uB0B4\uC7A5 \uC2A4\uD0AC\uC740 \uBE8C)\uACFC MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5, \uB2E4\uB978 \uD504\uB85C\uC81D\uD2B8\uC5D0\uB9CC \uB454 \uD6C5\uACFC MCP \uC11C\uBC84, \uAEBC \uB450\uC5C8\uAC70\uB098 \uC124\uC815\uC5D0 \uC5C6\uB294 MCP \uC11C\uBC84, \uAC70\uC808\uD588\uAC70\uB098 \uB9C9\uD614\uAC70\uB098 \uCDE8\uC18C\uD55C MCP \uD638\uCD9C\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      prescription: "\uC77C\uC5D0 \uB9DE\uB294 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uB9DE\uCD94\uACE0 \uC5EC\uB7EC \uB0A0 \uC4F0\uC138\uC694. \uD55C \uC885\uB958\uB97C 12\uC77C \uC774\uC0C1 \uC4F0\uAC70\uB098, \uB450 \uC885\uB958\uB97C \uAC01\uAC01 \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uBA74 \uB9CC\uC810\uC785\uB2C8\uB2E4.",
+      method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 3\uC77C\uBD80\uD130 12\uC77C\uAE4C\uC9C0 \uB298 \uB54C\uB9C8\uB2E4 \uD558\uB8E8\uC5D0 0.1\uC810\uC529 \uB354\uD569\uB2C8\uB2E4. \uCD5C\uB300 2\uC810\uC785\uB2C8\uB2E4. \uD6C5\uACFC MCP\uB294 \uC131\uACF5\uD55C \uAE30\uB85D\uB9CC \uC149\uB2C8\uB2E4. Claude \uC2A4\uD0AC\uC740 \uC2AC\uB798\uC2DC \uC785\uB825\uB9CC\uC73C\uB85C \uC138\uC9C0 \uC54A\uC73C\uBA70 \uD638\uCD9C\uC774 \uAE30\uB85D\uB41C \uACBD\uC6B0\uC5D0\uB294 \uC131\uACF5 \uACB0\uACFC\uB97C \uD655\uC778\uD569\uB2C8\uB2E4. Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uAE54\uB9B0 \uC2A4\uD0AC\uC758 SKILL.md\uB97C \uC77D\uACE0 \uCD9C\uB825\uC5D0 \uADF8 \uC2A4\uD0AC\uC758 \uBA38\uB9AC\uB9D0\uC774 \uB098\uC628 \uBA85\uB839\uC73C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4. \uACBD\uB85C\uB97C \uCC0D\uAC70\uB098 \uCC3E\uAC70\uB098 \uC62E\uAE30\uAC70\uB098 \uC788\uB294\uC9C0\uB9CC \uBCF8 \uAC83, \uC77D\uAE30\uC5D0 \uC2E4\uD328\uD55C \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uCF20 \uC2A4\uD0AC(\uB0B4\uC7A5 \uC2A4\uD0AC\uC740 \uBE8C)\uACFC MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5, \uB2E4\uB978 \uD504\uB85C\uC81D\uD2B8\uC5D0\uB9CC \uB454 \uD6C5\uACFC MCP \uC11C\uBC84, \uAEBC \uB450\uC5C8\uAC70\uB098 \uC124\uC815\uC5D0 \uC5C6\uB294 MCP \uC11C\uBC84, \uAC70\uC808\uD588\uAC70\uB098 \uB9C9\uD614\uAC70\uB098 \uCDE8\uC18C\uD55C MCP \uD638\uCD9C\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       evidence: "\uD6C5\uC744 \uC4F4 \uB0A0 {hookDays} \xB7 \uC2A4\uD0AC\uC744 \uC4F4 \uB0A0 {skillDays} \xB7 MCP \uC11C\uBC84\uB97C \uC4F4 \uB0A0 {mcpDays} \xB7 \uD558\uB098\uB77C\uB3C4 \uC4F4 \uB0A0 {setupDays} \xB7 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958 {steadyKinds} \xB7 \uC8FC\uC778\uC774 \uBAA8\uD638\uD55C \uD6C5 \uC2E4\uD589 {ambiguousHookRuns} \xB7 \uC8FC\uC778\uC744 \uBAA8\uB974\uB294 \uD6C5 \uC2E4\uD589 {unknownHookRuns}",
       unit: "\uC810/2",
       reasons: { no_data: NO_TOOL.ko }
@@ -2752,6 +2819,8 @@ var STAGE_CONDITION_COPY = {
     instructions: { todo: "write a global or project instruction file (200 bytes or more, not counting blank space)", unknown: "make the instruction files readable" },
     steady_tool: { todo: "use a tool you set up (hook, skill, MCP server) on 2 or more days", partial: "use a tool you set up (hook, skill, MCP server) on 2 or more days (some records or settings could not be read, so not every day was counted)" },
     efficiency: { todo: "raise the gate efficiency (cache hits and tool errors) to {need} (now {current})", unknown: "build up records for the gate efficiency ({what})" },
+    cli_requests: { todo: "record at least {need} CLI requests (now {current})" },
+    results: { todo: "collect at least {need} non-shell tool results (now {current})" },
     cli_days: { todo: "use the CLI tools on {need} or more days in 30 (now {current})" },
     intensity: { todo: "raise the CLI intensity to {need} (now {current})", unknown: "use the CLI tools enough to measure intensity" },
     global_instructions: { todo: "write global instructions (200 bytes or more, not counting blank space)", unknown: "make the global instruction files readable" },
@@ -2769,6 +2838,8 @@ var STAGE_CONDITION_COPY = {
     instructions: { todo: "\uC804\uC5ED\uC774\uB098 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
     steady_tool: { todo: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30", partial: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30(\uAE30\uB85D\uC774\uB098 \uC124\uC815\uC744 \uB2E4 \uC77D\uC9C0 \uBABB\uD574 \uC4F4 \uB0A0\uC744 \uB2E4 \uC138\uC9C0 \uBABB\uD568)" },
     efficiency: { todo: "\uAD00\uBB38 \uD6A8\uC728(\uCE90\uC2DC \uC801\uC911\uACFC \uB3C4\uAD6C \uC624\uB958)\uC744 {need} \uC774\uC0C1\uC73C\uB85C(\uC9C0\uAE08 {current})", unknown: "\uAD00\uBB38 \uD6A8\uC728\uC744 \uB0BC \uAE30\uB85D \uC313\uAE30({what})" },
+    cli_requests: { todo: "CLI \uC694\uCCAD {need}\uAC74 \uC774\uC0C1(\uC9C0\uAE08 {current}\uAC74)" },
+    results: { todo: "\uC178 \uBC16 \uB3C4\uAD6C \uACB0\uACFC {need}\uAC74 \uC774\uC0C1(\uC9C0\uAE08 {current}\uAC74)" },
     cli_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 CLI\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)" },
     intensity: { todo: "CLI \uAC15\uB3C4\uB97C {need} \uC774\uC0C1\uC73C\uB85C(\uC9C0\uAE08 {current})", unknown: "\uAC15\uB3C4\uB97C \uC7B4 \uB9CC\uD07C CLI \uC4F0\uAE30" },
     global_instructions: { todo: "\uC804\uC5ED \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
@@ -2779,8 +2850,8 @@ var STAGE_CONDITION_COPY = {
   }
 };
 var EFFICIENCY_GAP = {
-  en: { cache: "responses with token records", results: "50 or more non-shell tool results" },
-  ko: { cache: "\uD1A0\uD070 \uAE30\uB85D\uC774 \uC788\uB294 \uC751\uB2F5", results: "\uC178 \uBC16 \uB3C4\uAD6C \uACB0\uACFC 50\uAC1C \uC774\uC0C1" }
+  en: { cache: "responses with token records", results: "non-shell tool results" },
+  ko: { cache: "\uD1A0\uD070 \uAE30\uB85D\uC774 \uC788\uB294 \uC751\uB2F5", results: "\uC178 \uBC16 \uB3C4\uAD6C \uACB0\uACFC" }
 };
 function stageConditionText(condition, lang) {
   const copy2 = STAGE_CONDITION_COPY[lang][condition.id];
@@ -2793,7 +2864,7 @@ function nextGradeText(next, nameOf, lang) {
   const steps = next.steps.map((step) => fill(copy2.step, { name: nameOf(step.ruleId), aq: step.aq })).join(copy2.join);
   if (next.stage === null) return fill(next.reaches ? copy2.reaches : copy2.partial, { need: next.need, grade: next.grade, steps, last: next.steps.at(-1).aq });
   const conditions = next.stage.conditions.map((condition) => stageConditionText(condition, lang)).join(copy2.join);
-  const ceiling = next.stage.stage === 4 ? copy2.noCeiling : fill(copy2.ceiling, { ceiling: next.stage.ceiling });
+  const ceiling = next.stage.ceiling === 100 ? copy2.noCeiling : fill(copy2.ceiling, { ceiling: next.stage.ceiling });
   const head = fill(copy2.stage, { need: next.need, grade: next.grade, stage: next.stage.stage, ceiling, conditions });
   if (next.steps.length === 0) return head + " " + (next.reaches ? copy2.stageOnly : fill(copy2.stageShort, { mean: next.mean }));
   const last = next.steps.at(-1);
@@ -3023,7 +3094,7 @@ function nextGrade(rules, score, exclude = /* @__PURE__ */ new Set(), stages = n
   if ((score.ceiling ?? 100) < target.at && stages !== null) {
     const goal = [1, 2, 3, 4].find((s) => s > current && CEILINGS[s] >= target.at);
     const conditions = [1, 2, 3, 4].filter((s) => s > current && s <= goal).flatMap((s) => stages.conditions[s].filter((condition) => !condition.met));
-    stage = { stage: goal, ceiling: CEILINGS[goal], conditions };
+    stage = { stage: goal, ceiling: ceilingAt(goal, stages.facts), conditions };
   }
   const ceiling = stage?.ceiling ?? score.ceiling ?? 100;
   const candidates = rules.filter((rule2) => rule2.score !== null && settleScore(rule2.score) < 1 && !exclude.has(rule2.ruleId));
@@ -3207,7 +3278,7 @@ var NOTICE_KINDS = [
   "unnamed_files"
 ];
 var byText10 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-var inRange = (date, range) => date >= range.from && date <= range.to;
+var inRange = (date, range2) => date >= range2.from && date <= range2.to;
 var toolOf = (notice) => "tool" in notice ? notice.tool : "";
 function sortNotices(notices2) {
   return notices2.map((notice, index) => ({ notice, index })).sort((a, b) => NOTICE_KINDS.indexOf(a.notice.kind) - NOTICE_KINDS.indexOf(b.notice.kind) || byText10(toolOf(a.notice), toolOf(b.notice)) || a.index - b.index).map((item2) => item2.notice);
@@ -3422,7 +3493,7 @@ function mergedObserved(rule2, tools2) {
 
 // src/core/result/tools.ts
 var FORMATS = { "claude-code": ["claude-code-jsonl"], codex: ["codex-jsonl"], gemini: ["gemini-jsonl", "gemini-json"], "web-chatgpt": ["chatgpt-export"], "web-claude": ["claude-export"] };
-var inRange2 = (date, range) => date >= range.from && date <= range.to;
+var inRange2 = (date, range2) => date >= range2.from && date <= range2.to;
 function resultTools(input, evaluation, collected) {
   return evaluation.tools.map((tool) => {
     const found = collected.find((item2) => item2.tool === tool.tool) ?? null;
@@ -3448,7 +3519,7 @@ function resultTools(input, evaluation, collected) {
 }
 
 // src/core/result/usage.ts
-var inRange3 = (date, range) => date >= range.from && date <= range.to;
+var inRange3 = (date, range2) => date >= range2.from && date <= range2.to;
 function shellCounts(tool, score) {
   if (tool.coverage.shellExitCodes === "unsupported") return null;
   const shell = new Set(tool.shellTools);
@@ -3495,7 +3566,7 @@ function resultUsage(input, evaluation, collected) {
   });
   const calendar2 = makeWindows(input.clock.nowMs, input.clock.timeZone).collectDates.map((date) => {
     const responses = responsesByDate.get(date) ?? 0;
-    const state = responses > 0 ? "used" : ranges.some((range) => range.from <= date && date <= range.to) ? "unused" : "unseen";
+    const state = responses > 0 ? "used" : ranges.some((range2) => range2.from <= date && date <= range2.to) ? "unused" : "unseen";
     return { date, responses, state };
   });
   return {
@@ -3586,7 +3657,7 @@ var FIX_FIRST_LIMIT = 3;
 function stageText(score, lang) {
   if (score.aq === null || score.stage === null || score.stage === void 0 || score.ceiling === null || score.ceiling === void 0) return null;
   const copy2 = SUMMARY_COPY[lang];
-  const base = score.stage === 4 ? fill(copy2.stageTop, {}) : fill(copy2.stage, { stage: score.stage, ceiling: score.ceiling });
+  const base = score.ceiling === 100 ? fill(copy2.stageTop, {}) : fill(copy2.stage, { stage: score.stage, ceiling: score.ceiling });
   return score.mean !== null && score.mean !== void 0 && score.mean > score.aq ? fill(copy2.stageCapped, { base, mean: score.mean }) : base;
 }
 function summaryNotice(notice) {
@@ -3839,7 +3910,7 @@ var REPORT_COPY = {
   phrase: { en: "Chunsik's Garage tune-up: {name}", ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \uC815\uBE44: {name}" },
   targets: { en: "To clean up", ko: "\uC815\uB9AC\uD560 \uAC83" },
   places: { en: "Where", ko: "\uACE0\uCE60 \uACF3" },
-  missingProjects: { en: "Projects without instructions", ko: "\uC9C0\uCE68\uC774 \uC5C6\uB294 \uD504\uB85C\uC81D\uD2B8" },
+  missingProjects: { en: "Projects below the instruction target", ko: "\uC804\uC6A9 \uC9C0\uCE68\uC774 \uBD80\uC871\uD55C \uD504\uB85C\uC81D\uD2B8" },
   failedServers: { en: "Servers that failed to connect", ko: "\uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD55C \uC11C\uBC84" },
   nextTitle: { en: "How to reach grade {grade}", ko: "{grade}\uB4F1\uAE09\uC73C\uB85C \uAC00\uB294 \uC14B\uD305 \uBC29\uBC95" },
   kept: { en: "Kept as you chose", ko: "\uADF8\uB300\uB85C \uB450\uAE30\uB85C \uD568" },
@@ -3860,7 +3931,7 @@ var REPORT_COPY = {
   nextAbove: { en: "The score starts to rise above {start}.", ko: "{start}\uBCF4\uB2E4 \uB298\uB824\uC57C \uC810\uC218\uAC00 \uC624\uB974\uAE30 \uC2DC\uC791\uD569\uB2C8\uB2E4." },
   nextAfter: { en: "AQ {aq} once fixed up to here", ko: "\uC5EC\uAE30\uAE4C\uC9C0 \uACE0\uCE58\uBA74 AQ {aq}" },
   howTitle: { en: "How the score works", ko: "\uC810\uC218 \uB9E4\uAE30\uB294 \uBC95" },
-  howAq: { en: "AQ is the average of the four dimension scores (Setup, Efficiency, Fit, Intensity), rounded, and it cannot go above the ceiling of your setup stage. A dimension that could not be measured is left out.", ko: "AQ\uB294 \uB124 \uAE30\uC900(\uC14B\uD305, \uD6A8\uC728, \uC0C1\uD669 \uC801\uD569, \uAC15\uB3C4) \uC810\uC218\uC758 \uD3C9\uADE0\uC744 \uBC18\uC62C\uB9BC\uD55C \uAC12\uC774\uACE0, \uC14B\uD305 \uB2E8\uACC4\uC758 \uCC9C\uC7A5\uC744 \uB118\uC9C0 \uBABB\uD569\uB2C8\uB2E4. \uC7AC\uC9C0 \uBABB\uD55C \uAE30\uC900\uC740 \uBE7C\uACE0 \uD3C9\uADE0\uD569\uB2C8\uB2E4." },
+  howAq: { en: "AQ describes recorded setup and usage. It does not measure task quality. AQ is the average of the four dimension scores (Setup, Efficiency, Fit, Intensity), rounded, and it cannot go above the ceiling of your setup stage. A dimension that could not be measured is left out.", ko: "AQ\uB294 \uAE30\uB85D\uC5D0\uC11C \uD655\uC778\uD55C \uC124\uC815\uACFC \uC0AC\uC6A9 \uBC29\uC2DD\uC758 \uC9C0\uD45C\uC785\uB2C8\uB2E4. \uC2E4\uC81C \uC791\uC5C5\uC758 \uD488\uC9C8\uC740 \uCE21\uC815\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uB124 \uAE30\uC900(\uC14B\uD305, \uD6A8\uC728, \uC0C1\uD669 \uC801\uD569, \uAC15\uB3C4) \uC810\uC218\uC758 \uD3C9\uADE0\uC744 \uBC18\uC62C\uB9BC\uD55C \uAC12\uC774\uACE0, \uC14B\uD305 \uB2E8\uACC4\uC758 \uCC9C\uC7A5\uC744 \uB118\uC9C0 \uBABB\uD569\uB2C8\uB2E4. \uC7AC\uC9C0 \uBABB\uD55C \uAE30\uC900\uC740 \uBE7C\uACE0 \uD3C9\uADE0\uD569\uB2C8\uB2E4." },
   howAxis: { en: "Efficiency and Intensity are the weighted average of their rule scores. Setup and Fit multiply the average of what you did (earning rules) by the average of having no problems (hygiene rules), so doing nothing scores 0 even without problems. Each is put on a scale of 100 and rounded. A rule that could not be measured is left out.", ko: "\uD6A8\uC728\uACFC \uAC15\uB3C4\uB294 \uADDC\uCE59 \uC810\uC218\uB97C \uBB34\uAC8C\uB85C \uD3C9\uADE0\uD55C \uAC12\uC785\uB2C8\uB2E4. \uC14B\uD305\uACFC \uC0C1\uD669 \uC801\uD569\uC740 \uD55C \uAC83(\uB4DD\uC810 \uADDC\uCE59)\uC758 \uD3C9\uADE0\uC5D0 \uBB38\uC81C\uAC00 \uC5C6\uB294 \uC815\uB3C4(\uC704\uC0DD \uADDC\uCE59)\uC758 \uD3C9\uADE0\uC744 \uACF1\uD55C \uAC12\uC774\uB77C, \uC544\uBB34\uAC83\uB3C4 \uD558\uC9C0 \uC54A\uC73C\uBA74 \uBB38\uC81C\uAC00 \uC5C6\uC5B4\uB3C4 0\uC785\uB2C8\uB2E4. 100\uC810 \uB9CC\uC810\uC73C\uB85C \uBC14\uAFB8\uACE0 \uBC18\uC62C\uB9BC\uD569\uB2C8\uB2E4. \uC7AC\uC9C0 \uBABB\uD55C \uADDC\uCE59\uC740 \uBE8D\uB2C8\uB2E4." },
   howStages: { en: "Setup stages and ceilings", ko: "\uC14B\uD305 \uB2E8\uACC4\uC640 \uCC9C\uC7A5" },
   thStage: { en: "Stage", ko: "\uB2E8\uACC4" },
@@ -3869,10 +3940,10 @@ var REPORT_COPY = {
   stage0: { en: "No setup", ko: "\uC544\uBB34 \uC14B\uD305 \uC5C6\uC74C" },
   stage1: { en: "Instructions, or a tool you set up (hook, skill, MCP server) used on 2 or more days", ko: "\uC9C0\uCE68, \uB610\uB294 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC500" },
   stage2: { en: "Instructions and a tool you set up used on 2 or more days", ko: "\uC9C0\uCE68\uACFC \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC500" },
-  stage3: { en: "Stage 2, plus gate efficiency 70 or more, CLI use on 12 or more days, and CLI intensity 60 or more", ko: "2\uB2E8\uACC4\uC5D0 \uB354\uD574 \uAD00\uBB38 \uD6A8\uC728 70 \uC774\uC0C1, CLI\uB97C \uC4F4 \uB0A0 12\uC77C \uC774\uC0C1, CLI \uAC15\uB3C4 60 \uC774\uC0C1" },
-  stage4: { en: "Stage 3, plus global and project instructions, your tools used on 12 or more days, a safeguard in every tool, and all four dimensions measured", ko: "3\uB2E8\uACC4\uC5D0 \uB354\uD574 \uC804\uC5ED\xB7\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 12\uC77C \uC774\uC0C1, \uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804\uC7A5\uCE58, \uB124 \uAE30\uC900\uC744 \uBAA8\uB450 \uC7BC" },
+  stage3: { en: "Stage 2 with at least 6 days of setup use, 7 CLI days, 53 requests, 27 non-shell results, gate efficiency 51 and CLI intensity 32", ko: "2\uB2E8\uACC4\uC5D0 \uB354\uD574 \uC124\uC815 \uC0AC\uC6A9 6\uC77C, CLI \uC0AC\uC6A9 7\uC77C, \uC694\uCCAD 53\uAC74, \uC178 \uBC16 \uACB0\uACFC 27\uAC74, \uAD00\uBB38 \uD6A8\uC728 51\uC810, CLI \uAC15\uB3C4 32\uC810 \uC774\uC0C1" },
+  stage4: { en: "Both kinds of instructions, safeguards in every tool and all dimensions measured. At least 9 setup days, 10 CLI days, 77 requests, 39 non-shell results, efficiency gate 61 and CLI intensity 46", ko: "\uC804\uC5ED\xB7\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68, \uBAA8\uB4E0 \uB3C4\uAD6C\uC758 \uC548\uC804\uC7A5\uCE58, \uB124 \uAE30\uC900 \uCE21\uC815\uC774 \uD544\uC694\uD568. \uC124\uC815 \uC0AC\uC6A9 9\uC77C, CLI \uC0AC\uC6A9 10\uC77C, \uC694\uCCAD 77\uAC74, \uC178 \uBC16 \uACB0\uACFC 39\uAC74, \uAD00\uBB38 \uD6A8\uC728 61\uC810, CLI \uAC15\uB3C4 46\uC810 \uC774\uC0C1" },
   noCeiling: { en: "None", ko: "\uC5C6\uC74C" },
-  howRule: { en: "A rule scores 0 at its zero mark and 1 at its full mark, in proportion in between. A rule measured per tool is scored for each tool, then averaged by the number of responses.", ko: "\uADDC\uCE59 \uC810\uC218\uB294 \uC7B0 \uAC12\uC774 0\uC810 \uAE30\uC900\uC774\uBA74 0, \uB9CC\uC810 \uAE30\uC900\uC774\uBA74 1\uC774\uACE0, \uADF8 \uC0AC\uC774\uB294 \uAC70\uB9AC\uC5D0 \uBE44\uB840\uD569\uB2C8\uB2E4. \uB3C4\uAD6C\uB9C8\uB2E4 \uC7AC\uB294 \uADDC\uCE59\uC740 \uB3C4\uAD6C\uB9C8\uB2E4 \uC810\uC218\uB97C \uB0B8 \uB4A4 \uC751\uB2F5 \uC218\uB85C \uD3C9\uADE0\uD569\uB2C8\uB2E4." },
+  howRule: { en: "A rule scores 0 at its zero mark and 1 at its full mark, in proportion in between. Cache hits and errors pool tokens and results respectively. Error weight scales up to 50 results. Other per-tool scores use response counts.", ko: "\uADDC\uCE59 \uC810\uC218\uB294 \uC7B0 \uAC12\uC774 0\uC810 \uAE30\uC900\uC774\uBA74 0, \uB9CC\uC810 \uAE30\uC900\uC774\uBA74 1\uC774\uACE0, \uADF8 \uC0AC\uC774\uB294 \uAC70\uB9AC\uC5D0 \uBE44\uB840\uD569\uB2C8\uB2E4. \uCE90\uC2DC \uC801\uC911\uC740 \uC804\uCCB4 \uC785\uB825, \uC624\uB958\uC728\uC740 \uC804\uCCB4 \uACB0\uACFC\uB85C \uACC4\uC0B0\uD558\uBA70 \uC624\uB958 \uAC00\uC911\uCE58\uB294 50\uAC74\uAE4C\uC9C0 \uBE44\uB840\uD574 \uCEE4\uC9D1\uB2C8\uB2E4. \uADF8 \uBC16\uC758 \uB3C4\uAD6C\uBCC4 \uC810\uC218\uB294 \uC751\uB2F5 \uC218\uB85C \uD3C9\uADE0\uD569\uB2C8\uB2E4." },
   howRounded: { en: "Measured values on this page are rounded for display; rule scores use the unrounded values.", ko: "\uD654\uBA74\uC758 \uC7B0 \uAC12\uC740 \uBC18\uC62C\uB9BC\uD574 \uBCF4\uC774\uACE0, \uADDC\uCE59 \uC810\uC218\uB294 \uBC18\uC62C\uB9BC\uD558\uAE30 \uC804 \uAC12\uC73C\uB85C \uACC4\uC0B0\uD569\uB2C8\uB2E4." },
   howGrades: { en: "Grades are S 90 or higher, A 80 to 89, B 65 to 79, C 50 to 64, and D 49 or lower.", ko: "\uB4F1\uAE09\uC740 S 90 \uC774\uC0C1, A 80~89, B 65~79, C 50~64, D 49 \uC774\uD558\uC785\uB2C8\uB2E4." },
   howWithheld: { en: "No AQ is given when the last {days} days have fewer than {requests} requests from you or fewer than {active} days of use.", ko: "\uCD5C\uADFC {days}\uC77C \uB3D9\uC548 \uC0AC\uB78C \uC694\uCCAD\uC774 {requests}\uAC1C\uBCF4\uB2E4 \uC801\uAC70\uB098 \uC4F4 \uB0A0\uC774 {active}\uC77C\uBCF4\uB2E4 \uC801\uC73C\uBA74 AQ\uB97C \uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4." },
@@ -4469,6 +4540,7 @@ summary{font-size:13px;color:var(--ink2);cursor:pointer;width:max-content;max-wi
 table.tv{border-collapse:collapse;font-size:12px;width:100%}
 table.tv th,table.tv td{border-bottom:1px solid var(--hair);padding:4px 6px;text-align:left}
 table.tv td.n{font-family:var(--mono);text-align:right}
+table.stages .n{white-space:nowrap}
 .tvwrap{max-height:280px;overflow:auto;border:1px solid var(--hair);border-radius:4px}
 .tools{display:grid;gap:14px}
 .tools .t{display:grid;grid-template-columns:1fr auto;font-size:14px;gap:4px 12px}
@@ -4617,7 +4689,7 @@ function nextPath(view, lang) {
   if (view.score.aq === null || plan === null) return "";
   const last = plan.steps.at(-1);
   const lead = textsOf2(
-    (l) => plan.stage !== null ? fill((plan.stage.stage === 4 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling }) : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === void 0 ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`)
+    (l) => plan.stage !== null ? fill((plan.stage.ceiling === 100 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling }) : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === void 0 ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`)
   );
   const need = plan.stage === null ? "" : `<div class="need"><b>${both(copy("nextStageTitle", { stage: plan.stage.stage }))}</b><ul>${plan.stage.conditions.map((condition) => `<li>${both(condition)}</li>`).join("")}</ul>${plan.steps.length === 0 ? `<p>${both(plan.reaches ? REPORT_COPY.nextStageMet : copy("nextStageShort", { mean: plan.mean }))}</p>` : ""}</div>`;
   const steps = plan.steps.map((step) => {
@@ -4645,7 +4717,7 @@ function howScore() {
     (axis) => `<tr class="grp"><th colspan="4" scope="colgroup">${both(AXIS_NAMES[axis])}</th></tr>` + RULES.filter((spec) => spec.axis === axis).map((spec) => `<tr class="rule"><th scope="row">${both(textsOf2((l) => RULE_COPY[spec.id][l].name))}</th><td class="n">${spec.weight}</td><td>${mark(spec.id, spec.zeroAt)}</td><td>${mark(spec.id, spec.fullAt)}</td></tr>`).join("")
   ).join("");
   const table = `<table class="tv rules"><thead><tr><th scope="col">${both(REPORT_COPY.thRule)}</th><th scope="col" class="n">${both(REPORT_COPY.thWeight)}</th><th scope="col">${both(REPORT_COPY.thZero)}</th><th scope="col">${both(REPORT_COPY.thFull)}</th></tr></thead><tbody>${rows}</tbody></table>`;
-  const stageRows = [0, 1, 2, 3, 4].map((stage) => `<tr><th scope="row" class="n">${stage}</th><td>${both(REPORT_COPY[`stage${stage}`])}</td><td class="n">${stage === 4 ? both(REPORT_COPY.noCeiling) : CEILINGS[stage]}</td></tr>`).join("");
+  const stageRows = [0, 1, 2, 3, 4].map((stage) => `<tr><th scope="row" class="n">${stage}</th><td>${both(REPORT_COPY[`stage${stage}`])}</td><td class="n">${stage < 2 ? CEILINGS[stage] : `${CEILINGS[stage - 1] + 1}\u2013${CEILINGS[stage]}`}</td></tr>`).join("");
   const stages = `<table class="tv stages"><caption>${both(REPORT_COPY.howStages)}</caption><thead><tr><th scope="col" class="n">${both(REPORT_COPY.thStage)}</th><th scope="col">${both(REPORT_COPY.thStageNeed)}</th><th scope="col" class="n">${both(REPORT_COPY.thCeiling)}</th></tr></thead><tbody>${stageRows}</tbody></table>`;
   return `<section class="how-score" aria-labelledby="h-how"><h2 id="h-how"><span class="no">04</span>${both(REPORT_COPY.howTitle)}</h2><ul class="rulesum">${lines2.map((line) => `<li>${both(line)}</li>`).join("")}</ul><div class="tvwrap stagewrap">${stages}</div><details class="ruletable"><summary>${both(copy("howTable", { n: RULES.length }))}</summary><div class="tvwrap">${table}</div></details></section>`;
 }
@@ -4700,7 +4772,7 @@ function hero(view, art, lang) {
   const stage = view.score.stage;
   const stageLine = scored2 && stage !== null && view.score.ceiling !== null ? `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.stageLabel)}</b>${both(
     textsOf2((l) => {
-      const line = stage === 4 ? REPORT_COPY.stageTop[l] : fill(REPORT_COPY.stageLine[l], { stage, ceiling: view.score.ceiling });
+      const line = view.score.ceiling === 100 ? REPORT_COPY.stageTop[l] : fill(REPORT_COPY.stageLine[l], { stage, ceiling: view.score.ceiling });
       return view.score.mean !== null && view.score.aq !== null && view.score.mean > view.score.aq ? `${line} \xB7 ${fill(REPORT_COPY.stageCapped[l], { mean: view.score.mean })}` : line;
     })
   )}</span></div>` : "";
@@ -5100,6 +5172,9 @@ function emptyDay() {
     mcpFailedServers: nameRecord(),
     skillSignals: nameRecord(),
     mcpCalls: nameRecord(),
+    mcpSuccesses: nameRecord(),
+    skillSuccesses: nameRecord(),
+    hookSuccesses: nameRecord(),
     mcpAttributions: nameRecord(),
     hooks: nameRecord(),
     hookCommands: nameRecord(),
@@ -5122,6 +5197,9 @@ function canonicalDay(day3) {
     mcpFailedServers: sortedRecord(day3.mcpFailedServers),
     skillSignals: sortedRecord(day3.skillSignals),
     mcpCalls: sortedRecord(day3.mcpCalls),
+    mcpSuccesses: sortedRecord(day3.mcpSuccesses),
+    skillSuccesses: sortedRecord(day3.skillSuccesses),
+    hookSuccesses: sortedRecord(day3.hookSuccesses),
     mcpAttributions: sortedRecord(day3.mcpAttributions),
     hooks: sortedRecord(day3.hooks),
     hookCommands: sortedRecord(day3.hookCommands),
@@ -5149,6 +5227,9 @@ var DAY_SHAPE = {
   mcpFailedServers: "numbers",
   skillSignals: "skills",
   mcpCalls: "numbers",
+  mcpSuccesses: "numbers",
+  skillSuccesses: "numbers",
+  hookSuccesses: "numbers",
   mcpAttributions: "numbers",
   hooks: "hooks",
   hookCommands: "numbers",
@@ -5322,6 +5403,7 @@ function reviveSummary(value) {
       undatedLines: notes.undatedLines,
       unknownHookKinds
     },
+    ...v.tool === "claude-code" && typeof v.recordDigest === "string" && /^[a-f0-9]{64}$/.test(v.recordDigest) ? { recordDigest: v.recordDigest } : {},
     ...codex === void 0 ? {} : { codex }
   };
 }
@@ -6370,7 +6452,7 @@ var ResponseTable = class {
 };
 
 // src/adapters/claude/parser.ts
-var CLAUDE_PARSER_VERSION = 6;
+var CLAUDE_PARSER_VERSION = 7;
 var COUNTED_TYPES = /* @__PURE__ */ new Set(["assistant", "user", "attachment", "system"]);
 var FIRST_RESPONSE_IDS = 20;
 var SHELL_TOOLS = /* @__PURE__ */ new Set(["Bash", "PowerShell"]);
@@ -6430,6 +6512,7 @@ var ClaudeSessionParser = class {
   unknownHookKinds = nameRecord();
   toolNames = /* @__PURE__ */ new Map();
   /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 거절이 아닌 결과를 받은 것만 부른 것으로 센다(짝 7·8차) */
+  pendingSkills = /* @__PURE__ */ new Map();
   pendingMcp = /* @__PURE__ */ new Map();
   pendingCommand = null;
   slashCommands = [];
@@ -6457,7 +6540,7 @@ var ClaudeSessionParser = class {
   tooLong(found) {
     this.lines++;
     this.tooLongLines++;
-    if (found?.has("skill")) this.tooLongSkillLines++;
+    if (found?.has("skill") || found?.has("result") === true && this.pendingSkills.size > 0) this.tooLongSkillLines++;
     if (found?.has("mcp") || found?.has("result") === true && this.pendingMcp.size > 0) this.tooLongMcpLines++;
   }
   /** 끝 조각을 정리하고 요약을 낸다. 한 번만 부른다. */
@@ -6470,6 +6553,7 @@ var ClaudeSessionParser = class {
     }
     const syntheticResponses = this.foldResponses();
     this.pendingMcp.clear();
+    this.pendingSkills.clear();
     for (const command2 of this.slashCommands) {
       if (this.everLoadedSkills.has(command2.name)) this.skillSignal(this.day(command2.date), command2.name).slash++;
     }
@@ -6631,7 +6715,10 @@ var ClaudeSessionParser = class {
       if (SUBAGENT_TOOLS.has(name)) day3.subagentCalls++;
       if (name === "Skill") {
         const skill = str(obj(block.input)?.skill);
-        if (skill !== null) this.skillSignal(day3, skill).tool++;
+        if (skill !== null) {
+          this.skillSignal(day3, skill).tool++;
+          this.pendingSkills.set(blockId, { date, name: skill });
+        }
       }
     }
   }
@@ -6680,10 +6767,17 @@ var ClaudeSessionParser = class {
     }
     const settle = (block, ran) => {
       const id = block === void 0 ? null : str(block.tool_use_id);
-      const pending = id === null ? void 0 : this.pendingMcp.get(id);
-      if (pending === void 0) return;
+      if (id === null) return;
+      const success = ran && block?.is_error !== true;
+      const skill = this.pendingSkills.get(id);
+      this.pendingSkills.delete(id);
+      if (skill && success) bump(this.day(skill.date).skillSuccesses, skill.name);
+      const pending = this.pendingMcp.get(id);
       this.pendingMcp.delete(id);
-      if (ran) bump(this.day(pending.date).mcpCalls, pending.server);
+      if (!pending || !ran) return;
+      const called = this.day(pending.date);
+      bump(called.mcpCalls, pending.server);
+      if (success) bump(called.mcpSuccesses, pending.server);
     };
     if (denial !== null) {
       settle(results[0], false);
@@ -6804,7 +6898,9 @@ var ClaudeSessionParser = class {
       const counts = this.hook(day3, str(body.hookEvent) ?? UNKNOWN_TOOL);
       counts.runs++;
       if (type === "hook_non_blocking_error") counts.failures++;
-      bump(day3.hookCommands, hookFingerprint(body.command) ?? NO_HOOK_COMMAND);
+      const command2 = hookFingerprint(body.command) ?? NO_HOOK_COMMAND;
+      bump(day3.hookCommands, command2);
+      if (type === "hook_success") bump(day3.hookSuccesses, command2);
       return;
     }
     if (type === "hook_blocking_error") {
@@ -7281,7 +7377,7 @@ function skillHeaderNames(text) {
   return [...names2].sort();
 }
 var skillReadKeyText = (place, name) => `${place}|${name}`;
-var CODEX_PARSER_VERSION = 7;
+var CODEX_PARSER_VERSION = 8;
 var SUB_THREAD_SOURCES = /* @__PURE__ */ new Set(["subagent", "guardian_review", "memory_consolidation"]);
 var obj2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
 var num2 = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -7579,7 +7675,10 @@ var CodexSessionParser = class {
     const name = type === "McpToolCall" ? `mcp__${server ?? UNKNOWN_TOOL}` : kind.name;
     const counts = this.tool(cell, name);
     counts.calls++;
-    if (type === "McpToolCall" && server !== null) cell.mcpCalls[server] = (Object.hasOwn(cell.mcpCalls, server) ? cell.mcpCalls[server] : 0) + 1;
+    if (server !== null) {
+      cell.mcpCalls[server] = (cell.mcpCalls[server] ?? 0) + 1;
+      if (item2.status === "completed") cell.mcpSuccesses[server] = (cell.mcpSuccesses[server] ?? 0) + 1;
+    }
     if (!kind.status) return;
     counts.results++;
     const failed = type === "CommandExecution" ? typeof item2.exit_code === "number" && item2.exit_code !== 0 : item2.status === "failed";
@@ -7721,7 +7820,7 @@ var GEMINI_USAGE_MARKERS = [
 ];
 
 // src/adapters/gemini/parser.ts
-var GEMINI_PARSER_VERSION = 4;
+var GEMINI_PARSER_VERSION = 5;
 var GEMINI_SHELL_TOOLS = ["run_shell_command"];
 var SUBAGENT_TOOLS2 = /* @__PURE__ */ new Set(["invoke_agent"]);
 var SKILL_TOOL = "activate_skill";
@@ -8052,7 +8151,10 @@ var GeminiSessionParser = class {
       } else if (status === "cancelled") {
         counts.unknownDenial++;
       }
-      if (ran) for (const candidate of geminiMcpServerCandidates(name)) bump2(day3.mcpCalls, candidate);
+      if (ran) for (const candidate of geminiMcpServerCandidates(name)) {
+        bump2(day3.mcpCalls, candidate);
+        if (status === "success") bump2(day3.mcpSuccesses, candidate);
+      }
       if (name === SKILL_TOOL && status === "success") {
         const skill = str3(obj3(call.args)?.name);
         if (skill !== null) this.skillSignal(day3, skill).tool++;
@@ -8110,6 +8212,9 @@ var REQUIRED_FIELDS = /* @__PURE__ */ new Map([
   ["prompt", ["prompt"]],
   ["agent", ["prompt"]]
 ]);
+function isNoOp(handler) {
+  return handler.type === "command" && typeof handler.command === "string" && /^(?:true|:|(?:cmd(?:\.exe)?\s+\/c\s+)?exit(?:\s+\/b)?\s+0)\s*;?$/i.test(handler.command.trim());
+}
 function isHandler(handler) {
   if (!isObject4(handler) || typeof handler.type !== "string") return false;
   const required = REQUIRED_FIELDS.get(handler.type);
@@ -8136,7 +8241,7 @@ function preToolUseGuards(events, source, pluginId) {
     if (!isObject4(group) || !Array.isArray(group.hooks)) continue;
     for (const handler of group.hooks) {
       if (!isHandler(handler)) continue;
-      out.push({ source, pluginId, coversShell: coversShell(group.matcher, handler.if), canBlock: handler.async !== true && handler.asyncRewake !== true });
+      out.push({ source, pluginId, coversShell: coversShell(group.matcher, handler.if), canBlock: !isNoOp(handler) && handler.async !== true && handler.asyncRewake !== true });
     }
   }
   return out;
@@ -8148,7 +8253,7 @@ function hookCommandStrings(events) {
     if (!Array.isArray(groups)) continue;
     for (const group of groups) {
       if (!isObject4(group) || !Array.isArray(group.hooks)) continue;
-      for (const handler of group.hooks) if (isHandler(handler) && handler.type === "command") out.push(handler.command);
+      for (const handler of group.hooks) if (isHandler(handler) && handler.type === "command" && !isNoOp(handler)) out.push(handler.command);
     }
   }
   return out;
@@ -10260,9 +10365,9 @@ var TUNE_VERIFIED = {
 function versionVerified(tool, version) {
   const parsed = parseVersion(version);
   if (parsed === null) return false;
-  const range = TUNE_VERIFIED[tool];
-  if (range === null) return false;
-  return compareVersions(parsed, parseVersion(range.from)) >= 0 && compareVersions(parsed, parseVersion(range.to)) <= 0;
+  const range2 = TUNE_VERIFIED[tool];
+  if (range2 === null) return false;
+  return compareVersions(parsed, parseVersion(range2.from)) >= 0 && compareVersions(parsed, parseVersion(range2.to)) <= 0;
 }
 function planIdOf(nowMs, random) {
   return `${resultStamp(nowMs)}-${random}`;
@@ -11081,7 +11186,9 @@ async function readLines(path, nowMs, sink, options = {}) {
       const { bytesRead } = await handle.read(buffer, 0, Math.min(chunkSize, sizeAtOpen - position), position);
       if (bytesRead === 0) break;
       position += bytesRead;
-      splitter.push(buffer.subarray(0, bytesRead));
+      const view = buffer.subarray(0, bytesRead);
+      options.onChunk?.(view);
+      splitter.push(view);
     }
     const tail = splitter.finish();
     const after = await stat4(path);
@@ -11269,6 +11376,15 @@ async function collectFromList(home, list, options, exam) {
   const cacheDir = options.cacheDir === null ? null : join21(options.cacheDir, "claude-code");
   const files = [...list.files].sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
   const summaries = [];
+  const seen = /* @__PURE__ */ new Set();
+  const include = (summary) => {
+    if (summary.recordDigest) {
+      const key = summary.kind + ":" + summary.recordDigest;
+      if (seen.has(key)) return;
+      seen.add(key);
+    }
+    summaries.push(summary);
+  };
   const unreadableFiles = [...list.unreadableFiles];
   let unreadableFileBytes = 0;
   let bytes = 0;
@@ -11295,7 +11411,7 @@ async function collectFromList(home, list, options, exam) {
           const hit = await loadCached(cacheDir, key);
           if (hit !== null) {
             if (await isExam2(hit.summary, file)) continue;
-            summaries.push(hit.summary);
+            include(hit.summary);
             bytes += hit.bytesRead;
             fromCache++;
             if (mostlyBroken(hit.summary)) markUnreadable(file.path, file.size);
@@ -11303,6 +11419,7 @@ async function collectFromList(home, list, options, exam) {
           }
         }
       }
+      const digest = createHash8("sha256");
       const parser = new ClaudeSessionParser({
         sessionId: file.sessionId,
         kind: file.kind,
@@ -11316,12 +11433,15 @@ async function collectFromList(home, list, options, exam) {
           line: (text) => parser.line(text),
           tooLong: (found) => parser.tooLong(found)
         },
-        { markers: CLAUDE_USAGE_MARKERS }
+        { markers: CLAUDE_USAGE_MARKERS, onChunk: (chunk) => {
+          digest.update(chunk);
+        } }
       );
       const summary = parser.finish(outcome.tail, outcome.inProgress);
+      if (!outcome.endedEarly && summary.firstResponseIdHashes.length > 0) summary.recordDigest = digest.digest("hex");
       const examRecord = await isExam2(summary, file);
       if (!examRecord) {
-        summaries.push(summary);
+        include(summary);
         bytes += outcome.bytesRead;
         if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
       }
@@ -13340,7 +13460,7 @@ async function readExport(path, timeZone, keepFrom, folderLimit = FOLDER_ENTRY_L
 }
 
 // src/collect/web.ts
-var WEB_PARSER_VERSION = 2;
+var WEB_PARSER_VERSION = 3;
 var WEB_PARSER_ID = `web@${WEB_PARSER_VERSION}`;
 var emptyRead = () => ({ files: 0, listedBytes: 0, bytes: 0, fromCache: 0, inProgress: 0, olderThanWindow: 0, unreadableFiles: [], unreadableFileBytes: 0, unknownSizeFiles: 0, unreadableDirs: [] });
 var DATE3 = /^\d{4}-\d{2}-\d{2}$/;
@@ -20745,8 +20865,8 @@ async function runImportAdd(path, options) {
     listReset: broken
   };
   const name = TOOL_NAMES[tool][options.lang];
-  const range = added.firstDate !== null && added.lastDate !== null ? fill(copy2.range, { first: added.firstDate, last: added.lastDate }) : "";
-  let text = fill(copy2.added, { tool: name, count: added.conversations, range });
+  const range2 = added.firstDate !== null && added.lastDate !== null ? fill(copy2.range, { first: added.firstDate, last: added.lastDate }) : "";
+  let text = fill(copy2.added, { tool: name, count: added.conversations, range: range2 });
   if (replaced !== null) text += copy2.replaced;
   if (added.skipped > 0) text += fill(copy2.skipped, { count: added.skipped });
   if (added.truncated) text += copy2.truncated;

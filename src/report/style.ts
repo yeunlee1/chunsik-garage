@@ -142,6 +142,7 @@ summary{font-size:13px;color:var(--ink2);cursor:pointer;width:max-content;max-wi
 table.tv{border-collapse:collapse;font-size:12px;width:100%}
 table.tv th,table.tv td{border-bottom:1px solid var(--hair);padding:4px 6px;text-align:left}
 table.tv td.n{font-family:var(--mono);text-align:right}
+table.stages .n{white-space:nowrap}
 .tvwrap{max-height:280px;overflow:auto;border:1px solid var(--hair);border-radius:4px}
 .tools{display:grid;gap:14px}
 .tools .t{display:grid;grid-template-columns:1fr auto;font-size:14px;gap:4px 12px}

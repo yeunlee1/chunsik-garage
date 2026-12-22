@@ -105,7 +105,7 @@ export interface CheckupSummary {
 function stageText(score: CheckupResult["score"], lang: Lang): string | null {
   if (score.aq === null || score.stage === null || score.stage === undefined || score.ceiling === null || score.ceiling === undefined) return null;
   const copy = SUMMARY_COPY[lang];
-  const base = score.stage === 4 ? fill(copy.stageTop, {}) : fill(copy.stage, { stage: score.stage, ceiling: score.ceiling });
+  const base = score.ceiling === 100 ? fill(copy.stageTop, {}) : fill(copy.stage, { stage: score.stage, ceiling: score.ceiling });
   return score.mean !== null && score.mean !== undefined && score.mean > score.aq ? fill(copy.stageCapped, { base, mean: score.mean }) : base;
 }
 

@@ -57,6 +57,12 @@ const REQUIRED_FIELDS = new Map<string, readonly string[]>([
   ["agent", ["prompt"]],
 ]);
 
+/** 실행할 일이 없는 단독 명령만 거른다. 복합 명령은 추측하거나 실행하지 않는다. */
+function isNoOp(handler: Json): boolean {
+  return handler.type === "command" && typeof handler.command === "string" &&
+    /^(?:true|:|(?:cmd(?:\.exe)?\s+\/c\s+)?exit(?:\s+\/b)?\s+0)\s*;?$/i.test(handler.command.trim());
+}
+
 /** 처리기로 읽히는가. type이 다섯 종류 가운데 하나이고 그 종류의 필수 값이 모두 빈 글자가 아닌 글자다 */
 export function isHandler(handler: unknown): handler is Json {
   if (!isObject(handler) || typeof handler.type !== "string") return false;
@@ -92,7 +98,7 @@ export function preToolUseGuards(events: unknown, source: HookSource, pluginId: 
     if (!isObject(group) || !Array.isArray(group.hooks)) continue;
     for (const handler of group.hooks) {
       if (!isHandler(handler)) continue;
-      out.push({ source, pluginId, coversShell: coversShell(group.matcher, handler.if), canBlock: handler.async !== true && handler.asyncRewake !== true });
+      out.push({ source, pluginId, coversShell: coversShell(group.matcher, handler.if), canBlock: !isNoOp(handler) && handler.async !== true && handler.asyncRewake !== true });
     }
   }
   return out;
@@ -107,7 +113,7 @@ export function hookCommandStrings(events: unknown): string[] {
     for (const group of groups) {
       if (!isObject(group) || !Array.isArray(group.hooks)) continue;
       // 도구가 실제로 명령을 돌리는 처리기만 본다. 다른 종류에 command 칸만 붙인 것은 돌지 않는다(짝 4차)
-      for (const handler of group.hooks) if (isHandler(handler) && handler.type === "command") out.push(handler.command as string);
+      for (const handler of group.hooks) if (isHandler(handler) && handler.type === "command" && !isNoOp(handler)) out.push(handler.command as string);
     }
   }
   return out;

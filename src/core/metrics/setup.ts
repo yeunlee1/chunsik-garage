@@ -120,6 +120,28 @@ function safeguardOf(tool: ToolSetup): ToolSafeguard {
   return { tool: tool.tool, guardHook, permissionChecks: !bypass };
 }
 
+/** 전역 지침과 같은 파일이나 복사본을 빼고 프로젝트 전용 내용만 센다. */
+export function projectBytesOf(tools: readonly ToolSetup[]): (set: InstructionSet) => number {
+  const files = tools.flatMap((tool) => tool.setup.globalInstructions.files);
+  const paths = new Set(files.flatMap((file) => file.realPath === null ? [] : [file.realPath]));
+  const keys = new Set(files.map(instructionKey));
+  return (set) => uniqueContentBytes(set.files.filter((file) =>
+    !file.sameAsGlobal && !(file.realPath !== null && paths.has(file.realPath)) && !keys.has(instructionKey(file))));
+}
+
+/** 점검할 수 있는 도구의 응답 수로 가중한다. 설정만 따로 재는 경우 도구별 한 표다. */
+function responseShare(tools: readonly ToolSetup[], states: readonly (boolean | null)[]): number {
+  let total = 0;
+  let covered = 0;
+  for (const [i, tool] of tools.entries()) {
+    if (states[i] === null) continue;
+    const weight = Math.max(1, tool.totals.responses);
+    total += weight;
+    if (states[i]) covered += weight;
+  }
+  return covered / total;
+}
+
 function s1(tools: readonly ToolSetup[]): Measurement {
   // 모르는 도구(지침이 모자라는데 읽지 못한 것이 있음)는 분자와 분모에서 빼고 남은 도구로 잰다. 남은 도구가 없으면 못 잰다(S2와 같은 꼴)
   const presence = tools.map((tool) => globalInstructionPresence(tool.setup.globalInstructions));
@@ -127,17 +149,17 @@ function s1(tools: readonly ToolSetup[]): Measurement {
   const withInstructions = presence.filter((state) => state === "present").length;
   const evidence = { tools: known, withInstructions, unreadTools: tools.length - known };
   if (known === 0 && tools.length > 0) return unmeasured("unreadable", evidence);
-  return countGate(true, known, 1, evidence) ?? scored(withInstructions / known, evidence);
+  return countGate(true, known, 1, evidence) ?? scored(responseShare(tools, presence.map((state) => state === "unknown" ? null : state === "present")), evidence);
 }
 
-function s2(safeguards: readonly ToolSafeguard[]): Measurement {
+function s2(tools: readonly ToolSetup[], safeguards: readonly ToolSafeguard[]): Measurement {
   // 안전장치를 정하는 설정을 읽지 못한 도구만 분자와 분모에서 빼고 남은 도구로 잰다. 남은 도구가 없으면 못 잰다(설계 「5단계 계획 전 결정」 4번)
   const readable = safeguards.filter((safeguard) => safeguard.permissionChecks !== null);
   const unreadTools = safeguards.length - readable.length;
   if (readable.length === 0 && unreadTools > 0) return unmeasured("unreadable", { guarded: null, tools: 0, unreadTools });
   const guarded = readable.filter((safeguard) => safeguard.guardHook === true || safeguard.permissionChecks === true).length;
   const evidence = { guarded, tools: readable.length, unreadTools };
-  return countGate(true, readable.length, 1, evidence) ?? scored(guarded / readable.length, evidence);
+  return countGate(true, readable.length, 1, evidence) ?? scored(responseShare(tools, safeguards.map((s) => s.permissionChecks === null ? null : s.guardHook === true || s.permissionChecks)), evidence);
 }
 
 const PROBLEM_COUNTERS = { danglingLink: "danglingLinks", noFrontmatter: "noFrontmatter", unparsable: "unparsable" } as const satisfies Record<SetupProblem["kind"], string>;
@@ -198,7 +220,7 @@ export function mergedSetupRules(tools: readonly ToolSetup[]): Record<"S1" | "S2
   const setupProblems = countedProblems(tools);
   // 셋팅을 읽은 도구가 없으면(웹 채팅만 있으면) 문제가 없다고 말할 수 없다. 0개를 만점으로 세지 않는다(설계 「0.5.0에서 정한 것」)
   const S3 = tools.length === 0 ? unmeasured("no_data", { danglingLinks: 0, noFrontmatter: 0, problems: 0, unparsable: 0 }) : s3(setupProblems);
-  return { S1: s1(tools), S2: s2(safeguards), S3, safeguards, setupProblems };
+  return { S1: s1(tools), S2: s2(tools, safeguards), S3, safeguards, setupProblems };
 }
 
 /** 도구 하나에서 재는 셋팅 규칙 */

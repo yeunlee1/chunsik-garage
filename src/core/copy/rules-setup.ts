@@ -14,9 +14,9 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       good: "Keeps instructions that load everywhere",
       why: "Global instructions load in every session, in every project. Writing your working style and rules there once means you do not repeat them in each project.",
       fix: "Write global instructions",
-      problem: "{value} of the tools you use have global instructions.",
+      problem: "Tools with global instructions account for {value} of measured responses.",
       prescription: "For Claude Code, write at least 200 bytes in CLAUDE.md in its config folder (~/.claude by default). A few lines on how you work and what to avoid are enough.",
-      method: "Share of the tools you use that have global instructions (200 bytes or more of instruction text, not counting blank space). A tool whose instructions could not be read, with less than that confirmed, is left out.",
+      method: "Share of responses from tools with global instructions (200 bytes or more of instruction text, not counting blank space). A tool whose instructions could not be read, with less than that confirmed, is left out.",
       evidence: "Tools with global instructions {withInstructions} · tools measured {tools} · tools left out with unreadable instructions {unreadTools}",
       unit: "%",
       reasons: { no_data: NO_TOOL.en, unreadable: { text: "Global instruction files could not be read, so this was not measured." } },
@@ -26,9 +26,9 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       good: "어디서나 실리는 전역 지침을 둠",
       why: "전역 지침은 어느 프로젝트에서든 세션마다 실립니다. 일하는 방식과 지킬 규칙을 한곳에 적어 두면 프로젝트마다 다시 적지 않아도 됩니다.",
       fix: "전역 지침 쓰기",
-      problem: "쓰는 도구 가운데 전역 지침이 있는 도구는 {value}입니다.",
+      problem: "측정한 응답 중 전역 지침이 있는 도구의 비중은 {value}입니다.",
       prescription: "Claude Code는 설정 폴더(기본은 ~/.claude)의 CLAUDE.md에 200바이트 이상 적습니다. 일하는 방식과 피할 것을 몇 줄 적으면 됩니다.",
-      method: "쓰는 도구 가운데 전역 지침(공백을 뺀 지침 글이 200바이트 이상)이 있는 도구의 몫입니다. 확인된 지침이 모자라는데 지침을 읽지 못한 도구는 뺍니다.",
+      method: "전역 지침이 있는 도구의 응답 비율입니다. 공백과 중복을 뺀 글이 200바이트 이상이어야 합니다. 확인된 지침이 모자라는데 지침을 읽지 못한 도구는 뺍니다.",
       evidence: "전역 지침이 있는 도구 {withInstructions} · 잰 도구 {tools} · 지침을 읽지 못해 뺀 도구 {unreadTools}",
       unit: "%",
       reasons: { no_data: NO_TOOL.ko, unreadable: { text: "전역 지침 파일을 읽지 못해 재지 않았습니다." } },
@@ -40,7 +40,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       good: "Has a safeguard on shell commands",
       why: "This looks at whether each tool has something that can stop a shell command you did not mean to run. In Claude Code that is permission checks in the default mode or a confirming hook that can block commands, in Codex it is asking for approval or a sandbox limit, and in Gemini CLI it is asking before each shell command or a sandbox. What a hook actually filters is not checked.",
       fix: "Add a safeguard on shell commands",
-      problem: "{value} of the tools whose settings were read have a safeguard. A tool can run shell commands without asking first.",
+      problem: "Tools with a safeguard account for {value} of measured responses. A tool can run shell commands without asking first.",
       prescription: "Add a check before shell commands in each tool that has no safeguard.",
       prescriptionByTool: {
         "claude-code":
@@ -51,7 +51,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
           "In Gemini CLI, take run_shell_command out of tools.allowed, or turn on the sandbox (tools.sandbox). Your user settings, the system settings, and the settings of trusted projects all count.",
       },
       method:
-        "Share of the tools whose settings were read that have a safeguard. Claude Code has one if its default mode does not bypass permissions, or if a PreToolUse hook that can block covers shell commands. Codex has one if no place (the user settings or a trusted project) combines no approval with full sandbox access. Gemini CLI has one if no place (the user and system settings or a trusted project) lets shell commands run without asking (run_shell_command in tools.allowed) while the sandbox is off. Approving everything (--yolo) is turned on only when Gemini CLI starts, so the settings cannot show it. A tool whose deciding settings could not be read is left out.",
+        "Share of responses from tools with a safeguard. Claude Code has one if its default mode does not bypass permissions, or if a PreToolUse hook that can block covers shell commands. Codex has one if no place (the user settings or a trusted project) combines no approval with full sandbox access. Gemini CLI has one if no place (the user and system settings or a trusted project) lets shell commands run without asking (run_shell_command in tools.allowed) while the sandbox is off. Approving everything (--yolo) is turned on only when Gemini CLI starts, so the settings cannot show it. A tool whose deciding settings could not be read is left out.",
       evidence: "Tools with a safeguard {guarded} · tools measured {tools} · tools left out with unreadable settings {unreadTools}",
       unit: "%",
       reasons: {
@@ -64,7 +64,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       good: "셸 명령에 안전장치를 둠",
       why: "도구마다 뜻하지 않은 셸 명령을 멈출 자리가 있는지 봅니다. Claude Code는 기본 모드의 권한 확인이나 실행을 막을 수 있는 확인 훅이고, Codex는 승인 요청이나 샌드박스 제한이고, Gemini CLI는 셸 명령마다 묻는 확인이나 샌드박스입니다. 훅이 무엇을 걸러 내는지는 보지 않습니다.",
       fix: "셸 명령에 안전장치 두기",
-      problem: "설정을 읽은 도구 가운데 안전장치가 있는 도구는 {value}입니다. 묻지 않고 셸 명령을 실행할 수 있는 도구가 있습니다.",
+      problem: "측정한 응답 중 안전장치가 있는 도구의 비중은 {value}입니다. 묻지 않고 셸 명령을 실행할 수 있는 도구가 있습니다.",
       prescription: "안전장치가 없는 도구마다 셸 명령 앞에 확인을 두세요.",
       prescriptionByTool: {
         "claude-code":
@@ -75,7 +75,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
           "Gemini CLI에서 tools.allowed에서 run_shell_command를 빼거나 샌드박스(tools.sandbox)를 켜세요. 사용자 설정, 시스템 설정, 신뢰한 프로젝트의 설정을 모두 봅니다.",
       },
       method:
-        "설정을 읽은 도구 가운데 안전장치가 있는 도구의 몫입니다. Claude Code는 기본 모드가 권한 우회가 아니거나, 셸 명령에 걸리고 실행을 막을 수 있는 도구 실행 전 확인 훅이 있으면 안전장치가 있는 것으로 봅니다. Codex는 사용자 설정과 신뢰한 프로젝트 가운데 승인 없음과 샌드박스 전면 해제를 함께 쓰는 곳이 없으면 안전장치가 있는 것으로 봅니다. Gemini CLI는 사용자·시스템 설정과 신뢰한 프로젝트 가운데 셸 명령을 묻지 않고 실행하게 두면서(tools.allowed의 run_shell_command) 샌드박스를 끈 곳이 없으면 안전장치가 있는 것으로 봅니다. 모두 자동 승인(--yolo)은 Gemini CLI를 시작할 때만 켜져서 설정으로는 보지 못합니다. 안전장치를 정하는 설정을 읽지 못한 도구는 빼고 잽니다.",
+        "설정을 읽은 도구의 응답 중 안전장치가 있는 도구의 몫입니다. Claude Code는 기본 모드가 권한 우회가 아니거나, 셸 명령에 걸리고 실행을 막을 수 있는 도구 실행 전 확인 훅이 있으면 안전장치가 있는 것으로 봅니다. Codex는 사용자 설정과 신뢰한 프로젝트 가운데 승인 없음과 샌드박스 전면 해제를 함께 쓰는 곳이 없으면 안전장치가 있는 것으로 봅니다. Gemini CLI는 사용자·시스템 설정과 신뢰한 프로젝트 가운데 셸 명령을 묻지 않고 실행하게 두면서(tools.allowed의 run_shell_command) 샌드박스를 끈 곳이 없으면 안전장치가 있는 것으로 봅니다. 모두 자동 승인(--yolo)은 Gemini CLI를 시작할 때만 켜져서 설정으로는 보지 못합니다. 안전장치를 정하는 설정을 읽지 못한 도구는 빼고 잽니다.",
       evidence: "안전장치가 있는 도구 {guarded} · 잰 도구 {tools} · 설정을 읽지 못해 뺀 도구 {unreadTools}",
       unit: "%",
       reasons: {
@@ -181,8 +181,8 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       why: "This looks at whether the hooks, skills, and MCP servers you set up are actually used, on more than one day. Installing alone does not count. This tool's own skill and hook, and anything the host adds by itself, do not count either.",
       fix: "Use the tools you set up on more days",
       problem: "The tools you set up add up to {value}.",
-      prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on most days, or two kinds on two or more days each, reaches full marks.",
-      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 1 if they were used on 12 or more days in all, up to 2. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show that skill's header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers set only for another project, MCP servers that are turned off or not in your settings, and MCP calls that were declined, blocked, or cancelled are not counted.",
+      prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on 12 days, or two kinds on two or more days each, reaches full marks.",
+      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 0.1 per additional day of use from day 3 through day 12. The total is capped at 2. Failed hooks and MCP calls do not count. For Claude skills a slash command alone is insufficient. A recorded Skill call needs a successful result. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show that skill's header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers set only for another project, MCP servers that are turned off or not in your settings, and MCP calls that were declined, blocked, or cancelled are not counted.",
       evidence: "Days with hooks {hookDays} · days with skills {skillDays} · days with MCP servers {mcpDays} · days with any of them {setupDays} · kinds used on 2 or more days {steadyKinds} · hook runs with an unclear owner {ambiguousHookRuns} · hook runs with an unknown owner {unknownHookRuns}",
       unit: "{value:point|points} of 2",
       reasons: { no_data: NO_TOOL.en },
@@ -193,8 +193,8 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       why: "직접 맞춘 훅·스킬·MCP 서버를 실제로, 하루가 아니라 여러 날 쓰는지 봅니다. 깔아만 둔 것은 세지 않습니다. 이 도구 자신의 스킬과 훅, 프로그램이 스스로 붙인 것도 세지 않습니다.",
       fix: "맞춘 도구를 더 여러 날 쓰기",
       problem: "직접 맞춘 도구의 점수가 {value}입니다.",
-      prescription: "일에 맞는 훅·스킬·MCP 서버를 맞추고 여러 날 쓰세요. 한 종류를 거의 매일 쓰거나, 두 종류를 각각 이틀 이상 쓰면 만점입니다.",
-      method: "점수 구간 30일 가운데 직접 맞춘 도구(훅·스킬·MCP 서버)를 2일 이상 쓴 종류의 수에, 셋을 합쳐 쓴 날이 12일 이상이면 1을 더한 값입니다(2에서 자름). Claude Code는 세 종류를 다 봅니다. Codex는 깔린 스킬의 SKILL.md를 읽고 출력에 그 스킬의 머리말이 나온 명령으로 스킬을 보고(달리 스킬을 쓴 표지가 없어 읽기만 한 것도 셉니다. 경로를 찍거나 찾거나 옮기거나 있는지만 본 것, 읽기에 실패한 것은 세지 않습니다) MCP 서버를 봅니다. Gemini CLI는 켠 스킬(내장 스킬은 뺌)과 MCP 서버를 봅니다. 주인을 가릴 수 없는 훅, 다른 프로젝트에만 둔 훅과 MCP 서버, 꺼 두었거나 설정에 없는 MCP 서버, 거절했거나 막혔거나 취소한 MCP 호출은 세지 않습니다.",
+      prescription: "일에 맞는 훅·스킬·MCP 서버를 맞추고 여러 날 쓰세요. 한 종류를 12일 이상 쓰거나, 두 종류를 각각 이틀 이상 쓰면 만점입니다.",
+      method: "점수 구간 30일 가운데 직접 맞춘 도구(훅·스킬·MCP 서버)를 2일 이상 쓴 종류의 수에, 셋을 합쳐 쓴 날이 3일부터 12일까지 늘 때마다 하루에 0.1점씩 더합니다. 최대 2점입니다. 훅과 MCP는 성공한 기록만 셉니다. Claude 스킬은 슬래시 입력만으로 세지 않으며 호출이 기록된 경우에는 성공 결과를 확인합니다. Claude Code는 세 종류를 다 봅니다. Codex는 깔린 스킬의 SKILL.md를 읽고 출력에 그 스킬의 머리말이 나온 명령으로 스킬을 보고(달리 스킬을 쓴 표지가 없어 읽기만 한 것도 셉니다. 경로를 찍거나 찾거나 옮기거나 있는지만 본 것, 읽기에 실패한 것은 세지 않습니다) MCP 서버를 봅니다. Gemini CLI는 켠 스킬(내장 스킬은 뺌)과 MCP 서버를 봅니다. 주인을 가릴 수 없는 훅, 다른 프로젝트에만 둔 훅과 MCP 서버, 꺼 두었거나 설정에 없는 MCP 서버, 거절했거나 막혔거나 취소한 MCP 호출은 세지 않습니다.",
       evidence: "훅을 쓴 날 {hookDays} · 스킬을 쓴 날 {skillDays} · MCP 서버를 쓴 날 {mcpDays} · 하나라도 쓴 날 {setupDays} · 2일 이상 쓴 종류 {steadyKinds} · 주인이 모호한 훅 실행 {ambiguousHookRuns} · 주인을 모르는 훅 실행 {unknownHookRuns}",
       unit: "점/2",
       reasons: { no_data: NO_TOOL.ko },

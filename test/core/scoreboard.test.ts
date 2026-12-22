@@ -96,6 +96,10 @@ describe("기준 점수", () => {
 });
 
 describe("분류", () => {
+  it("안전장치가 없는 도구는 사용 비중이 낮아도 정비할 것으로 보인다", () => {
+    const result = board({ S2: at(0.98, { tools: 2, guarded: 1, unreadTools: 0 }) });
+    expect(finding(result, "S2")).toMatchObject({ category: "repair", value: 0.98 });
+  });
   it("규칙 점수가 0.8 이상이면 잘하고 있는 것, 0.6 이상이면 보통, 그 아래는 정비할 것, 못 쟀으면 잴 수 없음이다", () => {
     const result = board({ S1: at(0.8), S2: at(0.79), F3: at(0.5), F4: not("unreadable") });
     expect(["S1", "S2", "F3", "F4"].map((id) => finding(result, id).category)).toEqual(["strength", "average", "repair", "unmeasured"]);

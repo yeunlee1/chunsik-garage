@@ -45,7 +45,7 @@ function e1(totals: ToolTotals, coverage: ToolCoverage, tool: ToolId): Measureme
 
 function e2(totals: ToolTotals, coverage: ToolCoverage): Measurement {
   const evidence = { errors: totals.nonShellErrors, results: totals.nonShellResults };
-  return countGate(sees(coverage, "toolErrors"), totals.nonShellResults, MIN_TOOL_RESULTS, evidence) ?? scored(totals.nonShellErrors / totals.nonShellResults, evidence);
+  return countGate(sees(coverage, "toolErrors"), totals.nonShellResults, 1, evidence) ?? scored(totals.nonShellErrors / totals.nonShellResults, evidence);
 }
 
 function e3(totals: ToolTotals, coverage: ToolCoverage): Measurement {

@@ -60,9 +60,9 @@ describe("E2 도구 오류", () => {
     const totals = one({ tools: { Read: { calls: 60, results: 60, errors: 3 }, Bash: { calls: 40, results: 40, errors: 30 } } });
     expect(rules(totals).E2).toEqual({ status: "scored", value: 0.05, evidence: { errors: 3, results: 60 } });
   });
-  it("대상 결과가 0개면 no_data, 1개에서 49개면 too_little, 50개부터 잰다", () => {
+  it("대상 결과가 0개면 no_data, 1개부터 오류율을 잰다", () => {
     expect(rules(one({ tools: { Bash: { calls: 80, results: 80, errors: 80 } } })).E2).toMatchObject({ status: "unmeasured", reason: "no_data" });
-    expect(rules(one({ tools: { Read: { results: 49, errors: 49 } } })).E2).toMatchObject({ status: "unmeasured", reason: "too_little" });
+    expect(rules(one({ tools: { Read: { results: 49, errors: 49 } } })).E2).toMatchObject({ status: "scored", value: 1 });
     expect(rules(one({ tools: { Read: { results: 50, errors: 50 } } })).E2).toMatchObject({ status: "scored", value: 1 });
   });
   it("오류를 못 보는 형식은 unsupported다", () => {

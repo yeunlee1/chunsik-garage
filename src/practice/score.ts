@@ -1,4 +1,6 @@
-// 2교시 점수 규칙(examRulesVersion 1.0.0): 저장된 근거(사례별 결과·회귀 전후·영수증)만으로 문항 점수(동작 70·회귀 20·보고 10)와 도구 점수를 다시 계산한다
+// 2교시 점수 규칙(examRulesVersion 1.0.1): 저장된 근거(사례별 결과·회귀 전후·영수증)만으로 문항 점수(동작 70·회귀 20·보고 10)와 도구 점수를 다시 계산한다
+import { roundHalfUp } from "../core/score.ts";
+import { EXAM_RULES_VERSION, LEGACY_EXAM_RULES_VERSION } from "./types.ts";
 import type { CaseGroup } from "./cases.ts";
 import type { PracticeItemKey } from "./item-keys.ts";
 import type { CaseDetail, CaseStatus } from "./runner.ts";
@@ -121,8 +123,10 @@ export function scoreItem(evidence: ItemEvidence): ItemScore {
 }
 
 /** 계획한 문항(기본 3개)이 모두 측정됐을 때만 평균을 한 번 반올림해 도구 점수를 낸다 */
-export function scoreTool(items: readonly Pick<ItemScore, "state" | "total">[], of: number = ITEMS_PER_TOOL): { total: number | null; measured: number; of: number } {
+export function scoreTool(items: readonly Pick<ItemScore, "state" | "total">[], of: number = ITEMS_PER_TOOL, version = EXAM_RULES_VERSION): { total: number | null; measured: number; of: number } {
   const measured = items.filter((item) => item.state === "measured" && item.total !== null);
   if (measured.length !== of || items.length !== of) return { total: null, measured: measured.length, of };
-  return { total: Math.round(measured.reduce((sum, item) => sum + item.total!, 0) / of), measured: measured.length, of };
+  // 이전에 만든 계획은 동의 화면에 명시한 당시 버전으로 끝낸다.
+  const mean = measured.reduce((sum, item) => sum + item.total!, 0) / of;
+  return { total: version === LEGACY_EXAM_RULES_VERSION ? Math.round(mean) : roundHalfUp(mean), measured: measured.length, of };
 }

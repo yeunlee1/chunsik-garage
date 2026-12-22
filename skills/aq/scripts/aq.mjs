@@ -10233,7 +10233,8 @@ var isItemKey = (value) => typeof value === "string" && ITEM_KEYS.includes(value
 
 // src/practice/types.ts
 var EXAM_SCHEMA = 1;
-var EXAM_RULES_VERSION = "1.0.0";
+var LEGACY_EXAM_RULES_VERSION = "1.0.0";
+var EXAM_RULES_VERSION = "1.0.1";
 var SUITE_VERSION = "1.0.0";
 var isPracticeTool = (value) => value === "codex" || value === "claude-code";
 var practiceToolName = (tool) => tool === "claude-code" ? "Claude Code" : "Codex";
@@ -16380,7 +16381,7 @@ function conditionsFrom(facts, options) {
     permissions,
     costCap: options.costCap,
     suiteVersion: SUITE_VERSION,
-    examRulesVersion: EXAM_RULES_VERSION,
+    examRulesVersion: options.retestOf !== null && options.legacyRetest ? LEGACY_EXAM_RULES_VERSION : EXAM_RULES_VERSION,
     runs: options.runs,
     lang: options.lang,
     retestOf: options.retestOf,
@@ -18515,10 +18516,11 @@ function scoreItem(evidence) {
   }
   return { state: "measured", reason: null, behavior, regression, report, total: behavior + regression + report, actualStatus, startBehavior };
 }
-function scoreTool(items, of = ITEMS_PER_TOOL) {
+function scoreTool(items, of = ITEMS_PER_TOOL, version = EXAM_RULES_VERSION) {
   const measured2 = items.filter((item2) => item2.state === "measured" && item2.total !== null);
   if (measured2.length !== of || items.length !== of) return { total: null, measured: measured2.length, of };
-  return { total: Math.round(measured2.reduce((sum2, item2) => sum2 + item2.total, 0) / of), measured: measured2.length, of };
+  const mean = measured2.reduce((sum2, item2) => sum2 + item2.total, 0) / of;
+  return { total: version === LEGACY_EXAM_RULES_VERSION ? Math.round(mean) : roundHalfUp(mean), measured: measured2.length, of };
 }
 
 // src/practice/result.ts
@@ -19140,6 +19142,7 @@ async function gradeRound(deps, plan, rounds, root, iso3, owned) {
       const delivered = record?.deliveredAt ? Date.parse(record.deliveredAt) : Number.NaN;
       const last = record?.updatedAt ? Date.parse(record.updatedAt) : Number.NaN;
       const elapsedMs = Number.isFinite(delivered) && Number.isFinite(last) && last >= delivered ? last - delivered : null;
+      evidence = { ...evidence, examRulesVersion: plan.conditions.examRulesVersion };
       resultItems.push({ key, round, evidence, score: scoreItem(evidence), run: comparableRun(record?.run ?? null, plan.conditions.tool), elapsedMs });
     }
   }
@@ -19150,18 +19153,20 @@ async function gradeRound(deps, plan, rounds, root, iso3, owned) {
     if (value === null) return sum2;
     return { inputTokens: (sum2?.inputTokens ?? 0) + value.inputTokens, cachedInputTokens: (sum2?.cachedInputTokens ?? 0) + value.cachedInputTokens, outputTokens: (sum2?.outputTokens ?? 0) + value.outputTokens };
   }, null);
+  const { examRulesVersion } = plan.conditions;
+  const scoreRound = (round) => scoreTool(resultItems.filter((item2) => item2.round === round).map((item2) => item2.score), ITEMS_PER_TOOL, examRulesVersion);
   const result = {
     examSchema: EXAM_SCHEMA,
     examId: deps.examId,
     planId: plan.planId,
     examinee: plan.conditions.tool,
-    examRulesVersion: EXAM_RULES_VERSION,
+    examRulesVersion,
     suiteVersion: SUITE_VERSION,
     finishedAt: iso3(),
     outcome: cancelled ? "cancelled" : "done",
     items: resultItems,
-    tool: scoreTool(resultItems.filter((item2) => item2.round === 1).map((item2) => item2.score)),
-    rounds: rounds.map((round) => ({ round, tool: scoreTool(resultItems.filter((item2) => item2.round === round).map((item2) => item2.score)) })),
+    tool: scoreRound(1),
+    rounds: rounds.map((round) => ({ round, tool: scoreRound(round) })),
     retestOf: plan.conditions.retestOf,
     usage: usage2,
     setting: deps.setting ?? null
@@ -19613,6 +19618,7 @@ async function currentFor(ctx, plan) {
   const { tool, groupId } = plan.conditions;
   const facts = await readLocalFacts(ctx.environment, tool);
   const base = conditionsFrom(facts, { tool, groupId, lang: plan.conditions.lang, runs: plan.conditions.runs, costCap: plan.conditions.costCap, retestOf: plan.conditions.retestOf });
+  if (plan.conditions.examRulesVersion === LEGACY_EXAM_RULES_VERSION) base.examRulesVersion = LEGACY_EXAM_RULES_VERSION;
   const conditions = plan.conditions.policy.status === "checked" ? { ...base, executable: { ...base.executable, version: plan.conditions.executable.version }, policy: plan.conditions.policy } : base;
   return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform, tool), notes: notesFrom(facts, ctx.lang, tool) };
 }
@@ -19635,18 +19641,21 @@ async function planOne(ctx, options) {
   const cap = parseCostCap(options.maxCost);
   if (cap === "invalid") return { status: "invalid_cost_cap" };
   let runs = 1;
+  let legacyRetest = false;
   if (options.retestOf !== null) {
     const original = isPracticeId(options.retestOf) ? await loadExam(ctx.stateDir, options.retestOf) : null;
     if (original === null || original.phase !== "done") return { status: "retest_source_not_done" };
-    if (await loadResult(ctx.stateDir, original.examId) === null) return { status: await loadSummary(ctx.stateDir, original.examId) === null ? "retest_source_missing_result" : "retest_source_expired" };
+    const originalResult = await loadResult(ctx.stateDir, original.examId);
+    if (originalResult === null) return { status: await loadSummary(ctx.stateDir, original.examId) === null ? "retest_source_missing_result" : "retest_source_expired" };
     const originalPlan = await loadPlan(ctx.stateDir, original.planId);
     if (originalPlan === null || originalPlan.conditions.retestOf !== null) return { status: "retest_source_is_retest" };
     if (originalPlan.conditions.tool !== options.tool) return { status: "retest_tool_mismatch" };
     const index = await readPracticeIndex(ctx.stateDir);
     if (index.plans.some((plan) => plan.conditions.retestOf === options.retestOf && plan.supersededBy === null && index.exams.some((exam) => exam.planId === plan.planId))) return { status: "retest_already_used" };
+    legacyRetest = originalResult.examRulesVersion === LEGACY_EXAM_RULES_VERSION;
     runs = 2;
   }
-  const local = await makeLocalPlan(ctx.stateDir, ctx.environment, { lang: ctx.lang, runs, costCap: cap, retestOf: options.retestOf, tool: options.tool, groupId: options.groupId }, { nowMs: ctx.nowMs() });
+  const local = await makeLocalPlan(ctx.stateDir, ctx.environment, { lang: ctx.lang, runs, legacyRetest, costCap: cap, retestOf: options.retestOf, tool: options.tool, groupId: options.groupId }, { nowMs: ctx.nowMs() });
   const facts = local.facts;
   return {
     status: local.unsupported === null ? "planned" : "unsupported",

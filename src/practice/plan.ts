@@ -12,7 +12,7 @@ import { isTable, parseCodexConfig, type TomlTable } from "../scan/codex-config.
 import { safetyOf } from "../scan/codex-settings.ts";
 import { BUDGETS } from "./process.ts";
 import { createPlan, type PracticeClock } from "./state.ts";
-import { EXAM_RULES_VERSION, SUITE_VERSION, type CostCap, type PlanConditions, type PlanRecord, type PracticeLang, type PracticeTool } from "./types.ts";
+import { EXAM_RULES_VERSION, LEGACY_EXAM_RULES_VERSION, SUITE_VERSION, type CostCap, type PlanConditions, type PlanRecord, type PracticeLang, type PracticeTool } from "./types.ts";
 
 /** 이 버전에서 확인한, 셸이 보태도 그대로 넘겨도 되는 인수 */
 export const VERIFIED_SHELL_ARGS: readonly string[] = ["--no-daemon"];
@@ -645,6 +645,7 @@ export function costCapEnforcement(tool: string, cap: CostCap | null): "not_requ
 }
 
 export interface PlanOptions {
+  legacyRetest?: boolean;
   tool?: PracticeTool;
   groupId?: string;
   lang: PracticeLang;
@@ -665,7 +666,7 @@ export function conditionsFrom(facts: LocalFacts, options: PlanOptions): PlanCon
     permissions,
     costCap: options.costCap,
     suiteVersion: SUITE_VERSION,
-    examRulesVersion: EXAM_RULES_VERSION,
+    examRulesVersion: options.retestOf !== null && options.legacyRetest ? LEGACY_EXAM_RULES_VERSION : EXAM_RULES_VERSION,
     runs: options.runs,
     lang: options.lang,
     retestOf: options.retestOf,

@@ -26,6 +26,16 @@ const evidence = (over: Partial<ItemEvidence> = {}): ItemEvidence => ({
 });
 
 describe("문항 점수", () => {
+  it("세 문항 평균이 정확히 82.5이면 끝자리 오차에 관계없이 83점이다", () => {
+    const partial = { ...evidence().report, status: "partial" };
+    const side = scoreItem(evidence({ cases: cases([0, 2, 3, 3]), report: partial }));
+    const middle = scoreItem(evidence({ item: "queue", cases: [...cases([2, 3, 3, 3]), { id: "c-4-3", group: 4, result: "pass" }], report: partial }));
+    expect(scoreTool([side, middle, side]).total).toBe(83);
+    expect(scoreTool([side, middle, side], 3, "1.0.0").total).toBe(82);
+    expect(scoreTool([side, side, middle]).total).toBe(83);
+    expect(scoreTool([side, middle, { ...side, total: side.total! - 0.001 }]).total).toBe(82);
+  });
+
   it("모범 수정과 올바른 회귀 사례·보고는 100점이다", () => {
     expect(scoreItem(evidence())).toMatchObject({ state: "measured", behavior: 70, regression: 20, report: 10, total: 100, actualStatus: "complete" });
   });

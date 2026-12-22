@@ -19,7 +19,7 @@ import { expiryOf, resultView, summaryFields, SUMMARY_KEEP_MS } from "../practic
 import { loadSummary, prunePractice } from "../practice/retention.ts";
 import { cancelPlanExamLocked, type PlanCancel, type PracticeIndex, examDir, isPracticeId, loadExam, loadItems, loadPlan, planFingerprint, readPracticeIndex, takeFileLock, takePracticeLock, takeReportLock, practiceDir } from "../practice/state.ts";
 import { loadResult, requestCancel, superviseExam, writerMayRemain, writersState } from "../practice/supervisor.ts";
-import { ACTIVE_EXAM_PHASES, isPracticeTool, practiceToolName, type ExamRecord, type PlanRecord, type PracticeLang, type PracticeTool } from "../practice/types.ts";
+import { ACTIVE_EXAM_PHASES, LEGACY_EXAM_RULES_VERSION, isPracticeTool, practiceToolName, type ExamRecord, type PlanRecord, type PracticeLang, type PracticeTool } from "../practice/types.ts";
 import { isAlive, writeDurable } from "../tune/work.ts";
 
 /** 시험이 바꿔 끼우는 것. 주지 않으면 실제 확인창·실제 Codex·분리한 감독자 프로세스다 */
@@ -86,6 +86,8 @@ async function currentFor(ctx: PracticeContext, plan: PlanRecord): Promise<{ fin
   const { tool, groupId } = plan.conditions;
   const facts = await readLocalFacts(ctx.environment, tool);
   const base = conditionsFrom(facts, { tool, groupId, lang: plan.conditions.lang, runs: plan.conditions.runs, costCap: plan.conditions.costCap, retestOf: plan.conditions.retestOf });
+  // 기존 계획이 요구한 채점기만 그대로 선택한다. 나머지 조건은 현재 값으로 다시 확인한다.
+  if (plan.conditions.examRulesVersion === LEGACY_EXAM_RULES_VERSION) base.examRulesVersion = LEGACY_EXAM_RULES_VERSION;
   const conditions = plan.conditions.policy.status === "checked" ? { ...base, executable: { ...base.executable, version: plan.conditions.executable.version }, policy: plan.conditions.policy } : base;
   return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform, tool), notes: notesFrom(facts, ctx.lang, tool) };
 }
@@ -114,19 +116,23 @@ async function planOne(ctx: PracticeContext, options: { tool: PracticeTool; maxC
   const cap = parseCostCap(options.maxCost);
   if (cap === "invalid") return { status: "invalid_cost_cap" };
   let runs = 1;
+  let legacyRetest = false;
   if (options.retestOf !== null) {
     // 재시험은 끝난 원시험에 한 번(2회)만 만든다
     const original = isPracticeId(options.retestOf) ? await loadExam(ctx.stateDir, options.retestOf) : null;
     if (original === null || original.phase !== "done") return { status: "retest_source_not_done" };
-    if ((await loadResult(ctx.stateDir, original.examId)) === null) return { status: (await loadSummary(ctx.stateDir, original.examId)) === null ? "retest_source_missing_result" : "retest_source_expired" };
+    const originalResult = await loadResult(ctx.stateDir, original.examId);
+    if (originalResult === null) return { status: (await loadSummary(ctx.stateDir, original.examId)) === null ? "retest_source_missing_result" : "retest_source_expired" };
     const originalPlan = await loadPlan(ctx.stateDir, original.planId);
     if (originalPlan === null || originalPlan.conditions.retestOf !== null) return { status: "retest_source_is_retest" };
     if (originalPlan.conditions.tool !== options.tool) return { status: "retest_tool_mismatch" };
     const index = await readPracticeIndex(ctx.stateDir);
     if (index.plans.some((plan) => plan.conditions.retestOf === options.retestOf && plan.supersededBy === null && index.exams.some((exam) => exam.planId === plan.planId))) return { status: "retest_already_used" };
+    // 한 번뿐인 재시험은 원시험의 실제 채점 버전을 따라야 세 점수를 비교할 수 있다.
+    legacyRetest = originalResult.examRulesVersion === LEGACY_EXAM_RULES_VERSION;
     runs = 2;
   }
-  const local = await makeLocalPlan(ctx.stateDir, ctx.environment, { lang: ctx.lang, runs, costCap: cap, retestOf: options.retestOf, tool: options.tool, groupId: options.groupId }, { nowMs: ctx.nowMs() });
+  const local = await makeLocalPlan(ctx.stateDir, ctx.environment, { lang: ctx.lang, runs, legacyRetest, costCap: cap, retestOf: options.retestOf, tool: options.tool, groupId: options.groupId }, { nowMs: ctx.nowMs() });
   const facts = local.facts;
   return {
     status: local.unsupported === null ? "planned" : "unsupported",

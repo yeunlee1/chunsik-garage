@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readPracticeIndex } from "../../src/practice/state.ts";
 import { main } from "../../src/cli.ts";
 import { requestPublic } from "../../src/practice/public.ts";
 import { MARKER_DIR, REPORT_FILE, SUITE } from "../../src/practice/suite.ts";
@@ -46,6 +47,11 @@ describe("0.7.0 실전 시험 기록 호환", () => {
       const home = await makeTemp("aq-practice-legacy-");
       try {
         expect(await runLegacyMode(current, home, mode)).toEqual(withIntended(mode));
+        if (mode === "write") {
+          const index = await readPracticeIndex(join(home, ".chunsik-garage"));
+          const plan = index.plans.find((p) => p.conditions.retestOf === fixtureIds["B.exam"] && !Object.values(fixtureIds).includes(p.planId));
+          expect(plan?.conditions.examRulesVersion).toBe("1.0.0");
+        }
       } finally {
         await removeTemp(home);
       }

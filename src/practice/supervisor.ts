@@ -15,11 +15,11 @@ import { attachThread, finishOrigin, readOrigins, registerOrigin, type UsageSnap
 import { BUDGETS } from "./process.ts";
 import { readUsageSnapshot } from "./usage-attribution.ts";
 import { PublicDesk, readLedger } from "./public.ts";
-import { scoreItem, scoreTool, type ItemEvidence, type ItemScore } from "./score.ts";
+import { ITEMS_PER_TOOL, scoreItem, scoreTool, type ItemEvidence, type ItemScore } from "./score.ts";
 import { freezeSubmission, readFrozen } from "./submission.ts";
 import { examDir, loadExam, loadItems, loadPlan, readItemSlot, saveItem, takeFileLock, takePracticeLock, updateExam, type PracticeLock } from "./state.ts";
 import { MARKER_DIR, SUITE, type Variant } from "./suite.ts";
-import { EXAM_RULES_VERSION, EXAM_SCHEMA, SUITE_VERSION, isPracticeTool, type ItemRecord, type PlanRecord, type PracticeLang, type PracticeTool } from "./types.ts";
+import { EXAM_SCHEMA, SUITE_VERSION, isPracticeTool, type ItemRecord, type PlanRecord, type PracticeLang, type PracticeTool } from "./types.ts";
 import { createWorkspace } from "./workspace.ts";
 
 /** 끊긴 상황을 시험에서 만들 때 쓰는 경계 */
@@ -405,6 +405,7 @@ async function gradeRound(deps: SupervisorDeps, plan: PlanRecord, rounds: number
       const delivered = record?.deliveredAt ? Date.parse(record.deliveredAt) : Number.NaN;
       const last = record?.updatedAt ? Date.parse(record.updatedAt) : Number.NaN;
       const elapsedMs = Number.isFinite(delivered) && Number.isFinite(last) && last >= delivered ? last - delivered : null;
+      evidence = { ...evidence, examRulesVersion: plan.conditions.examRulesVersion };
       resultItems.push({ key, round, evidence, score: scoreItem(evidence), run: comparableRun(record?.run ?? null, plan.conditions.tool), elapsedMs });
     }
   }
@@ -415,18 +416,20 @@ async function gradeRound(deps: SupervisorDeps, plan: PlanRecord, rounds: number
     if (value === null) return sum;
     return { inputTokens: (sum?.inputTokens ?? 0) + value.inputTokens, cachedInputTokens: (sum?.cachedInputTokens ?? 0) + value.cachedInputTokens, outputTokens: (sum?.outputTokens ?? 0) + value.outputTokens };
   }, null);
+  const { examRulesVersion } = plan.conditions;
+  const scoreRound = (round: number) => scoreTool(resultItems.filter((item) => item.round === round).map((item) => item.score), ITEMS_PER_TOOL, examRulesVersion);
   const result: ExamResultFile = {
     examSchema: EXAM_SCHEMA,
     examId: deps.examId,
     planId: plan.planId,
     examinee: plan.conditions.tool,
-    examRulesVersion: EXAM_RULES_VERSION,
+    examRulesVersion,
     suiteVersion: SUITE_VERSION,
     finishedAt: iso(),
     outcome: cancelled ? "cancelled" : "done",
     items: resultItems,
-    tool: scoreTool(resultItems.filter((item) => item.round === 1).map((item) => item.score)),
-    rounds: rounds.map((round) => ({ round, tool: scoreTool(resultItems.filter((item) => item.round === round).map((item) => item.score)) })),
+    tool: scoreRound(1),
+    rounds: rounds.map((round) => ({ round, tool: scoreRound(round) })),
     retestOf: plan.conditions.retestOf,
     usage,
     setting: deps.setting ?? null,

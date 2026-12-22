@@ -1069,15 +1069,27 @@
         "priority": "medium",
         "subtasks": [],
         "updatedAt": "2026-12-22T02:09:59.554Z"
+      },
+      {
+        "id": 81,
+        "title": "직군별 AI 단독 시험과 사람·AI 협업 시험 구현",
+        "description": "10개 직군에서 AI 단독 2교시와 사람·AI 협업 3교시의 서로 다른 과제를 풀고, 교시별 성적과 검토 전후의 답을 비교함.",
+        "details": "기존 AQ와 코딩 실전 시험을 보존하고 practice studio 명령으로 직군 시험을 열도록 구현함. 교시마다 공통 30점, 직무 표 해석과 판단 55점, 직무 계산 15점으로 구성함. 브라우저에서 한 건을 이어 풀고 최근 20건의 결과를 직군별로 확인할 수 있음. 실제 난이도 보정 전이라 직군별 순위는 내지 않음.",
+        "testStrategy": "춘식이의 독립 검토와 재검을 거쳐 문제 수치와 표현, 이동 중 답 유지와 저장 안내를 수정함. 정오답 조합 5120가지 및 직무 계산 320가지 대조. 이고라이트에서 합성 응시, 재개, 점수 차이, 기록과 저장 예외 확인. 로컬 npm run check 2639건 통과, Windows 파일 링크 시험 1건 건너뜀. 유료 AI 실행과 직군별 난이도 실측은 하지 않음.",
+        "status": "done",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T02:57:36.212Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "created": "2026-11-12T10:51:53.246Z",
-      "lastModified": "2026-12-22T02:09:59.554Z",
-      "updated": "2026-12-22T02:09:59.554Z",
-      "taskCount": 80,
-      "completedCount": 72,
+      "lastModified": "2026-12-22T02:57:36.212Z",
+      "updated": "2026-12-22T02:57:36.212Z",
+      "taskCount": 81,
+      "completedCount": 73,
       "tags": [
         "master"
       ],

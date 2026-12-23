@@ -323,15 +323,24 @@ export type Slot = { present: false } | { present: true; value?: unknown };
 /** 두 자리 상태가 같은지 */
 export const sameSlot = (a: Slot, b: Slot): boolean => a.present === b.present && isDeepStrictEqual(a.present ? a.value : undefined, b.present ? b.value : undefined);
 
-/** 그 자리의 지금 상태를 읽는다. 파일이 없으면 없음이고, 읽지 못했거나 풀리지 않거나 부모의 꼴이 다르면 null이다(끊긴 작업 맞추기, 되돌리기, 확인이 쓴다) */
-export function slotOf(read: TargetRead, key: TuneKey): Slot | null {
-  if (read.status === "unreadable") return null;
+/** 그 자리의 값을 보지 못한 까닭: 파일을 지금 읽지 못했거나, 내용이 풀리지 않는다(JSON은 맨 바깥이 객체가 아닌 것도) */
+export type SlotUnknown = "unreadable" | "unparsable";
+
+/**
+ * 그 자리의 지금 상태를 읽는다. 파일이나 부모가 없으면 없음이고, 부모의 꼴이 다르면 null이며, 보지 못했으면 그 까닭이다(되돌리기와 확인이 쓴다).
+ * 맨 앞의 바이트 순서 표시는 떼고 읽는다. 자동으로 고치지 않는 꼴이지만(blockOf) 값은 그대로다
+ */
+export function slotOf(read: TargetRead, key: TuneKey): Slot | SlotUnknown | null {
+  if (read.status === "unreadable") return "unreadable";
   if (read.status === "missing") return { present: false };
-  if (hasBom(read.bytes)) return null;
-  const text = read.bytes.toString("utf8");
+  const text = read.bytes.toString("utf8").replace(/^\uFEFF/, "");
   if (key.kind === "toml-table-key") {
-    const servers = parseCodexConfig(text)?.mcp_servers;
-    const table = isTable(servers) ? servers[key.table] : undefined;
+    const config = parseCodexConfig(text);
+    if (config === null) return "unparsable";
+    const servers = config.mcp_servers ?? {};
+    if (!isTable(servers)) return null;
+    if (!Object.hasOwn(servers, key.table)) return { present: false };
+    const table = servers[key.table];
     if (!isTable(table)) return null;
     return Object.hasOwn(table, "enabled") ? { present: true, value: table.enabled } : { present: false };
   }
@@ -339,9 +348,9 @@ export function slotOf(read: TargetRead, key: TuneKey): Slot | null {
   try {
     doc = JSON.parse(text);
   } catch {
-    return null;
+    return "unparsable";
   }
-  if (!isObject(doc)) return null;
+  if (!isObject(doc)) return "unparsable";
   if (!Object.hasOwn(doc, key.parent)) return { present: false };
   const parent = doc[key.parent];
   if (key.kind === "json-list-add") {

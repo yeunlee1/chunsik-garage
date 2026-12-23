@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { readText } from "../state/held.ts";
 import { verifyText, workItemText, workNoticeText, type WorkNotice } from "../tune/copy.ts";
 import { replaceSetting, runFiles, trySave, type EngineIo, type EngineNotice } from "../tune/engine.ts";
-import { readTarget, sameSlot, slotOf, type Slot, type TuneItem } from "../tune/items.ts";
+import { readTarget, sameSlot, slotOf, type Slot, type SlotUnknown, type TuneItem } from "../tune/items.ts";
 import { PLANS_DIR, planIdOf, type TunePlan } from "../tune/plan.ts";
 import { ID_PATTERN, isReverted, isUndoable, LOCK_FILE, loadWork, reconcileWorks, saveWork, takeLock, unfinished, workIds, type TuneWork, type WorkFile, type WorkItem } from "../tune/work.ts";
 import { PROGRAM_VERSION } from "../version.ts";
@@ -26,8 +26,9 @@ export interface TuneWorkOutcome {
 
 export interface VerifyResult {
   id: string;
-  /** 그 자리의 지금 값이 이 작업이 쓴 값과 같다. 그 파일을 지금 읽지 못했으면 null이다 */
+  /** 그 자리의 지금 값이 이 작업이 쓴 값과 같다. 그 파일을 지금 읽지 못했거나 내용이 풀리지 않아 값을 보지 못했으면 null이고 까닭(reason)이 있다 */
   kept: boolean | null;
+  reason?: SlotUnknown;
   /** 다시 한 판정에서 그 대상이 아직 켜져 있다. 사용자 층을 바꿔도 다른 층(프로젝트 설정 같은 것)이 다시 켜면 켜진 것이다(16.7). 2교시 귀속 불명으로 판정하지 못했으면 null이다 */
   stillOn: boolean | null;
 }
@@ -92,7 +93,7 @@ function noticesOf(work: TuneWork, engine: readonly EngineNotice[], reconciled: 
 
 function outcomeOf(options: TuneRunOptions, started: number, work: TuneWork, notices: WorkNotice[]): TuneWorkOutcome {
   const now = options.now ?? Date.now;
-  const text = { items: Object.fromEntries(work.items.map((item) => [item.id, workItemText(item, work.kind, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, options.lang)) };
+  const text = { items: Object.fromEntries(work.items.map((item) => [item.id, workItemText(item, work.kind, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, work.kind, options.lang)) };
   return { work, run: { durationMs: now() - started, notices, text } };
 }
 
@@ -182,12 +183,21 @@ export async function runTuneUndo(options: TuneRunOptions & { workId: string | n
 
 /**
  * 다시 한 판정에서 그 대상이 아직 켜져 있는지. 후보로 다시 나오는지가 아니라 실제 켜짐을 본다(프로젝트 층이 다시 켠 Codex 서버는 후보가 아니어도 켜져 있다, 6단계 나머지 구현 검증).
- * 셋팅을 읽지 못했거나 점수에 넣지 않은 도구는 스킬과 서버의 목록이 비어 있다. 꺼진 것이 아니라 못 본 것이라 null이다
+ * 셋팅을 읽지 못했거나 점수에 넣지 않은 도구는 스킬과 서버의 목록이 비어 있다. 꺼진 것이 아니라 못 본 것이라 null이다.
+ * 열지 못한 기록이 있어 못 본 프로젝트가 있을 수 있을 때도, 켜진 곳을 찾지 못한 것만으로는 null이다(짝 7차)
  */
-export function stillOn(item: Pick<WorkItem, "unit" | "tool" | "target">, judged: Pick<Judged, "evaluation" | "input">): boolean | null {
+export function stillOn(item: Pick<WorkItem, "unit" | "tool" | "target">, judged: Pick<Judged, "evaluation" | "input" | "unreadRecords">): boolean | null {
   const tool = judged.evaluation.tools.find((x) => x.tool === item.tool);
   if (tool === undefined) return false;
   if (unjudged(judged, item.tool, RULE_OF[item.unit]) === "setup" || (!tool.scored && item.unit !== "A2")) return null;
+  return foundOn(item, tool, judged) || (reopenable(item) && judged.unreadRecords.length > 0 ? null : false);
+}
+
+/** 프로젝트의 설정이 다시 켤 수 있는 단위. 막는 목록(A3)은 어느 층에 적어도 모든 층에 들어 다시 켜지지 않는다 */
+const reopenable = (item: Pick<WorkItem, "unit">): boolean => item.unit !== "A3";
+
+/** 읽은 셋팅 가운데 그 대상이 켜진 곳이 있다 */
+function foundOn(item: Pick<WorkItem, "unit" | "tool" | "target">, tool: Judged["evaluation"]["tools"][number], judged: Pick<Judged, "input">): boolean {
   switch (item.unit) {
     case "A1":
       return tool.skills.some((bundle) => bundle.enabled && bundle.positions.some((position) => position.recordNames.includes(item.target)));
@@ -214,10 +224,10 @@ export async function runTuneVerify(options: TuneRunOptions & { workId: string }
     const results: VerifyResult[] = [];
     for (const item of target.items) {
       if (!isUndoable(item)) continue;
-      const read = await readTarget(item.file);
-      const slot = slotOf(read, item.key);
+      const slot = slotOf(await readTarget(item.file), item.key);
+      const kept = typeof slot === "string" ? { kept: null, reason: slot } : { kept: slot !== null && sameSlot(slot, item.after) };
       // 2교시 시험 기록의 귀속이 불명이면 동작을 판정하지 않고(null) 확인을 끝내지 않는다
-      const result: VerifyResult = { id: item.id, kept: read.status === "unreadable" ? null : slot !== null && sameSlot(slot, item.after), stillOn: judged.attributionUnknown ? null : stillOn(item, judged) };
+      const result: VerifyResult = { id: item.id, ...kept, stillOn: judged.attributionUnknown ? null : stillOn(item, judged) };
       if (result.kept && result.stillOn === false) item.state = "verified";
       results.push(result);
     }
@@ -226,11 +236,12 @@ export async function runTuneVerify(options: TuneRunOptions & { workId: string }
     if (unsaved !== null) notices.push({ kind: "record-unsaved", code: unsaved });
     if (judged.attributionUnknown) notices.push({ kind: "practice-unknown" });
     else {
-      // 셋팅이나 기록을 읽지 못해 켜짐을 못 본 도구마다 한 번 알린다
-      const unseen = target.items.filter((item) => results.some((result) => result.id === item.id && result.kept === true && result.stillOn === null) && unjudged(judged, item.tool, RULE_OF[item.unit]) !== null);
-      for (const tool of new Set(unseen.map((item) => item.tool))) notices.push({ kind: "unjudged", tool });
+      // 켜짐을 못 본 까닭이 셋팅이나 기록을 읽지 못한 것이면, 읽지 못한 도구마다 한 번 알린다
+      const unseen = target.items.filter((item) => results.some((result) => result.id === item.id && result.kept === true && result.stillOn === null));
+      const unread = unseen.flatMap((item) => [...(unjudged(judged, item.tool, RULE_OF[item.unit]) === null ? [] : [item.tool]), ...(reopenable(item) ? judged.unreadRecords : [])]);
+      for (const tool of new Set(unread)) notices.push({ kind: "unjudged", tool });
     }
-    const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, options.lang)) };
+    const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, target.kind, options.lang)) };
     return { work: target, run: { durationMs: now() - started, results, notices, text } };
   });
 }

@@ -27,8 +27,8 @@ export async function replaceSetting(path: string, data: string): Promise<void> 
   await writeDurable(path, data, mode);
 }
 
-/** overwritten은 갈아 끼운 뒤 다시 읽으니 후보와 다른 파일이다. 누군가 그 뒤에 다시 썼다(16.5의 3.9). record-unsaved는 설정을 바꾼 뒤 작업 기록을 쓰지 못한 것이다 */
-export type EngineNotice = { kind: "overwritten"; path: string } | { kind: "record-unsaved"; code: string };
+/** overwritten은 갈아 끼운 뒤 다시 읽으니 후보와 다른 파일이다. 누군가 그 뒤에 다시 썼다(16.5의 3.9). unread는 갈아 끼웠는데 지금 다시 읽지 못한 파일이다. record-unsaved는 설정을 바꾼 뒤 작업 기록을 쓰지 못한 것이다 */
+export type EngineNotice = { kind: "overwritten" | "unread"; path: string } | { kind: "record-unsaved"; code: string };
 
 /** 작업 기록을 쓴다. 쓰지 못하면 그 오류 코드다. 설정을 바꾼 뒤에 못 쓴 것은 오류로 끝내지 않고 알린다. 다음 정비 명령이 실제 파일로 맞춘다(reconcileWorks) */
 export async function trySave(io: Pick<EngineIo, "save">, work: TuneWork): Promise<string | null> {
@@ -90,7 +90,7 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
     const read = await io.read(file.path);
     const fingerprint = fingerprintRead(read);
     if (fingerprint === undefined) {
-      await mark(items, "rejected", "file-unreadable");
+      await mark(items, "not_applied", "unreadable");
       continue;
     }
     file.before = fingerprint;
@@ -103,19 +103,21 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
     for (const item of items) {
       const block = blockOf(read, item.key);
       const slot = slotOf(read, item.key);
-      if (block !== null || slot === null) {
-        item.state = "rejected";
-        item.reason = block ?? "parent-shape";
-      } else if (sameSlot(slot, item.after)) {
-        // 이미 바꿀 값이면 쓰지 않는다. 되돌리기에서는 사용자가 직접 원래 값으로 돌려놓은 경우다(0.1.1)
+      const seen = typeof slot === "string" ? null : slot;
+      // 쓸 것이 없으면 고칠 수 없는 꼴인지는 상관없다. 그래서 값을 먼저 본다
+      if (seen !== null && sameSlot(seen, item.after)) {
+        // 이미 바꿀 값이다. 되돌리기에서는 사용자가 직접 원래 값으로 돌려놓은 경우다(0.1.1)
         item.state = "not_applied";
         item.reason = "already-set";
-      } else if (planned === null && !sameSlot(slot, item.before)) {
+      } else if (planned === null && seen !== null && !sameSlot(seen, item.before)) {
         // 되돌리기: 적용한 뒤 그 값이 바뀌었으면 덮어쓰지 않는다(16.6)
         item.state = "not_applied";
         item.reason = "changed-since-apply";
+      } else if (block !== null || seen === null) {
+        item.state = "rejected";
+        item.reason = block ?? "parent-shape";
       } else {
-        if (planned !== null) item.before = slot;
+        if (planned !== null) item.before = seen;
         ready.push(item);
       }
     }
@@ -136,8 +138,9 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
     }
     // 바꾸기 바로 앞에서 원본의 지문을 한 번 더 본다(16.5의 3.7)
     await io.beforeRecheck?.(file.path);
-    if (fingerprintRead(await io.read(file.path)) !== fingerprint) {
-      await mark(ready, "not_applied", "changed-before-write");
+    const again = fingerprintRead(await io.read(file.path));
+    if (again !== fingerprint) {
+      await mark(ready, "not_applied", again === undefined ? "unreadable" : "changed-before-write");
       continue;
     }
     try {
@@ -148,7 +151,8 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
     }
     await mark(ready, "written", null);
     await io.afterReplace?.(file.path);
-    if (fingerprintRead(await io.read(file.path)) !== file.candidate) notices.push({ kind: "overwritten", path: file.path });
+    const after = fingerprintRead(await io.read(file.path));
+    if (after !== file.candidate) notices.push({ kind: after === undefined ? "unread" : "overwritten", path: file.path });
   }
   if (unsaved !== null && work.items.some((item) => item.state === "written")) notices.push({ kind: "record-unsaved", code: unsaved });
   return notices;

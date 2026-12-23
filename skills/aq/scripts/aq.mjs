@@ -10457,13 +10457,16 @@ function blockOf(read, key) {
 }
 var sameSlot = (a, b) => a.present === b.present && isDeepStrictEqual(a.present ? a.value : void 0, b.present ? b.value : void 0);
 function slotOf(read, key) {
-  if (read.status === "unreadable") return null;
+  if (read.status === "unreadable") return "unreadable";
   if (read.status === "missing") return { present: false };
-  if (hasBom(read.bytes)) return null;
-  const text = read.bytes.toString("utf8");
+  const text = read.bytes.toString("utf8").replace(/^\uFEFF/, "");
   if (key.kind === "toml-table-key") {
-    const servers = parseCodexConfig(text)?.mcp_servers;
-    const table = isTable(servers) ? servers[key.table] : void 0;
+    const config = parseCodexConfig(text);
+    if (config === null) return "unparsable";
+    const servers = config.mcp_servers ?? {};
+    if (!isTable(servers)) return null;
+    if (!Object.hasOwn(servers, key.table)) return { present: false };
+    const table = servers[key.table];
     if (!isTable(table)) return null;
     return Object.hasOwn(table, "enabled") ? { present: true, value: table.enabled } : { present: false };
   }
@@ -10471,9 +10474,9 @@ function slotOf(read, key) {
   try {
     doc = JSON.parse(text);
   } catch {
-    return null;
+    return "unparsable";
   }
-  if (!isObject5(doc)) return null;
+  if (!isObject5(doc)) return "unparsable";
   if (!Object.hasOwn(doc, key.parent)) return { present: false };
   const parent = doc[key.parent];
   if (key.kind === "json-list-add") {
@@ -22761,16 +22764,21 @@ var TUNE_COPY = {
     },
     undo: "After applying, you can undo this with aq tune undo.",
     blocked: {
-      "unverified-version": "This {tool} version is outside the range this tool has verified, so it is not changed automatically. Change it yourself as described above.",
-      "file-missing": "The settings file does not exist, so it is not changed automatically. Change it yourself as described above.",
-      "file-unreadable": "The settings file could not be read, so it is not changed automatically. Change it yourself as described above.",
-      "not-regular": "The settings file or its folder is a link, so it is not changed automatically. Change it yourself as described above.",
-      "byte-order-mark": "The settings file starts with a byte order mark, so it is not changed automatically. Change it yourself as described above.",
-      "not-json-object": "The settings file is not standard JSON (JSON with comments is not), so it is not changed automatically. Change it yourself as described above.",
-      "parent-shape": "{parent} in the settings file is not in the expected shape, so it is not changed automatically. Change it yourself as described above.",
-      "value-shape": "The current value is not in the expected shape, so it is not changed automatically. Change it yourself as described above.",
-      "not-toml": "config.toml could not be parsed, so it is not changed automatically. Change it yourself as described above.",
-      "table-shape": "The [mcp_servers.{key}] table is not written as one multi-line table (it uses an inline table or dotted keys), so it is not changed automatically. Change it yourself as described above."
+      "unverified-version": "This {tool} version is outside the range this tool has verified, so it is not changed automatically.",
+      "file-missing": "The settings file does not exist, so it is not changed automatically.",
+      "file-unreadable": "The settings file could not be read now, so it is not changed automatically.",
+      "not-regular": "The settings file or its folder is a link, so it is not changed automatically.",
+      "byte-order-mark": "The settings file starts with a byte order mark, so it is not changed automatically.",
+      "not-json-object": "The settings file is not standard JSON (JSON with comments is not), so it is not changed automatically.",
+      "parent-shape": "{parent} in the settings file is not in the expected shape, so it is not changed automatically.",
+      "value-shape": "The current value is not in the expected shape, so it is not changed automatically.",
+      "not-toml": "config.toml could not be parsed, so it is not changed automatically.",
+      "table-shape": "The [mcp_servers.{key}] table is not written as one multi-line table (it uses an inline table or dotted keys), so it is not changed automatically."
+    },
+    byHand: {
+      apply: "Change it yourself as described above.",
+      unreadable: "Plan again in a moment, or change it yourself as described above.",
+      undo: "Change it back yourself to the value before the apply."
     },
     notices: {
       not_saved: "This plan was not saved, so it cannot be applied. To apply it, run aq tune plan again without --no-save.",
@@ -22797,16 +22805,21 @@ var TUNE_COPY = {
     },
     undo: "\uC801\uC6A9\uD55C \uB4A4 aq tune undo\uB85C \uB418\uB3CC\uB9B4 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
     blocked: {
-      "unverified-version": "{tool}\uC758 \uBC84\uC804\uC774 \uC774 \uB3C4\uAD6C\uAC00 \uD655\uC778\uD55C \uBC94\uC704 \uBC16\uC774\uB77C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
-      "file-missing": "\uC124\uC815 \uD30C\uC77C\uC774 \uC5C6\uC5B4 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
-      "file-unreadable": "\uC124\uC815 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
-      "not-regular": "\uC124\uC815 \uD30C\uC77C\uC774\uB098 \uADF8 \uD3F4\uB354\uAC00 \uB9C1\uD06C\uB77C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
-      "byte-order-mark": "\uC124\uC815 \uD30C\uC77C\uC774 \uBC14\uC774\uD2B8 \uC21C\uC11C \uD45C\uC2DC\uB85C \uC2DC\uC791\uD574 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
-      "not-json-object": "\uC124\uC815 \uD30C\uC77C\uC774 \uD45C\uC900 JSON\uC774 \uC544\uB2C8\uC5B4\uC11C(\uC8FC\uC11D\uC774 \uB4E0 JSON\uB3C4 \uADF8\uB807\uC2B5\uB2C8\uB2E4) \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
-      "parent-shape": "\uC124\uC815 \uD30C\uC77C\uC758 {parent}\uAC00 \uC608\uC0C1\uD55C \uAF34\uC774 \uC544\uB2C8\uB77C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
-      "value-shape": "\uC9C0\uAE08 \uAC12\uC774 \uC608\uC0C1\uD55C \uAF34\uC774 \uC544\uB2C8\uB77C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
-      "not-toml": "config.toml\uC744 \uD480\uC9C0 \uBABB\uD574 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
-      "table-shape": "[mcp_servers.{key}] \uD45C\uAC00 \uBA38\uB9AC \uD558\uB098\uB85C \uC5EC\uB7EC \uC904\uC5D0 \uC801\uD600 \uC788\uC9C0 \uC54A\uC544(\uC778\uB77C\uC778 \uD45C\uB098 \uC810 \uC5F4\uC1E0\uB85C \uC801\uC740 \uAC83) \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694."
+      "unverified-version": "{tool}\uC758 \uBC84\uC804\uC774 \uC774 \uB3C4\uAD6C\uAC00 \uD655\uC778\uD55C \uBC94\uC704 \uBC16\uC774\uB77C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      "file-missing": "\uC124\uC815 \uD30C\uC77C\uC774 \uC5C6\uC5B4 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      "file-unreadable": "\uC124\uC815 \uD30C\uC77C\uC744 \uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD574 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      "not-regular": "\uC124\uC815 \uD30C\uC77C\uC774\uB098 \uADF8 \uD3F4\uB354\uAC00 \uB9C1\uD06C\uB77C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      "byte-order-mark": "\uC124\uC815 \uD30C\uC77C\uC774 \uBC14\uC774\uD2B8 \uC21C\uC11C \uD45C\uC2DC\uB85C \uC2DC\uC791\uD574 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      "not-json-object": "\uC124\uC815 \uD30C\uC77C\uC774 \uD45C\uC900 JSON\uC774 \uC544\uB2C8\uC5B4\uC11C(\uC8FC\uC11D\uC774 \uB4E0 JSON\uB3C4 \uADF8\uB807\uC2B5\uB2C8\uB2E4) \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      "parent-shape": "\uC124\uC815 \uD30C\uC77C\uC758 {parent}\uAC00 \uC608\uC0C1\uD55C \uAF34\uC774 \uC544\uB2C8\uB77C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      "value-shape": "\uC9C0\uAE08 \uAC12\uC774 \uC608\uC0C1\uD55C \uAF34\uC774 \uC544\uB2C8\uB77C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      "not-toml": "config.toml\uC744 \uD480\uC9C0 \uBABB\uD574 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      "table-shape": "[mcp_servers.{key}] \uD45C\uAC00 \uBA38\uB9AC \uD558\uB098\uB85C \uC5EC\uB7EC \uC904\uC5D0 \uC801\uD600 \uC788\uC9C0 \uC54A\uC544(\uC778\uB77C\uC778 \uD45C\uB098 \uC810 \uC5F4\uC1E0\uB85C \uC801\uC740 \uAC83) \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4."
+    },
+    byHand: {
+      apply: "\uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
+      unreadable: "\uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uACC4\uD68D\uD558\uAC70\uB098, \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
+      undo: "\uC801\uC6A9\uD558\uAE30 \uC804 \uAC12\uC73C\uB85C \uC9C1\uC811 \uB418\uB3CC\uB9AC\uC138\uC694."
     },
     notices: {
       not_saved: "\uC800\uC7A5\uD558\uC9C0 \uC54A\uC740 \uACC4\uD68D\uC774\uB77C \uC801\uC6A9\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. \uC801\uC6A9\uD558\uB824\uBA74 --no-save \uC5C6\uC774 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
@@ -22844,9 +22857,11 @@ function keyText(key) {
       return /^[A-Za-z0-9_-]+$/.test(key.table) ? key.table : tomlString(key.table);
   }
 }
-function blockedText(block, key, tool, lang) {
+function blockedText(block, key, tool, kind, lang) {
+  const { blocked, byHand } = TUNE_COPY[lang];
   const parent = key.kind === "toml-table-key" ? "mcp_servers" : key.parent;
-  return fill(TUNE_COPY[lang].blocked[block], { tool: TOOL_NAMES[tool][lang], parent, key: keyText(key) });
+  const reason = fill(blocked[block], { tool: TOOL_NAMES[tool][lang], parent, key: keyText(key) });
+  return `${reason} ${kind === "undo" ? byHand.undo : block === "file-unreadable" ? byHand.unreadable : byHand.apply}`;
 }
 function tuneItemText(item2, lang) {
   const copy2 = TUNE_COPY[lang];
@@ -22856,7 +22871,7 @@ function tuneItemText(item2, lang) {
     title: fill(copy2.title[item2.unit], { name: item2.target }),
     change: fill(copy2.change[item2.unit], { file: item2.file, key, current }),
     impact: fill(copy2.impact[item2.unit], impactValues(item2)),
-    blocked: item2.blocked === null ? null : blockedText(item2.blocked, item2.key, item2.tool, lang),
+    blocked: item2.blocked === null ? null : blockedText(item2.blocked, item2.key, item2.tool, "apply", lang),
     undo: item2.blocked === null ? copy2.undo : null
   };
 }
@@ -22886,19 +22901,22 @@ var WORK_COPY = {
     notApplied: {
       "no-longer-candidate": "Not changed because it is no longer a candidate when judged again. Plan again.",
       "not-judged": "Not changed because some records or setup could not be read now, so whether it is still unused was not checked. Apply it again in a moment.",
+      unreadable: "Not changed because the settings file could not be read now. Try again in a moment.",
       "record-unsaved": "Not changed because the tune-up record could not be saved first. Try again in a moment.",
       "plan-differs": "Not changed because the place or value differs from the plan now. Plan again.",
       "changed-since-plan": "Not changed because the file changed after the plan. Plan again.",
-      "changed-before-write": "Not changed because the file changed just before the write. Plan again.",
       "already-set": "Not changed because it already has that value.",
       "changed-since-apply": "Not overwritten because the value changed after the apply. Look at the current value and decide yourself.",
       "not-written": "Nothing to undo because this item was not applied.",
       "interrupted": "The run was interrupted before the change, so it is recorded as not applied."
     },
+    changedBeforeWrite: {
+      apply: "Not changed because the file changed just before the write. Plan again.",
+      undo: "Not changed because the file changed just before the write. Undo it again."
+    },
     writeFailed: "The file could not be replaced ({code}).",
     notices: {
       reconciled: "Reconciled {count} unfinished tune {count:run|runs} with the files.",
-      overwritten: "Another program wrote {path} again after the change. Check it with aq tune verify.",
       "record-unsaved": "The tune-up record could not be saved ({code}). The settings files are as described above, and the next tune command brings the record up to date.",
       replan: "Some items were not changed. Plan again with aq tune plan.",
       "new-session": "Claude Code sessions that are already open may not pick this up. Check in a new session.",
@@ -22906,12 +22924,23 @@ var WORK_COPY = {
       "practice-unknown": "Practical exam records could not be told apart from your usual use, so whether it is still off is not checked yet. Check again after the exam records are sorted out.",
       unjudged: "{tool}: some records or setup could not be read, so whether another settings layer turns it back on was not checked. The checkup report shows what was not read."
     },
+    rewritten: {
+      overwritten: {
+        apply: "Another program wrote {path} again after the change. Check it with aq tune verify.",
+        undo: "Another program wrote {path} again after the undo. Check the current settings."
+      },
+      unread: {
+        apply: "{path} was changed but could not be read again right after, so whether the change is still in place was not checked. Check it with aq tune verify in a moment.",
+        undo: "{path} was changed back but could not be read again right after, so whether that is still in place was not checked. Check the current settings in a moment."
+      }
+    },
     verify: {
       ok: "Still off.",
       changed: "The value changed after the apply. Check the current settings.",
       still: "The file still has the value, but it is still on when judged again. Another settings layer, such as a project's settings, may turn it back on.",
       unknown: "The file still has the value, but whether it is off could not be checked this time.",
-      unread: "The settings file could not be read now, so it was not checked. Check again in a moment."
+      unreadable: "The settings file could not be read now, so it was not checked. Check again in a moment.",
+      unparsable: "The settings file could not be parsed, so it was not checked. Fix the file, then check again."
     }
   },
   ko: {
@@ -22925,19 +22954,22 @@ var WORK_COPY = {
     notApplied: {
       "no-longer-candidate": "\uB2E4\uC2DC \uD310\uC815\uD558\uB2C8 \uB354\uB294 \uD6C4\uBCF4\uAC00 \uC544\uB2C8\uC5B4\uC11C \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       "not-judged": "\uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD55C \uAE30\uB85D\uC774\uB098 \uC14B\uD305\uC774 \uC788\uC5B4 \uC5EC\uC804\uD788 \uC548 \uC4F0\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uC801\uC6A9\uD558\uC138\uC694.",
+      unreadable: "\uC124\uC815 \uD30C\uC77C\uC744 \uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD558\uC138\uC694.",
       "record-unsaved": "\uC791\uC5C5 \uAE30\uB85D\uC744 \uBA3C\uC800 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD558\uC138\uC694.",
       "plan-differs": "\uACC4\uD68D\uD55C \uB4A4 \uBC14\uAFC0 \uC790\uB9AC\uB098 \uAC12\uC774 \uB2EC\uB77C\uC838 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       "changed-since-plan": "\uACC4\uD68D\uD55C \uB4A4 \uD30C\uC77C\uC774 \uBC14\uB00C\uC5B4 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
-      "changed-before-write": "\uBC14\uAFB8\uAE30 \uBC14\uB85C \uC55E\uC5D0\uC11C \uD30C\uC77C\uC774 \uBC14\uB00C\uC5B4 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       "already-set": "\uC774\uBBF8 \uADF8 \uAC12\uC774\uB77C \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4.",
       "changed-since-apply": "\uC801\uC6A9\uD55C \uB4A4 \uADF8 \uAC12\uC774 \uBC14\uB00C\uC5B4 \uB36E\uC5B4\uC4F0\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC9C0\uAE08 \uAC12\uC744 \uBCF4\uACE0 \uC9C1\uC811 \uC815\uD558\uC138\uC694.",
       "not-written": "\uC801\uC6A9\uB418\uC9C0 \uC54A\uC740 \uD56D\uBAA9\uC774\uB77C \uB418\uB3CC\uB9B4 \uAC83\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.",
       "interrupted": "\uBC14\uAFB8\uAE30 \uC804\uC5D0 \uB04A\uAE34 \uC791\uC5C5\uC774\uB77C \uC801\uC6A9 \uC548 \uB428\uC73C\uB85C \uB9DE\uCDC4\uC2B5\uB2C8\uB2E4."
     },
+    changedBeforeWrite: {
+      apply: "\uBC14\uAFB8\uAE30 \uBC14\uB85C \uC55E\uC5D0\uC11C \uD30C\uC77C\uC774 \uBC14\uB00C\uC5B4 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
+      undo: "\uBC14\uAFB8\uAE30 \uBC14\uB85C \uC55E\uC5D0\uC11C \uD30C\uC77C\uC774 \uBC14\uB00C\uC5B4 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uB418\uB3CC\uB9AC\uC138\uC694."
+    },
     writeFailed: "\uD30C\uC77C\uC744 \uAC08\uC544 \uB07C\uC6B0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4({code}).",
     notices: {
       reconciled: "\uB05D\uB098\uC9C0 \uC54A\uC740 \uC815\uBE44 \uC791\uC5C5 {count}\uAC1C\uB97C \uC2E4\uC81C \uD30C\uC77C\uB85C \uB9DE\uCDC4\uC2B5\uB2C8\uB2E4.",
-      overwritten: "{path}\uB97C \uBC14\uAFBC \uB4A4 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC774 \uB2E4\uC2DC \uC37C\uC2B5\uB2C8\uB2E4. aq tune verify\uB85C \uD655\uC778\uD558\uC138\uC694.",
       "record-unsaved": "\uC791\uC5C5 \uAE30\uB85D\uC744 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4({code}). \uC124\uC815 \uD30C\uC77C\uC740 \uC704\uC5D0 \uC801\uC740 \uB300\uB85C\uC774\uACE0, \uAE30\uB85D\uC740 \uB2E4\uC74C \uC815\uBE44 \uBA85\uB839\uC774 \uB9DE\uCDA5\uB2C8\uB2E4.",
       replan: "\uBC14\uAFB8\uC9C0 \uC54A\uC740 \uD56D\uBAA9\uC774 \uC788\uC2B5\uB2C8\uB2E4. aq tune plan\uC73C\uB85C \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       "new-session": "Claude Code\uB294 \uC9C0\uAE08 \uB5A0 \uC788\uB294 \uC138\uC158\uC5D0\uB294 \uBC14\uB85C \uC801\uC6A9\uB418\uC9C0 \uC54A\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC0C8 \uC138\uC158\uC5D0\uC11C \uD655\uC778\uD558\uC138\uC694.",
@@ -22945,12 +22977,23 @@ var WORK_COPY = {
       "practice-unknown": "\uC2E4\uC804 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uD3C9\uC18C \uC0AC\uC6A9\uC744 \uAC00\uB974\uC9C0 \uBABB\uD574 \uAEBC\uC9C4 \uCC44\uC778\uC9C0 \uC544\uC9C1 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC2DC\uD5D8 \uAE30\uB85D\uC774 \uC815\uB9AC\uB41C \uB4A4 \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694.",
       unjudged: "{tool}\uC758 \uAE30\uB85D\uC774\uB098 \uC14B\uD305 \uAC00\uC6B4\uB370 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uB2E4\uB978 \uC124\uC815 \uCE35\uC5D0\uC11C\uB3C4 \uAEBC\uC838 \uC788\uB294\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uBB34\uC5C7\uC778\uC9C0\uB294 \uC810\uAC80 \uACB0\uACFC\uC5D0 \uB098\uC635\uB2C8\uB2E4."
     },
+    rewritten: {
+      overwritten: {
+        apply: "{path}\uB97C \uBC14\uAFBC \uB4A4 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC774 \uB2E4\uC2DC \uC37C\uC2B5\uB2C8\uB2E4. aq tune verify\uB85C \uD655\uC778\uD558\uC138\uC694.",
+        undo: "{path}\uB97C \uB418\uB3CC\uB9B0 \uB4A4 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC774 \uB2E4\uC2DC \uC37C\uC2B5\uB2C8\uB2E4. \uC9C0\uAE08 \uC124\uC815\uC744 \uD655\uC778\uD558\uC138\uC694."
+      },
+      unread: {
+        apply: "{path}\uB97C \uBC14\uAFE8\uC9C0\uB9CC \uBC14\uB85C \uB2E4\uC2DC \uC77D\uC9C0 \uBABB\uD574 \uADF8\uB300\uB85C\uC778\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 aq tune verify\uB85C \uD655\uC778\uD558\uC138\uC694.",
+        undo: "{path}\uB97C \uB418\uB3CC\uB838\uC9C0\uB9CC \uBC14\uB85C \uB2E4\uC2DC \uC77D\uC9C0 \uBABB\uD574 \uADF8\uB300\uB85C\uC778\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uC9C0\uAE08 \uC124\uC815\uC744 \uD655\uC778\uD558\uC138\uC694."
+      }
+    },
     verify: {
       ok: "\uADF8\uB300\uB85C \uAEBC\uC838 \uC788\uC2B5\uB2C8\uB2E4.",
       changed: "\uBC14\uAFBC \uAC12\uC774 \uADF8 \uB4A4\uC5D0 \uB2EC\uB77C\uC84C\uC2B5\uB2C8\uB2E4. \uC9C0\uAE08 \uC124\uC815\uC744 \uD655\uC778\uD558\uC138\uC694.",
       still: "\uD30C\uC77C\uC5D0\uB294 \uADF8\uB300\uB85C\uC9C0\uB9CC \uB2E4\uC2DC \uD310\uC815\uD574\uB3C4 \uCF1C\uC838 \uC788\uC2B5\uB2C8\uB2E4. \uB2E4\uB978 \uC124\uC815 \uCE35(\uD504\uB85C\uC81D\uD2B8 \uC124\uC815 \uAC19\uC740 \uAC83)\uC774 \uB2E4\uC2DC \uCF1C\uACE0 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
       unknown: "\uD30C\uC77C\uC5D0\uB294 \uADF8\uB300\uB85C\uC9C0\uB9CC \uC774\uBC88\uC5D0\uB294 \uAEBC\uC84C\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.",
-      unread: "\uC124\uC815 \uD30C\uC77C\uC744 \uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD574 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694."
+      unreadable: "\uC124\uC815 \uD30C\uC77C\uC744 \uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD574 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694.",
+      unparsable: "\uC124\uC815 \uD30C\uC77C\uC758 \uB0B4\uC6A9\uC744 \uD574\uC11D\uD558\uC9C0 \uBABB\uD574 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uD30C\uC77C\uC744 \uACE0\uCE5C \uB4A4 \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694."
     }
   }
 };
@@ -22969,25 +23012,26 @@ function workItemText(item2, kind, lang) {
       return copy2.unknown;
     case "rejected":
       if (item2.reason === "practice-attribution-unknown") return copy2.practiceUnknown;
-      return isBlock(item2.reason) ? blockedText(item2.reason, item2.key, item2.tool, lang) : copy2.checkFailed;
+      return isBlock(item2.reason) ? blockedText(item2.reason, item2.key, item2.tool, kind, lang) : copy2.checkFailed;
     case "not_applied":
+      if (item2.reason === "changed-before-write") return copy2.changedBeforeWrite[kind];
       return isNotAppliedReason(item2.reason) ? copy2.notApplied[item2.reason] : fill(copy2.writeFailed, { code: item2.reason ?? "unknown" });
     case "planned":
     case "writing":
       return copy2.unknown;
   }
 }
-function workNoticeText(notice, lang) {
-  const lines2 = WORK_COPY[lang].notices;
+function workNoticeText(notice, kind, lang) {
+  const { notices: lines2, rewritten } = WORK_COPY[lang];
   if (notice.kind === "reconciled") return fill(lines2.reconciled, { count: notice.count });
-  if (notice.kind === "overwritten") return fill(lines2.overwritten, { path: notice.path });
+  if (notice.kind === "overwritten" || notice.kind === "unread") return fill(rewritten[notice.kind][kind], { path: notice.path });
   if (notice.kind === "record-unsaved") return fill(lines2["record-unsaved"], { code: notice.code });
   if (notice.kind === "unjudged") return fill(lines2.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
   return lines2[notice.kind];
 }
 function verifyText(result, lang) {
   const copy2 = WORK_COPY[lang].verify;
-  if (result.kept === null) return copy2.unread;
+  if (result.kept === null) return copy2[result.reason ?? "unreadable"];
   if (!result.kept) return copy2.changed;
   if (result.stillOn === null) return copy2.unknown;
   return result.stillOn ? copy2.still : copy2.ok;
@@ -23029,7 +23073,8 @@ async function judgeTune(options) {
     const context = { home, bundles: judged.skills, servers: judged.servers, versionOk: versionVerified(candidate.tool, highestMainVersion(input.summaries)) };
     items.push(tuneItem(candidate, context, reads.get(path)));
   }
-  return { items, reads, evaluation, input: gathered.input, attributionUnknown: gathered.practice.attribution === "unknown" };
+  const unreadRecords = gathered.tools.filter(({ read, codex }) => read.unreadableFiles.length + read.unreadableDirs.length + (codex?.skippedFiles.length ?? 0) > 0).map(({ tool }) => tool);
+  return { items, reads, evaluation, input: gathered.input, attributionUnknown: gathered.practice.attribution === "unknown", unreadRecords };
 }
 async function runTunePlan(options) {
   const now = options.now ?? Date.now;
@@ -23409,7 +23454,7 @@ async function runFiles(work, io, planned) {
     const read = await io.read(file.path);
     const fingerprint = fingerprintRead(read);
     if (fingerprint === void 0) {
-      await mark(items, "rejected", "file-unreadable");
+      await mark(items, "not_applied", "unreadable");
       continue;
     }
     file.before = fingerprint;
@@ -23421,17 +23466,18 @@ async function runFiles(work, io, planned) {
     for (const item2 of items) {
       const block = blockOf(read, item2.key);
       const slot = slotOf(read, item2.key);
-      if (block !== null || slot === null) {
-        item2.state = "rejected";
-        item2.reason = block ?? "parent-shape";
-      } else if (sameSlot(slot, item2.after)) {
+      const seen = typeof slot === "string" ? null : slot;
+      if (seen !== null && sameSlot(seen, item2.after)) {
         item2.state = "not_applied";
         item2.reason = "already-set";
-      } else if (planned === null && !sameSlot(slot, item2.before)) {
+      } else if (planned === null && seen !== null && !sameSlot(seen, item2.before)) {
         item2.state = "not_applied";
         item2.reason = "changed-since-apply";
+      } else if (block !== null || seen === null) {
+        item2.state = "rejected";
+        item2.reason = block ?? "parent-shape";
       } else {
-        if (planned !== null) item2.before = slot;
+        if (planned !== null) item2.before = seen;
         ready.push(item2);
       }
     }
@@ -23451,8 +23497,9 @@ async function runFiles(work, io, planned) {
       continue;
     }
     await io.beforeRecheck?.(file.path);
-    if (fingerprintRead(await io.read(file.path)) !== fingerprint) {
-      await mark(ready, "not_applied", "changed-before-write");
+    const again = fingerprintRead(await io.read(file.path));
+    if (again !== fingerprint) {
+      await mark(ready, "not_applied", again === void 0 ? "unreadable" : "changed-before-write");
       continue;
     }
     try {
@@ -23463,7 +23510,8 @@ async function runFiles(work, io, planned) {
     }
     await mark(ready, "written", null);
     await io.afterReplace?.(file.path);
-    if (fingerprintRead(await io.read(file.path)) !== file.candidate) notices2.push({ kind: "overwritten", path: file.path });
+    const after = fingerprintRead(await io.read(file.path));
+    if (after !== file.candidate) notices2.push({ kind: after === void 0 ? "unread" : "overwritten", path: file.path });
   }
   if (unsaved !== null && work.items.some((item2) => item2.state === "written")) notices2.push({ kind: "record-unsaved", code: unsaved });
   return notices2;
@@ -23516,7 +23564,7 @@ function noticesOf(work, engine, reconciled) {
 }
 function outcomeOf(options, started, work, notices2) {
   const now = options.now ?? Date.now;
-  const text = { items: Object.fromEntries(work.items.map((item2) => [item2.id, workItemText(item2, work.kind, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, options.lang)) };
+  const text = { items: Object.fromEntries(work.items.map((item2) => [item2.id, workItemText(item2, work.kind, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, work.kind, options.lang)) };
   return { work, run: { durationMs: now() - started, notices: notices2, text } };
 }
 async function runTuneApply(options) {
@@ -23590,6 +23638,10 @@ function stillOn(item2, judged) {
   const tool = judged.evaluation.tools.find((x) => x.tool === item2.tool);
   if (tool === void 0) return false;
   if (unjudged(judged, item2.tool, RULE_OF[item2.unit]) === "setup" || !tool.scored && item2.unit !== "A2") return null;
+  return foundOn(item2, tool, judged) || (reopenable(item2) && judged.unreadRecords.length > 0 ? null : false);
+}
+var reopenable = (item2) => item2.unit !== "A3";
+function foundOn(item2, tool, judged) {
   switch (item2.unit) {
     case "A1":
       return tool.skills.some((bundle) => bundle.enabled && bundle.positions.some((position) => position.recordNames.includes(item2.target)));
@@ -23614,9 +23666,9 @@ async function runTuneVerify(options) {
     const results = [];
     for (const item2 of target.items) {
       if (!isUndoable(item2)) continue;
-      const read = await readTarget(item2.file);
-      const slot = slotOf(read, item2.key);
-      const result = { id: item2.id, kept: read.status === "unreadable" ? null : slot !== null && sameSlot(slot, item2.after), stillOn: judged.attributionUnknown ? null : stillOn(item2, judged) };
+      const slot = slotOf(await readTarget(item2.file), item2.key);
+      const kept = typeof slot === "string" ? { kept: null, reason: slot } : { kept: slot !== null && sameSlot(slot, item2.after) };
+      const result = { id: item2.id, ...kept, stillOn: judged.attributionUnknown ? null : stillOn(item2, judged) };
       if (result.kept && result.stillOn === false) item2.state = "verified";
       results.push(result);
     }
@@ -23625,10 +23677,11 @@ async function runTuneVerify(options) {
     if (unsaved !== null) notices2.push({ kind: "record-unsaved", code: unsaved });
     if (judged.attributionUnknown) notices2.push({ kind: "practice-unknown" });
     else {
-      const unseen = target.items.filter((item2) => results.some((result) => result.id === item2.id && result.kept === true && result.stillOn === null) && unjudged(judged, item2.tool, RULE_OF[item2.unit]) !== null);
-      for (const tool of new Set(unseen.map((item2) => item2.tool))) notices2.push({ kind: "unjudged", tool });
+      const unseen = target.items.filter((item2) => results.some((result) => result.id === item2.id && result.kept === true && result.stillOn === null));
+      const unread4 = unseen.flatMap((item2) => [...unjudged(judged, item2.tool, RULE_OF[item2.unit]) === null ? [] : [item2.tool], ...reopenable(item2) ? judged.unreadRecords : []]);
+      for (const tool of new Set(unread4)) notices2.push({ kind: "unjudged", tool });
     }
-    const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, options.lang)) };
+    const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, target.kind, options.lang)) };
     return { work: target, run: { durationMs: now() - started, results, notices: notices2, text } };
   });
 }

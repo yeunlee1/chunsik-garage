@@ -54,6 +54,8 @@ export interface Judged {
   input: EvaluationInput;
   /** 2교시 시험 기록의 귀속이 불명이면 후보를 적용하지 않고 확인도 끝내지 않는다 */
   attributionUnknown: boolean;
+  /** 기록 가운데 열지 못한 것이 있는 도구. 프로젝트의 설정은 세 도구의 기록에 남은 작업 폴더에서만 읽으므로, 이때는 보지 못한 프로젝트가 있을 수 있다 */
+  unreadRecords: ToolId[];
 }
 
 /** 정비가 끄는 단위마다 안 쓰는지를 판정하는 규칙 */
@@ -103,7 +105,9 @@ export async function judgeTune(options: JudgeOptions): Promise<Judged> {
     const context = { home, bundles: judged.skills, servers: judged.servers, versionOk: versionVerified(candidate.tool, highestMainVersion(input.summaries)) };
     items.push(tuneItem(candidate, context, reads.get(path)!));
   }
-  return { items, reads, evaluation, input: gathered.input, attributionUnknown: gathered.practice.attribution === "unknown" };
+  // 웹 채팅의 내보내기는 읽지 않는다. 작업 폴더가 없어 프로젝트를 알려 주지 않는다
+  const unreadRecords = gathered.tools.filter(({ read, codex }) => read.unreadableFiles.length + read.unreadableDirs.length + (codex?.skippedFiles.length ?? 0) > 0).map(({ tool }) => tool);
+  return { items, reads, evaluation, input: gathered.input, attributionUnknown: gathered.practice.attribution === "unknown", unreadRecords };
 }
 
 export async function runTunePlan(options: TunePlanOptions): Promise<TunePlanOutcome> {

@@ -12,14 +12,17 @@ interface Parts {
   reasons?: { E5?: string; E6?: string };
   scored?: boolean;
   complete?: boolean;
+  /** 기록 가운데 열지 못한 것이 있는 도구 */
+  unreadRecords?: string[];
 }
-const judged = (tool: "claude-code" | "codex", { servers = [], skills = [], plugins = [], reasons = {}, scored = true, complete = true }: Parts): JudgedArg =>
+const judged = (tool: "claude-code" | "codex", { servers = [], skills = [], plugins = [], reasons = {}, scored = true, complete = true, unreadRecords = [] }: Parts): JudgedArg =>
   ({
     evaluation: {
       tools: [{ tool, scored, skills, servers }],
       findings: (["E5", "E6"] as const).map((ruleId) => ({ ruleId, tools: scored ? [{ tool, reason: reasons[ruleId] ?? null }] : [] })),
     },
     input: { tools: [{ tool, complete: { skills: complete, mcp: complete }, setup: { plugins } }] },
+    unreadRecords,
   }) as unknown as JudgedArg;
 const server = (name: string, scope: string, enabled: boolean) => ({ server: { name, scope, enabled } });
 
@@ -51,6 +54,20 @@ describe("확인의 켜짐 판단", () => {
     expect(stillOn(codexDb, judged("codex", { reasons: { E6: "unreadable" } }))).toBeNull();
     // 그 도구가 이 PC에 없으면 판정할 것이 없다
     expect(stillOn(codexDb, judged("claude-code", {}))).toBe(false);
+  });
+});
+
+describe("열지 못한 기록이 있을 때의 켜짐 판단", () => {
+  it("어느 도구의 것이든 열지 못한 기록이 있으면 다시 켠 프로젝트를 못 보았을 수 있어, 켜진 곳을 찾지 못한 것만으로 꺼졌다고 하지 않는다(null). 찾은 것은 그대로 켜진 것이고, 막는 목록은 어느 층에서도 풀리지 않아 꺼진 것이다", () => {
+    const skill = { unit: "A1", tool: "claude-code", target: "idle" } as const;
+    const plugin = { unit: "A2", tool: "claude-code", target: "p@m" } as const;
+    const db = { unit: "A3", tool: "claude-code", target: "db" } as const;
+    const codexDb = { unit: "A4", tool: "codex", target: "db" } as const;
+    for (const unreadRecords of [["claude-code"], ["codex"], ["gemini"]]) {
+      expect([skill, plugin, db].map((item) => stillOn(item, judged("claude-code", { unreadRecords })))).toEqual([null, null, false]);
+      expect(stillOn(codexDb, judged("codex", { unreadRecords }))).toBeNull();
+      expect(stillOn(codexDb, judged("codex", { unreadRecords, servers: [server("db", "project", true)] }))).toBe(true);
+    }
   });
 });
 

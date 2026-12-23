@@ -1,5 +1,5 @@
 // 파일마다의 적용과 되돌리기를 임시 폴더의 설정 파일로 시험한다. 다른 프로그램의 끼어듦은 적용 함수가 받는 자리로 흉내 낸다(설계 16.3, 16.5, 16.6, 「6단계 2부 계획 전 결정」 5·8·12번)
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { replaceSetting, runFiles, type EngineIo } from "../../src/tune/engine.ts";
@@ -105,6 +105,24 @@ describe("적용", () => {
     expect(await readFile(settings, "utf8")).toBe(SETTINGS);
   });
 
+  it("파일을 지금 읽지 못한 것은 바뀐 것이 아니다. 바꾸기 전이면 바꾸지 않고, 바꾼 뒤면 바꿨다고 하되 다시 보지 못했다고 알린다", async () => {
+    const unreadAt = (nth: number): EngineIo["read"] => {
+      let count = 0;
+      return async (path) => (++count === nth ? { status: "unreadable" } : readTarget(path));
+    };
+    for (const nth of [1, 2]) {
+      await put(settings, SETTINGS);
+      const work = workOf([skillItem(settings)]);
+      expect(await runFiles(work, io({ read: unreadAt(nth) }), await plannedOf(settings))).toEqual([]);
+      expect([work.items[0]!.state, work.items[0]!.reason]).toEqual(["not_applied", "unreadable"]);
+      expect(await readFile(settings, "utf8")).toBe(SETTINGS);
+    }
+    const work = workOf([skillItem(settings)]);
+    expect(await runFiles(work, io({ read: unreadAt(3) }), await plannedOf(settings))).toEqual([{ kind: "unread", path: settings }]);
+    expect(work.items[0]!.state).toBe("written");
+    expect(await readFile(settings, "utf8")).toContain('"idle": "off"');
+  });
+
   it("그 바이트로 고칠 수 없는 항목만 거절하고 같은 파일의 다른 항목은 계속한다. 이미 쓸 값이면 바꾸지 않는다", async () => {
     await put(settings, '{\n  "skillOverrides": {\n    "idle": 3,\n    "done": "off"\n  }\n}\n');
     const done = skillItem(settings, { id: "A1:claude-code:done", target: "done", key: { kind: "json-entry", parent: "skillOverrides", name: "done" } });
@@ -185,5 +203,28 @@ describe("되돌리기(16.6)", () => {
     await runFiles(undo, io(), null);
     expect([undo.items[0]!.state, undo.items[0]!.reason]).toEqual(["not_applied", "already-set"]);
     expect(await readFile(settings, "utf8")).toBe(original);
+  });
+
+  it("자동으로 고치지 않는 꼴이어도 쓸 것이 없으면 거절하지 않는다. 값이 이미 원래대로면 이미 그 값, 그 뒤에 바뀌었으면 바뀜이다", async () => {
+    const undo = async (item: WorkItem) => {
+      const work = workOf([{ ...item, before: item.after, after: item.before }], "undo");
+      await runFiles(work, io(), null);
+      return [work.items[0]!.state, work.items[0]!.reason];
+    };
+    const absent = { before: { present: false } } as const;
+    const BOM = "\uFEFF";
+    await put(settings, `${BOM}{ "skillOverrides": {} }`);
+    expect(await undo(skillItem(settings, absent))).toEqual(["not_applied", "already-set"]);
+    expect(await undo(denyItem(settings))).toEqual(["not_applied", "already-set"]);
+    expect(await undo(skillItem(settings, { before: { present: true, value: "on" } }))).toEqual(["not_applied", "changed-since-apply"]);
+    // 끈 값이 그대로면 고쳐야 하므로 거절한다
+    await put(settings, `${BOM}{ "skillOverrides": { "idle": "off" } }`);
+    expect(await undo(skillItem(settings, absent))).toEqual(["rejected", "byte-order-mark"]);
+    // 서버나 config.toml을 통째로 지웠으면 enabled도 원래처럼 없다
+    await put(config, '[mcp_servers.other]\ncommand = "x"\n');
+    expect(await undo(serverItem(config, absent))).toEqual(["not_applied", "already-set"]);
+    expect(await undo(serverItem(config, { before: { present: true, value: true } }))).toEqual(["not_applied", "changed-since-apply"]);
+    await rm(config);
+    expect(await undo(serverItem(config, absent))).toEqual(["not_applied", "already-set"]);
   });
 });

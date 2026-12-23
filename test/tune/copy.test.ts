@@ -2,8 +2,9 @@
 import { describe, expect, it } from "vitest";
 import { slots } from "../../src/core/copy/format.ts";
 import { parseCodexConfig } from "../../src/scan/codex-config.ts";
-import { TUNE_COPY, tuneItemText, tuneNoticeText } from "../../src/tune/copy.ts";
+import { TUNE_COPY, tuneItemText, tuneNoticeText, workItemText, workNoticeText } from "../../src/tune/copy.ts";
 import type { TuneBlock, TuneItem } from "../../src/tune/items.ts";
+import type { TuneWork } from "../../src/tune/work.ts";
 
 const FILE = "/home/u/.claude/settings.json";
 const item = (input: Partial<TuneItem> = {}): TuneItem => ({
@@ -48,6 +49,9 @@ describe("항목의 문장", () => {
   it("자동으로 고칠 수 없는 항목은 그 까닭을 말하고 되돌리는 법은 없다", () => {
     const blocked = tuneItemText(item({ blocked: "not-json-object" }), "ko");
     expect([blocked.blocked, blocked.undo]).toEqual(["설정 파일이 표준 JSON이 아니어서(주석이 든 JSON도 그렇습니다) 자동으로 고치지 않습니다. 위에 적은 대로 직접 바꾸세요.", null]);
+    // 잠깐 쥐여 있던 파일이면 다시 계획하는 것으로 풀린다
+    expect(tuneItemText(item({ blocked: "file-unreadable" }), "ko").blocked).toBe("설정 파일을 지금 읽지 못해 자동으로 고치지 않습니다. 잠시 뒤 다시 계획하거나, 위에 적은 대로 직접 바꾸세요.");
+    expect(tuneItemText(item({ blocked: "file-unreadable" }), "en").blocked).toBe("The settings file could not be read now, so it is not changed automatically. Plan again in a moment, or change it yourself as described above.");
     expect(tuneItemText(item({ blocked: "unverified-version" }), "ko").blocked).toBe("Claude Code의 버전이 이 도구가 확인한 범위 밖이라 자동으로 고치지 않습니다. 위에 적은 대로 직접 바꾸세요.");
     expect(tuneItemText(item({ blocked: "parent-shape" }), "en").blocked).toBe("skillOverrides in the settings file is not in the expected shape, so it is not changed automatically. Change it yourself as described above.");
   });
@@ -59,6 +63,12 @@ describe("항목의 문장", () => {
         const text = tuneItemText(item({ blocked: block }), lang).blocked!;
         expect(text, `${lang} ${block}`).toMatch(/[.!?]$/);
         expect(slots(text)).toEqual([]);
+        // 계획의 문장은 앞에 적은 바꾸는 법을 가리킨다. 되돌리기에서 그 말을 하면 다시 끄라는 뜻이 된다
+        expect(text.includes(lang === "ko" ? "위에 적은 대로" : "as described above"), `${lang} ${block}`).toBe(true);
+        const did = (kind: TuneWork["kind"]) => workItemText({ ...item(), state: "rejected", reason: block, before: { present: false }, after: { present: true, value: "off" } }, kind, lang);
+        const undo = did("undo");
+        expect(undo, `${lang} ${block}`).toMatch(lang === "ko" ? /않습니다\. 적용하기 전 값으로 직접 되돌리세요\.$/ : /automatically\. Change it back yourself to the value before the apply\.$/);
+        expect(did("apply")).toBe(text);
       }
       for (const unit of ["A1", "A2", "A3", "A4"] as const) expect(TUNE_COPY[lang].title[unit]).toMatch(/: \{name\}$/);
     }
@@ -99,6 +109,21 @@ describe("설정 글의 이름(6단계 1부 구현 검증)", () => {
     const entry = /목록에 (\{ .+ \}) 항목을/.exec(tuneItemText(a3, "ko").change)![1]!;
     expect(JSON.parse(entry)).toEqual({ serverName: "a\\b" });
     expect(tuneItemText(item(), "en").change).toBe(`In ${FILE}, set "idle" under skillOverrides to "off" (now not set).`);
+  });
+});
+
+describe("되돌리기의 문장", () => {
+  it("되돌리기에서 나올 수 있는 까닭과 알림은 계획·적용·확인을 다시 하라고 하지 않는다. 적용의 문장은 그대로다", () => {
+    const REASONS = ["unreadable", "record-unsaved", "changed-before-write", "already-set", "changed-since-apply", "not-written", "interrupted", ...BLOCKS];
+    const NOTICES = [{ kind: "overwritten", path: FILE }, { kind: "unread", path: FILE }, { kind: "record-unsaved", code: "EBUSY" }, { kind: "reconciled", count: 1 }, { kind: "new-session" }, { kind: "restart-codex" }] as const;
+    const did = (reason: string, kind: TuneWork["kind"], lang: "en" | "ko") =>
+      workItemText({ ...item(), state: (BLOCKS as readonly string[]).includes(reason) ? "rejected" : "not_applied", reason, before: { present: false }, after: { present: true, value: "off" } }, kind, lang);
+    for (const [lang, wrong] of [["ko", /계획하|다시 적용|aq tune (plan|apply|verify)/], ["en", /[Pp]lan again|[Aa]pply it again|aq tune (plan|apply|verify)/]] as const) {
+      for (const reason of REASONS) expect(did(reason, "undo", lang), `${lang} ${reason}`).not.toMatch(wrong);
+      for (const notice of NOTICES) expect(workNoticeText(notice, "undo", lang), `${lang} ${notice.kind}`).not.toMatch(wrong);
+      expect(did("changed-before-write", "apply", lang)).toMatch(wrong);
+      expect(NOTICES.slice(0, 2).map((notice) => wrong.test(workNoticeText(notice, "apply", lang)))).toEqual([true, true]);
+    }
   });
 });
 

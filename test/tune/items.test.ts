@@ -166,7 +166,7 @@ describe("표 이름의 따옴표와 이스케이프(6단계 1부 구현 검증)
 });
 
 describe("지금 자리와 다시 보는 까닭(6단계 2부)", () => {
-  it("그 자리의 지금 상태를 읽는다. 목록은 이 도구가 더하는 항목이 있는지이고, 풀리지 않거나 부모의 꼴이 다르면 null이다", () => {
+  it("그 자리의 지금 상태를 읽는다. 목록은 이 도구가 더하는 항목이 있는지이고, 부모의 꼴이 다르면 null이며, 읽지 못했거나 풀리지 않으면 그렇다고 한다", () => {
     const skillKey = { kind: "json-entry", parent: "skillOverrides", name: "idle" } as const;
     const denyKey = { kind: "json-list-add", parent: "deniedMcpServers", entry: { serverName: "db" } } as const;
     const tomlKey = { kind: "toml-table-key", table: "db", key: "enabled" } as const;
@@ -174,13 +174,17 @@ describe("지금 자리와 다시 보는 까닭(6단계 2부)", () => {
     expect(slotOf(ok('{"x": 1}'), skillKey)).toEqual({ present: false });
     expect(slotOf({ status: "missing", folder: true }, skillKey)).toEqual({ present: false });
     expect(slotOf(ok('{"skillOverrides": []}'), skillKey)).toBeNull();
-    expect(slotOf(ok("{"), skillKey)).toBeNull();
+    for (const text of ["{", "", "[]", '"x"', "null"]) expect(slotOf(ok(text), skillKey), text).toBe("unparsable");
+    expect(slotOf(ok('\uFEFF{"skillOverrides": {"idle": "off"}}'), skillKey)).toEqual({ present: true, value: "off" });
     expect(slotOf(ok('{"deniedMcpServers": [{"serverName": "db"}]}'), denyKey)).toEqual({ present: true });
     expect(slotOf(ok('{"deniedMcpServers": [{"serverName": "db", "x": 1}]}'), denyKey)).toEqual({ present: false });
     expect(slotOf(ok('[mcp_servers.db]\nenabled = false\n'), tomlKey)).toEqual({ present: true, value: false });
     expect(slotOf(ok('[mcp_servers.db]\ncommand = "x"\n'), tomlKey)).toEqual({ present: false });
-    expect(slotOf(ok('[mcp_servers.other]\ncommand = "x"\n'), tomlKey)).toBeNull();
-    expect(slotOf({ status: "unreadable" }, tomlKey)).toBeNull();
+    for (const text of ['[mcp_servers.other]\ncommand = "x"\n', 'model = "x"\n', ""]) expect(slotOf(ok(text), tomlKey), text).toEqual({ present: false });
+    for (const text of ['mcp_servers = "x"\n', '[mcp_servers]\ndb = "x"\n']) expect(slotOf(ok(text), tomlKey), text).toBeNull();
+    expect(slotOf(ok("\uFEFF[mcp_servers.db]\nenabled = false\n"), tomlKey)).toEqual({ present: true, value: false });
+    expect(slotOf(ok("[[["), tomlKey)).toBe("unparsable");
+    expect(slotOf({ status: "unreadable" }, tomlKey)).toBe("unreadable");
   });
 
   it("바꾸기 바로 앞에서 그 바이트로 고칠 수 없는 까닭을 다시 본다", () => {

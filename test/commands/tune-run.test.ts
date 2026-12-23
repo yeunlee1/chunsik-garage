@@ -1,12 +1,14 @@
 // aq tune apply·verify·undo를 임시 홈 폴더로 시험한다. 점검이 관측 기록을 남긴 뒤 계획하고, 그 계획대로 바꾸고, 확인하고, 되돌린다(설계 7.4, 16.4~16.7, 「6단계 2부 계획 전 결정」)
-import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as zstdModule from "../../src/adapters/codex/zstd.ts";
 import { runCheckup, type CheckupOptions } from "../../src/commands/checkup.ts";
 import { runTunePlan } from "../../src/commands/tune-plan.ts";
 import { runTuneApply, runTuneUndo, runTuneVerify, type TuneRunOptions } from "../../src/commands/tune-run.ts";
 import { fingerprintOf } from "../../src/tune/items.ts";
 import { practiceDir } from "../../src/practice/state.ts";
+import { writeWebExports } from "../../src/state/web-exports.ts";
 import { loadWork, saveWork, takeLock } from "../../src/tune/work.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
 import { makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
@@ -190,10 +192,139 @@ describe("셋팅을 지금 읽지 못할 때", () => {
 
     const openSettings = await seal(settings);
     const unread = await runTuneVerify({ ...run(), workId });
-    expect(unread.run.results).toEqual([{ id: ITEM, kept: null, stillOn: null }]);
+    expect(unread.run.results).toEqual([{ id: ITEM, kept: null, reason: "unreadable", stillOn: null }]);
     expect(unread.run.text.items[ITEM]).toBe("설정 파일을 지금 읽지 못해 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.");
     await openSettings();
     expect((await runTuneVerify({ ...run(), workId })).run.results).toEqual([{ id: ITEM, kept: true, stillOn: false }]);
+  });
+});
+
+describe("바꾼 뒤 설정 파일의 꼴이 달라졌을 때", () => {
+  const BOM = "\uFEFF";
+
+  it("확인은 값으로 가른다. 바이트 순서 표시만 붙은 것은 그대로이고, 내용이 깨진 것은 달라졌다고 하지 않고 해석하지 못했다고 하며, 실제로 빠진 것만 달라졌다고 한다", async () => {
+    const { workId } = (await runTuneApply({ ...run(), planId: await planned(), itemIds: [ITEM] })).work;
+    const written = await readFile(settings, "utf8");
+    const seen = async (text: string) => {
+      await writeFile(settings, text);
+      const { run: result, work } = await runTuneVerify({ ...run(), workId });
+      return [result.results[0], result.text.items[ITEM], work.items[0]!.state];
+    };
+    const broken = [{ id: ITEM, kept: null, reason: "unparsable", stillOn: null }, "설정 파일의 내용을 해석하지 못해 확인하지 못했습니다. 파일을 고친 뒤 다시 확인하세요.", "written"];
+    for (const text of ["{", `${BOM}{`, "", `${written}// 메모\n`, "[]"]) expect(await seen(text), JSON.stringify(text)).toEqual(broken);
+    expect(await seen('{ "deniedMcpServers": {} }')).toEqual([{ id: ITEM, kept: false, stillOn: true }, "바꾼 값이 그 뒤에 달라졌습니다. 지금 설정을 확인하세요.", "written"]);
+    expect(await seen(written.replace("idle-db", "other-db"))).toEqual([{ id: ITEM, kept: false, stillOn: true }, "바꾼 값이 그 뒤에 달라졌습니다. 지금 설정을 확인하세요.", "written"]);
+    expect(await seen(`${BOM}${written}`)).toEqual([{ id: ITEM, kept: true, stillOn: false }, "그대로 꺼져 있습니다.", "verified"]);
+    expect(await seen(written)).toEqual([{ id: ITEM, kept: true, stillOn: false }, "그대로 꺼져 있습니다.", "verified"]);
+  });
+
+  it("되돌리기는 고칠 수 없는 꼴이면 까닭과 함께 적용하기 전 값으로 직접 되돌리라고 한다", async () => {
+    const { workId } = (await runTuneApply({ ...run(), planId: await planned(), itemIds: [ITEM] })).work;
+    const written = await readFile(settings, "utf8");
+    let count = 2;
+    const undo = async (text: string) => {
+      await writeFile(settings, text);
+      const { work, run: result } = await runTuneUndo({ ...run({ random: () => `00000${++count}` }), workId, itemIds: [] });
+      expect(await readFile(settings, "utf8")).toBe(text);
+      return [work.items[0]!.state, work.items[0]!.reason, result.text.items[ITEM]];
+    };
+    expect(await undo(`${BOM}${written}`)).toEqual(["rejected", "byte-order-mark", "설정 파일이 바이트 순서 표시로 시작해 자동으로 고치지 않습니다. 적용하기 전 값으로 직접 되돌리세요."]);
+    expect(await undo("{")).toEqual(["rejected", "not-json-object", "설정 파일이 표준 JSON이 아니어서(주석이 든 JSON도 그렇습니다) 자동으로 고치지 않습니다. 적용하기 전 값으로 직접 되돌리세요."]);
+    // 다시 고칠 수 있는 꼴이 되면 같은 작업을 되돌릴 수 있다
+    await writeFile(settings, written);
+    expect((await runTuneUndo({ ...run({ random: () => "000009" }), workId, itemIds: [] })).work.items[0]!.state).toBe("written");
+    expect(await readFile(settings, "utf8")).not.toContain("idle-db");
+  });
+
+  it("안내대로 직접 되돌려 놓았으면 파일의 꼴이 그대로여도 되돌린 것으로 적어, 번호 없는 되돌리기가 그 앞 정비로 간다", async () => {
+    const { workId } = (await runTuneApply({ ...run(), planId: await planned(), itemIds: [ITEM] })).work;
+    const written = await readFile(settings, "utf8");
+    let count = 2;
+    const undo = async (text: string) => {
+      await writeFile(settings, text);
+      return (await runTuneUndo({ ...run({ random: () => `00000${++count}` }), workId: null, itemIds: [] })).run.text.items[ITEM];
+    };
+    expect(await undo(`${BOM}${written}`)).toContain("적용하기 전 값으로 직접 되돌리세요.");
+    expect(await undo(`${BOM}${ORIGINAL}`)).toBe("이미 그 값이라 바꾸지 않았습니다.");
+    expect((await loadWork(stateDir, workId))!.items[0]!.state).toBe("undone");
+    await expect(undo(ORIGINAL)).rejects.toMatchObject({ code: "nothing-to-undo" });
+  });
+});
+
+describe("되돌리는 순간에 다른 프로그램이 같은 파일을 쓸 때", () => {
+  it("바꾸기 전이면 다시 되돌리라고 하고, 바꾼 뒤면 지금 설정을 보라고 한다. 되돌리기 번호로는 되지 않는 확인을 권하지 않는다", async () => {
+    const { workId } = (await runTuneApply({ ...run(), planId: await planned(), itemIds: [ITEM] })).work;
+    const written = await readFile(settings, "utf8");
+    let count = 2;
+    const undo = async (io: TuneRunOptions["io"]) => {
+      const { work, run: result } = await runTuneUndo({ ...run({ random: () => `00000${++count}`, io }), workId, itemIds: [] });
+      return { id: work.workId, item: result.text.items[ITEM], notice: result.text.notices[0] };
+    };
+    const rewrite = async (path: string): Promise<void> => writeFile(path, `${written}\n`);
+    expect(await undo({ beforeRecheck: rewrite })).toMatchObject({ item: "바꾸기 바로 앞에서 파일이 바뀌어 바꾸지 않았습니다. 다시 되돌리세요.", notice: undefined });
+    // 권한 대로 다시 하면 되돌려진다. 이번에는 되돌린 바로 뒤에 다른 프로그램이 쓴다
+    const again = await undo({ afterReplace: rewrite });
+    expect(again).toMatchObject({ item: "되돌렸습니다.", notice: `${settings}를 되돌린 뒤 다른 프로그램이 다시 썼습니다. 지금 설정을 확인하세요.` });
+    await expect(runTuneVerify({ ...run(), workId: again.id })).rejects.toMatchObject({ code: "work-not-found" });
+  });
+});
+
+describe("프로젝트가 다시 켠 Codex 서버", () => {
+  const CODEX_ITEM = "A4:codex:idle";
+  const NOTICE = "Codex의 기록이나 셋팅 가운데 읽지 못한 것이 있어 다른 설정 층에서도 꺼져 있는지 보지 못했습니다. 무엇인지는 점검 결과에 나옵니다.";
+
+  it("그 프로젝트의 기록을 읽지 못하면 꺼져 있다고 적지 않고 못 본 까닭을 알린다. 풀리면 켜져 있다고 한다", async () => {
+    const own = join(root, "work", "proj");
+    const again = join(root, "work", "again");
+    await put(join(again, ".git", "HEAD"), "ref: refs/heads/main\n");
+    await put(join(again, ".codex", "config.toml"), "[mcp_servers.idle]\nenabled = true\n");
+    const config = join(home, ".codex", "config.toml");
+    await put(config, `[projects.${JSON.stringify(again)}]\ntrust_level = "trusted"\n\n[mcp_servers.idle]\ncommand = "idle-server"\n`);
+    const records = [own, again].map((cwd, index) => {
+      const id = `0a0a0a0a-0000-7000-8000-00000000000${index}`;
+      const line = (day: string, type: string, payload: object): string => JSON.stringify({ timestamp: `${day}T01:00:00.000Z`, type, payload });
+      // 20일 전의 점검도 두 프로젝트를 보게 그 앞에도 쓴 기록이다
+      const used = (day: string, count: number): string => {
+        const usage = (times: number) => ({ input_tokens: 10 * times, cached_input_tokens: 4 * times, output_tokens: 5 * times, total_tokens: 15 * times });
+        return line(day, "token_usage_record", { response_id: `r${index}-${count}`, usage: usage(1), thread_token_usage: usage(count) });
+      };
+      const lines = [line("2026-10-21", "session_meta", { id, cwd, cli_version: "0.166.0", thread_source: "user" }), used("2026-10-21", 1), used("2026-11-11", 2)];
+      const dir = join(home, ".codex", "sessions", "2026", "10", `2${index}`);
+      return { dir, path: join(dir, `rollout-2026-10-2${index}T01-00-00-${id}.jsonl`), lines };
+    });
+    for (const record of records) {
+      await put(record.path, `${record.lines.join("\n")}\n`);
+      await utimes(record.path, FILE_TIME / 1000, FILE_TIME / 1000);
+    }
+    await runCheckup({ ...common(), clock: { nowMs: NOW - 20 * DAY, timeZone: "Asia/Seoul" }, save: true } satisfies CheckupOptions);
+    const { plan } = await runTunePlan({ ...common(), clock: { nowMs: NOW, timeZone: "Asia/Seoul" }, save: true, random: () => "abc123" });
+    expect(plan.items.map((item) => item.id)).toContain(CODEX_ITEM);
+    const { work } = await runTuneApply({ ...run(), planId: plan.planId!, itemIds: [CODEX_ITEM] });
+    expect(work.items.map((item) => item.state)).toEqual(["written"]);
+    const verify = async () => {
+      const { run: outcome } = await runTuneVerify({ ...run(), workId: work.workId });
+      return [outcome.results[0]!.stillOn, outcome.text.notices, (await loadWork(stateDir, work.workId))!.items[0]!.state];
+    };
+
+    for (const record of records) {
+      const open = await seal(record.dir, "dir");
+      // 켜 둔 프로젝트를 보았으면 다른 기록을 못 읽어도 켜져 있는 것이다
+      expect(await verify()).toEqual(record === records[1] ? [null, [NOTICE], "written"] : [true, [], "written"]);
+      await open();
+    }
+    expect(await verify()).toEqual([true, [], "written"]);
+    // 이 Node.js가 압축을 풀지 못해 열지 않은 기록도 못 본 것이다
+    const { path } = records[1]!;
+    const unpack = vi.spyOn(zstdModule, "zstdAvailable").mockReturnValue(false);
+    await rename(path, `${path}.zst`);
+    expect(await verify()).toEqual([null, [NOTICE], "written"]);
+    await rename(`${path}.zst`, path);
+    unpack.mockRestore();
+    // 웹 채팅의 내보내기에는 작업 폴더가 없어, 읽지 못해도 못 본 프로젝트가 없다
+    await writeWebExports(stateDir, [{ tool: "web-chatgpt", path: join(root, "export.zip"), addedAt: new Date(NOW).toISOString() }]);
+    await put(join(root, "export.zip"), "not a zip");
+    await put(join(again, ".codex", "config.toml"), "");
+    expect(await verify()).toEqual([false, [], "verified"]);
   });
 });
 

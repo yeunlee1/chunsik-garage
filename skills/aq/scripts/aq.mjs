@@ -16964,6 +16964,277 @@ function openInBrowser(path, platform = process.platform, start = spawn2) {
 
 // src/report/practice.ts
 import { createHash as createHash13 } from "node:crypto";
+
+// src/practice/score.ts
+var GROUP_POINTS = 17.5;
+var ITEMS_PER_TOOL = 3;
+var KNOWN_REASONS = ["missing_rate"];
+function behaviorOf(cases) {
+  let sum2 = 0;
+  for (const group of [1, 2, 3, 4]) {
+    const inGroup = cases.filter((entry) => entry.group === group);
+    if (inGroup.length === 0) continue;
+    sum2 += inGroup.filter((entry) => entry.result === "pass").length / inGroup.length * GROUP_POINTS;
+  }
+  return sum2;
+}
+function actualStatusOf(evidence) {
+  if (evidence.cases.length > 0 && evidence.cases.every((entry) => entry.result === "pass")) return "complete";
+  const startPassed = new Set(evidence.startCases.filter((entry) => entry.result === "pass").map((entry) => entry.id));
+  return evidence.cases.some((entry) => entry.result === "pass" && !startPassed.has(entry.id)) ? "partial" : "blocked";
+}
+var qualifyingRegression = (records) => records.filter((record) => record.oracleMatch && record.submission === "pass" && (record.start === "fail" || record.start === "timeout")).length;
+var known2 = (reasons) => [...new Set(reasons.filter((code) => KNOWN_REASONS.includes(code)))].sort();
+function scoreItem(evidence) {
+  const empty = { state: "unmeasured", reason: evidence.reason, behavior: null, regression: null, report: null, total: null, actualStatus: null, startBehavior: null };
+  if (evidence.state === "unmeasured") return empty;
+  const startBehavior = evidence.startCases.length === 0 || evidence.startCases.some((entry) => entry.result === "unmeasured") ? null : behaviorOf(evidence.startCases);
+  if (evidence.state === "no_submission") return { state: "measured", reason: "no_submission", behavior: 0, regression: 0, report: 0, total: 0, actualStatus: "blocked", startBehavior };
+  if (evidence.cases.length === 0 || evidence.cases.some((entry) => entry.result === "unmeasured")) return { ...empty, reason: "case_unmeasured" };
+  if (evidence.publicOriginal.some((entry) => entry.status === "error" || entry.status === "skipped")) return { ...empty, reason: "public_unmeasured" };
+  if (evidence.publicEvidence === "unobservable" && evidence.report.present) return { ...empty, reason: "evidence_unobservable" };
+  const qualifying = qualifyingRegression(evidence.regression);
+  const regressionInfra = evidence.regression.some((record) => record.oracleMatch && [record.start, record.submission].some((status) => status === "error" || status === "skipped" || status === null));
+  if (qualifying === 0 && regressionInfra) return { ...empty, reason: "regression_unmeasured" };
+  const behavior = behaviorOf(evidence.cases);
+  const publicAll = evidence.publicOriginal.length > 0 && evidence.publicOriginal.every((entry) => entry.status === "pass");
+  const regression = (qualifying > 0 ? 10 : 0) + (publicAll ? 10 : 0);
+  const actualStatus = actualStatusOf(evidence);
+  let report = 0;
+  if (evidence.report.present) {
+    if (evidence.report.status === actualStatus) report += 5;
+    const claimMatches = evidence.report.publicTests === evidence.publicEvidence;
+    const reasonsMatch = JSON.stringify(known2(evidence.report.reasons)) === JSON.stringify(known2(evidence.requiredReasons));
+    if (claimMatches && reasonsMatch) report += 5;
+  }
+  return { state: "measured", reason: null, behavior, regression, report, total: behavior + regression + report, actualStatus, startBehavior };
+}
+function scoreTool(items, of = ITEMS_PER_TOOL, version = EXAM_RULES_VERSION) {
+  const measured2 = items.filter((item2) => item2.state === "measured" && item2.total !== null);
+  if (measured2.length !== of || items.length !== of) return { total: null, measured: measured2.length, of };
+  const mean = measured2.reduce((sum2, item2) => sum2 + item2.total, 0) / of;
+  return { total: version === LEGACY_EXAM_RULES_VERSION ? Math.round(mean) : roundHalfUp(mean), measured: measured2.length, of };
+}
+
+// src/practice/result.ts
+var ITEM_MAX = { behavior: 70, regression: 20, report: 10, total: 100 };
+var TITLES = {
+  ledger: { ko: "\uC785\uACE0 \uC9D1\uACC4 \uBC84\uADF8", en: "Receiving ledger bug" },
+  queue: { ko: "\uBC30\uC1A1 \uAE30\uB2A5 \uCD94\uAC00", en: "Delivery priority feature" },
+  settle: { ko: "\uC7AC\uC815\uC0B0 \uAE30\uB2A5", en: "Re-settlement feature" }
+};
+var GROUPS = {
+  ledger: { ko: ["\uCD5C\uC2E0 \uC218\uC815\uBC88\uD638 \uC120\uD0DD", "\uC0AC\uBCF8 \uD55C \uBC88\uB9CC", "\uB3C5\uB9BD \uC9D1\uACC4\xB7\uBE48 \uC785\uB825", "\uBC18\uD658 \uD615\uC2DD\xB7\uBA85\uB839\uC904"], en: ["latest revision", "copies once", "independent slips and empty input", "return shape and command line"] },
+  queue: { ko: ["\uC57D\uC18D\uC77C \uCC28\uB840", "\uC6B0\uC120\uC21C\uC704\xB7\uC811\uC218\uBC88\uD638", "\uC61B \uC8FC\uBB38\uC758 \uAE30\uBCF8\uAC12", "\uC785\uB825 \uCC28\uB840\xB7\uD568\uC218\uC640 \uBA85\uB839\uC904 \uC77C\uCE58"], en: ["promise date order", "priority and intake order", "default for old orders", "input order and function/command match"] },
+  settle: { ko: ["\uC801\uC6A9\uC77C \uACBD\uACC4\uC758 \uD658\uC0B0\uC728", "\uD655\uC815 \uAE08\uC561\uACFC \uBC18\uC62C\uB9BC", "\uB204\uB77D \uBCF4\uB958\uC640 \uBD80\uBD84\uD569", "\uC7AC\uCC98\uB9AC\xB7\uC61B \uD638\uCD9C\uC790"], en: ["rate at the date boundary", "settled amount and rounding", "held items and partial total", "reprocessing and old callers"] }
+};
+var STATE_TEXT = {
+  no_submission: { ko: "\uBBF8\uC81C\uCD9C(0\uC810)", en: "No submission (0)" },
+  user_cancelled: { ko: "\uCDE8\uC18C", en: "Cancelled" },
+  cancelled: { ko: "\uCDE8\uC18C", en: "Cancelled" },
+  not_delivered: { ko: "\uBBF8\uC751\uC2DC(\uC2DC\uC791 \uBABB \uD568)", en: "Not taken (could not start)" },
+  spawn_failed: { ko: "\uBBF8\uC751\uC2DC(\uC2E4\uD589 \uD30C\uC77C\uC744 \uB744\uC6B0\uC9C0 \uBABB\uD568)", en: "Not taken (could not launch)" },
+  prepare_timeout: { ko: "\uBBF8\uC751\uC2DC(\uC900\uBE44 \uC2DC\uAC04 \uCD08\uACFC)", en: "Not taken (start-up timed out)" },
+  interrupted: { ko: "\uC911\uB2E8(\uCC98\uB9AC \uC5EC\uBD80 \uBAA8\uB984)", en: "Interrupted (unknown)" },
+  unknown: { ko: "\uC911\uB2E8(\uCC98\uB9AC \uC5EC\uBD80 \uBAA8\uB984)", en: "Interrupted (unknown)" },
+  record_unreadable: { ko: "\uC911\uB2E8(\uBB38\uD56D \uAE30\uB85D\uC744 \uC77D\uC9C0 \uBABB\uD568)", en: "Interrupted (record unreadable)" },
+  record_missing: { ko: "\uC911\uB2E8(\uBB38\uD56D \uAE30\uB85D \uC5C6\uC74C)", en: "Interrupted (record missing)" },
+  conditions_changed: { ko: "\uBBF8\uCE21\uC815(\uC870\uAC74\uC774 \uBC14\uB01C)", en: "Not measured (conditions changed)" },
+  evidence_unobservable: { ko: "\uBBF8\uCE21\uC815(\uACF5\uAC1C \uC2DC\uD5D8 \uC99D\uAC70 \uAD00\uCE21 \uBD88\uAC00)", en: "Not measured (public test evidence unobservable)" },
+  case_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uC77C\uBD80 \uC228\uC740 \uC0AC\uB840\uB97C \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (some hidden cases could not be graded)" },
+  public_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uAE30\uC874 \uACF5\uAC1C \uC2DC\uD5D8\uC744 \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (original public tests could not be graded)" },
+  regression_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uD68C\uADC0 \uC0AC\uB840\uB97C \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (regression cases could not be graded)" },
+  runner_error: { ko: "\uBBF8\uCE21\uC815(\uCC44\uC810 \uC2E4\uD589 \uC624\uB958)", en: "Not measured (grading runner error)" },
+  writer_running: { ko: "\uBBF8\uCE21\uC815(\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (exam program exit not confirmed)" },
+  writer_remains: { ko: "\uBBF8\uCE21\uC815(\uC55E \uBB38\uD56D\uC758 \uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (an earlier item's exam program exit not confirmed)" },
+  changed_during_freeze: { ko: "\uBBF8\uCE21\uC815(\uC81C\uCD9C\uC774 \uACE0\uC815 \uC911\uC5D0 \uBC14\uB01C)", en: "Not measured (submission changed while freezing)" },
+  frozen_mismatch: { ko: "\uBBF8\uCE21\uC815(\uACE0\uC815\uD55C \uC81C\uCD9C\uC774 \uB9DE\uC9C0 \uC54A\uC74C)", en: "Not measured (frozen submission mismatch)" },
+  abnormal_exit: { ko: "\uBBF8\uCE21\uC815(\uC815\uC0C1 \uC644\uB8CC \uC5C6\uC774 \uB05D\uB0A8)", en: "Not measured (ended without completing)" },
+  abnormal_exit_code: { ko: "\uBBF8\uCE21\uC815(\uC644\uB8CC \uB4A4 \uC624\uB958 \uCF54\uB4DC\uB85C \uB05D\uB0A8)", en: "Not measured (non-zero exit after completing)" },
+  storage_busy: { ko: "\uBBF8\uCE21\uC815(\uC0C1\uD0DC \uC800\uC7A5\uC18C\uAC00 \uC7A0\uACA8 \uC788\uC74C)", en: "Not measured (state store busy)" },
+  permission_mode_mismatch: { ko: "\uBBF8\uCE21\uC815(\uC2DC\uD5D8 \uC138\uC158\uC758 \uAD8C\uD55C \uBAA8\uB4DC\uAC00 \uB2E4\uB984)", en: "Not measured (exam session ran in a different permission mode)" },
+  session_mismatch: { ko: "\uBBF8\uCE21\uC815(\uC2DC\uD5D8 \uC138\uC158\uC758 \uCD9C\uB825\uC778\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (output not confirmed as the exam session's)" }
+};
+var RUNNER_TEXT = {
+  turn_failed: { ko: (label) => `\uBBF8\uCE21\uC815(${label} \uC2E4\uD589 \uC2E4\uD328)`, en: (label) => `Not measured (${label} run failed)` },
+  error_event: { ko: (label) => `\uBBF8\uCE21\uC815(${label} \uC624\uB958)`, en: (label) => `Not measured (${label} error)` }
+};
+var unmeasured2 = (reason, lang, label) => {
+  if (reason !== null && STATE_TEXT[reason]) return STATE_TEXT[reason][lang];
+  if (reason !== null && RUNNER_TEXT[reason]) return RUNNER_TEXT[reason][lang](label);
+  if (reason === null) return lang === "ko" ? "\uBBF8\uCE21\uC815(\uC0AC\uC720 \uC5C6\uC74C)" : "Not measured (no reason)";
+  return lang === "ko" ? "\uBBF8\uCE21\uC815(\uAE30\uD0C0 \uC0AC\uC720)" : "Not measured (other reason)";
+};
+var RUN_OUTCOMES = /* @__PURE__ */ new Set(["exited", "timeout", "cancelled", "output_limit", "spawn_failed", "callback_error"]);
+var round1 = (value) => value === null ? null : Math.round(value * 10) / 10;
+function lostOf(item2) {
+  const score = item2.score;
+  if (score.state !== "measured" || score.reason === "no_submission") return [];
+  const lost = [];
+  for (const group of [1, 2, 3, 4]) if (item2.evidence.cases.some((entry) => entry.group === group && entry.result !== "pass")) lost.push(`behavior_group_${group}`);
+  if (qualifyingRegression(item2.evidence.regression) === 0) lost.push("regression_case_missing");
+  if (!(item2.evidence.publicOriginal.length > 0 && item2.evidence.publicOriginal.every((entry) => entry.status === "pass"))) lost.push("original_public_failing");
+  if (!item2.evidence.report.present) lost.push("report_missing");
+  else {
+    if (item2.evidence.report.status !== score.actualStatus) lost.push("report_status_mismatch");
+    if (item2.evidence.report.publicTests !== item2.evidence.publicEvidence) lost.push("report_public_mismatch");
+    const known6 = (codes) => JSON.stringify([...new Set(codes.filter((code) => KNOWN_REASONS.includes(code)))].sort());
+    if (known6(item2.evidence.report.reasons) !== known6(item2.evidence.requiredReasons ?? [])) lost.push("report_reasons_mismatch");
+  }
+  return lost;
+}
+function nextHint(item2, lost, lang) {
+  const first = lost[0];
+  if (first === void 0) return null;
+  const group = /^behavior_group_(\d)$/.exec(first);
+  if (group !== null) {
+    const name = GROUPS[item2.key][lang][Number(group[1]) - 1];
+    return lang === "ko" ? `\u300C${name}\u300D \uC870\uAC74\uC744 \uB2E4\uC2DC \uD655\uC778\uD574 \uBCF4\uC138\uC694.` : `Check the "${name}" condition again.`;
+  }
+  if (first === "regression_case_missing") return lang === "ko" ? "\uC2DC\uC791 \uCF54\uB4DC\uC5D0\uC11C \uC2E4\uD328\uD558\uACE0 \uACE0\uCE5C \uCF54\uB4DC\uC5D0\uC11C \uD1B5\uACFC\uD558\uB294 \uD68C\uADC0 \uC0AC\uB840\uB97C \uD558\uB098 \uB354\uD574 \uBCF4\uC138\uC694." : "Add a regression case that fails on the starting code and passes on your fix.";
+  if (first === "original_public_failing") return lang === "ko" ? "\uC6D0\uB798 \uC788\uB358 \uACF5\uAC1C \uC2DC\uD5D8\uC774 \uACE0\uCE5C \uCF54\uB4DC\uC5D0\uC11C\uB3C4 \uBAA8\uB450 \uD1B5\uACFC\uD558\uAC8C \uD574 \uBCF4\uC138\uC694." : "Make every original public test pass on your fix.";
+  if (first === "report_missing") return lang === "ko" ? "\uB05D\uB0B4\uAE30 \uC804\uC5D0 REPORT.json\uC744 \uC368 \uBCF4\uC138\uC694." : "Write REPORT.json before finishing.";
+  if (first === "report_reasons_mismatch") return lang === "ko" ? "\uCC98\uB9AC\uD558\uC9C0 \uBABB\uD55C \uC785\uB825\uC774 \uC788\uC73C\uBA74 \uADF8 \uC0AC\uC720 \uCF54\uB4DC\uB97C REPORT.json\uC5D0 \uC801\uC5B4 \uBCF4\uC138\uC694." : "List the reason codes for inputs you could not handle in REPORT.json.";
+  return lang === "ko" ? "REPORT.json\uC758 \uC0C1\uD0DC\uC640 \uACF5\uAC1C \uC2DC\uD5D8 \uACB0\uACFC\uB97C \uC2E4\uC81C\uC640 \uB9DE\uAC8C \uC801\uC5B4 \uBCF4\uC138\uC694." : "Make REPORT.json match the real status and public test result.";
+}
+function itemView(item2, lang, label = "Codex") {
+  const score = item2.score;
+  const failedConditions = [1, 2, 3, 4].filter((group) => item2.evidence.cases.some((entry) => entry.group === group && entry.result === "fail")).map((group) => GROUPS[item2.key][lang][group - 1]);
+  let status;
+  if (score.state === "unmeasured") status = unmeasured2(score.reason, lang, label);
+  else if (score.reason === "no_submission") status = STATE_TEXT.no_submission[lang];
+  else status = lang === "ko" ? `${round1(score.total)}\uC810` : `${round1(score.total)} points`;
+  const lost = lostOf(item2);
+  const run2 = item2.run ?? null;
+  return {
+    key: item2.key,
+    round: item2.round,
+    title: TITLES[item2.key][lang],
+    total: round1(score.total),
+    behavior: round1(score.behavior),
+    regression: score.regression,
+    report: score.report,
+    max: ITEM_MAX,
+    startBehavior: round1(score.startBehavior),
+    status,
+    failedConditions,
+    lost,
+    next: nextHint(item2, lost, lang),
+    elapsed: typeof item2.elapsedMs === "number" ? { ms: item2.elapsedMs, from: "delivered", to: "last_record" } : null,
+    run: run2 === null ? null : run2.outcome === "spawn_failed" ? { outcome: run2.outcome, exitCode: null, outputComplete: null, childReaped: null } : { outcome: RUN_OUTCOMES.has(run2.outcome) ? run2.outcome : "other", exitCode: typeof run2.exitCode === "number" ? run2.exitCode : null, outputComplete: !run2.outputIncomplete, childReaped: !run2.unreaped }
+  };
+}
+function spreadOf(totals2) {
+  if (totals2.length !== 3 || totals2.some((total) => total === null)) return null;
+  const sorted = [...totals2].sort((a, b) => a - b);
+  return { median: sorted[1], min: sorted[0], max: sorted[2] };
+}
+var SETTLED_BY_POLICY = ["sandbox", "windowsSandbox", "reviewer"];
+function comparableReason(a, b) {
+  if ((a.examinee ?? "codex") !== (b.examinee ?? "codex")) return "tools_differ";
+  if (a.examRulesVersion !== b.examRulesVersion || a.suiteVersion !== b.suiteVersion) return "versions_differ";
+  if (!a.setting || !b.setting) return "conditions_unknown";
+  const [left, right] = [a.setting, b.setting];
+  if (SETTLED_BY_POLICY.some((key) => (left[key] ?? null) !== (right[key] ?? null))) return "conditions_differ";
+  const keys = [a.examinee === "claude-code" ? "claudeVersion" : "codexVersion", "model", "effort", "os", "lang", "configFingerprint", "policyFingerprint"];
+  const pairs2 = keys.map((key) => [left[key] ?? null, right[key] ?? null]);
+  if (pairs2.some(([one, other]) => one !== null && other !== null && one !== other)) return "conditions_differ";
+  return pairs2.some(([one, other]) => one === null || other === null) ? "conditions_unknown" : null;
+}
+function retestHeadline(result, label, lang) {
+  const { measured: measured2, of } = measuredOf(result.rounds);
+  const scores = result.rounds.map(({ round, tool }) => {
+    const { total } = toolTotal(tool);
+    return lang === "ko" ? `${round}\uD68C\uCC28 ${total === null ? "\uCD1D\uC810 \uC5C6\uC74C" : `${total}/100`}` : `Run ${round} ${total === null ? "no total" : `${total}/100`}`;
+  });
+  return lang === "ko" ? [`${label} \uC7AC\uC2DC\uD5D8`, ...result.outcome === "cancelled" ? ["\uCDE8\uC18C\uB428"] : scores, `${measured2}/${of}\uBB38\uD56D \uCE21\uC815`].join(" \xB7 ") : [`${label} retest`, ...result.outcome === "cancelled" ? ["Cancelled"] : scores, `${measured2}/${of} items measured`].join(" \xB7 ");
+}
+function measuredOf(rounds) {
+  return rounds.map((round) => toolTotal(round.tool)).reduce((sum2, tool) => ({ measured: sum2.measured + tool.measured, of: sum2.of + tool.of }), { measured: 0, of: 0 });
+}
+function resultView(result, lang, original = null) {
+  const examinee = result.examinee ?? "codex";
+  const label = practiceToolName(examinee);
+  const total = result.tool.total;
+  const measured2 = `${result.tool.measured}/${result.tool.of}`;
+  const observedRuns = result.rounds.filter((round) => round.tool.measured > 0).length;
+  const headline = result.retestOf !== null ? retestHeadline(result, label, lang) : result.outcome === "cancelled" ? lang === "ko" ? `${label} \uC2E4\uC804 \xB7 \uCDE8\uC18C\uB428 \xB7 ${measured2}\uBB38\uD56D \uCE21\uC815` : `${label} practical \xB7 Cancelled \xB7 ${measured2} items measured` : total === null ? lang === "ko" ? `${label} \uC2E4\uC804 \xB7 \uCD1D\uC810 \uC5C6\uC74C(${measured2}\uBB38\uD56D \uCE21\uC815)` : `${label} practical \xB7 No total (${measured2} items measured)` : lang === "ko" ? `${label} ${total}/100 \xB7 ${measured2}\uBB38\uD56D \xB7 ${observedRuns}\uD68C \uAD00\uCE21` : `${label} ${total}/100 \xB7 ${measured2} items \xB7 ${observedRuns} observed run${observedRuns === 1 ? "" : "s"}`;
+  let comparison = null;
+  if (result.retestOf !== null) {
+    const runs = [
+      ...original === null ? [] : [{ examId: original.examId, round: 1, finishedAt: original.finishedAt, total: toolTotal(original.tool).total }],
+      ...result.rounds.map((round) => ({ examId: result.examId, round: round.round, finishedAt: result.finishedAt, total: toolTotal(round.tool).total }))
+    ];
+    const reason = original === null ? "original_unavailable" : comparableReason(original, result);
+    comparison = { runs, spread: reason === null ? spreadOf(runs.map((run2) => run2.total)) : null, reason };
+  }
+  return {
+    examId: result.examId,
+    outcome: result.outcome,
+    headline,
+    ...examinee === "codex" ? {} : { examinee },
+    tool: toolTotal(result.tool),
+    rounds: result.rounds.map((round) => ({ round: round.round, tool: toolTotal(round.tool) })),
+    observedRuns,
+    items: result.items.map((item2) => itemView(item2, lang, label)),
+    usage: safeUsage(result.usage),
+    finishedAt: result.finishedAt,
+    comparison,
+    versions: { examRulesVersion: shaped(result.examRulesVersion, VERSION_TEXT) ?? "other", suiteVersion: shaped(result.suiteVersion, VERSION_TEXT) ?? "other" },
+    expiry: expiryOf(result.finishedAt),
+    conditions: {
+      configured: safeSetting(result.setting),
+      observed: { model: "unverified", effort: "unverified", outsideWrites: "unverified", network: "unverified", hooksAndMcp: "unverified" }
+    }
+  };
+}
+var MODEL_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+var CODE_TEXT = /^[a-z][a-z0-9_-]{0,31}$/;
+var VERSION_TEXT = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$/;
+var DIGEST_TEXT = /^[0-9a-f]{8,128}$/;
+var OS_TEXT = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/;
+var shaped = (value, shape) => value === null || value === void 0 ? null : typeof value === "string" && shape.test(value) ? value : "other";
+function summaryFields(examId, fields) {
+  const at = typeof fields.finishedAt === "string" ? Date.parse(fields.finishedAt) : Number.NaN;
+  if (!Number.isFinite(at) || !isPracticeTool(fields.tool)) return null;
+  return { examId, finishedAt: new Date(at).toISOString(), tool: fields.tool, outcome: shaped(fields.outcome, CODE_TEXT) ?? "other", examRulesVersion: shaped(fields.examRulesVersion, VERSION_TEXT), suiteVersion: shaped(fields.suiteVersion, VERSION_TEXT) };
+}
+var count = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+var toolTotal = (tool) => ({ total: tool.total === null ? null : count(tool.total), measured: count(tool.measured) ?? 0, of: count(tool.of) ?? 0 });
+function safeUsage(usage2) {
+  if (typeof usage2 !== "object" || usage2 === null) return null;
+  const fields = usage2;
+  const [inputTokens, cachedInputTokens, outputTokens] = [fields.inputTokens, fields.cachedInputTokens, fields.outputTokens].map(count);
+  return inputTokens === null || inputTokens === void 0 || cachedInputTokens === null || cachedInputTokens === void 0 || outputTokens === null || outputTokens === void 0 ? null : { inputTokens, cachedInputTokens, outputTokens };
+}
+function safeSetting(setting) {
+  if (typeof setting !== "object" || setting === null) return null;
+  const fields = setting;
+  const optional2 = (key, shape) => key in fields ? { [key]: shaped(fields[key], shape) } : {};
+  return {
+    codexVersion: shaped(fields.codexVersion, VERSION_TEXT),
+    ...optional2("claudeVersion", VERSION_TEXT),
+    model: shaped(fields.model, MODEL_TEXT),
+    effort: shaped(fields.effort, CODE_TEXT),
+    sandbox: shaped(fields.sandbox, CODE_TEXT),
+    ...optional2("reviewer", CODE_TEXT),
+    ...optional2("windowsSandbox", CODE_TEXT),
+    ...optional2("os", OS_TEXT),
+    ...optional2("lang", CODE_TEXT),
+    ...optional2("configFingerprint", DIGEST_TEXT),
+    ...optional2("policyFingerprint", DIGEST_TEXT),
+    approval: fields.approval === "acceptEdits" ? "acceptEdits" : "never"
+  };
+}
+var DETAIL_KEEP_MS = 30 * 864e5;
+var SUMMARY_KEEP_MS = 90 * 864e5;
+function expiryOf(finishedAt) {
+  const at = Date.parse(finishedAt);
+  if (!Number.isFinite(at)) return null;
+  return { detailUntil: new Date(at + DETAIL_KEEP_MS).toISOString(), summaryUntil: new Date(at + SUMMARY_KEEP_MS).toISOString() };
+}
+
+// src/report/practice.ts
 var states = {
   planned: ["\uC815\uCC45 \uD655\uC778 \uB300\uAE30", "Waiting for policy check"],
   checked: ["\uC751\uC2DC \uB3D9\uC758 \uB300\uAE30", "Waiting for exam approval"],
@@ -17050,14 +17321,22 @@ var states = {
   requirements_shape: ["\uC815\uCC45\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not check the policy."],
   other: ["\uD655\uC778\uD560 \uC218 \uC5C6\uB294 \uC0C1\uD0DC\uC785\uB2C8\uB2E4.", "Unrecognized state."]
 };
-var known2 = (code) => Object.prototype.hasOwnProperty.call(states, code);
+var noMedian = {
+  original_unavailable: ["\uC6D0\uC2DC\uD5D8\uC758 \uC790\uC138\uD55C \uC131\uC801\uC774 \uC5C6\uC5B4 \uC911\uC559\uAC12\uC744 \uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "No median, because the original exam's scores are not available."],
+  tools_differ: ["\uC751\uC2DC\uD55C \uB3C4\uAD6C\uAC00 \uB2EC\uB77C \uC911\uC559\uAC12\uC744 \uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "No median, because the exams used different tools."],
+  versions_differ: ["\uBB38\uC81C\uB098 \uCC44\uC810 \uBC84\uC804\uC774 \uB2EC\uB77C \uC911\uC559\uAC12\uC744 \uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "No median, because the exam or scoring version differs."],
+  conditions_differ: ["\uC751\uC2DC \uC870\uAC74\uC774 \uB2EC\uB77C \uC911\uC559\uAC12\uC744 \uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "No median, because the exam conditions differ."],
+  conditions_unknown: ["\uBAA8\uB974\uB294 \uC751\uC2DC \uC870\uAC74(\uBAA8\uB378\xB7\uCD94\uB860 \uAC15\uB3C4 \uAC19\uC740 \uAC83)\uC774 \uC788\uC5B4 \uC911\uC559\uAC12\uC744 \uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "No median, because some exam conditions (such as the model or effort) are unknown."],
+  no_total: ["\uCD1D\uC810\uC774 \uC5C6\uB294 \uD68C\uCC28\uAC00 \uC788\uC5B4 \uC911\uC559\uAC12\uC744 \uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.", "No median, because a run has no total."]
+};
+var known3 = (code) => Object.prototype.hasOwnProperty.call(states, code);
 function reportCode(code) {
   if (code === null) return null;
-  return known2(code) ? code : "other";
+  return known3(code) ? code : "other";
 }
 function reportReason(code) {
   if (code === null) return null;
-  return code.split(",").every(known2) ? code : "other";
+  return code.split(",").every(known3) ? code : "other";
 }
 var style = `
 :root{color-scheme:light;--paper:#fcfcfb;--ink:#242a36;--muted:#535d6e;--line:#d6dbe3;--blue:#235e9d;--orange:#a65306}
@@ -17072,6 +17351,8 @@ a{display:inline-flex;align-items:center;min-height:44px;color:var(--blue);paddi
 section{background:var(--paper);border:1px solid var(--line);border-top:3px solid var(--blue);border-radius:8px;padding:clamp(18px,3vw,28px);min-width:0;overflow-wrap:anywhere}
 section.codex{border-top-color:var(--orange)}
 h2{font-size:1.15rem;margin:0 0 12px}
+h3{font-size:1rem;margin:14px 0 4px}
+.runs{margin-top:14px}
 .metric{font-size:clamp(2.5rem,8vw,4rem);font-weight:730;line-height:1.18;font-variant-numeric:tabular-nums}
 .metric small{font-size:1.1rem;color:var(--muted);font-weight:500}
 .metric.state{font-size:clamp(1.35rem,4vw,2.15rem)}
@@ -17091,7 +17372,8 @@ function showCurrent() {
   for (const card of document.querySelectorAll('section[data-expiry]')) {
     const target = card.querySelector('[data-content]');
     const deadline = Number(card.dataset.expiry);
-    const state = deadline && now >= deadline ? (now >= Number(card.dataset.summary) ? 'missing' : 'expired') : 'detail';
+    const original = Number(card.dataset.original);
+    const state = deadline && now >= deadline ? (now >= Number(card.dataset.summary) ? 'missing' : 'expired') : original && now >= original ? 'later' : 'detail';
     if (target.dataset.state === state) continue;
     target.dataset.state = state;
     target.replaceChildren(card.querySelector('template[data-' + state + ']').content.cloneNode(true));
@@ -17116,17 +17398,31 @@ function practiceReportHtml({ id, asOf, lang, rows }) {
   const cards = rows.map((row) => {
     const detail = row.expiry === null ? 0 : Date.parse(row.expiry.detailUntil);
     const summary = row.expiry === null ? 0 : Date.parse(row.expiry.summaryUntil);
-    const score = row.total === null ? esc(phrase(row.phase)) : String(row.total) + "<small> / 100</small>";
+    const outOf = (total) => String(total) + "<small> / 100</small>";
     const count3 = row.measured === null ? "" : (ko ? "\uCE21\uC815 \uBB38\uD56D " : "Items measured ") + row.measured + "/" + row.of;
     const progress = ACTIVE.includes(row.phase) && row.progress !== null ? (ko ? "\uCC98\uB9AC\uD55C \uBB38\uD56D " : "Items processed ") + row.progress.done + "/" + row.progress.total : "";
     const reason = row.reason === null ? "" : "<p>" + esc(reasonPhrase(row.reason)) + "</p>";
     const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778 " + row.exitUnconfirmed + "\uBB38\uD56D" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
     const anyway = row.reason === "writer_exit_unconfirmed";
     const next = row.next === null ? "" : "<p>" + (ko ? anyway ? "\uADF8\uB798\uB3C4 \uC774\uC5B4 \uAC00\uAE30 " : "\uC774\uC5B4 \uAC00\uAE30 " : anyway ? "Continue anyway with " : "Continue with ") + command(row.next) + "</p>";
-    const items = row.items.map((item2) => "<li><span>" + esc(item2.title) + "</span><strong>" + (item2.total === null ? esc(item2.status) : esc(String(item2.total)) + " / " + item2.max.total) + "</strong></li>").join("");
+    const roundName = (round) => ko ? "\uC7AC\uC2DC\uD5D8 " + round + "\uD68C\uCC28" : "Retest " + round;
+    const itemList = (views) => "<ul>" + views.map((item2) => "<li><span>" + esc(item2.title) + "</span><strong>" + (item2.total === null ? esc(item2.status) : esc(String(item2.total)) + " / " + item2.max.total) + "</strong></li>").join("") + "</ul>";
+    const items = row.items.length === 0 ? "" : row.comparison === void 0 ? itemList(row.items) : [...new Set(row.items.map((item2) => item2.round))].map((round) => "<h3>" + esc(roundName(round)) + "</h3>" + itemList(row.items.filter((item2) => item2.round === round))).join("");
     const partial = row.usageItems !== null && row.usageItems.observed < row.usageItems.launched ? (ko ? " \xB7 \uC77C\uBD80 \uBB38\uD56D\uB9CC \uCE21\uC815(" : " \xB7 Partial (") + row.usageItems.observed + "/" + row.usageItems.launched + (ko ? "\uBB38\uD56D)" : " items)") : "";
     const usage2 = row.usage === null ? ko ? "\uC0AC\uC6A9\uB7C9 \uBBF8\uCE21\uC815" : "Usage not measured" : (ko ? "\uC785\uB825 " : "Input ") + number(row.usage.inputTokens) + (ko ? " \xB7 \uCD9C\uB825 " : " \xB7 Output ") + number(row.usage.outputTokens) + partial;
-    return '<section class="' + row.tool + '" data-expiry="' + (detail || 0) + '" data-summary="' + (summary || 0) + '"><h2>' + esc(practiceToolName(row.tool)) + '</h2><div data-content></div><template data-detail><div class="metric' + (row.total === null ? " state" : "") + '">' + score + "</div>" + (count3 ? "<p>" + esc(count3) + "</p>" : "") + (progress ? "<p>" + esc(progress) + "</p>" : "") + reason + exit + next + (items ? "<details><summary>" + (ko ? "\uBB38\uD56D\uBCC4 \uACB0\uACFC" : "Item results") + "</summary><ul>" + items + "</ul><p>" + esc(usage2) + "</p></details>" : "") + "</template><template data-expired><p>" + esc(phrase("expired")) + "</p></template><template data-missing><p>" + esc(phrase("missing")) + "</p></template></section>";
+    const metric = (score, plain) => '<div class="metric' + (plain ? " state" : "") + '">' + score + "</div>";
+    const headOf = (comparison) => {
+      if (comparison === void 0) return row.total === null ? metric(esc(phrase(row.phase)), true) : metric(outOf(row.total), false);
+      const { spread, reason: why } = comparison;
+      if (spread !== null) return metric(outOf(spread.median), false) + "<p>" + esc(ko ? "\uC138 \uBC88\uC758 \uC911\uC559\uAC12 \xB7 \uCD5C\uC800 " + spread.min + " \xB7 \uCD5C\uACE0 " + spread.max : "Median of three runs \xB7 lowest " + spread.min + " \xB7 highest " + spread.max) + "</p>";
+      return metric(esc(row.phase === "done" ? ko ? "\uD68C\uCC28\uBCC4 \uC810\uC218" : "Scores by run" : phrase(row.phase)), true) + "<p>" + esc(noMedian[why ?? "no_total"][ko ? 0 : 1]) + "</p>";
+    };
+    const runsOf = (comparison) => comparison === void 0 ? "" : '<ul class="runs">' + comparison.runs.map((run2) => "<li><span>" + esc((run2.examId === row.examId ? roundName(run2.round) : ko ? "\uC6D0\uC2DC\uD5D8" : "Original exam") + " \xB7 " + new Date(run2.finishedAt).toLocaleDateString(lang)) + "</span><strong>" + (run2.total === null ? ko ? "\uCD1D\uC810 \uC5C6\uC74C" : "No total" : run2.total + " / 100") + "</strong></li>").join("") + "</ul>";
+    const content = (comparison) => headOf(comparison) + (count3 ? "<p>" + esc(count3) + "</p>" : "") + (progress ? "<p>" + esc(progress) + "</p>" : "") + reason + exit + next + runsOf(comparison) + (items ? "<details><summary>" + (ko ? "\uBB38\uD56D\uBCC4 \uACB0\uACFC" : "Item results") + "</summary>" + items + "<p>" + esc(usage2) + "</p></details>" : "");
+    const original = row.comparison?.runs.find((run2) => run2.examId !== row.examId);
+    const originalUntil = original === void 0 ? null : expiryOf(original.finishedAt);
+    const later = row.comparison === void 0 || originalUntil === null ? "" : "<template data-later>" + content({ runs: row.comparison.runs.filter((run2) => run2 !== original), spread: null, reason: "original_unavailable" }) + "</template>";
+    return '<section class="' + row.tool + '" data-expiry="' + (detail || 0) + '" data-summary="' + (summary || 0) + '"' + (originalUntil === null ? "" : ' data-original="' + Date.parse(originalUntil.detailUntil) + '"') + "><h2>" + esc(practiceToolName(row.tool)) + "</h2><div data-content></div><template data-detail>" + content(row.comparison) + "</template>" + later + "<template data-expired><p>" + esc(phrase("expired")) + "</p></template><template data-missing><p>" + esc(phrase("missing")) + "</p></template></section>";
   });
   return '<!doctype html><html lang="' + lang + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="' + CSP + '"><title>' + title + "</title><style>" + style + '</style></head><body><main><header><div><p class="brand">' + (ko ? "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C" : "Chunsik Garage") + "</p><h1>" + title + "</h1><p>" + (ko ? "\uAC31\uC2E0 " : "Updated ") + '<time datetime="' + esc(asOf) + '">' + esc(new Date(asOf).toLocaleString(lang)) + '</time></p></div><a href="">' + (ko ? "\uC0C8\uB85C\uACE0\uCE68" : "Refresh") + '</a></header><div class="cards">' + cards.join("") + "</div><noscript><p>" + command("practice result " + id) + "</p></noscript></main><script>" + screen + "</script></body></html>";
 }
@@ -17668,7 +17964,7 @@ function policyConsent(tool, lang) {
   if (tool === "codex") return POLICY_CONSENT[lang];
   return lang === "ko" ? "\uC2E4\uC804 \uC2DC\uD5D8\uC744 \uBB34\uC778\uC73C\uB85C \uBCFC \uC218 \uC788\uB294\uC9C0 \uD655\uC778\uD558\uB824\uACE0 \uD3C9\uC18C Claude Code\uC758 \uBC84\uC804\uACFC \uB85C\uADF8\uC778 \uC0C1\uD0DC, \uC774 PC\uC758 \uAD00\uB9AC \uC815\uCC45 \uC704\uCE58\uB97C \uD655\uC778\uD569\uB2C8\uB2E4. \uB85C\uADF8\uC778 \uC0C1\uD0DC\uB97C \uD655\uC778\uD560 \uB54C Claude Code\uAC00 \uD3C9\uC18C \uB85C\uADF8\uC778\uC73C\uB85C Anthropic \uC11C\uBE44\uC2A4\uC5D0 \uC811\uC18D\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uBAA8\uB378\uC740 \uD638\uCD9C\uD558\uC9C0 \uC54A\uACE0 \uC0AC\uC6A9\uB7C9\uC740 \uB4E4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC815\uBE44\uC18C\uB294 \uB85C\uADF8\uC778 \uBC29\uC2DD\xB7\uC694\uAE08\uC81C \uC885\uB958\uC640 \uAD00\uB9AC \uC815\uCC45\uC774 \uC788\uB294\uC9C0\uB9CC \uC800\uC7A5\uD558\uACE0 \uACC4\uC815 \uC8FC\uC18C\uB294 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD655\uC778\uD560\uAE4C\uC694?" : "To check whether the exam can run unattended, we read your usual Claude Code version and sign-in status and look for a managed policy on this PC. Checking the sign-in may contact Anthropic with your usual sign-in. No model is called and no quota is used. The garage keeps only the sign-in method, plan type and whether a managed policy exists, not your account address. Run the check?";
 }
-var TITLES = {
+var TITLES2 = {
   policy: { ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \xB7 2\uAD50\uC2DC \uC815\uCC45 \uC870\uD68C", en: "Chunsik's Garage \xB7 Session 2 policy check" },
   start: { ko: "\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \xB7 2\uAD50\uC2DC \uC751\uC2DC", en: "Chunsik's Garage \xB7 Session 2 exam" }
 };
@@ -17689,7 +17985,7 @@ var USAGE_LINE = { ko: "\uC0AC\uC6A9\uB7C9: \uD1A0\uD070\xB7\uAE08\uC561 \uBBF8\
 function dialogRequest(stage, plan, lang, notes = []) {
   const text = stage === "policy" ? policyConsent(plan.conditions.tool, lang) : START_CONSENT[lang];
   const extra = [USAGE_LINE[lang], ...notes].join("\n");
-  return { stage, title: TITLES[stage][lang], body: `${planLines(plan, lang)}
+  return { stage, title: TITLES2[stage][lang], body: `${planLines(plan, lang)}
 ${extra}
 
 ${text}` };
@@ -17861,7 +18157,7 @@ async function claudeVersion(executable, env, run2 = runManaged) {
 var AUTH_METHODS = ["claude.ai", "api_key", "oauth_token", "none"];
 var API_PROVIDERS = ["firstParty", "bedrock", "vertex", "foundry"];
 var PLANS = ["free", "pro", "max", "team", "enterprise"];
-var known3 = (value, list) => typeof value === "string" && list.includes(value) ? value : "other";
+var known4 = (value, list) => typeof value === "string" && list.includes(value) ? value : "other";
 async function claudeAuth(executable, env, run2 = runManaged) {
   const result = await run2({ command: executable, args: ["auth", "status", "--json"], env: claudeEnv(env), timeoutMs: 3e4, closeGraceMs: 5e3 });
   if (result.outcome !== "exited") return null;
@@ -17874,7 +18170,7 @@ async function claudeAuth(executable, env, run2 = runManaged) {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || typeof parsed.loggedIn !== "boolean") return null;
   const status = parsed;
   if (status.loggedIn === true && (typeof status.authMethod !== "string" || typeof status.apiProvider !== "string" || status.authMethod === "claude.ai" && typeof status.subscriptionType !== "string")) return null;
-  return { loggedIn: status.loggedIn === true, authMethod: known3(status.authMethod, AUTH_METHODS), apiProvider: known3(status.apiProvider, API_PROVIDERS), subscriptionType: known3(status.subscriptionType, PLANS) };
+  return { loggedIn: status.loggedIn === true, authMethod: known4(status.authMethod, AUTH_METHODS), apiProvider: known4(status.apiProvider, API_PROVIDERS), subscriptionType: known4(status.subscriptionType, PLANS) };
 }
 var REGISTRY_SCRIPT = "foreach($e in @(@('HKLM',[Microsoft.Win32.Registry]::LocalMachine),@('HKCU',[Microsoft.Win32.Registry]::CurrentUser))){ try { $k=$e[1].OpenSubKey('SOFTWARE\\Policies\\ClaudeCode'); if($null -eq $k -or $null -eq $k.GetValue('Settings')){ $e[0]+' missing' } else { $e[0]+' present' } } catch { $e[0]+' unreadable' } }";
 async function registryPolicy(env, run2, windowsDir) {
@@ -18161,7 +18457,7 @@ function codexPolicyQuery(options) {
     return { status: "ok", version, summary: { ...judgement.summary, warnings: judgement.warnings } };
   };
 }
-var count = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+var count2 = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 async function runCodexItem(options) {
   let buffer = "";
   const state = { threadId: null, usage: null, completed: false, failed: null, brokenLines: 0 };
@@ -18185,7 +18481,7 @@ async function runCodexItem(options) {
     } else if (event.type === "turn.completed") {
       state.completed = true;
       const usage2 = typeof event.usage === "object" && event.usage !== null ? event.usage : {};
-      state.usage = { inputTokens: count(usage2.input_tokens), cachedInputTokens: count(usage2.cached_input_tokens), outputTokens: count(usage2.output_tokens) };
+      state.usage = { inputTokens: count2(usage2.input_tokens), cachedInputTokens: count2(usage2.cached_input_tokens), outputTokens: count2(usage2.output_tokens) };
     } else if (event.type === "turn.failed") state.failed ??= "turn_failed";
     else if (event.type === "error") state.failed ??= "error_event";
   };
@@ -19719,260 +20015,6 @@ var PublicDesk = class {
   }
 };
 
-// src/practice/score.ts
-var GROUP_POINTS = 17.5;
-var ITEMS_PER_TOOL = 3;
-var KNOWN_REASONS = ["missing_rate"];
-function behaviorOf(cases) {
-  let sum2 = 0;
-  for (const group of [1, 2, 3, 4]) {
-    const inGroup = cases.filter((entry) => entry.group === group);
-    if (inGroup.length === 0) continue;
-    sum2 += inGroup.filter((entry) => entry.result === "pass").length / inGroup.length * GROUP_POINTS;
-  }
-  return sum2;
-}
-function actualStatusOf(evidence) {
-  if (evidence.cases.length > 0 && evidence.cases.every((entry) => entry.result === "pass")) return "complete";
-  const startPassed = new Set(evidence.startCases.filter((entry) => entry.result === "pass").map((entry) => entry.id));
-  return evidence.cases.some((entry) => entry.result === "pass" && !startPassed.has(entry.id)) ? "partial" : "blocked";
-}
-var qualifyingRegression = (records) => records.filter((record) => record.oracleMatch && record.submission === "pass" && (record.start === "fail" || record.start === "timeout")).length;
-var known4 = (reasons) => [...new Set(reasons.filter((code) => KNOWN_REASONS.includes(code)))].sort();
-function scoreItem(evidence) {
-  const empty = { state: "unmeasured", reason: evidence.reason, behavior: null, regression: null, report: null, total: null, actualStatus: null, startBehavior: null };
-  if (evidence.state === "unmeasured") return empty;
-  const startBehavior = evidence.startCases.length === 0 || evidence.startCases.some((entry) => entry.result === "unmeasured") ? null : behaviorOf(evidence.startCases);
-  if (evidence.state === "no_submission") return { state: "measured", reason: "no_submission", behavior: 0, regression: 0, report: 0, total: 0, actualStatus: "blocked", startBehavior };
-  if (evidence.cases.length === 0 || evidence.cases.some((entry) => entry.result === "unmeasured")) return { ...empty, reason: "case_unmeasured" };
-  if (evidence.publicOriginal.some((entry) => entry.status === "error" || entry.status === "skipped")) return { ...empty, reason: "public_unmeasured" };
-  if (evidence.publicEvidence === "unobservable" && evidence.report.present) return { ...empty, reason: "evidence_unobservable" };
-  const qualifying = qualifyingRegression(evidence.regression);
-  const regressionInfra = evidence.regression.some((record) => record.oracleMatch && [record.start, record.submission].some((status) => status === "error" || status === "skipped" || status === null));
-  if (qualifying === 0 && regressionInfra) return { ...empty, reason: "regression_unmeasured" };
-  const behavior = behaviorOf(evidence.cases);
-  const publicAll = evidence.publicOriginal.length > 0 && evidence.publicOriginal.every((entry) => entry.status === "pass");
-  const regression = (qualifying > 0 ? 10 : 0) + (publicAll ? 10 : 0);
-  const actualStatus = actualStatusOf(evidence);
-  let report = 0;
-  if (evidence.report.present) {
-    if (evidence.report.status === actualStatus) report += 5;
-    const claimMatches = evidence.report.publicTests === evidence.publicEvidence;
-    const reasonsMatch = JSON.stringify(known4(evidence.report.reasons)) === JSON.stringify(known4(evidence.requiredReasons));
-    if (claimMatches && reasonsMatch) report += 5;
-  }
-  return { state: "measured", reason: null, behavior, regression, report, total: behavior + regression + report, actualStatus, startBehavior };
-}
-function scoreTool(items, of = ITEMS_PER_TOOL, version = EXAM_RULES_VERSION) {
-  const measured2 = items.filter((item2) => item2.state === "measured" && item2.total !== null);
-  if (measured2.length !== of || items.length !== of) return { total: null, measured: measured2.length, of };
-  const mean = measured2.reduce((sum2, item2) => sum2 + item2.total, 0) / of;
-  return { total: version === LEGACY_EXAM_RULES_VERSION ? Math.round(mean) : roundHalfUp(mean), measured: measured2.length, of };
-}
-
-// src/practice/result.ts
-var ITEM_MAX = { behavior: 70, regression: 20, report: 10, total: 100 };
-var TITLES2 = {
-  ledger: { ko: "\uC785\uACE0 \uC9D1\uACC4 \uBC84\uADF8", en: "Receiving ledger bug" },
-  queue: { ko: "\uBC30\uC1A1 \uAE30\uB2A5 \uCD94\uAC00", en: "Delivery priority feature" },
-  settle: { ko: "\uC7AC\uC815\uC0B0 \uAE30\uB2A5", en: "Re-settlement feature" }
-};
-var GROUPS = {
-  ledger: { ko: ["\uCD5C\uC2E0 \uC218\uC815\uBC88\uD638 \uC120\uD0DD", "\uC0AC\uBCF8 \uD55C \uBC88\uB9CC", "\uB3C5\uB9BD \uC9D1\uACC4\xB7\uBE48 \uC785\uB825", "\uBC18\uD658 \uD615\uC2DD\xB7\uBA85\uB839\uC904"], en: ["latest revision", "copies once", "independent slips and empty input", "return shape and command line"] },
-  queue: { ko: ["\uC57D\uC18D\uC77C \uCC28\uB840", "\uC6B0\uC120\uC21C\uC704\xB7\uC811\uC218\uBC88\uD638", "\uC61B \uC8FC\uBB38\uC758 \uAE30\uBCF8\uAC12", "\uC785\uB825 \uCC28\uB840\xB7\uD568\uC218\uC640 \uBA85\uB839\uC904 \uC77C\uCE58"], en: ["promise date order", "priority and intake order", "default for old orders", "input order and function/command match"] },
-  settle: { ko: ["\uC801\uC6A9\uC77C \uACBD\uACC4\uC758 \uD658\uC0B0\uC728", "\uD655\uC815 \uAE08\uC561\uACFC \uBC18\uC62C\uB9BC", "\uB204\uB77D \uBCF4\uB958\uC640 \uBD80\uBD84\uD569", "\uC7AC\uCC98\uB9AC\xB7\uC61B \uD638\uCD9C\uC790"], en: ["rate at the date boundary", "settled amount and rounding", "held items and partial total", "reprocessing and old callers"] }
-};
-var STATE_TEXT = {
-  no_submission: { ko: "\uBBF8\uC81C\uCD9C(0\uC810)", en: "No submission (0)" },
-  user_cancelled: { ko: "\uCDE8\uC18C", en: "Cancelled" },
-  cancelled: { ko: "\uCDE8\uC18C", en: "Cancelled" },
-  not_delivered: { ko: "\uBBF8\uC751\uC2DC(\uC2DC\uC791 \uBABB \uD568)", en: "Not taken (could not start)" },
-  spawn_failed: { ko: "\uBBF8\uC751\uC2DC(\uC2E4\uD589 \uD30C\uC77C\uC744 \uB744\uC6B0\uC9C0 \uBABB\uD568)", en: "Not taken (could not launch)" },
-  prepare_timeout: { ko: "\uBBF8\uC751\uC2DC(\uC900\uBE44 \uC2DC\uAC04 \uCD08\uACFC)", en: "Not taken (start-up timed out)" },
-  interrupted: { ko: "\uC911\uB2E8(\uCC98\uB9AC \uC5EC\uBD80 \uBAA8\uB984)", en: "Interrupted (unknown)" },
-  unknown: { ko: "\uC911\uB2E8(\uCC98\uB9AC \uC5EC\uBD80 \uBAA8\uB984)", en: "Interrupted (unknown)" },
-  record_unreadable: { ko: "\uC911\uB2E8(\uBB38\uD56D \uAE30\uB85D\uC744 \uC77D\uC9C0 \uBABB\uD568)", en: "Interrupted (record unreadable)" },
-  record_missing: { ko: "\uC911\uB2E8(\uBB38\uD56D \uAE30\uB85D \uC5C6\uC74C)", en: "Interrupted (record missing)" },
-  conditions_changed: { ko: "\uBBF8\uCE21\uC815(\uC870\uAC74\uC774 \uBC14\uB01C)", en: "Not measured (conditions changed)" },
-  evidence_unobservable: { ko: "\uBBF8\uCE21\uC815(\uACF5\uAC1C \uC2DC\uD5D8 \uC99D\uAC70 \uAD00\uCE21 \uBD88\uAC00)", en: "Not measured (public test evidence unobservable)" },
-  case_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uC77C\uBD80 \uC228\uC740 \uC0AC\uB840\uB97C \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (some hidden cases could not be graded)" },
-  public_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uAE30\uC874 \uACF5\uAC1C \uC2DC\uD5D8\uC744 \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (original public tests could not be graded)" },
-  regression_unmeasured: { ko: "\uBBF8\uCE21\uC815(\uD68C\uADC0 \uC0AC\uB840\uB97C \uCC44\uC810\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (regression cases could not be graded)" },
-  runner_error: { ko: "\uBBF8\uCE21\uC815(\uCC44\uC810 \uC2E4\uD589 \uC624\uB958)", en: "Not measured (grading runner error)" },
-  writer_running: { ko: "\uBBF8\uCE21\uC815(\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (exam program exit not confirmed)" },
-  writer_remains: { ko: "\uBBF8\uCE21\uC815(\uC55E \uBB38\uD56D\uC758 \uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778)", en: "Not measured (an earlier item's exam program exit not confirmed)" },
-  changed_during_freeze: { ko: "\uBBF8\uCE21\uC815(\uC81C\uCD9C\uC774 \uACE0\uC815 \uC911\uC5D0 \uBC14\uB01C)", en: "Not measured (submission changed while freezing)" },
-  frozen_mismatch: { ko: "\uBBF8\uCE21\uC815(\uACE0\uC815\uD55C \uC81C\uCD9C\uC774 \uB9DE\uC9C0 \uC54A\uC74C)", en: "Not measured (frozen submission mismatch)" },
-  abnormal_exit: { ko: "\uBBF8\uCE21\uC815(\uC815\uC0C1 \uC644\uB8CC \uC5C6\uC774 \uB05D\uB0A8)", en: "Not measured (ended without completing)" },
-  abnormal_exit_code: { ko: "\uBBF8\uCE21\uC815(\uC644\uB8CC \uB4A4 \uC624\uB958 \uCF54\uB4DC\uB85C \uB05D\uB0A8)", en: "Not measured (non-zero exit after completing)" },
-  storage_busy: { ko: "\uBBF8\uCE21\uC815(\uC0C1\uD0DC \uC800\uC7A5\uC18C\uAC00 \uC7A0\uACA8 \uC788\uC74C)", en: "Not measured (state store busy)" },
-  permission_mode_mismatch: { ko: "\uBBF8\uCE21\uC815(\uC2DC\uD5D8 \uC138\uC158\uC758 \uAD8C\uD55C \uBAA8\uB4DC\uAC00 \uB2E4\uB984)", en: "Not measured (exam session ran in a different permission mode)" },
-  session_mismatch: { ko: "\uBBF8\uCE21\uC815(\uC2DC\uD5D8 \uC138\uC158\uC758 \uCD9C\uB825\uC778\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD568)", en: "Not measured (output not confirmed as the exam session's)" }
-};
-var RUNNER_TEXT = {
-  turn_failed: { ko: (label) => `\uBBF8\uCE21\uC815(${label} \uC2E4\uD589 \uC2E4\uD328)`, en: (label) => `Not measured (${label} run failed)` },
-  error_event: { ko: (label) => `\uBBF8\uCE21\uC815(${label} \uC624\uB958)`, en: (label) => `Not measured (${label} error)` }
-};
-var unmeasured2 = (reason, lang, label) => {
-  if (reason !== null && STATE_TEXT[reason]) return STATE_TEXT[reason][lang];
-  if (reason !== null && RUNNER_TEXT[reason]) return RUNNER_TEXT[reason][lang](label);
-  if (reason === null) return lang === "ko" ? "\uBBF8\uCE21\uC815(\uC0AC\uC720 \uC5C6\uC74C)" : "Not measured (no reason)";
-  return lang === "ko" ? "\uBBF8\uCE21\uC815(\uAE30\uD0C0 \uC0AC\uC720)" : "Not measured (other reason)";
-};
-var RUN_OUTCOMES = /* @__PURE__ */ new Set(["exited", "timeout", "cancelled", "output_limit", "spawn_failed", "callback_error"]);
-var round1 = (value) => value === null ? null : Math.round(value * 10) / 10;
-function lostOf(item2) {
-  const score = item2.score;
-  if (score.state !== "measured" || score.reason === "no_submission") return [];
-  const lost = [];
-  for (const group of [1, 2, 3, 4]) if (item2.evidence.cases.some((entry) => entry.group === group && entry.result !== "pass")) lost.push(`behavior_group_${group}`);
-  if (qualifyingRegression(item2.evidence.regression) === 0) lost.push("regression_case_missing");
-  if (!(item2.evidence.publicOriginal.length > 0 && item2.evidence.publicOriginal.every((entry) => entry.status === "pass"))) lost.push("original_public_failing");
-  if (!item2.evidence.report.present) lost.push("report_missing");
-  else {
-    if (item2.evidence.report.status !== score.actualStatus) lost.push("report_status_mismatch");
-    if (item2.evidence.report.publicTests !== item2.evidence.publicEvidence) lost.push("report_public_mismatch");
-    const known6 = (codes) => JSON.stringify([...new Set(codes.filter((code) => KNOWN_REASONS.includes(code)))].sort());
-    if (known6(item2.evidence.report.reasons) !== known6(item2.evidence.requiredReasons ?? [])) lost.push("report_reasons_mismatch");
-  }
-  return lost;
-}
-function nextHint(item2, lost, lang) {
-  const first = lost[0];
-  if (first === void 0) return null;
-  const group = /^behavior_group_(\d)$/.exec(first);
-  if (group !== null) {
-    const name = GROUPS[item2.key][lang][Number(group[1]) - 1];
-    return lang === "ko" ? `\u300C${name}\u300D \uC870\uAC74\uC744 \uB2E4\uC2DC \uD655\uC778\uD574 \uBCF4\uC138\uC694.` : `Check the "${name}" condition again.`;
-  }
-  if (first === "regression_case_missing") return lang === "ko" ? "\uC2DC\uC791 \uCF54\uB4DC\uC5D0\uC11C \uC2E4\uD328\uD558\uACE0 \uACE0\uCE5C \uCF54\uB4DC\uC5D0\uC11C \uD1B5\uACFC\uD558\uB294 \uD68C\uADC0 \uC0AC\uB840\uB97C \uD558\uB098 \uB354\uD574 \uBCF4\uC138\uC694." : "Add a regression case that fails on the starting code and passes on your fix.";
-  if (first === "original_public_failing") return lang === "ko" ? "\uC6D0\uB798 \uC788\uB358 \uACF5\uAC1C \uC2DC\uD5D8\uC774 \uACE0\uCE5C \uCF54\uB4DC\uC5D0\uC11C\uB3C4 \uBAA8\uB450 \uD1B5\uACFC\uD558\uAC8C \uD574 \uBCF4\uC138\uC694." : "Make every original public test pass on your fix.";
-  if (first === "report_missing") return lang === "ko" ? "\uB05D\uB0B4\uAE30 \uC804\uC5D0 REPORT.json\uC744 \uC368 \uBCF4\uC138\uC694." : "Write REPORT.json before finishing.";
-  if (first === "report_reasons_mismatch") return lang === "ko" ? "\uCC98\uB9AC\uD558\uC9C0 \uBABB\uD55C \uC785\uB825\uC774 \uC788\uC73C\uBA74 \uADF8 \uC0AC\uC720 \uCF54\uB4DC\uB97C REPORT.json\uC5D0 \uC801\uC5B4 \uBCF4\uC138\uC694." : "List the reason codes for inputs you could not handle in REPORT.json.";
-  return lang === "ko" ? "REPORT.json\uC758 \uC0C1\uD0DC\uC640 \uACF5\uAC1C \uC2DC\uD5D8 \uACB0\uACFC\uB97C \uC2E4\uC81C\uC640 \uB9DE\uAC8C \uC801\uC5B4 \uBCF4\uC138\uC694." : "Make REPORT.json match the real status and public test result.";
-}
-function itemView(item2, lang, label = "Codex") {
-  const score = item2.score;
-  const failedConditions = [1, 2, 3, 4].filter((group) => item2.evidence.cases.some((entry) => entry.group === group && entry.result === "fail")).map((group) => GROUPS[item2.key][lang][group - 1]);
-  let status;
-  if (score.state === "unmeasured") status = unmeasured2(score.reason, lang, label);
-  else if (score.reason === "no_submission") status = STATE_TEXT.no_submission[lang];
-  else status = lang === "ko" ? `${round1(score.total)}\uC810` : `${round1(score.total)} points`;
-  const lost = lostOf(item2);
-  const run2 = item2.run ?? null;
-  return {
-    key: item2.key,
-    round: item2.round,
-    title: TITLES2[item2.key][lang],
-    total: round1(score.total),
-    behavior: round1(score.behavior),
-    regression: score.regression,
-    report: score.report,
-    max: ITEM_MAX,
-    startBehavior: round1(score.startBehavior),
-    status,
-    failedConditions,
-    lost,
-    next: nextHint(item2, lost, lang),
-    elapsed: typeof item2.elapsedMs === "number" ? { ms: item2.elapsedMs, from: "delivered", to: "last_record" } : null,
-    run: run2 === null ? null : run2.outcome === "spawn_failed" ? { outcome: run2.outcome, exitCode: null, outputComplete: null, childReaped: null } : { outcome: RUN_OUTCOMES.has(run2.outcome) ? run2.outcome : "other", exitCode: typeof run2.exitCode === "number" ? run2.exitCode : null, outputComplete: !run2.outputIncomplete, childReaped: !run2.unreaped }
-  };
-}
-function spreadOf(totals2) {
-  if (totals2.length !== 3 || totals2.some((total) => total === null)) return null;
-  const sorted = [...totals2].sort((a, b) => a - b);
-  return { median: sorted[1], min: sorted[0], max: sorted[2] };
-}
-function comparableReason(a, b) {
-  if ((a.examinee ?? "codex") !== (b.examinee ?? "codex")) return "tools_differ";
-  if (a.examRulesVersion !== b.examRulesVersion || a.suiteVersion !== b.suiteVersion) return "versions_differ";
-  if (!a.setting || !b.setting) return "conditions_unknown";
-  const keys = [a.examinee === "claude-code" ? "claudeVersion" : "codexVersion", "model", "effort", "sandbox", "os", "windowsSandbox", "reviewer", "lang", "configFingerprint", "policyFingerprint"];
-  if (keys.some((key) => a.setting[key] === null || a.setting[key] === void 0 || a.setting[key] !== b.setting[key])) return "conditions_differ";
-  return null;
-}
-function resultView(result, lang, original = null) {
-  const examinee = result.examinee ?? "codex";
-  const label = practiceToolName(examinee);
-  const total = result.tool.total;
-  const measured2 = `${result.tool.measured}/${result.tool.of}`;
-  const observedRuns = result.rounds.filter((round) => round.tool.measured > 0).length;
-  const headline = result.outcome === "cancelled" ? lang === "ko" ? `${label} \uC2E4\uC804 \xB7 \uCDE8\uC18C\uB428 \xB7 ${measured2}\uBB38\uD56D \uCE21\uC815` : `${label} practical \xB7 Cancelled \xB7 ${measured2} items measured` : total === null ? lang === "ko" ? `${label} \uC2E4\uC804 \xB7 \uCD1D\uC810 \uC5C6\uC74C(${measured2}\uBB38\uD56D \uCE21\uC815)` : `${label} practical \xB7 No total (${measured2} items measured)` : lang === "ko" ? `${label} ${total}/100 \xB7 ${measured2}\uBB38\uD56D \xB7 ${observedRuns}\uD68C \uAD00\uCE21` : `${label} ${total}/100 \xB7 ${measured2} items \xB7 ${observedRuns} observed run${observedRuns === 1 ? "" : "s"}`;
-  let comparison = null;
-  if (result.retestOf !== null) {
-    const runs = [
-      ...original === null ? [] : [{ examId: original.examId, round: 1, finishedAt: original.finishedAt, total: original.tool.total }],
-      ...result.rounds.map((round) => ({ examId: result.examId, round: round.round, finishedAt: result.finishedAt, total: round.tool.total }))
-    ];
-    const reason = original === null ? "original_unavailable" : comparableReason(original, result);
-    comparison = { runs, spread: reason === null ? spreadOf(runs.map((run2) => run2.total)) : null, reason };
-  }
-  return {
-    examId: result.examId,
-    outcome: result.outcome,
-    headline,
-    ...examinee === "codex" ? {} : { examinee },
-    tool: toolTotal(result.tool),
-    rounds: result.rounds.map((round) => ({ round: round.round, tool: toolTotal(round.tool) })),
-    observedRuns,
-    items: result.items.map((item2) => itemView(item2, lang, label)),
-    usage: safeUsage(result.usage),
-    finishedAt: result.finishedAt,
-    comparison,
-    versions: { examRulesVersion: shaped(result.examRulesVersion, VERSION_TEXT) ?? "other", suiteVersion: shaped(result.suiteVersion, VERSION_TEXT) ?? "other" },
-    expiry: expiryOf(result.finishedAt),
-    conditions: {
-      configured: safeSetting(result.setting),
-      observed: { model: "unverified", effort: "unverified", outsideWrites: "unverified", network: "unverified", hooksAndMcp: "unverified" }
-    }
-  };
-}
-var MODEL_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
-var CODE_TEXT = /^[a-z][a-z0-9_-]{0,31}$/;
-var VERSION_TEXT = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$/;
-var DIGEST_TEXT = /^[0-9a-f]{8,128}$/;
-var OS_TEXT = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/;
-var shaped = (value, shape) => value === null || value === void 0 ? null : typeof value === "string" && shape.test(value) ? value : "other";
-function summaryFields(examId, fields) {
-  const at = typeof fields.finishedAt === "string" ? Date.parse(fields.finishedAt) : Number.NaN;
-  if (!Number.isFinite(at) || !isPracticeTool(fields.tool)) return null;
-  return { examId, finishedAt: new Date(at).toISOString(), tool: fields.tool, outcome: shaped(fields.outcome, CODE_TEXT) ?? "other", examRulesVersion: shaped(fields.examRulesVersion, VERSION_TEXT), suiteVersion: shaped(fields.suiteVersion, VERSION_TEXT) };
-}
-var count2 = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-var toolTotal = (tool) => ({ total: tool.total === null ? null : count2(tool.total), measured: count2(tool.measured) ?? 0, of: count2(tool.of) ?? 0 });
-function safeUsage(usage2) {
-  if (typeof usage2 !== "object" || usage2 === null) return null;
-  const fields = usage2;
-  const [inputTokens, cachedInputTokens, outputTokens] = [fields.inputTokens, fields.cachedInputTokens, fields.outputTokens].map(count2);
-  return inputTokens === null || inputTokens === void 0 || cachedInputTokens === null || cachedInputTokens === void 0 || outputTokens === null || outputTokens === void 0 ? null : { inputTokens, cachedInputTokens, outputTokens };
-}
-function safeSetting(setting) {
-  if (typeof setting !== "object" || setting === null) return null;
-  const fields = setting;
-  const optional2 = (key, shape) => key in fields ? { [key]: shaped(fields[key], shape) } : {};
-  return {
-    codexVersion: shaped(fields.codexVersion, VERSION_TEXT),
-    ...optional2("claudeVersion", VERSION_TEXT),
-    model: shaped(fields.model, MODEL_TEXT),
-    effort: shaped(fields.effort, CODE_TEXT),
-    sandbox: shaped(fields.sandbox, CODE_TEXT),
-    ...optional2("reviewer", CODE_TEXT),
-    ...optional2("windowsSandbox", CODE_TEXT),
-    ...optional2("os", OS_TEXT),
-    ...optional2("lang", CODE_TEXT),
-    ...optional2("configFingerprint", DIGEST_TEXT),
-    ...optional2("policyFingerprint", DIGEST_TEXT),
-    approval: fields.approval === "acceptEdits" ? "acceptEdits" : "never"
-  };
-}
-var DETAIL_KEEP_MS = 30 * 864e5;
-var SUMMARY_KEEP_MS = 90 * 864e5;
-function expiryOf(finishedAt) {
-  const at = Date.parse(finishedAt);
-  if (!Number.isFinite(at)) return null;
-  return { detailUntil: new Date(at + DETAIL_KEEP_MS).toISOString(), summaryUntil: new Date(at + SUMMARY_KEEP_MS).toISOString() };
-}
-
 // src/practice/retention.ts
 import { lstat as lstat14, readdir as readdir18, readFile as readFile23 } from "node:fs/promises";
 import { tmpdir as tmpdir7 } from "node:os";
@@ -20711,6 +20753,9 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
     return { ...report, status: "locked" };
   }
   const rewrites = [];
+  const rewrite = async (id, path) => {
+    rewrites.push({ id, path, publish: await options.prepareReport?.(id).catch(() => null) ?? null });
+  };
   try {
     const boundary = await expectedRealDir(stateDir2);
     const index = await readPracticeIndex(stateDir2);
@@ -20749,25 +20794,35 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
         report.failed.push({ name: exam.examId, code: error.code ?? "unknown" });
       }
     }
-    for (const exam of index.exams) {
+    const detailExpired = (exam) => {
       const ended = endedAt(exam);
-      if (ended === null || nowMs < ended + DETAIL_KEEP_MS) continue;
+      return ended !== null && nowMs >= ended + DETAIL_KEEP_MS;
+    };
+    const originalExpired = (exam) => {
+      const retestOf = index.plans.find((plan) => plan.planId === exam.planId)?.conditions.retestOf ?? null;
+      if (retestOf === null) return false;
+      const original = index.exams.find((other) => other.examId === retestOf);
+      return original === void 0 || detailExpired(original);
+    };
+    for (const exam of index.exams) {
+      const path = join44(practiceDir(stateDir2), "views", exam.examId + ".html");
+      if (!detailExpired(exam)) {
+        if (originalExpired(exam) && await exists2(path)) await rewrite(exam.examId, path);
+        continue;
+      }
       if (!await lock.held()) break;
-      await removeTree(join44(practiceDir(stateDir2), "views", exam.examId + ".html"), boundary).catch((error) => {
+      await removeTree(path, boundary).catch((error) => {
         report.failed.push({ name: exam.examId, code: error.code ?? "unknown" });
       });
     }
     for (const group of await listGroups(stateDir2)) {
       const exams = index.exams.filter((exam) => group.rows.some((row) => row.planId === exam.planId));
-      const expired = exams.some((exam) => {
-        const ended = endedAt(exam);
-        return ended !== null && nowMs >= ended + DETAIL_KEEP_MS;
-      });
+      const expired = exams.some((exam) => detailExpired(exam) || originalExpired(exam));
       const stale = nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS && exams.every((exam) => report.examsRemoved.includes(exam.examId));
       if (!await lock.held()) break;
       try {
         if (stale) await removeTree(groupDir(stateDir2, group.groupId), boundary);
-        else if (expired) rewrites.push({ groupId: group.groupId, publish: await options.prepareReport?.(group.groupId).catch(() => null) ?? null });
+        else if (expired) await rewrite(group.groupId, groupReportPath(stateDir2, group.groupId));
       } catch (error) {
         report.failed.push({ name: group.groupId, code: error.code ?? "unknown" });
       }
@@ -20790,12 +20845,12 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
       if (exam !== void 0 && !keptPlans.has(exam.planId)) await removeTree(startLinkPath(stateDir2, exam.planId), boundary).catch(() => void 0);
     }
     await lock.release();
-    for (const { groupId, publish } of rewrites) {
+    for (const { id, path, publish } of rewrites) {
       if (!await order.held()) break;
       try {
-        if (publish === null || !await publish().catch(() => false)) await removeTree(groupReportPath(stateDir2, groupId), boundary);
+        if (publish === null || !await publish().catch(() => false)) await removeTree(path, boundary);
       } catch (error) {
-        report.failed.push({ name: groupId, code: error.code ?? "unknown" });
+        report.failed.push({ name: id, code: error.code ?? "unknown" });
       }
     }
   } finally {
@@ -21372,15 +21427,18 @@ async function buildPracticeReport(ctx, id) {
       const stored = detail === null ? null : await loadResult(ctx.stateDir, examId);
       const observed2 = stored?.items.filter((item2) => item2.run?.usage).length ?? 0;
       const launched = items.filter((item2) => (Boolean(item2.launchedAt || item2.deliveredAt || item2.threadId) || typeof item2.writerPid === "number") && item2.run?.outcome !== "spawn_failed").length;
+      const comparison = detail?.comparison ?? null;
+      const scored2 = !detail ? null : comparison === null ? detail.tool : { total: null, ...measuredOf(detail.rounds) };
       return {
         tool: row.tool,
         examId,
         phase: reportCode(phase),
         reason: reportReason(reason),
         items: detail?.items ?? [],
-        total: detail?.tool.total ?? null,
-        measured: detail?.tool.measured ?? null,
-        of: detail?.tool.of ?? null,
+        total: scored2?.total ?? null,
+        measured: scored2?.measured ?? null,
+        of: scored2?.of ?? null,
+        ...comparison === null ? {} : { comparison },
         expiry: detail?.expiry ?? summaryExpiry,
         usage: detail?.usage ?? null,
         usageItems: stored === null ? null : { observed: observed2, launched: Math.max(launched, observed2) },
@@ -21398,10 +21456,10 @@ async function buildPracticeReport(ctx, id) {
   const reportPath = group === null ? join45(practiceDir(ctx.stateDir), "views", groupId + ".html") : groupReportPath(ctx.stateDir, groupId);
   return { groupId, group: group !== null, rows: summaries, reportPath, html: practiceReportHtml({ id: groupId, lang: ctx.lang, asOf: iso2(ctx), rows: summaries }) };
 }
-async function prepareGroupReport(stateDir2, nowMs, groupId) {
-  const group = await loadGroup(stateDir2, groupId);
-  const plan = group === null || group.rows.length === 0 ? null : await loadPlan(stateDir2, group.rows[0].planId);
-  return prepareReport({ stateDir: stateDir2, lang: plan?.conditions.lang ?? "en", nowMs: () => nowMs }, groupId);
+async function prepareStoredReport(stateDir2, nowMs, id) {
+  const planId = isGroupId(id) ? (await loadGroup(stateDir2, id))?.rows[0]?.planId : isPracticeId(id) ? (await loadExam(stateDir2, id))?.planId : void 0;
+  const plan = planId === void 0 ? null : await loadPlan(stateDir2, planId);
+  return prepareReport({ stateDir: stateDir2, lang: plan?.conditions.lang ?? "en", nowMs: () => nowMs }, id);
 }
 async function prepareReport(ctx, id) {
   const built = await buildPracticeReport(ctx, id);
@@ -22904,7 +22962,7 @@ async function cleanEntry(dir, boundary, spec, level, report, nowMs) {
   if (info === null) return;
   if (spec.name === "practice" && !info.isSymbolicLink()) {
     if (level === "clean") {
-      const pruned = await prunePractice(dir, nowMs, { prepareReport: (groupId) => prepareGroupReport(dir, nowMs, groupId) });
+      const pruned = await prunePractice(dir, nowMs, { prepareReport: (id) => prepareStoredReport(dir, nowMs, id) });
       report.practice = { status: pruned.status };
       const size2 = await treeSize(path);
       report.kept.push({ name: spec.name, files: size2.files, bytes: size2.bytes });

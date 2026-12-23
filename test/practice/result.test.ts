@@ -96,9 +96,12 @@ describe("회차 보기", () => {
     expect(resultView(partial, "ko").headline).toBe("Codex 실전 · 총점 없음(2/3문항 측정)");
     const cancelled = result([item("ledger")], { outcome: "cancelled", tool: { total: null, measured: 1, of: 3 } });
     expect(resultView(cancelled, "en").headline).toBe("Codex practical · Cancelled · 1/3 items measured");
-    // 재시험 2회차가 인도되지 않았으면 관측은 1회다
+    // 재시험의 머리말은 1회차 총점 하나가 아니라 회차마다의 총점과 두 회차의 측정 문항을 말한다. 2회차가 인도되지 않았으면 관측은 1회다
     const half = result([item("ledger")], { tool: { total: 72, measured: 3, of: 3 }, rounds: [{ round: 1, tool: { total: 72, measured: 3, of: 3 } }, { round: 2, tool: { total: null, measured: 0, of: 3 } }], retestOf: "2026-11-30T09-00-00-000Z-0c0c0c" });
-    expect(resultView(half, "en").headline).toBe("Codex 72/100 · 3/3 items · 1 observed run");
+    expect(resultView(half, "ko").headline).toBe("Codex 재시험 · 1회차 72/100 · 2회차 총점 없음 · 3/6문항 측정");
+    expect(resultView(half, "en")).toMatchObject({ headline: "Codex retest · Run 1 72/100 · Run 2 no total · 3/6 items measured", observedRuns: 1 });
+    expect(resultView({ ...half, outcome: "cancelled" }, "ko").headline).toBe("Codex 재시험 · 취소됨 · 3/6문항 측정");
+    expect(resultView({ ...half, outcome: "cancelled" }, "en").headline).toBe("Codex retest · Cancelled · 3/6 items measured");
     // 적힌 설정과 관측하지 못한 것을 나눠 보인다
     expect(resultView(full, "ko").conditions).toEqual({ configured: SETTING, observed: { model: "unverified", effort: "unverified", outsideWrites: "unverified", network: "unverified", hooksAndMcp: "unverified" } });
   });
@@ -130,8 +133,37 @@ describe("회차 보기", () => {
       expect(view.runs.length).toBe(3);
     }
     expect(resultView(retest, "ko", null).comparison).toMatchObject({ spread: null, reason: "original_unavailable" });
-    expect(resultView(retest, "ko", original).headline).toContain("2회 관측");
+    expect(resultView(retest, "ko", original)).toMatchObject({ headline: "Codex 재시험 · 1회차 92/100 · 2회차 79/100 · 6/6문항 측정", observedRuns: 2 });
     expect(resultView(original, "ko").comparison).toBeNull();
+    // 깨진 성적 파일의 총점 칸에 든 원문은 회차별 점수와 머리말에도 싣지 않는다
+    const broken = { ...retest, rounds: [{ round: 1, tool: { total: "C:/secret/x" as unknown as number, measured: 3, of: 3 } }, retest.rounds[1]!] };
+    expect(JSON.stringify(resultView(broken, "ko", original))).not.toContain("secret");
+    expect(resultView(broken, "ko", original).comparison).toMatchObject({ spread: null, reason: null });
+  });
+
+  it("도구에 없거나 적지 않은 안전 설정은 정책 지문으로 견주고, 모르는 조건은 다른 조건과 가른다", () => {
+    const reasonOf = (first: Partial<ExamSetting>, second: Partial<ExamSetting>, examinee: "codex" | "claude-code" = "codex") => {
+      const original = result([item("ledger")], { examinee, examId: "2026-11-30T09-00-00-000Z-0c0c0c", setting: { ...SETTING, ...first } });
+      const rounds = [1, 2].map((round) => ({ round, tool: { total: 90, measured: 3, of: 3 } }));
+      const { spread, reason } = resultView(result([item("ledger")], { examinee, retestOf: original.examId, rounds, setting: { ...SETTING, ...second } }), "ko", original).comparison!;
+      // 견주지 않는 까닭이 있으면 통계가 없고, 없으면 있다
+      expect(spread === null).toBe(reason !== null);
+      return reason;
+    };
+    // Claude Code에는 샌드박스·승인 검토자 설정이 없어 늘 비어 있다. Codex도 기본값을 쓰면 비어 있다
+    const claude: Partial<ExamSetting> = { codexVersion: null, claudeVersion: "2.1.336", sandbox: null, windowsSandbox: null, reviewer: null, approval: "acceptEdits" };
+    expect(reasonOf(claude, claude, "claude-code")).toBeNull();
+    expect(reasonOf({ reviewer: null }, { reviewer: null })).toBeNull();
+    expect(reasonOf({ reviewer: null }, { reviewer: "user" })).toBe("conditions_differ");
+    expect(reasonOf({ sandbox: "danger-full-access" }, {})).toBe("conditions_differ");
+    expect(reasonOf(claude, { ...claude, claudeVersion: "2.1.337" }, "claude-code")).toBe("conditions_differ");
+    // 모델이나 강도를 적지 않았으면 무엇으로 봤는지 모른다. 다르다고 하지 않는다
+    expect(reasonOf({ model: null }, { model: null })).toBe("conditions_unknown");
+    expect(reasonOf({ ...claude, effort: null }, { ...claude, effort: null }, "claude-code")).toBe("conditions_unknown");
+    expect(reasonOf({ policyFingerprint: null }, {})).toBe("conditions_unknown");
+    expect(reasonOf({ ...claude, claudeVersion: null }, claude, "claude-code")).toBe("conditions_unknown");
+    // 모르는 칸이 있어도 다른 칸이 있으면 다른 것이다
+    expect(reasonOf({ model: null, effort: "low" }, { model: null })).toBe("conditions_differ");
   });
 
   it("보관 기한은 완료 뒤 30일(자세한 성적)과 90일(요약)이다", () => {

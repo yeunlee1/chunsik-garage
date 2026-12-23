@@ -1106,6 +1106,92 @@ describe("두 도구 접수", () => {
     expect(await readFile(report.body.reportPath, "utf8")).toContain("일부 문항만 측정(2/3문항)");
   }, 30_000);
 
+  /** 끝난 Claude 원시험과 그 재시험을 접수로 돌리고, 점수(70점과 90점·80점)와 응시 조건을 정해 둔 값으로 바꾼다. edit는 그 회차의 파일 하나를 고친다 */
+  async function claudeRetest() {
+    const setup = await twoTools();
+    const { group, command, launched, supervise } = setup;
+    await command(["policy", "--group", group, "--confirm"]);
+    await command(["start", "--group", group, "--confirm"]);
+    await supervise(0);
+    await supervise(1);
+    const original = launched[0]!.examId;
+    const planned = await command(["plan", "--retest-of", original, "--lang", "ko"]);
+    expect(planned.body.tools).toEqual([expect.objectContaining({ tool: "claude-code", runs: 2 })]);
+    const retestGroup = planned.body.groupId as string;
+    await command(["policy", "--group", retestGroup, "--confirm"]);
+    await command(["start", "--group", retestGroup, "--confirm"]);
+    expect((await supervise(2)).body.status).toBe("done");
+    const retest = launched[2]!.examId;
+    const edit = async (examId: string, name: string, change: (value: Record<string, any>) => Record<string, unknown>): Promise<void> => {
+      const file = join(stateOf(), "practice", "exams", examId, name);
+      const value = JSON.parse(await readFile(file, "utf8"));
+      await writeFile(file, JSON.stringify({ ...value, ...change(value) }));
+    };
+    // 샌드박스와 승인 검토자 칸은 실제 Claude 응시처럼 비워 둔다(Claude Code에는 그런 설정이 없다)
+    const setting = { claudeVersion: "2.1.336", model: "opus", effort: "high", sandbox: null, os: "win32", windowsSandbox: null, reviewer: null, lang: "ko", configFingerprint: "a".repeat(64), policyFingerprint: "b".repeat(64) };
+    const rounds = (...totals: (number | null)[]) => totals.map((total, index) => ({ round: index + 1, tool: { total, measured: total === null ? 2 : 3, of: 3 } }));
+    await edit(original, "result.json", (value) => ({ setting: { ...value.setting, ...setting }, tool: rounds(70)[0]!.tool, rounds: rounds(70) }));
+    await edit(retest, "result.json", (value) => ({ setting: { ...value.setting, ...setting }, tool: rounds(90)[0]!.tool, rounds: rounds(90, 80) }));
+    return { ...setup, original, retest, retestGroup, edit, rounds };
+  }
+
+  /** 성적표 화면에서 태그를 떼고 빈칸을 하나로 줄인 글(때에 따라 바꿔 보이는 글 가운데 하나) */
+  const screenText = (html: string, state: string): string => new RegExp(`<template data-${state}>([\\s\\S]*?)</template>`).exec(html)![1]!.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+  it("재시험 접수의 성적표와 조회는 1회차 점수 하나가 아니라 원시험과 재시험 두 회차의 점수를 보이고, 조건이 같은 세 번이 모두 점수가 있을 때만 중앙값을 낸다", async () => {
+    const { command, original, retest, retestGroup, edit, rounds } = await claudeRetest();
+    const shown = async (group = retestGroup) => {
+      const { body } = await command(["result", group]);
+      return { row: body.rows[0], text: screenText(await readFile(body.reportPath, "utf8"), "detail") };
+    };
+    const same = await shown();
+    expect(same.row).toMatchObject({ tool: "claude-code", phase: "done", total: null, measured: 6, of: 6, comparison: { spread: { median: 80, min: 70, max: 90 }, reason: null } });
+    expect(same.row.comparison.runs.map((run: { examId: string; round: number; total: number }) => [run.examId, run.round, run.total])).toEqual([[original, 1, 70], [retest, 1, 90], [retest, 2, 80]]);
+    expect(same.text).toMatch(/^80 \/ 100 세 번의 중앙값 · 최저 70 · 최고 90 측정 문항 6\/6/);
+    expect(same.text).toMatch(/원시험 · [\d. ]+ 70 \/ 100 재시험 1회차 · [\d. ]+ 90 \/ 100 재시험 2회차 · [\d. ]+ 80 \/ 100/);
+    // 문항별 결과도 회차마다 나눈다
+    expect(same.text).toMatch(/문항별 결과 재시험 1회차 .+ 재시험 2회차 .+/);
+    // 재시험이 아닌 접수는 그대로 점수 하나다
+    const plain = await shown((await readdir(join(stateOf(), "practice", "groups"))).find((name) => name !== retestGroup)!);
+    expect(plain.row).toMatchObject({ total: 70, measured: 3, of: 3 });
+    expect(plain.row.comparison).toBeUndefined();
+    expect(plain.text).toMatch(/^70 \/ 100 측정 문항 3\/3/);
+
+    // 총점이 없는 회차는 없는 대로 보이고 중앙값을 내지 않는다
+    await edit(retest, "result.json", () => ({ rounds: rounds(90, null) }));
+    const partial = await shown();
+    expect(partial.row).toMatchObject({ total: null, measured: 5, of: 6, comparison: { spread: null, reason: null } });
+    expect(partial.text).toMatch(/^회차별 점수 총점이 없는 회차가 있어 중앙값을 내지 않습니다\. 측정 문항 5\/6 .*재시험 2회차 · [\d. ]+ 총점 없음/);
+
+    // 조건이 원시험과 다르면 회차마다의 점수와 까닭만 보인다
+    await edit(retest, "result.json", (value) => ({ rounds: rounds(90, 80), setting: { ...value.setting, model: "sonnet" } }));
+    const changed = await shown();
+    expect(changed.row).toMatchObject({ total: null, comparison: { spread: null, reason: "conditions_differ" } });
+    expect(changed.text).toMatch(/^회차별 점수 응시 조건이 달라 중앙값을 내지 않습니다\. .*70 \/ 100 .*90 \/ 100 .*80 \/ 100/);
+  }, 60_000);
+
+  it("원시험의 자세한 성적이 만료되면 재시험 접수의 성적표에서도 원시험 점수와 그 점수로 낸 중앙값을 뺀다", async () => {
+    const { retest, retestGroup, edit, context } = await claudeRetest();
+    const later = new Date(NOW + 10 * 86_400_000).toISOString();
+    await edit(retest, "result.json", () => ({ finishedAt: later }));
+    await edit(retest, "exam.json", () => ({ finishedAt: later }));
+    const reportPath = join(stateOf(), "practice", "groups", retestGroup, "report.html");
+    const at = (days: number) => ({ ...context, clock: { nowMs: NOW + days * 86_400_000, timeZone: "Asia/Seoul" } });
+    await run(["practice", "result", retestGroup], at(11));
+    // 열어 둔 화면은 원시험의 기한이 지나면 원시험을 뺀 모습으로 바꾼다
+    const before = await readFile(reportPath, "utf8");
+    expect(before).toContain(`data-original="${NOW + 30 * 86_400_000}"`);
+    expect(screenText(before, "detail")).toMatch(/^80 \/ 100 세 번의 중앙값 · 최저 70/);
+    expect(screenText(before, "later")).toMatch(/^회차별 점수 원시험의 자세한 성적이 없어 중앙값을 내지 않습니다\. .*재시험 1회차/);
+    expect(screenText(before, "later")).not.toMatch(/70|80 \/ 100 세 번/);
+    // 정리는 파일에서도 원시험 점수를 지우고 재시험 회차는 남긴다
+    await run(["clean"], at(31));
+    const after = await readFile(reportPath, "utf8");
+    expect(after).not.toMatch(/70 \/ 100|최저 70/);
+    expect(after).not.toContain("data-original");
+    expect(screenText(after, "detail")).toMatch(/재시험 1회차 · [\d. ]+ 90 \/ 100 재시험 2회차 · [\d. ]+ 80 \/ 100/);
+  }, 60_000);
+
   it("일반 정리도 만료된 행만 다시 그리고, 90일이 지나 지워진 행은 기록 없음으로 두며 남은 행의 요약 기한까지 1교시 링크를 둔다", async () => {
     const { group, command, launched, supervise, context } = await twoTools();
     await command(["policy", "--group", group, "--confirm"]);

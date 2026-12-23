@@ -4,6 +4,7 @@ import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clean } from "../../src/commands/clean.ts";
+import { writeGroupReport } from "../../src/commands/practice.ts";
 import { registerOrigin } from "../../src/practice/origin.ts";
 import { cleanAllPractice, loadSummary, prunePractice } from "../../src/practice/retention.ts";
 import { approvePlan, createPlan, examDir, loadExam, practiceDir, startExam, takeFileLock, takePracticeLock, updateExam } from "../../src/practice/state.ts";
@@ -27,7 +28,7 @@ const T = Date.parse("2026-12-01T09:00:00.000Z");
 const FINISHED = "2026-12-01T10:00:00.000Z";
 const F = Date.parse(FINISHED);
 
-const conditions = (): PlanConditions => ({
+const conditions = (over: Partial<PlanConditions> = {}): PlanConditions => ({
   os: "win32 10.0.26300",
   tool: "codex",
   executable: { path: "C:/tools/codex.exe", version: "0.172.0", fingerprint: "a".repeat(64), shellArgs: [] },
@@ -40,19 +41,21 @@ const conditions = (): PlanConditions => ({
   lang: "ko",
   retestOf: null,
   policy: { status: "checked", fingerprint: "e".repeat(64) },
+  ...over,
 });
 
 let seq = 0;
-async function exam(phase: "done" | "running"): Promise<string> {
+async function exam(phase: "done" | "running", over: { conditions?: Partial<PlanConditions>; result?: Record<string, unknown>; finishedAt?: string } = {}): Promise<string> {
   const clock = { nowMs: T + ++seq * 1000 };
-  const plan = await createPlan(dir, conditions(), clock);
+  const finishedAt = over.finishedAt ?? FINISHED;
+  const plan = await createPlan(dir, conditions(over.conditions), clock);
   await approvePlan(dir, plan.planId, "start", plan.fingerprint, clock);
   const started = await startExam(dir, { planId: plan.planId, fingerprint: plan.fingerprint }, clock);
   if (started.status !== "started") throw new Error("start");
   const examId = started.examId;
-  await updateExam(dir, examId, (current) => ({ ...current, phase, finishedAt: phase === "done" ? FINISHED : null, hiddenSeed: "seed-1" }));
+  await updateExam(dir, examId, (current) => ({ ...current, phase, finishedAt: phase === "done" ? finishedAt : null, hiddenSeed: "seed-1" }));
   const at = examDir(dir, examId);
-  await writeFile(join(at, "result.json"), JSON.stringify({ examSchema: 1, examId, planId: plan.planId, examRulesVersion: "1.0.0", suiteVersion: "1.0.0", finishedAt: FINISHED, outcome: "done", items: [], tool: { total: 90, measured: 3, of: 3 }, rounds: [], retestOf: null, usage: null, setting: null }));
+  await writeFile(join(at, "result.json"), JSON.stringify({ examSchema: 1, examId, planId: plan.planId, examRulesVersion: "1.0.0", suiteVersion: "1.0.0", finishedAt, outcome: "done", items: [], tool: { total: 90, measured: 3, of: 3 }, rounds: [], retestOf: null, usage: null, setting: null, ...over.result }));
   await writeFile(join(at, "receipts-ledger.jsonl"), "{}\n");
   await mkdir(join(at, "items"), { recursive: true });
   await writeFile(join(at, "items", "ledger.json"), JSON.stringify({ examId, key: "ledger", phase: "graded", updatedAt: FINISHED }));
@@ -116,6 +119,46 @@ describe("보관 기한", () => {
     expect((await cleanAllPractice(dir)).status).toBe("removed");
     expect(existsSync(join(practiceDir(dir), "report.lock"))).toBe(false);
   }, 20_000);
+});
+
+describe("재시험 성적표의 원시험 점수", () => {
+  const SETTING = { codexVersion: "0.172.0", model: "gpt-test", effort: "high", sandbox: "workspace-write", reviewer: null, windowsSandbox: "elevated", os: "win32", lang: "ko", configFingerprint: "c".repeat(64), policyFingerprint: "e".repeat(64), approval: "never" };
+  const rounds = (...totals: number[]) => totals.map((total, index) => ({ round: index + 1, tool: { total, measured: 3, of: 3 } }));
+
+  /** 접수 없는 Codex 원시험(70점)과 열흘 뒤 끝난 재시험(90점·80점). 재시험의 성적표를 열어 두었다 */
+  async function pair(): Promise<{ original: string; retest: string; view: string }> {
+    const original = await exam("done", { result: { setting: SETTING, tool: rounds(70)[0]!.tool, rounds: rounds(70) } });
+    const finishedAt = new Date(F + 10 * DAY).toISOString();
+    const retest = await exam("done", { conditions: { runs: 2, retestOf: original }, finishedAt, result: { setting: SETTING, retestOf: original, rounds: rounds(90, 80) } });
+    await writeGroupReport({ stateDir: dir, lang: "ko", nowMs: () => F + 11 * DAY }, retest, false);
+    return { original, retest, view: join(practiceDir(dir), "views", `${retest}.html`) };
+  }
+
+  it("원시험의 자세한 성적이 만료되면 접수 없는 재시험의 성적표도 원시험 점수를 뺀 화면으로 다시 쓰고, 재시험이 만료되면 지운다", async () => {
+    const { retest, view } = await pair();
+    expect(await readFile(view, "utf8")).toContain("세 번의 중앙값 · 최저 70 · 최고 90");
+    await clean(dir, "clean", F + 30 * DAY - 1);
+    expect(await readFile(view, "utf8")).toContain("최저 70");
+    await clean(dir, "clean", F + 30 * DAY);
+    const after = await readFile(view, "utf8");
+    expect(after).not.toMatch(/최저 70|70 \/ 100|data-original/);
+    expect(after).toContain("원시험의 자세한 성적이 없어 중앙값을 내지 않습니다.");
+    expect(after).toMatch(/90 \/ 100[\s\S]*80 \/ 100/);
+    expect(existsSync(join(examDir(dir, retest), "result.json"))).toBe(true);
+    await clean(dir, "clean", F + 40 * DAY);
+    expect(existsSync(view)).toBe(false);
+  });
+
+  it("원시험 점수를 뺀 화면을 다시 쓰지 못하면 그 성적표를 지우고, 연 적이 없는 재시험의 성적표는 만들지 않는다", async () => {
+    const { view } = await pair();
+    // 다시 그릴 함수를 받지 못한 정리와 쓰기에 실패한 정리
+    await prunePractice(dir, F + 30 * DAY, { tmpRoot: tmp, prepareReport: async () => async () => false });
+    expect(existsSync(view)).toBe(false);
+    const asked: string[] = [];
+    await prunePractice(dir, F + 30 * DAY, { tmpRoot: tmp, prepareReport: async (id) => (asked.push(id), null) });
+    expect(asked).toEqual([]);
+    expect(existsSync(view)).toBe(false);
+  });
 });
 
 describe("정리 명령", () => {

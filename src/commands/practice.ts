@@ -17,7 +17,7 @@ import { codexPolicyQuery, type Runner } from "../practice/codex.ts";
 import { defaultDialog, dialogRequest, runPolicyStep, runStartStep, START_CONSENT, policyConsent, type Dialog, type PolicyQuery } from "../practice/consent.ts";
 import { conditionsFrom, costCapEnforcement, expectedLoad, makeLocalPlan, parseCostCap, readLocalFacts, unsupportedReason, type LocalFacts, type PlanEnvironment } from "../practice/plan.ts";
 import { requestPublic } from "../practice/public.ts";
-import { expiryOf, resultView, summaryFields, SUMMARY_KEEP_MS } from "../practice/result.ts";
+import { expiryOf, measuredOf, resultView, summaryFields, SUMMARY_KEEP_MS } from "../practice/result.ts";
 import { loadSummary, prunePractice } from "../practice/retention.ts";
 import { cancelPlanExamLocked, type PlanCancel, type PracticeIndex, examDir, isPracticeId, loadExam, loadItems, loadPlan, planFingerprint, readPracticeIndex, takeFileLock, takePracticeLock, takeReportLock, practiceDir } from "../practice/state.ts";
 import { loadResult, requestCancel, superviseExam, writerMayRemain, writersState } from "../practice/supervisor.ts";
@@ -710,15 +710,19 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
       // 사용량을 잰 문항과 띄운 문항. 띄운 수는 문항 기록의 기동 흔적으로 센다(끊겨 성적에 실행 요약이 없는 문항도 띄운 것이다)
       const observed = stored?.items.filter(item => item.run?.usage).length ?? 0;
       const launched = items.filter(item => (Boolean(item.launchedAt || item.deliveredAt || item.threadId) || typeof item.writerPid === "number") && item.run?.outcome !== "spawn_failed").length;
+      // 재시험은 회차가 둘이다. 성적의 tool 칸(1회차)을 이 행의 점수로 내지 않고, 측정 문항을 더하고 회차마다의 점수를 싣는다
+      const comparison = detail?.comparison ?? null;
+      const scored = !detail ? null : comparison === null ? detail.tool : { total: null, ...measuredOf(detail.rounds) };
       return {
         tool: row.tool,
         examId,
         phase: reportCode(phase),
         reason: reportReason(reason),
         items: detail?.items ?? [],
-        total: detail?.tool.total ?? null,
-        measured: detail?.tool.measured ?? null,
-        of: detail?.tool.of ?? null,
+        total: scored?.total ?? null,
+        measured: scored?.measured ?? null,
+        of: scored?.of ?? null,
+        ...(comparison === null ? {} : { comparison }),
         expiry: detail?.expiry ?? summaryExpiry,
         usage: detail?.usage ?? null,
         usageItems: stored === null ? null : { observed, launched: Math.max(launched, observed) },
@@ -737,16 +741,16 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
   return { groupId, group: group !== null, rows: summaries, reportPath, html: practiceReportHtml({ id: groupId, lang: ctx.lang, asOf: iso(ctx), rows: summaries }) };
 }
 
-/** 정리(clean)가 만료된 행을 뺀 성적표를 만든다. 정리 명령에는 언어가 없어 그 접수 계획의 언어로 그린다. 쓰는 때는 prepareReport와 같다 */
-export async function prepareGroupReport(stateDir: string, nowMs: number, groupId: string): Promise<(() => Promise<boolean>) | null> {
-  const group = await loadGroup(stateDir, groupId);
-  const plan = group === null || group.rows.length === 0 ? null : await loadPlan(stateDir, group.rows[0]!.planId);
-  return prepareReport({ stateDir, lang: plan?.conditions.lang ?? "en", nowMs: () => nowMs }, groupId);
+/** 정리(clean)가 만료된 성적을 뺀 성적표를 만든다(접수 번호나 접수 없는 회차 번호). 정리 명령에는 언어가 없어 그 계획의 언어로 그린다. 쓰는 때는 prepareReport와 같다 */
+export async function prepareStoredReport(stateDir: string, nowMs: number, id: string): Promise<(() => Promise<boolean>) | null> {
+  const planId = isGroupId(id) ? (await loadGroup(stateDir, id))?.rows[0]?.planId : isPracticeId(id) ? (await loadExam(stateDir, id))?.planId : undefined;
+  const plan = planId === undefined ? null : await loadPlan(stateDir, planId);
+  return prepareReport({ stateDir, lang: plan?.conditions.lang ?? "en", nowMs: () => nowMs }, id);
 }
 
 /**
  * 정리가 쓸 성적표를 만든다(보일 것이 없으면 null). 2교시 잠금을 쥔 쪽에서 부르고, 돌려준 함수는 잠금을 놓은 뒤 게시 차례 안에서 불러 쓴다(쓰면 true).
- * 정리는 이것으로 만료된 행을 뺀 화면을 다시 쓴다
+ * 정리는 이것으로 만료된 성적을 뺀 화면을 다시 쓴다
  */
 export async function prepareReport(ctx: ViewContext, id: string): Promise<(() => Promise<boolean>) | null> {
   const built = await buildPracticeReport(ctx, id);

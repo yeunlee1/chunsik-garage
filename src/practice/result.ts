@@ -158,14 +158,33 @@ export function spreadOf(totals: readonly (number | null)[]): { median: number; 
   return { median: sorted[1]!, min: sorted[0]!, max: sorted[2]! };
 }
 
-/** 두 성적의 조건이 같은지(규칙·문제 버전과 적힌 설정). 어느 쪽이든 설정을 모르면 같지 않다 */
-function comparableReason(a: ExamResultFile, b: ExamResultFile): string | null {
+/** 두 성적을 견주지 않는 까닭 */
+export type CompareReason = "original_unavailable" | "tools_differ" | "versions_differ" | "conditions_differ" | "conditions_unknown";
+
+/**
+ * 설정 파일에 적지 않아도 정책 확인이 실제로 쓰인 값을 정하는 칸. 정책 지문이 같으면 적지 않은 값도 같다.
+ * Claude Code는 이 칸이 없어 늘 비어 있고, Codex는 기본값을 쓰면 비어 있다. 비었다고 조건을 모르는 것으로 보지 않는다
+ */
+const SETTLED_BY_POLICY: readonly (keyof ExamSetting)[] = ["sandbox", "windowsSandbox", "reviewer"];
+
+/** 두 성적의 조건이 같은지(규칙·문제 버전과 적힌 설정). 다른 칸이 있으면 다른 것이고, 다른 칸은 없는데 모르는 칸이 있으면 같다고 하지 않는다 */
+function comparableReason(a: ExamResultFile, b: ExamResultFile): CompareReason | null {
   if ((a.examinee ?? "codex") !== (b.examinee ?? "codex")) return "tools_differ";
   if (a.examRulesVersion !== b.examRulesVersion || a.suiteVersion !== b.suiteVersion) return "versions_differ";
   if (!a.setting || !b.setting) return "conditions_unknown";
-  const keys: (keyof ExamSetting)[] = [a.examinee === "claude-code" ? "claudeVersion" : "codexVersion", "model", "effort", "sandbox", "os", "windowsSandbox", "reviewer", "lang", "configFingerprint", "policyFingerprint"];
-  if (keys.some((key) => a.setting![key] === null || a.setting![key] === undefined || a.setting![key] !== b.setting![key])) return "conditions_differ";
-  return null;
+  const [left, right] = [a.setting, b.setting];
+  if (SETTLED_BY_POLICY.some((key) => (left[key] ?? null) !== (right[key] ?? null))) return "conditions_differ";
+  const keys: (keyof ExamSetting)[] = [a.examinee === "claude-code" ? "claudeVersion" : "codexVersion", "model", "effort", "os", "lang", "configFingerprint", "policyFingerprint"];
+  const pairs = keys.map((key) => [left[key] ?? null, right[key] ?? null] as const);
+  if (pairs.some(([one, other]) => one !== null && other !== null && one !== other)) return "conditions_differ";
+  return pairs.some(([one, other]) => one === null || other === null) ? "conditions_unknown" : null;
+}
+
+/** 원시험과 재시험의 회차마다의 총점. 조건이 같은 세 번이 모두 점수가 있을 때만 통계가 있다. 견주지 않는 까닭이 없는데 통계도 없으면 총점이 없는 회차가 있는 것이다 */
+export interface Comparison {
+  runs: { examId: string; round: number; finishedAt: string; total: number | null }[];
+  spread: { median: number; min: number; max: number } | null;
+  reason: CompareReason | null;
 }
 
 export interface ResultView {
@@ -182,7 +201,7 @@ export interface ResultView {
   usage: ExamResultFile["usage"];
   finishedAt: string;
   /** 원시험·재시험을 날짜별로(점수와 함께) 보이고, 조건이 같은 3회가 모두 점수가 있을 때만 통계를 낸다 */
-  comparison: { runs: { examId: string; round: number; finishedAt: string; total: number | null }[]; spread: { median: number; min: number; max: number } | null; reason: string | null } | null;
+  comparison: Comparison | null;
   versions: { examRulesVersion: string; suiteVersion: string };
   /** 자세한 성적·요약의 보관 기한 */
   expiry: { detailUntil: string; summaryUntil: string } | null;
@@ -193,6 +212,23 @@ export interface ResultView {
   };
 }
 
+/** 재시험의 머리말. 성적의 tool 칸은 1회차의 것이라 그것만 말하면 재시험 전체의 점수로 읽힌다. 회차마다의 총점과 두 회차를 더한 측정 문항을 말한다 */
+function retestHeadline(result: ExamResultFile, label: string, lang: PracticeLang): string {
+  const { measured, of } = measuredOf(result.rounds);
+  const scores = result.rounds.map(({ round, tool }) => {
+    const { total } = toolTotal(tool);
+    return lang === "ko" ? `${round}회차 ${total === null ? "총점 없음" : `${total}/100`}` : `Run ${round} ${total === null ? "no total" : `${total}/100`}`;
+  });
+  return lang === "ko"
+    ? [`${label} 재시험`, ...(result.outcome === "cancelled" ? ["취소됨"] : scores), `${measured}/${of}문항 측정`].join(" · ")
+    : [`${label} retest`, ...(result.outcome === "cancelled" ? ["Cancelled"] : scores), `${measured}/${of} items measured`].join(" · ");
+}
+
+/** 회차마다의 측정 문항을 더한 것 */
+export function measuredOf(rounds: ExamResultFile["rounds"]): { measured: number; of: number } {
+  return rounds.map((round) => toolTotal(round.tool)).reduce((sum, tool) => ({ measured: sum.measured + tool.measured, of: sum.of + tool.of }), { measured: 0, of: 0 });
+}
+
 /** 성적 한 회차를 보인다. original은 비교에 쓸 원시험 성적(재시험이면)이다. 새 모델 세션을 만들지 않는다 */
 export function resultView(result: ExamResultFile, lang: PracticeLang, original: ExamResultFile | null = null): ResultView {
   const examinee = result.examinee ?? "codex";
@@ -201,7 +237,9 @@ export function resultView(result: ExamResultFile, lang: PracticeLang, original:
   const measured = `${result.tool.measured}/${result.tool.of}`;
   const observedRuns = result.rounds.filter((round) => round.tool.measured > 0).length;
   const headline =
-    result.outcome === "cancelled"
+    result.retestOf !== null
+      ? retestHeadline(result, label, lang)
+      : result.outcome === "cancelled"
       ? lang === "ko"
         ? `${label} 실전 · 취소됨 · ${measured}문항 측정`
         : `${label} practical · Cancelled · ${measured} items measured`
@@ -212,11 +250,11 @@ export function resultView(result: ExamResultFile, lang: PracticeLang, original:
         : lang === "ko"
           ? `${label} ${total}/100 · ${measured}문항 · ${observedRuns}회 관측`
           : `${label} ${total}/100 · ${measured} items · ${observedRuns} observed run${observedRuns === 1 ? "" : "s"}`;
-  let comparison: ResultView["comparison"] = null;
+  let comparison: Comparison | null = null;
   if (result.retestOf !== null) {
     const runs = [
-      ...(original === null ? [] : [{ examId: original.examId, round: 1, finishedAt: original.finishedAt, total: original.tool.total }]),
-      ...result.rounds.map((round) => ({ examId: result.examId, round: round.round, finishedAt: result.finishedAt, total: round.tool.total })),
+      ...(original === null ? [] : [{ examId: original.examId, round: 1, finishedAt: original.finishedAt, total: toolTotal(original.tool).total }]),
+      ...result.rounds.map((round) => ({ examId: result.examId, round: round.round, finishedAt: result.finishedAt, total: toolTotal(round.tool).total })),
     ];
     const reason = original === null ? "original_unavailable" : comparableReason(original, result);
     comparison = { runs, spread: reason === null ? spreadOf(runs.map((run) => run.total)) : null, reason };

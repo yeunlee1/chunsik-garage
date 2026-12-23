@@ -66,10 +66,10 @@ const exists = async (path: string): Promise<boolean> => {
  * 지우기는 상태 폴더 밖과 링크의 대상을 건드리지 않는 removeTree를 쓴다. 출처 색인(origins)은 1교시 제외에 쓰므로 여기서 지우지 않는다
  */
 /**
- * prepareReport: 2교시 잠금 안에서 접수 성적표를 저장된 사실로 만들고(쓰지는 않는다) 그 화면을 쓸 함수를 돌려준다(보일 것이 없으면 null).
- * 돌려준 함수는 2교시 잠금을 놓은 뒤 게시 차례 안에서 부른다(쓰지 못하면 false). 주지 않았거나 보일 것이 없거나 쓰지 못하면 만료된 행이 있는 성적표는 지운다
+ * prepareReport: 2교시 잠금 안에서 성적표(접수 번호나 접수 없는 회차 번호)를 저장된 사실로 만들고(쓰지는 않는다) 그 화면을 쓸 함수를 돌려준다(보일 것이 없으면 null).
+ * 돌려준 함수는 2교시 잠금을 놓은 뒤 게시 차례 안에서 부른다(쓰지 못하면 false). 주지 않았거나 보일 것이 없거나 쓰지 못하면 만료된 성적이 있는 성적표는 지운다
  */
-export async function prunePractice(stateDir: string, nowMs: number, options: { tmpRoot?: string; prepareReport?: (groupId: string) => Promise<(() => Promise<boolean>) | null> } = {}): Promise<PruneReport> {
+export async function prunePractice(stateDir: string, nowMs: number, options: { tmpRoot?: string; prepareReport?: (id: string) => Promise<(() => Promise<boolean>) | null> } = {}): Promise<PruneReport> {
   const report: PruneReport = { status: "ok", detailsRemoved: [], examsRemoved: [], plansRemoved: 0, failed: [] };
   if (!(await exists(practiceDir(stateDir)))) return report;
   const info = await lstat(practiceDir(stateDir));
@@ -82,8 +82,11 @@ export async function prunePractice(stateDir: string, nowMs: number, options: { 
     await order.release();
     return { ...report, status: "locked" };
   }
-  // 만료된 행을 뺀 성적표는 2교시 잠금 안에서 만들어 두고, 잠금을 놓은 뒤 게시 차례 안에서 쓴다
-  const rewrites: { groupId: string; publish: (() => Promise<boolean>) | null }[] = [];
+  // 만료된 성적을 뺀 성적표는 2교시 잠금 안에서 만들어 두고, 잠금을 놓은 뒤 게시 차례 안에서 쓴다
+  const rewrites: { id: string; path: string; publish: (() => Promise<boolean>) | null }[] = [];
+  const rewrite = async (id: string, path: string): Promise<void> => {
+    rewrites.push({ id, path, publish: (await options.prepareReport?.(id).catch(() => null)) ?? null });
+  };
   try {
     const boundary = await expectedRealDir(stateDir);
     const index = await readPracticeIndex(stateDir);
@@ -127,26 +130,37 @@ export async function prunePractice(stateDir: string, nowMs: number, options: { 
       }
     }
     // 파생 성적표에도 상세 점수가 들어 있으므로 해당 회차와 같은 기한을 적용한다
-    for (const exam of index.exams) {
+    const detailExpired = (exam: ExamRecord): boolean => {
       const ended = endedAt(exam);
-      if (ended === null || nowMs < ended + DETAIL_KEEP_MS) continue;
+      return ended !== null && nowMs >= ended + DETAIL_KEEP_MS;
+    };
+    // 재시험의 성적표에는 원시험의 점수와 그 점수로 낸 중앙값도 있다. 원시험이 만료됐거나 기록이 없으면 그것을 뺀 화면으로 다시 쓴다
+    const originalExpired = (exam: ExamRecord): boolean => {
+      const retestOf = index.plans.find(plan => plan.planId === exam.planId)?.conditions.retestOf ?? null;
+      if (retestOf === null) return false;
+      const original = index.exams.find(other => other.examId === retestOf);
+      return original === undefined || detailExpired(original);
+    };
+    for (const exam of index.exams) {
+      const path = join(practiceDir(stateDir), "views", exam.examId + ".html");
+      if (!detailExpired(exam)) {
+        if (originalExpired(exam) && (await exists(path))) await rewrite(exam.examId, path);
+        continue;
+      }
       if (!(await lock.held())) break;
-      await removeTree(join(practiceDir(stateDir), "views", exam.examId + ".html"), boundary).catch(error => {
+      await removeTree(path, boundary).catch(error => {
         report.failed.push({ name: exam.examId, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
       });
     }
     for (const group of await listGroups(stateDir)) {
       const exams = index.exams.filter(exam => group.rows.some(row => row.planId === exam.planId));
-      const expired = exams.some(exam => {
-        const ended = endedAt(exam);
-        return ended !== null && nowMs >= ended + DETAIL_KEEP_MS;
-      });
+      const expired = exams.some(exam => detailExpired(exam) || originalExpired(exam));
       const stale = nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS && exams.every(exam => report.examsRemoved.includes(exam.examId));
       if (!(await lock.held())) break;
       try {
         // 성적표는 파생 자료다. 만료된 행이 있으면 그 행의 상세를 뺀 화면을 만들어 둔다(다른 행은 살아 있다)
         if (stale) await removeTree(groupDir(stateDir, group.groupId), boundary);
-        else if (expired) rewrites.push({ groupId: group.groupId, publish: (await options.prepareReport?.(group.groupId).catch(() => null)) ?? null });
+        else if (expired) await rewrite(group.groupId, groupReportPath(stateDir, group.groupId));
       } catch (error) {
         report.failed.push({ name: group.groupId, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
       }
@@ -172,12 +186,12 @@ export async function prunePractice(stateDir: string, nowMs: number, options: { 
     }
     // 2교시 잠금을 놓고 게시 차례 안에서 성적표를 쓴다(느린 쓰기가 다른 접수의 취소·기동을 막지 않게). 보일 것이 없거나 쓰지 못하면 만료된 상세가 남지 않게 지운다
     await lock.release();
-    for (const { groupId, publish } of rewrites) {
+    for (const { id, path, publish } of rewrites) {
       if (!(await order.held())) break;
       try {
-        if (publish === null || !(await publish().catch(() => false))) await removeTree(groupReportPath(stateDir, groupId), boundary);
+        if (publish === null || !(await publish().catch(() => false))) await removeTree(path, boundary);
       } catch (error) {
-        report.failed.push({ name: groupId, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
+        report.failed.push({ name: id, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
       }
     }
   } finally {

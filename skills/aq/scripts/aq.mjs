@@ -22977,7 +22977,7 @@ var TUNE_COPY = {
       plan_unsaved: "The plan could not be written to the state folder ({code}), so it cannot be applied.",
       unfinished_work: "There {count:is|are} {count} unfinished tune {count:run|runs}. The next apply reconciles {count:it|them} with the files first.",
       setup_unread: "{tool}: some setup is missing or could not be read ({paths}), so unused ones may be missing from this plan. Plan again once it can be read.",
-      skills_unnamed: '{tool}: the names of some skills could not be read ({paths}), so unused skills may be missing from this plan. Check that each SKILL.md can be read and its front matter has a plain "name: value" line, then plan again.',
+      skills_unnamed: '{tool}: the names of some skills could not be read ({paths}), so unused skills, or a plugin that has one of them, may be missing from this plan. Check that each SKILL.md can be read and its front matter has a plain "name: value" line, then plan again.',
       plugins_unread: "{tool}: some enabled plugins could not be fully inspected ({plugins}), so unused skills or plugins may be missing from this plan. If this comes up again when you plan again, see the checkup report for why.",
       unjudged: "{tool}: some records could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.",
       state_broken: "The state file is broken ({path}), so this plan was made without the record of watched installs and unused ones may be missing from it. A checkup starts a new state file, and that record builds up again from the start.",
@@ -23024,7 +23024,7 @@ var TUNE_COPY = {
       plan_unsaved: "\uC0C1\uD0DC \uD3F4\uB354\uC5D0 \uACC4\uD68D\uC744 \uC4F0\uC9C0 \uBABB\uD574({code}) \uC801\uC6A9\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.",
       unfinished_work: "\uB05D\uB098\uC9C0 \uC54A\uC740 \uC815\uBE44 \uC791\uC5C5\uC774 {count}\uAC1C \uC788\uC2B5\uB2C8\uB2E4. \uB2E4\uC74C \uC801\uC6A9 \uB54C \uBA3C\uC800 \uC2E4\uC81C \uD30C\uC77C\uB85C \uB9DE\uCDA5\uB2C8\uB2E4.",
       setup_unread: "{tool}\uC758 \uC14B\uD305 \uAC00\uC6B4\uB370 \uC5C6\uAC70\uB098 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4({paths}) \uC548 \uC4F0\uB294 \uAC83\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC77D\uC744 \uC218 \uC788\uAC8C \uB418\uBA74 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
-      skills_unnamed: "{tool}\uC758 \uC2A4\uD0AC \uAC00\uC6B4\uB370 \uC774\uB984\uC744 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4({paths}) \uC548 \uC4F0\uB294 \uC2A4\uD0AC\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uADF8 SKILL.md\uB97C \uC77D\uC744 \uC218 \uC788\uACE0 \uBA38\uB9AC\uB9D0\uC774 `name: \uC774\uB984` \uAF34\uC778\uC9C0 \uBCF4\uACE0 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
+      skills_unnamed: "{tool}\uC758 \uC2A4\uD0AC \uAC00\uC6B4\uB370 \uC774\uB984\uC744 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4({paths}) \uC548 \uC4F0\uB294 \uC2A4\uD0AC\uC774\uB098 \uADF8 \uC2A4\uD0AC\uC774 \uB4E0 \uD50C\uB7EC\uADF8\uC778\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uADF8 SKILL.md\uB97C \uC77D\uC744 \uC218 \uC788\uACE0 \uBA38\uB9AC\uB9D0\uC774 `name: \uC774\uB984` \uAF34\uC778\uC9C0 \uBCF4\uACE0 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       plugins_unread: "{tool}\uC5D0\uC11C \uCF1C\uC838 \uC788\uB294 \uD50C\uB7EC\uADF8\uC778 \uAC00\uC6B4\uB370 \uB2E4 \uD655\uC778\uD558\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4({plugins}) \uC548 \uC4F0\uB294 \uC2A4\uD0AC\uC774\uB098 \uD50C\uB7EC\uADF8\uC778\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD574\uB3C4 \uAC19\uC73C\uBA74 \uC810\uAC80 \uACB0\uACFC\uC5D0\uC11C \uAE4C\uB2ED\uC744 \uBCF4\uC138\uC694.",
       unjudged: "{tool}\uC758 \uAE30\uB85D \uAC00\uC6B4\uB370 \uB2E4 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uC548 \uC4F0\uB294 \uAC83\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uBB34\uC5C7\uC778\uC9C0\uB294 \uC810\uAC80 \uACB0\uACFC\uC5D0 \uB098\uC635\uB2C8\uB2E4.",
       state_broken: "\uC0C1\uD0DC \uD30C\uC77C\uC774 \uAE68\uC838({path}) \uC124\uCE58\uB97C \uC9C0\uCF1C\uBCF8 \uAE30\uB85D \uC5C6\uC774 \uACC4\uD68D\uD588\uC2B5\uB2C8\uB2E4. \uC548 \uC4F0\uB294 \uAC83\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC810\uAC80\uD558\uBA74 \uC0C1\uD0DC \uD30C\uC77C\uC744 \uC0C8\uB85C \uC2DC\uC791\uD558\uACE0, \uC9C0\uCF1C\uBCF8 \uAE30\uB85D\uC740 \uCC98\uC74C\uBD80\uD130 \uB2E4\uC2DC \uC313\uC785\uB2C8\uB2E4.",
@@ -23314,7 +23314,10 @@ async function judgeTune(options) {
   const { input, facts, folders, unplaced, stateBroken } = gathered;
   return { items, reads, evaluation, input, facts, attributionUnknown: gathered.practice.attribution === "unknown", stateBroken, folders, unplaced };
 }
-var hides = ({ units, targets }, { unit, target }) => units.includes(unit) && (targets === void 0 || targets.includes(target));
+function hides({ units }, { unit, target }) {
+  const targets = units[unit];
+  return targets === "all" || (targets?.includes(target) ?? false);
+}
 function gapsOf(judged, { env, homedir: homedir2, stateDir: stateDir2 }) {
   const { claude, codex } = judged.facts;
   const claudeJson = claudeJsonPath(env, homedir2);
@@ -23325,19 +23328,20 @@ function gapsOf(judged, { env, homedir: homedir2, stateDir: stateDir2 }) {
     codex: Object.values(codexUnread(codex, claude.projects)).flat()
   };
   const gaps = [];
-  const add = (units, notice) => void (units.length > 0 && gaps.push({ units, notice }));
+  const add = (units, notice) => void (units.length > 0 && gaps.push({ units: Object.fromEntries(units.map((unit) => [unit, "all"])), notice }));
   if (judged.stateBroken) add(["A1", "A2", "A3", "A4"], { kind: "state_broken", path: join51(stateDir2, STATE_FILE) });
   for (const [tool, units] of [["claude-code", ["A1", "A2", "A3"]], ["codex", ["A4"]]]) {
     const why = (reason) => units.filter((unit) => unjudged(judged, tool, RULE_OF[unit]) === reason);
     add(why("setup"), { kind: "setup_unread", tool, paths: setupPaths[tool] });
     if (tool === "claude-code" && judged.evaluation.tools.some((item2) => item2.tool === tool && item2.scored)) {
-      const unnamed = unnamedSkills(claude).map(({ path }) => join51(path, "SKILL.md"));
-      if (unnamed.length > 0) add(["A1"], { kind: "skills_unnamed", tool, paths: unnamed });
+      const unnamed = unnamedSkills(claude);
+      const holding = unnamed.flatMap(({ pluginId }) => pluginId === null ? [] : [pluginId]);
+      if (unnamed.length > 0) gaps.push({ units: { A1: "all", A2: holding }, notice: { kind: "skills_unnamed", tool, paths: unnamed.map(({ path }) => join51(path, "SKILL.md")) } });
       const unseen = unseenPlugins(claude);
       const uncountable = claude.plugins.filter((plugin) => plugin.enabled && claude.unreadableSkillPlaces.plugins.includes(plugin.id)).map((plugin) => plugin.id);
       const notice = { kind: "plugins_unread", tool, plugins: [.../* @__PURE__ */ new Set([...unseen, ...uncountable])].sort() };
       if (unseen.length > 0) add(["A1", "A2"], notice);
-      else if (uncountable.length > 0) gaps.push({ units: ["A2"], targets: uncountable, notice });
+      else if (uncountable.length > 0) gaps.push({ units: { A2: uncountable }, notice });
     }
     add(why("records"), { kind: "unjudged", tool });
   }

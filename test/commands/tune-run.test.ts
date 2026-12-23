@@ -768,7 +768,11 @@ describe("스킬과 플러그인을 끈 정비", () => {
     await put(manifest, "{");
     expect(await again(SKILL, PLUGIN)).toEqual(["not-judged", "not-judged"]);
     await put(manifest, '{"name":"pack"}');
-    // 이름을 모르는 스킬은 플러그인과 상관없다. 그 사이 쓴 플러그인은 더는 후보가 아니다
+    // 플러그인에 든 스킬의 이름을 모르면 그 플러그인도 쓰는지 모른다
+    const open = await seal(join(skills(), "pack", "skills", "tidy", "SKILL.md"));
+    expect(await again(SKILL, PLUGIN)).toEqual(["not-judged", "not-judged"]);
+    await open();
+    // 다른 곳의 이름을 모르는 스킬은 플러그인과 상관없다. 그 사이 쓴 플러그인은 더는 후보가 아니다
     await put(join(skills(), "odd", "SKILL.md"), "---\nname: >\n  odd\n---\n");
     const used = { type: "tool_use", id: "t1", name: "Skill", input: { skill: "pack:tidy" } };
     const time = "2040-11-11T02:00:00Z";

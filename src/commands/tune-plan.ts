@@ -134,15 +134,16 @@ export async function judgeTune(options: JudgeOptions): Promise<Judged> {
 
 /** 안 쓰는 것이 후보에서 빠졌을 수 있는 까닭 */
 export interface Gap {
-  /** 그 까닭이 걸리는 단위 */
-  units: readonly Unit[];
-  /** 그 단위 가운데 걸리는 대상. 없으면 모두다 */
-  targets?: readonly string[];
+  /** 그 까닭이 걸리는 단위와 그 단위 가운데 걸리는 대상 */
+  units: Partial<Record<Unit, "all" | readonly string[]>>;
   notice: TuneRunNotice;
 }
 
 /** 이 항목이 후보에서 빠진 것이 그 까닭 때문일 수 있는가 */
-export const hides = ({ units, targets }: Gap, { unit, target }: Pick<TuneItem, "unit" | "target">): boolean => units.includes(unit) && (targets === undefined || targets.includes(target));
+export function hides({ units }: Gap, { unit, target }: Pick<TuneItem, "unit" | "target">): boolean {
+  const targets = units[unit];
+  return targets === "all" || (targets?.includes(target) ?? false);
+}
 
 /** 후보가 빠졌을 수 있는 까닭 모두. 계획은 그 알림을 내고, 적용은 그 까닭에 걸린 항목을 더는 후보가 아니라고 하지 않고 확인하지 못한 것으로 적는다(설계 16.5) */
 export function gapsOf(judged: Judged, { env, homedir, stateDir }: Pick<JudgeOptions, "env" | "homedir" | "stateDir">): Gap[] {
@@ -155,21 +156,23 @@ export function gapsOf(judged: Judged, { env, homedir, stateDir }: Pick<JudgeOpt
     codex: Object.values(codexUnread(codex, claude.projects)).flat(),
   };
   const gaps: Gap[] = [];
-  const add = (units: readonly Unit[], notice: TuneRunNotice): void => void (units.length > 0 && gaps.push({ units, notice }));
+  const add = (units: readonly Unit[], notice: TuneRunNotice): void => void (units.length > 0 && gaps.push({ units: Object.fromEntries(units.map((unit) => [unit, "all"])), notice }));
   if (judged.stateBroken) add(["A1", "A2", "A3", "A4"], { kind: "state_broken", path: join(stateDir, STATE_FILE) });
   for (const [tool, units] of [["claude-code", ["A1", "A2", "A3"]], ["codex", ["A4"]]] as const) {
     const why = (reason: "setup" | "records"): Unit[] => units.filter((unit) => unjudged(judged, tool, RULE_OF[unit]) === reason);
     add(why("setup"), { kind: "setup_unread", tool, paths: setupPaths[tool] });
     // 쓰지 않아 점수에 넣지 않은 도구에서는 고를 것이 없다
     if (tool === "claude-code" && judged.evaluation.tools.some((item) => item.tool === tool && item.scored)) {
-      const unnamed = unnamedSkills(claude).map(({ path }) => join(path, "SKILL.md"));
-      if (unnamed.length > 0) add(["A1"], { kind: "skills_unnamed", tool, paths: unnamed });
+      const unnamed = unnamedSkills(claude);
+      // 이름을 모르는 스킬은 썼는지도 모른다. 그 스킬이 든 플러그인도 고르지 않는다
+      const holding = unnamed.flatMap(({ pluginId }) => (pluginId === null ? [] : [pluginId]));
+      if (unnamed.length > 0) gaps.push({ units: { A1: "all", A2: holding }, notice: { kind: "skills_unnamed", tool, paths: unnamed.map(({ path }) => join(path, "SKILL.md")) } });
       const unseen = unseenPlugins(claude);
       // 스킬 폴더를 읽지 못한 플러그인은 그 스킬을 세지 못해 그 플러그인만 고르지 않는다
       const uncountable = claude.plugins.filter((plugin) => plugin.enabled && claude.unreadableSkillPlaces.plugins.includes(plugin.id)).map((plugin) => plugin.id);
       const notice = { kind: "plugins_unread", tool, plugins: [...new Set([...unseen, ...uncountable])].sort() } as const;
       if (unseen.length > 0) add(["A1", "A2"], notice);
-      else if (uncountable.length > 0) gaps.push({ units: ["A2"], targets: uncountable, notice });
+      else if (uncountable.length > 0) gaps.push({ units: { A2: uncountable }, notice });
     }
     add(why("records"), { kind: "unjudged", tool });
   }

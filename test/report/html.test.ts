@@ -337,7 +337,7 @@ describe("점검 이력 그래프(7단계)", () => {
     const html = reportHtml(viewOf(result(), { saved: true, round: 3, history }), art);
     expect(count(html, '<svg class="histsvg"')).toBe(1);
     expect(count(html, "<circle ")).toBeGreaterThanOrEqual(2);
-    expect(html).toContain("지난 점검보다 +11");
+    expect(html).toContain("지난번 AQ보다 +11");
     expect(html).toContain("최근 점검의 AQ는 50, 61입니다.");
   });
 
@@ -555,8 +555,8 @@ describe("점검 이력 그래프의 규칙 버전(규칙 2.0.0)", () => {
       { at: "2026-11-04T00:00:00.000Z", aq: 62, rulesVersion: "2.0.0" },
     ]);
     expect(count(html, "<polyline")).toBe(2);
-    expect(html).toContain(esc("지난 점검보다 +2"));
-    expect(html).not.toContain(esc("지난 점검보다 -23"));
+    expect(html).toContain(esc("지난번 AQ보다 +2"));
+    expect(html).not.toContain("-23");
   });
   it("보류 점수를 빼기 전에 버전 구간을 나눈다. 1.0.0 87, 2.0.0 보류, 1.0.0 90은 선도 +3도 없다(짝 3차)", () => {
     const html = chart([
@@ -566,6 +566,18 @@ describe("점검 이력 그래프의 규칙 버전(규칙 2.0.0)", () => {
     ]);
     expect(count(html, "<polyline")).toBe(0);
     expect(html).not.toContain("+3");
+    expect(html).toContain(esc("지난번 AQ 뒤에 규칙 버전이 바뀌어 견주지 않음"));
+  });
+  it("버전이 바뀐 뒤의 첫 점검이 보류되고 그다음에 AQ가 나오면, 견주지 않는 까닭을 바로 앞 점검이 아니라 지난번 AQ를 두고 말한다", () => {
+    // 바로 앞 점검은 지금과 같은 3.0.0이다. 「지난 점검과 규칙 버전이 다르다」고 하면 사실과 다르다
+    const html = chart([
+      { at: "2026-11-01T00:00:00.000Z", aq: 79, rulesVersion: "2.0.0" },
+      { at: "2026-11-02T00:00:00.000Z", aq: null, rulesVersion: "3.0.0" },
+      { at: "2026-11-03T00:00:00.000Z", aq: 66, rulesVersion: "3.0.0" },
+    ]);
+    expect(html).toContain(esc("지난번 AQ 뒤에 규칙 버전이 바뀌어 견주지 않음"));
+    expect(html).toContain(esc("Scoring rules changed after the last AQ, so the two are not compared"));
+    expect(html).not.toMatch(/지난 점검|last checkup/);
   });
   it("이번 점검이 점수를 내지 않았으면 지난 두 점검의 차이를 이번 변화로 적지 않는다. 앞 버전의 선은 그대로 둔다(짝 5차)", () => {
     const html = chart([
@@ -574,7 +586,7 @@ describe("점검 이력 그래프의 규칙 버전(규칙 2.0.0)", () => {
       { at: "2026-11-03T00:00:00.000Z", aq: null, rulesVersion: "2.0.0" },
     ]);
     expect(count(html, "<polyline")).toBe(1);
-    expect(html).not.toContain(esc("지난 점검보다 +10"));
+    expect(html).not.toContain("+10");
     expect(html).not.toContain('class="histd"');
   });
   it("읽기 보조 목록에 점마다 규칙 버전을 적는다", () => {

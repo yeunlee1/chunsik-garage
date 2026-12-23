@@ -378,7 +378,7 @@ function tools(view: ReportView): { chart: string; table: string } {
   return { chart, table };
 }
 
-/** 점검 이력 그래프와 지난 점검과의 차이. AQ가 있는 저장한 점검이 둘 이상일 때만 그린다. 그림은 읽기 도구에 숨기고 같은 수를 글로 둔다(설계 13.1, 18.1) */
+/** 점검 이력 그래프와 지난번 AQ와의 차이(보류된 점검은 건너뛴다). AQ가 있는 저장한 점검이 둘 이상일 때만 그린다. 그림은 읽기 도구에 숨기고 같은 수를 글로 둔다(설계 13.1, 18.1) */
 function historyChart(view: ReportView): string {
   // 규칙 버전이 이어지는 구간은 보류 점수를 빼기 전에 나눈다. 그래야 다른 버전의 보류를 사이에 둔 같은 버전 둘을 잇지 않는다(규칙 2.0.0, 짝 3차)
   let segment = -1;

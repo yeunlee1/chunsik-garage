@@ -1,11 +1,11 @@
-// 상태 폴더 바로 아래의 기록(state.json, web-exports.json)을 읽고 고쳐 쓰는 차례. 동시에 부른 두 명령이 서로의 설정을 옛 내용으로 덮지 않게 한다
+// 상태 폴더에 쓰는 차례. 점검의 저장(결과, 상태, 이력), 설정과 웹 채팅 목록 고치기, 배지, 정리가 한 명령씩 한다. 동시에 부른 두 명령이 서로가 쓴 것을 옛 내용으로 덮거나 일부만 지우지 않게 한다
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { open, orBusy, stat, StateBusy, unlink, waitLimit } from "./held.ts";
 
-/** 차례 표시. 고쳐 쓰는 동안만 있다 */
+/** 차례 표시. 차례를 잡은 동안만 있다 */
 export const TURN_FILE = "state.lock";
-/** 고쳐 쓰는 데는 몇 초면 되므로, 만든 때가 이보다 먼(시계를 뒤로 돌려 앞날로 보이는 것도) 표시는 쓰다 꺼진 명령이 남긴 것이다 */
+/** 한 차례는 몇 초면 끝나므로, 만든 때가 이보다 먼(시계를 뒤로 돌려 앞날로 보이는 것도) 표시는 쓰다 꺼진 명령이 남긴 것이다 */
 const STALE_MS = 30_000;
 
 /** 차례 표시를 배타로 만든다. 다른 명령의 것이 있으면 거짓이다 */

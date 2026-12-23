@@ -4,10 +4,13 @@ import { mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runCheckup, type CheckupOptions } from "../../src/commands/checkup.ts";
+import { clean } from "../../src/commands/clean.ts";
+import { waitingUpTo } from "../../src/state/held.ts";
 import { appendHistory } from "../../src/state/history.ts";
 import { resultStamp, writeReport, writeResult } from "../../src/state/reports.ts";
 import { loadState, newState, saveState } from "../../src/state/state.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
+import { emptyPc } from "../helpers/empty-pc.ts";
 import { linkDir, makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 const NOW = Date.parse("2026-11-12T03:00:00Z");
@@ -199,12 +202,61 @@ describe("저장하는 점검", () => {
     expect((await runCheckup(options({ clock }))).run.saved).toBe(true);
     const after = await loadState(stateDir);
     if (after.status !== "ok") throw new Error(after.status);
-    expect(after.state.notify === null ? null : { ...after.state.notify, names: [] }).toEqual(chosen);
+    // 이름 목록과 그것을 지은 폴더는 점검이 새로 적는다
+    expect(after.state.notify === null ? null : { ...after.state.notify, names: [], home: undefined }).toEqual(chosen);
     expect(after.state.ignoredRules).toBeUndefined();
     expect(new Set(after.state.installs!.map((record) => record.firstSeen))).toEqual(new Set(["2026-11-12"]));
     // 무작위 값은 이번 점검이 설치를 가린 것과 같아야 다음 점검이 이어 본다
     expect(after.state.installs!.map((record) => record.key)).toEqual(before.state.installs!.map((record) => record.key));
     expect(after.state.salt).toBe(before.state.salt);
+  });
+
+  it("점검 두 번이 함께 도는 동안 모두 지웠으면 뒤에 끝난 점검도 지우기 전의 관측 기록을 되살리지 않는다", async () => {
+    await runCheckup(options({ clock: { timeZone: "Asia/Seoul", nowMs: NOW - 10 * 86_400_000 } }));
+    const path = join(stateDir, "state.json");
+    const before = readFileSync(path, "utf8");
+    // 두 점검이 모두 상태를 연 뒤(처음 시계를 볼 때) 다른 명령이 지운 것처럼 지운다
+    let opened = 0;
+    const clock = (at: number) => {
+      let first = true;
+      return {
+        timeZone: "Asia/Seoul",
+        get nowMs() {
+          if (first && ++opened === 2) {
+            expect(readFileSync(path, "utf8")).toBe(before);
+            rmSync(path);
+          }
+          first = false;
+          return at;
+        },
+      };
+    };
+    const outcomes = await Promise.all([NOW, NOW + 1000].map((at) => runCheckup(options({ clock: clock(at) }))));
+    expect(outcomes.map((outcome) => outcome.run.saved)).toEqual([true, true]);
+    const after = await loadState(stateDir);
+    if (after.status !== "ok") throw new Error(after.status);
+    expect(new Set(after.state.installs!.map((record) => record.firstSeen))).toEqual(new Set(["2026-11-12"]));
+    expect(after.state.installs!.map((record) => record.key)).toEqual((JSON.parse(before) as { installs: { key: string }[] }).installs.map((record) => record.key));
+  });
+
+  it("점검의 저장과 전체 정리가 겹쳐도 결과 파일, 결과 화면, 이력, 상태는 모두 남거나 모두 지워진다", async () => {
+    // 다른 명령이 차례를 쥔 동안 점검과 전체 정리가 함께 기다린다
+    await put(join(stateDir, "state.lock"), "");
+    const checkup = runCheckup(options());
+    const files = [`reports/${STAMP}.json`, `reports/${STAMP}.html`, "history.jsonl", "state.json"].map((name) => join(stateDir, name));
+    for (let waited = 0; waited < 40 && !existsSync(files[0]!); waited++) await new Promise((resolve) => setTimeout(resolve, 10));
+    const cleaning = clean(stateDir, "all", { environment: emptyPc(home) });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    rmSync(join(stateDir, "state.lock"));
+    expect([(await checkup).run.saved, (await cleaning).failed]).toEqual([true, []]);
+    expect(new Set(files.map((path) => existsSync(path))).size).toBe(1);
+  });
+
+  it("저장하는 차례가 오지 않으면 상태 폴더에 결과 파일도 남기지 않고 저장하지 않은 점검으로 알린다", async () => {
+    await put(join(stateDir, "state.lock"), "");
+    const { run } = await waitingUpTo(20, () => runCheckup(options({ lang: "ko" })));
+    expect([run.saved, run.notices, run.resultPath]).toEqual([false, [{ kind: "save_failed", step: "result", code: "ELOCKED" }], join(tmp, `chunsik-garage-result-${STAMP}.json`)]);
+    expect((await readdir(stateDir)).sort()).toEqual(["cache", "state.lock"]);
   });
 
   it("넣은 웹 채팅 내보내기의 목록을 지금 읽지 못했으면 깨졌다고 하지 않고, 웹 채팅을 빼고 셌다고 알린다", async () => {
@@ -232,8 +284,8 @@ describe("저장하는 점검", () => {
 
   it("상태 폴더에 쓰지 못하면 남은 저장을 멈추고 결과 파일을 OS 임시 폴더에 쓴다. 실패로 끝나지 않는다", async () => {
     await put(stateDir, "not a folder");
-    // 실행 알림은 실제 파일 오류 코드를 그대로 싣는다. 같은 자리에 결과 폴더를 만들 때 나는 코드와 같다
-    const expected = await mkdir(join(stateDir, "reports"), { recursive: true }).then(
+    // 실행 알림은 실제 파일 오류 코드를 그대로 싣는다. 같은 자리에 상태 폴더를 만들 때 나는 코드와 같다
+    const expected = await mkdir(stateDir, { recursive: true }).then(
       () => "none",
       (error: NodeJS.ErrnoException) => error.code,
     );

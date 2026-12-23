@@ -4,8 +4,7 @@
 import { homedir, release as release2, tmpdir as tmpdir8 } from "node:os";
 
 // src/commands/badge.ts
-import { mkdir as mkdir3 } from "node:fs/promises";
-import { join as join2 } from "node:path";
+import { join as join3 } from "node:path";
 
 // src/core/score.ts
 function settleScore(value) {
@@ -494,6 +493,47 @@ async function recentAq(stateDir2, limit2 = 12) {
   return entries.slice(-limit2);
 }
 
+// src/state/turn.ts
+import { mkdir as mkdir3 } from "node:fs/promises";
+import { join as join2 } from "node:path";
+var TURN_FILE = "state.lock";
+var STALE_MS = 3e4;
+async function claim(path) {
+  try {
+    await (await open(path, "wx")).close();
+    return true;
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+  const at = await stat(path).then(({ mtimeMs }) => mtimeMs, () => Date.now());
+  if (Math.abs(Date.now() - at) > STALE_MS) await unlink(path).catch(() => void 0);
+  return false;
+}
+var inTurn = (stateDir2, act) => orBusy(async () => {
+  const path = join2(stateDir2, TURN_FILE);
+  const until = Date.now() + 3 * waitLimit();
+  await mkdir3(stateDir2, { recursive: true });
+  while (!await claim(path)) {
+    if (Date.now() >= until) throw new StateBusy("ELOCKED");
+    await new Promise((resolve14) => setTimeout(resolve14, 15));
+  }
+  try {
+    return await act();
+  } finally {
+    await unlink(path).catch(() => void 0);
+  }
+});
+async function rewrite(stateDir2, record) {
+  const seen = await record.read();
+  if (record.change(seen) === null) return { now: seen, next: null };
+  return inTurn(stateDir2, async () => {
+    const now = await record.read();
+    const next = record.change(now);
+    if (next !== null) await record.write(next);
+    return { now, next };
+  });
+}
+
 // src/commands/badge.ts
 var BADGE_FILE = "badge.svg";
 var BADGE_LINK = "https://github.com/yeunlee1/chunsik-garage";
@@ -503,18 +543,21 @@ var COPY = {
 };
 var failure = (code, message) => Object.assign(new Error(message), { code });
 var localDate = (iso3, timeZone) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso3));
+async function latestScored(stateDir2) {
+  const scored2 = (await recentAq(stateDir2, Number.MAX_SAFE_INTEGER)).filter((entry) => entry.aq !== null && Number.isInteger(entry.aq) && entry.aq >= 0 && entry.aq <= 100 && !Number.isNaN(Date.parse(entry.at)));
+  return scored2.at(-1) ?? null;
+}
 async function runBadge(options) {
-  const scored2 = (await recentAq(options.stateDir, Number.MAX_SAFE_INTEGER)).filter((entry) => entry.aq !== null && Number.isInteger(entry.aq) && entry.aq >= 0 && entry.aq <= 100 && !Number.isNaN(Date.parse(entry.at)));
-  const latest = scored2.at(-1);
-  if (latest === void 0) throw failure("no-score", "no saved checkup has an AQ");
+  const path = join3(options.stateDir, BADGE_FILE);
+  const { next: latest } = await rewrite(options.stateDir, {
+    read: () => latestScored(options.stateDir),
+    change: (scored2) => scored2,
+    write: ({ aq }) => replaceFile(path, badgeSvg({ aq, grade: gradeOf(aq).grade })).catch((error) => {
+      throw failure("badge-unwritten", `could not write the badge (${error.code ?? "unknown"})`);
+    })
+  });
+  if (latest === null) throw failure("no-score", "no saved checkup has an AQ");
   const { grade } = gradeOf(latest.aq);
-  const path = join2(options.stateDir, BADGE_FILE);
-  try {
-    await mkdir3(options.stateDir, { recursive: true });
-    await replaceFile(path, badgeSvg({ aq: latest.aq, grade }));
-  } catch (error) {
-    throw failure("badge-unwritten", `could not write the badge (${error.code ?? "unknown"})`);
-  }
   const copy2 = COPY[options.lang];
   return {
     badge: { path, aq: latest.aq, grade, at: latest.at, markdown: `[![AQ ${latest.aq} \xB7 ${grade}](${BADGE_FILE})](${BADGE_LINK})` },
@@ -3963,7 +4006,7 @@ function checkupSummary(result, reportPath) {
 
 // src/report/assets.ts
 import { readFile as readFile2 } from "node:fs/promises";
-import { basename, dirname, join as join3 } from "node:path";
+import { basename, dirname, join as join4 } from "node:path";
 var ART_FILES = {
   "scene-1": "scene-1.webp",
   "scene-2": "scene-2.webp",
@@ -3986,12 +4029,12 @@ function stickerFor(repairs) {
 }
 function assetsDirOf(entryFile) {
   if (basename(entryFile) !== "aq.mjs" || basename(dirname(entryFile)) !== "scripts") return null;
-  return join3(dirname(dirname(entryFile)), "assets");
+  return join4(dirname(dirname(entryFile)), "assets");
 }
 async function dataUri(dir, name) {
   if (dir === null) return null;
   try {
-    return `data:image/webp;base64,${(await readFile2(join3(dir, ART_FILES[name]))).toString("base64")}`;
+    return `data:image/webp;base64,${(await readFile2(join4(dir, ART_FILES[name]))).toString("base64")}`;
   } catch {
     return null;
   }
@@ -5027,10 +5070,10 @@ function historyChart(view) {
   const lines2 = [...new Set(points.map((point) => point.segment))].map((id) => points.flatMap((point, index) => point.segment === id ? [`${x(index)},${y(point.aq)}`] : [])).filter((coords) => coords.length >= 2).map((coords) => `<polyline points="${coords.join(" ")}"/>`).join("");
   const dots = points.map((point, index) => `<circle cx="${x(index)}" cy="${y(point.aq)}" r="2.5"/>`).join("");
   const [before, last] = [points[points.length - 2], points[points.length - 1]];
-  const latestScored = view.history.at(-1)?.aq !== null;
+  const latestScored2 = view.history.at(-1)?.aq !== null;
   const delta = before.segment === last.segment ? last.aq - before.aq : null;
   const d = delta === null ? "" : delta > 0 ? `+${delta}` : String(delta);
-  const deltaLine = !latestScored ? "" : delta === null ? `<p class="histd">${both(REPORT_COPY.histNewRules)}</p>` : `<p class="histd">${both(copy("histDelta", { d }))}</p>`;
+  const deltaLine = !latestScored2 ? "" : delta === null ? `<p class="histd">${both(REPORT_COPY.histNewRules)}</p>` : `<p class="histd">${both(copy("histDelta", { d }))}</p>`;
   const many = new Set(points.map((point) => point.rulesVersion)).size > 1;
   const list = points.map((point) => many ? fill(REPORT_COPY.histPoint.ko, { aq: point.aq, v: point.rulesVersion }) : String(point.aq)).join(", ");
   const listEn = points.map((point) => many ? fill(REPORT_COPY.histPoint.en, { aq: point.aq, v: point.rulesVersion }) : String(point.aq)).join(", ");
@@ -5193,14 +5236,14 @@ function reportView(result, run2) {
 // src/state/cache.ts
 import { createHash as createHash3 } from "node:crypto";
 import { lstat as lstat3, mkdir as mkdir4, open as open2, readdir as readdir4, readFile as readFile3, realpath as realpath3, rename as rename2, writeFile as writeFile3 } from "node:fs/promises";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 
 // src/adapters/claude/locate.ts
 import { readdir as readdir2, stat as stat2 } from "node:fs/promises";
-import { join as join4, resolve } from "node:path";
+import { join as join5, resolve } from "node:path";
 function claudeHome(env, homedir2) {
   const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
-  return fromEnv ? resolve(fromEnv) : join4(homedir2, ".claude");
+  return fromEnv ? resolve(fromEnv) : join5(homedir2, ".claude");
 }
 function normalizePath(path, platform = process.platform) {
   const absolute = resolve(path).replace(/\\/g, "/");
@@ -5208,7 +5251,7 @@ function normalizePath(path, platform = process.platform) {
 }
 var isMissing = (error) => error?.code === "ENOENT";
 async function listClaudeFiles(home, minMtimeMs, isExam2) {
-  const projects = join4(home, "projects");
+  const projects = join5(home, "projects");
   const files = [];
   const unreadableDirs = [];
   const unreadableFiles = [];
@@ -5234,7 +5277,7 @@ async function listClaudeFiles(home, minMtimeMs, isExam2) {
   };
   for (const project of projectEntries) {
     if (!project.isDirectory()) continue;
-    const projectDir = join4(projects, project.name);
+    const projectDir = join5(projects, project.name);
     let entries;
     try {
       entries = await readdir2(projectDir, { withFileTypes: true });
@@ -5244,11 +5287,11 @@ async function listClaudeFiles(home, minMtimeMs, isExam2) {
     }
     for (const entry of entries) {
       if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-        await consider(join4(projectDir, entry.name), entry.name.slice(0, -".jsonl".length), "main", null);
+        await consider(join5(projectDir, entry.name), entry.name.slice(0, -".jsonl".length), "main", null);
         continue;
       }
       if (!entry.isDirectory()) continue;
-      const subDir = join4(projectDir, entry.name, "subagents");
+      const subDir = join5(projectDir, entry.name, "subagents");
       let subs;
       try {
         subs = await readdir2(subDir, { withFileTypes: true });
@@ -5258,7 +5301,7 @@ async function listClaudeFiles(home, minMtimeMs, isExam2) {
       }
       for (const sub of subs) {
         if (sub.isFile() && sub.name.endsWith(".jsonl")) {
-          await consider(join4(subDir, sub.name), sub.name.slice(0, -".jsonl".length), "sub", entry.name);
+          await consider(join5(subDir, sub.name), sub.name.slice(0, -".jsonl".length), "sub", entry.name);
         }
       }
     }
@@ -5586,17 +5629,17 @@ function reviveSummary(value) {
 
 // src/state/folder.ts
 import { lstat as lstat2, readdir as readdir3, realpath as realpath2, rmdir as rmdir2, unlink as unlink2 } from "node:fs/promises";
-import { basename as basename2, dirname as dirname2, join as join5, relative } from "node:path";
+import { basename as basename2, dirname as dirname2, join as join6, relative } from "node:path";
 var STATE_DIR_NAME = ".chunsik-garage";
 function stateDir(homedir2) {
-  return join5(homedir2, STATE_DIR_NAME);
+  return join6(homedir2, STATE_DIR_NAME);
 }
 var STATE_ENTRIES = [
   { name: "cache", kind: "dir", removedBy: "clean" },
   { name: "reports", kind: "dir", removedBy: "clean" },
   { name: "history.jsonl", kind: "file", removedBy: "all" },
   { name: "state.json", kind: "file", removedBy: "all" },
-  // 상태 파일과 웹 채팅 목록을 고치는 차례 표시. 고치는 동안만 있고, 쓰다 꺼지면 남는다
+  // 이 폴더에 쓰는 차례 표시(turn.ts). 쓰는 동안만 있고, 쓰다 꺼지면 남는다
   { name: "state.lock", kind: "file", removedBy: "all" },
   { name: "notified", kind: "dir", removedBy: "all" },
   { name: "tune", kind: "dir", removedBy: "all" },
@@ -5643,7 +5686,7 @@ async function treeSize(path) {
       return;
     }
     if (info.isDirectory()) {
-      for (const name of (await readdir3(current)).sort()) await walk(join5(current, name));
+      for (const name of (await readdir3(current)).sort()) await walk(join6(current, name));
       return;
     }
     total.files++;
@@ -5665,7 +5708,7 @@ async function removeLink(path) {
   }
 }
 async function expectedRealDir(dir) {
-  return normalizePath(join5(await realpath2(dirname2(dir)), basename2(dir)));
+  return normalizePath(join6(await realpath2(dirname2(dir)), basename2(dir)));
 }
 var outside = (path) => Object.assign(new Error(`outside of the state folder: ${path}`), { code: "EOUTSIDE" });
 async function assertInside(path, boundary, allowEqual) {
@@ -5686,7 +5729,7 @@ async function removeFiles(paths, root, boundary) {
     if (!info.isFile()) continue;
     const parent = dirname2(path);
     await assertInside(parent, boundary, true);
-    if (normalizePath(await realpath2(parent)) !== normalizePath(join5(boundary, relative(root, parent)))) {
+    if (normalizePath(await realpath2(parent)) !== normalizePath(join6(boundary, relative(root, parent)))) {
       report.linked++;
       continue;
     }
@@ -5713,7 +5756,7 @@ async function removeTree(path, boundary) {
     }
     if (info.isDirectory()) {
       await assertInside(current, boundary, false);
-      for (const name of await readdir3(current)) await walk(join5(current, name));
+      for (const name of await readdir3(current)) await walk(join6(current, name));
       await assertInside(current, boundary, false);
       await rmdir2(current);
       return;
@@ -5770,7 +5813,7 @@ async function keyStillMatches(path, key) {
   return now !== null && sameKey(now, key);
 }
 function entryPath(dir, normPath) {
-  return join6(dir, `${sha256(normPath).slice(0, 32)}.json`);
+  return join7(dir, `${sha256(normPath).slice(0, 32)}.json`);
 }
 async function loadCached(dir, key) {
   try {
@@ -5829,7 +5872,7 @@ async function staleCacheEntries(stateDir2) {
   }
   const boundary = await expectedRealDir(stateDir2);
   if (dirInfo.isSymbolicLink() || normalizePath(await realpath3(stateDir2)) !== boundary) return { skipped: "state", boundary: null, paths: [] };
-  const cacheDir = join6(stateDir2, "cache");
+  const cacheDir = join7(stateDir2, "cache");
   let info;
   try {
     info = await lstat3(cacheDir);
@@ -5841,11 +5884,11 @@ async function staleCacheEntries(stateDir2) {
   if (!info.isDirectory()) return { skipped: null, boundary, paths: [] };
   const paths = [];
   for (const tool of (await readdir4(cacheDir)).sort()) {
-    const toolDir = join6(cacheDir, tool);
+    const toolDir = join7(cacheDir, tool);
     if (!(await lstat3(toolDir)).isDirectory()) continue;
     for (const name of (await readdir4(toolDir)).sort()) {
       if (!ENTRY_NAME.test(name)) continue;
-      const path = join6(toolDir, name);
+      const path = join7(toolDir, name);
       if (!(await lstat3(path)).isFile()) continue;
       if (await isStaleCacheEntry(path)) paths.push(path);
     }
@@ -5860,7 +5903,7 @@ async function pruneCache(stateDir2) {
 }
 
 // src/scan/identity.ts
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 
 // src/state/observations.ts
 function installKey(parts) {
@@ -5909,7 +5952,7 @@ function unseenInUnreadablePlace(facts) {
     return plugin.installRealPath === null || plugin.installRealPath === shown2 ? [] : [{ shown: shown2, real: plugin.installRealPath }];
   });
   const unreadablePluginDirs = unreadableDirs.flatMap((dir) => [dir, ...linkedRoots.filter((root) => inside(dir, root.shown)).map((root) => `${root.real}${dir.slice(root.shown.length)}`)]);
-  const userSkillsDir = normalizePath(join7(facts.home, "skills"));
+  const userSkillsDir = normalizePath(join8(facts.home, "skills"));
   const scanned2 = new Map(facts.projects.filter((project) => project.exists && !project.excluded).map((project) => [project.normRoot, project]));
   const claudeJsonUnread = unread3(facts.claudeJson);
   const pluginsFileUnread = unread3(facts.pluginsFile);
@@ -5930,7 +5973,7 @@ function unseenInUnreadablePlace(facts) {
       if (scope === "user") return unreadableDirs.includes(userSkillsDir);
       if (scope === "project") {
         const project = scanned2.get(projectRoot);
-        return project !== void 0 && unreadableDirs.includes(normalizePath(join7(project.root, ".claude", "skills")));
+        return project !== void 0 && unreadableDirs.includes(normalizePath(join8(project.root, ".claude", "skills")));
       }
       if (scope === "plugin") return pluginsFileUnread || unknownPluginRoots.some((root) => inside(realPath, root)) || unreadablePluginDirs.some((dir) => inside(realPath, dir));
       return false;
@@ -5985,7 +6028,7 @@ function codexUnseenInUnreadablePlace(facts) {
 // src/state/state.ts
 import { randomBytes } from "node:crypto";
 import { mkdir as mkdir5 } from "node:fs/promises";
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 var STATE_SCHEMA = 1;
 var STATE_FILE = "state.json";
 var DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -6037,7 +6080,7 @@ function reviveState(value) {
 async function loadState(dir) {
   let text;
   try {
-    text = await readFile(join8(dir, STATE_FILE), "utf8");
+    text = await readFile(join9(dir, STATE_FILE), "utf8");
   } catch (error) {
     const code = error.code;
     if (code === "ENOENT" || code === "ENOTDIR") return { status: "missing" };
@@ -6052,49 +6095,8 @@ async function loadState(dir) {
 }
 async function saveState(dir, state) {
   await mkdir5(dir, { recursive: true });
-  await replaceFile(join8(dir, STATE_FILE), `${JSON.stringify(state, null, 2)}
+  await replaceFile(join9(dir, STATE_FILE), `${JSON.stringify(state, null, 2)}
 `);
-}
-
-// src/state/turn.ts
-import { mkdir as mkdir6 } from "node:fs/promises";
-import { join as join9 } from "node:path";
-var TURN_FILE = "state.lock";
-var STALE_MS = 3e4;
-async function claim(path) {
-  try {
-    await (await open(path, "wx")).close();
-    return true;
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-  }
-  const at = await stat(path).then(({ mtimeMs }) => mtimeMs, () => Date.now());
-  if (Math.abs(Date.now() - at) > STALE_MS) await unlink(path).catch(() => void 0);
-  return false;
-}
-var inTurn = (stateDir2, act) => orBusy(async () => {
-  const path = join9(stateDir2, TURN_FILE);
-  const until = Date.now() + 3 * waitLimit();
-  await mkdir6(stateDir2, { recursive: true });
-  while (!await claim(path)) {
-    if (Date.now() >= until) throw new StateBusy("ELOCKED");
-    await new Promise((resolve14) => setTimeout(resolve14, 15));
-  }
-  try {
-    return await act();
-  } finally {
-    await unlink(path).catch(() => void 0);
-  }
-});
-async function rewrite(stateDir2, record) {
-  const seen = await record.read();
-  if (record.change(seen) === null) return { now: seen, next: null };
-  return inTurn(stateDir2, async () => {
-    const now = await record.read();
-    const next = record.change(now);
-    if (next !== null) await record.write(next);
-    return { now, next };
-  });
 }
 
 // src/state/next-state.ts
@@ -6129,7 +6131,7 @@ function nextState(state, facts, today, startedAt) {
 }
 
 // src/state/reports.ts
-import { lstat as lstat4, mkdir as mkdir7, readdir as readdir5, realpath as realpath4 } from "node:fs/promises";
+import { lstat as lstat4, mkdir as mkdir6, readdir as readdir5, realpath as realpath4 } from "node:fs/promises";
 import { join as join10 } from "node:path";
 var REPORTS_DIR = "reports";
 var KEEP_REPORTS = 20;
@@ -6146,7 +6148,7 @@ async function writeJson(path, value) {
 }
 async function writeResult(stateDir2, stamp, result) {
   const reports = join10(stateDir2, REPORTS_DIR);
-  await mkdir7(reports, { recursive: true });
+  await mkdir6(reports, { recursive: true });
   const path = join10(reports, `${stamp}.json`);
   await writeJson(path, result);
   return path;
@@ -6158,7 +6160,7 @@ async function writeTempResult(tmpdir9, stamp, result) {
 }
 async function writeReport(stateDir2, stamp, html) {
   const reports = join10(stateDir2, REPORTS_DIR);
-  await mkdir7(reports, { recursive: true });
+  await mkdir6(reports, { recursive: true });
   const path = join10(reports, `${stamp}.html`);
   await replaceFile(path, html);
   return path;
@@ -6207,7 +6209,7 @@ async function pruneReports(stateDir2, keep = KEEP_REPORTS, keepStamp = null) {
 }
 
 // src/state/web-exports.ts
-import { mkdir as mkdir8, rm as rm2 } from "node:fs/promises";
+import { mkdir as mkdir7, rm as rm2 } from "node:fs/promises";
 import { join as join11 } from "node:path";
 
 // src/adapters/web/observation.ts
@@ -6273,7 +6275,7 @@ async function writeWebExports(stateDir2, entries) {
     await rm2(path, { force: true });
     return;
   }
-  await mkdir8(stateDir2, { recursive: true });
+  await mkdir7(stateDir2, { recursive: true });
   const sorted = [...entries].sort((a, b) => a.tool < b.tool ? -1 : 1);
   await replaceFile(path, `${JSON.stringify({ schema: WEB_EXPORTS_SCHEMA, exports: sorted }, null, 2)}
 `);
@@ -9002,7 +9004,7 @@ async function readClaudeJson(path) {
 }
 
 // src/tune/work.ts
-import { chmod, mkdir as mkdir9 } from "node:fs/promises";
+import { chmod, mkdir as mkdir8 } from "node:fs/promises";
 import { join as join18 } from "node:path";
 
 // src/tune/items.ts
@@ -10535,7 +10537,7 @@ async function writeDurable(path, data, mode) {
 }
 var workPath = (stateDir2, workId) => join18(stateDir2, TUNE_DIR, `${workId}.json`);
 var saveWork = (stateDir2, work) => orBusy(async () => {
-  await mkdir9(join18(stateDir2, TUNE_DIR), { recursive: true });
+  await mkdir8(join18(stateDir2, TUNE_DIR), { recursive: true });
   await writeDurable(workPath(stateDir2, work.workId), `${JSON.stringify(work, null, 2)}
 `);
 });
@@ -10593,7 +10595,7 @@ async function takeLock(stateDir2, alive = isAlive) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       await orBusy(async () => {
-        await mkdir9(join18(stateDir2, TUNE_DIR), { recursive: true });
+        await mkdir8(join18(stateDir2, TUNE_DIR), { recursive: true });
         const handle = await open(path, "wx");
         try {
           await handle.writeFile(JSON.stringify({ pid: process.pid, at: (/* @__PURE__ */ new Date()).toISOString() }));
@@ -10696,7 +10698,7 @@ import { createHash as createHash7, randomBytes as randomBytes2 } from "node:cry
 import { dirname as dirname4, join as join20 } from "node:path";
 
 // src/tune/plan.ts
-import { mkdir as mkdir10 } from "node:fs/promises";
+import { mkdir as mkdir9 } from "node:fs/promises";
 import { join as join19 } from "node:path";
 var TUNE_VERIFIED = {
   "claude-code": { from: "2.1.220", to: "2.1.325" },
@@ -10720,7 +10722,7 @@ function planIdOf(nowMs, random) {
 var PLANS_DIR = join19("tune", "plans");
 async function writePlan(stateDir2, plan) {
   const dir = join19(stateDir2, PLANS_DIR);
-  await mkdir10(dir, { recursive: true });
+  await mkdir9(dir, { recursive: true });
   const path = join19(dir, `${plan.planId}.json`);
   await writeJson(path, plan);
   return path;
@@ -13204,7 +13206,7 @@ async function collectGeminiFromList(home, list, options) {
 
 // src/collect/web.ts
 import { createHash as createHash11 } from "node:crypto";
-import { mkdir as mkdir11, open as open8, readFile as readFile9, rename as rename3, stat as stat9, writeFile as writeFile4 } from "node:fs/promises";
+import { mkdir as mkdir10, open as open8, readFile as readFile9, rename as rename3, stat as stat9, writeFile as writeFile4 } from "node:fs/promises";
 import { join as join28 } from "node:path";
 
 // src/adapters/web/source.ts
@@ -13915,7 +13917,7 @@ async function loadWebCached(dir, key, keepFrom, tool) {
   }
 }
 async function storeWebCached(dir, entry) {
-  await mkdir11(dir, { recursive: true });
+  await mkdir10(dir, { recursive: true });
   const target = entryPath(dir, entry.key.normPath);
   const temporary = `${target}.${process.pid}.tmp`;
   await writeFile4(temporary, JSON.stringify(entry));
@@ -14271,10 +14273,10 @@ async function globalInstructionPaths(claudeHome2) {
 }
 async function projectInstructionPaths(root) {
   const claudeFiles = [join29(root, "CLAUDE.md"), join29(root, ".claude", "CLAUDE.md"), join29(root, "CLAUDE.local.md")];
-  const present = [];
-  for (const path of claudeFiles) if ((await entryInfo(path)).isFile) present.push(path);
+  const present2 = [];
+  for (const path of claudeFiles) if ((await entryInfo(path)).isFile) present2.push(path);
   const rules = await markdownFilesUnder(join29(root, ".claude", "rules"));
-  const paths = present.length > 0 ? [...present, ...rules.paths] : [join29(root, "AGENTS.md"), join29(root, ".claude", "AGENTS.md"), ...rules.paths];
+  const paths = present2.length > 0 ? [...present2, ...rules.paths] : [join29(root, "AGENTS.md"), join29(root, ".claude", "AGENTS.md"), ...rules.paths];
   return { paths, unreadableDirs: rules.unreadableDirs };
 }
 async function readGlobalInstructions(claudeHome2, mentionTargets, options = null) {
@@ -16191,7 +16193,7 @@ async function gatherCheckupInput(options) {
 // src/commands/practice.ts
 import { spawn as spawn3 } from "node:child_process";
 import { randomBytes as randomBytes8 } from "node:crypto";
-import { lstat as lstat10, mkdir as mkdir12, mkdtemp as mkdtemp4 } from "node:fs/promises";
+import { lstat as lstat10, mkdir as mkdir11, mkdtemp as mkdtemp4 } from "node:fs/promises";
 import { dirname as dirname16, join as join46 } from "node:path";
 
 // src/practice/group.ts
@@ -19864,14 +19866,14 @@ async function readFrozen(dir, expected) {
     if (!Array.isArray(manifest.files) || manifestFingerprint(manifest.files) !== manifest.fingerprint || manifest.fingerprint !== expected.fingerprint) return null;
     const listed = manifest.files.map((entry) => entry.path);
     if (JSON.stringify(listed) !== JSON.stringify([...expected.allowed].sort())) return null;
-    const present = await readTree(join41(dir, "files"));
-    if (present === null) return null;
+    const present2 = await readTree(join41(dir, "files"));
+    if (present2 === null) return null;
     const expectedPresent = manifest.files.filter((entry) => entry.sha256 !== null).map((entry) => entry.path).sort();
-    if (JSON.stringify(Object.keys(present).sort()) !== JSON.stringify(expectedPresent)) return null;
+    if (JSON.stringify(Object.keys(present2).sort()) !== JSON.stringify(expectedPresent)) return null;
     const files = {};
     for (const entry of manifest.files) {
       if (entry.sha256 === null) continue;
-      const body = present[entry.path];
+      const body = present2[entry.path];
       if (body.length !== entry.size || hashOf2(body) !== entry.sha256) return null;
       files[entry.path] = body;
     }
@@ -20390,9 +20392,9 @@ var ledgerFacts = (ledger) => ({ complete: ledger.complete, starts: ledger.start
 var sha2 = (body) => createHash20("sha256").update(body).digest("hex");
 function frozenMatches(frozen, expected) {
   if (expected === null || manifestFingerprint(frozen.manifest.files) !== expected || frozen.manifest.fingerprint !== expected) return false;
-  const present = frozen.manifest.files.filter((entry) => entry.sha256 !== null);
-  if (Object.keys(frozen.files).sort().join("\n") !== present.map((entry) => entry.path).sort().join("\n")) return false;
-  return present.every((entry) => {
+  const present2 = frozen.manifest.files.filter((entry) => entry.sha256 !== null);
+  if (Object.keys(frozen.files).sort().join("\n") !== present2.map((entry) => entry.path).sort().join("\n")) return false;
+  return present2.every((entry) => {
     const body = frozen.files[entry.path];
     return body !== void 0 && body.length === entry.size && sha2(body) === entry.sha256;
   });
@@ -22178,7 +22180,7 @@ async function publishPracticeReport(ctx, built, write) {
   const next = built.group && commands.length > 0 ? { next: commands } : {};
   try {
     if (!write) throw new Error("report_unwritten");
-    await mkdir12(dirname16(built.reportPath), { recursive: true });
+    await mkdir11(dirname16(built.reportPath), { recursive: true });
     await ctx.hooks?.beforeReportPublish?.();
     await writeDurable(built.reportPath, built.html);
   } catch {
@@ -22218,7 +22220,7 @@ async function practiceLink(ctx, save) {
       const href = built.group ? `../practice/groups/${encodeURIComponent(built.groupId)}/report.html` : `../practice/views/${encodeURIComponent(built.groupId)}.html`;
       try {
         if (order === null || !await order.held()) throw new Error("report_unwritten");
-        await mkdir12(dirname16(built.reportPath), { recursive: true });
+        await mkdir11(dirname16(built.reportPath), { recursive: true });
         await ctx.hooks?.beforeReportPublish?.();
         await writeDurable(built.reportPath, built.html);
       } catch {
@@ -22299,7 +22301,7 @@ async function runPractice(args, ctx) {
         const directory = join46(practiceDir(ctx.stateDir), "studio");
         const reportPath = join46(directory, "index.html");
         const art = await loadArt(assetsDirOf(ctx.entryFile), { tier: 4, unreadable: false, repairs: 0 });
-        await mkdir12(directory, { recursive: true });
+        await mkdir11(directory, { recursive: true });
         await writeDurable(reportPath, studioHtml(ctx.lang, art));
         const opened = args.open && await (ctx.hooks.openReport ?? openInBrowser)(reportPath, ctx.environment.platform);
         return { code: 0, body: { status: "ready", reportPath, opened } };
@@ -22511,34 +22513,51 @@ async function runCheckup(options) {
   if (opened.unread !== void 0 && !saves) notices2.push({ kind: "read_failed", what: "state", code: opened.unread });
   let saved = false;
   let resultPath2 = null;
+  let reportPath = null;
+  const page = async (practical2) => {
+    const round = saved ? await historyCount(options.stateDir).catch(() => null) : null;
+    const history = saved ? await recentAq(options.stateDir).catch(() => []) : [];
+    const view = reportView(result, { saved, round, history });
+    const repairs = view.findings.filter((finding) => finding.category === "repair").length;
+    return reportHtml(view, await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs }), practical2);
+  };
+  const tidy = async (what, prune) => {
+    try {
+      const { skipped } = await prune();
+      if (skipped !== null) notices2.push({ kind: "prune_skipped", what, link: skipped });
+    } catch (error) {
+      notices2.push({ kind: "prune_failed", what, code: codeOf2(error) });
+    }
+  };
+  const environment = { env: options.env, homedir: options.homedir, platform: options.platform, osRelease: release(), tmpRoot: options.tmpdir };
+  const practical = (write) => practiceLink({ stateDir: options.stateDir, lang: options.lang, nowMs: () => options.clock.nowMs, environment }, write).catch(() => null);
   if (saves) {
+    const href = (await practical(true))?.href ?? null;
+    const names2 = notifyNames(options.env, options.homedir);
     let step = "result";
     try {
-      resultPath2 = await writeResult(options.stateDir, stamp, result);
-      step = "state";
-      if (opened.unread !== void 0) throw new StateBusy(opened.unread);
-      const names2 = notifyNames(options.env, options.homedir);
-      await updateState(options.stateDir, (latest2) => {
-        const same = latest2.broken || latest2.state.salt === opened.state.salt;
-        const past = same ? opened.state : { ...latest2.state, salt: opened.state.salt, installs: null };
-        return withLatestChoices(nextState(past, gathered.facts, evaluation.windows.today, new Date(options.clock.nowMs).toISOString()), latest2, names2);
+      await inTurn(options.stateDir, async () => {
+        resultPath2 = await writeResult(options.stateDir, stamp, result);
+        step = "state";
+        if (opened.unread !== void 0) throw new StateBusy(opened.unread);
+        const latest2 = await openReadable(options.stateDir);
+        const past = latest2.broken ? opened.state : latest2.state.salt === opened.state.salt ? latest2.state : { ...latest2.state, salt: opened.state.salt, installs: null };
+        await saveState(options.stateDir, withLatestChoices(nextState(past, gathered.facts, evaluation.windows.today, new Date(options.clock.nowMs).toISOString()), latest2, names2));
+        step = "history";
+        await appendHistory(options.stateDir, historyEntry(evaluation, options.clock.nowMs));
+        saved = true;
+        try {
+          const linked = href !== null && await lstat(join47(options.stateDir, REPORTS_DIR, decodeURIComponent(href))).then((info) => info.isFile(), () => false);
+          reportPath = await writeReport(options.stateDir, stamp, await page(linked ? href : null));
+        } catch (error) {
+          notices2.push({ kind: "report_failed", code: codeOf2(error) });
+        }
+        await tidy("reports", () => pruneReports(options.stateDir, KEEP_REPORTS, stamp));
       });
-      step = "history";
-      await appendHistory(options.stateDir, historyEntry(evaluation, options.clock.nowMs));
-      saved = true;
     } catch (error) {
       notices2.push({ kind: "save_failed", step, code: codeOf2(error) });
     }
-    if (saved) {
-      for (const [what, prune] of [["reports", () => pruneReports(options.stateDir, KEEP_REPORTS, stamp)], ["cache", () => pruneCache(options.stateDir)]]) {
-        try {
-          const report = await prune();
-          if (report.skipped !== null) notices2.push({ kind: "prune_skipped", what, link: report.skipped });
-        } catch (error) {
-          notices2.push({ kind: "prune_failed", what, code: codeOf2(error) });
-        }
-      }
-    }
+    if (saved) await tidy("cache", () => pruneCache(options.stateDir));
   } else {
     if (!options.save) notices2.push({ kind: "not_saved" });
     if (attributionUnknown) notices2.push({ kind: "practice_unknown" });
@@ -22550,26 +22569,11 @@ async function runCheckup(options) {
       notices2.push({ kind: "result_unwritten", code: codeOf2(error) });
     }
   }
-  const round = saved ? await historyCount(options.stateDir).catch(() => null) : null;
-  const history = saved ? await recentAq(options.stateDir).catch(() => []) : [];
-  const view = reportView(result, { saved, round, history });
-  const repairs = view.findings.filter((finding) => finding.category === "repair").length;
-  const environment = { env: options.env, homedir: options.homedir, platform: options.platform, osRelease: release(), tmpRoot: options.tmpdir };
-  const practical = await practiceLink({ stateDir: options.stateDir, lang: options.lang, nowMs: () => options.clock.nowMs, environment }, saved).catch(() => null);
-  const art = await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs });
-  let reportPath = null;
-  if (saved) {
-    try {
-      reportPath = await writeReport(options.stateDir, stamp, reportHtml(view, art, practical?.href ?? null));
-    } catch (error) {
-      notices2.push({ kind: "report_failed", code: codeOf2(error) });
-    }
-  }
   if (reportPath === null) {
-    let companion = null;
-    if (practical !== null) companion = await writeTempReport(options.tmpdir, `${stamp}-practice`, practical.html).then((path) => encodeURIComponent(basename12(path)), () => null);
+    const copy2 = await practical(false);
+    const companion = copy2 === null ? null : await writeTempReport(options.tmpdir, `${stamp}-practice`, copy2.html).then((path) => encodeURIComponent(basename12(path)), () => null);
     try {
-      reportPath = await writeTempReport(options.tmpdir, stamp, reportHtml(view, art, companion));
+      reportPath = await writeTempReport(options.tmpdir, stamp, await page(companion));
     } catch (error) {
       notices2.push({ kind: "report_unwritten", code: codeOf2(error) });
     }
@@ -23785,8 +23789,10 @@ async function runTuneVerify(options) {
 // src/commands/clean.ts
 import { lstat as lstat11, readdir as readdir11, realpath as realpath9 } from "node:fs/promises";
 import { join as join52 } from "node:path";
-var TURNED = [STATE_FILE, WEB_EXPORTS_FILE];
-var isMissing7 = (error) => error?.code === "ENOENT";
+var TURNED = [REPORTS_DIR, HISTORY_FILE, STATE_FILE, TURN_FILE, BADGE_FILE, WEB_EXPORTS_FILE];
+var PRACTICE = "practice";
+var codeOf4 = (error) => error?.code ?? "unknown";
+var isMissing7 = (error) => codeOf4(error) === "ENOENT";
 async function lstatOrNull(path) {
   try {
     return await lstat11(path);
@@ -23824,7 +23830,7 @@ async function cleanEntry(dir, boundary, spec, level, report, options) {
   const info = await lstatOrNull(path);
   if (info === null && (await left()).length === 0) return;
   const link2 = info?.isSymbolicLink() ?? false;
-  if (spec.name === "practice" && !link2) {
+  if (spec.name === PRACTICE && !link2) {
     if (level === "clean") {
       const pruned = await prunePracticeData({ stateDir: dir, nowMs: () => options.nowMs ?? Date.now(), environment: options.environment });
       report.practice = { status: pruned.status };
@@ -23839,7 +23845,7 @@ async function cleanEntry(dir, boundary, spec, level, report, options) {
     else report.skipped.push(spec.name);
     return;
   }
-  if (spec.name === "reports" && level === "clean") {
+  if (spec.name === REPORTS_DIR && level === "clean") {
     if (link2) {
       report.skipped.push(spec.name);
     } else if (info?.isDirectory()) {
@@ -23849,19 +23855,23 @@ async function cleanEntry(dir, boundary, spec, level, report, options) {
     }
     return;
   }
-  if (spec.name === TURN_FILE && level === "all") {
-    await inTurn(dir, async () => void 0);
-    return;
-  }
+  if (spec.name === TURN_FILE && level === "all") return;
   if (spec.removedBy === "clean" || level === "all") {
-    const remove = async () => sizesOf([path, ...await left()], (each) => removeTree(each, boundary));
-    const size2 = await (TURNED.includes(spec.name) ? inTurn(dir, remove) : remove());
+    const size2 = await sizesOf([path, ...await left()], (each) => removeTree(each, boundary));
     if (link2) report.unlinked.push(spec.name);
     if (!link2 || size2.files > 0) report.removed.push({ name: spec.name, files: size2.files, bytes: size2.bytes });
     return;
   }
   const size = await sizesOf([path, ...await left()], treeSize);
   report.kept.push({ name: spec.name, files: size.files, bytes: size.bytes });
+}
+async function present(dir, specs) {
+  try {
+    const names2 = /* @__PURE__ */ new Set([...await readdir11(dir), ...(await leftovers(dir)).map(({ of }) => of)]);
+    return specs.filter((spec) => names2.has(spec.name));
+  } catch {
+    return specs;
+  }
 }
 async function clean(dir, level, options) {
   const report = { dir, level, link: false, removed: [], kept: [], unlinked: [], skipped: [], failed: [] };
@@ -23872,18 +23882,33 @@ async function clean(dir, level, options) {
     report.link = true;
     return report;
   }
-  for (const spec of STATE_ENTRIES) {
+  const each = async (specs) => {
+    for (const spec of specs) {
+      try {
+        await cleanEntry(dir, boundary, spec, level, report, options);
+      } catch (error) {
+        report.failed.push({ name: spec.name, code: codeOf4(error) });
+      }
+    }
+  };
+  const turned = STATE_ENTRIES.filter((spec) => TURNED.includes(spec.name) && (level === "all" || spec.removedBy === level));
+  await each(STATE_ENTRIES.filter((spec) => spec.name === PRACTICE));
+  if ((await present(dir, turned)).length > 0) {
     try {
-      await cleanEntry(dir, boundary, spec, level, report, options);
+      await inTurn(dir, () => each(turned));
     } catch (error) {
-      report.failed.push({ name: spec.name, code: error.code ?? "unknown" });
+      report.failed.push(...(await present(dir, turned)).map(({ name }) => ({ name, code: codeOf4(error) })));
     }
   }
+  await each(STATE_ENTRIES.filter((spec) => spec.name !== PRACTICE && !turned.includes(spec)));
+  const rank2 = (name) => STATE_ENTRIES.findIndex((spec) => name === spec.name || name.startsWith(`${spec.name}/`));
+  for (const items of [report.removed, report.kept, report.failed]) items.sort((a, b) => rank2(a.name) - rank2(b.name));
+  for (const names2 of [report.unlinked, report.skipped]) names2.sort((a, b) => rank2(a) - rank2(b));
   return report;
 }
 
 // src/commands/doctor.ts
-import { mkdir as mkdir13, rm as rm5, stat as stat12, writeFile as writeFile5 } from "node:fs/promises";
+import { mkdir as mkdir12, rm as rm5, stat as stat12, writeFile as writeFile5 } from "node:fs/promises";
 import { join as join53 } from "node:path";
 import * as zlib3 from "node:zlib";
 function hasZstd() {
@@ -23892,7 +23917,7 @@ function hasZstd() {
 async function canWrite(dir) {
   const probe = join53(dir, `.write-probe-${process.pid}`);
   try {
-    await mkdir13(dir, { recursive: true });
+    await mkdir12(dir, { recursive: true });
     await writeFile5(probe, "ok");
     await rm5(probe, { force: true });
     return true;

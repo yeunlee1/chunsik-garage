@@ -5,10 +5,12 @@ import { normalizePath } from "../adapters/claude/locate.ts";
 import type { PlanEnvironment } from "../practice/plan.ts";
 import { cleanAllPractice } from "../practice/retention.ts";
 import { expectedRealDir, leftovers, removeTree, sizesOf, STATE_ENTRIES, treeSize, type CleanLevel, type StateEntrySpec } from "../state/folder.ts";
-import { stampOf } from "../state/reports.ts";
+import { HISTORY_FILE } from "../state/history.ts";
+import { REPORTS_DIR, stampOf } from "../state/reports.ts";
 import { STATE_FILE } from "../state/state.ts";
 import { inTurn, TURN_FILE } from "../state/turn.ts";
 import { WEB_EXPORTS_FILE } from "../state/web-exports.ts";
+import { BADGE_FILE } from "./badge.ts";
 import { prunePracticeData } from "./practice.ts";
 
 export interface CleanItem {
@@ -35,10 +37,15 @@ export interface CleanReport {
   practice?: { status: string; limit?: string; id?: string };
 }
 
-/** 여러 명령이 차례를 맞춰 고치는 기록 */
-const TURNED: readonly string[] = [STATE_FILE, WEB_EXPORTS_FILE];
+/**
+ * 다른 명령이 차례를 잡고 쓰는 것과 그 차례 표시. 한 차례에 모두 지운다. 차례를 보지 않으면 앞서 읽은 것을 뒤늦게 쓰는 명령 때문에 지운 설정이 돌아오고,
+ * 나눠 지우면 그 사이에 저장한 점검의 결과만 남거나 이력만 남는다
+ */
+const TURNED: readonly string[] = [REPORTS_DIR, HISTORY_FILE, STATE_FILE, TURN_FILE, BADGE_FILE, WEB_EXPORTS_FILE];
+const PRACTICE = "practice";
 
-const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? "unknown";
+const isMissing = (error: unknown): boolean => codeOf(error) === "ENOENT";
 
 async function lstatOrNull(path: string) {
   try {
@@ -88,7 +95,7 @@ async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, l
   const info = await lstatOrNull(path);
   if (info === null && (await left()).length === 0) return;
   const link = info?.isSymbolicLink() ?? false;
-  if (spec.name === "practice" && !link) {
+  if (spec.name === PRACTICE && !link) {
     if (level === "clean") {
       // 보관 기한이 지난 것만 지운다
       // 만료된 성적이 있는 성적표는 지우지 않고 그것을 뺀 화면으로 다시 쓴다(다른 도구의 성적과 재시험의 성적은 살아 있다)
@@ -106,7 +113,7 @@ async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, l
     else report.skipped.push(spec.name);
     return;
   }
-  if (spec.name === "reports" && level === "clean") {
+  if (spec.name === REPORTS_DIR && level === "clean") {
     // 가장 최근 점검의 결과를 남기며 지운다. 결과 폴더가 링크면 안을 지우지 않는다
     if (link) {
       report.skipped.push(spec.name);
@@ -117,16 +124,11 @@ async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, l
     }
     return;
   }
-  if (spec.name === TURN_FILE && level === "all") {
-    // 다른 명령이 고치는 중인 표시는 지우지 않는다. 차례를 잡았다 놓으면 버려진 표시가 치워진다
-    await inTurn(dir, async () => undefined);
-    return;
-  }
+  // 전체 정리에서 이 표시는 지금 잡은 차례의 것이다. 차례를 놓을 때 치워진다
+  if (spec.name === TURN_FILE && level === "all") return;
   if (spec.removedBy === "clean" || level === "all") {
-    // 고치는 명령과 겹치면, 그 명령이 앞서 읽은 것을 뒤늦게 써서 지운 설정이 돌아온다. 그래서 차례를 잡고 지운다.
     // 차례를 잡은 동안의 임시 파일은 지금 쓰는 것이 아니라 남은 것이다
-    const remove = async () => sizesOf([path, ...(await left())], (each) => removeTree(each, boundary));
-    const size = await (TURNED.includes(spec.name) ? inTurn(dir, remove) : remove());
+    const size = await sizesOf([path, ...(await left())], (each) => removeTree(each, boundary));
     // 항목이 링크면 removeTree는 링크 자체만 지운다
     if (link) report.unlinked.push(spec.name);
     if (!link || size.files > 0) report.removed.push({ name: spec.name, files: size.files, bytes: size.bytes });
@@ -134,6 +136,16 @@ async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, l
   }
   const size = await sizesOf([path, ...(await left())], treeSize);
   report.kept.push({ name: spec.name, files: size.files, bytes: size.bytes });
+}
+
+/** 지금 있는 것. 그 기록을 바꿔 쓰다 남은 임시 파일만 있어도 있는 것이고, 폴더의 목록을 읽지 못하면 모두 있는 것으로 보아 항목마다 실패를 알린다 */
+async function present(dir: string, specs: readonly StateEntrySpec[]): Promise<readonly StateEntrySpec[]> {
+  try {
+    const names = new Set([...(await readdir(dir)), ...(await leftovers(dir)).map(({ of }) => of)]);
+    return specs.filter((spec) => names.has(spec.name));
+  } catch {
+    return specs;
+  }
 }
 
 export async function clean(dir: string, level: CleanLevel, options: CleanOptions): Promise<CleanReport> {
@@ -146,12 +158,29 @@ export async function clean(dir: string, level: CleanLevel, options: CleanOption
     report.link = true;
     return report;
   }
-  for (const spec of STATE_ENTRIES) {
+  const each = async (specs: readonly StateEntrySpec[]): Promise<void> => {
+    for (const spec of specs) {
+      try {
+        await cleanEntry(dir, boundary, spec, level, report, options);
+      } catch (error) {
+        report.failed.push({ name: spec.name, code: codeOf(error) });
+      }
+    }
+  };
+  const turned = STATE_ENTRIES.filter((spec) => TURNED.includes(spec.name) && (level === "all" || spec.removedBy === level));
+  // 성적표가 먼저다. 점검은 저장하는 차례에 성적표가 있는지 보고 이으므로, 성적표를 나중에 지우면 그 사이에 저장한 점검에 끊긴 링크가 남는다
+  await each(STATE_ENTRIES.filter((spec) => spec.name === PRACTICE));
+  if ((await present(dir, turned)).length > 0) {
     try {
-      await cleanEntry(dir, boundary, spec, level, report, options);
+      await inTurn(dir, () => each(turned));
     } catch (error) {
-      report.failed.push({ name: spec.name, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
+      report.failed.push(...(await present(dir, turned)).map(({ name }) => ({ name, code: codeOf(error) })));
     }
   }
+  await each(STATE_ENTRIES.filter((spec) => spec.name !== PRACTICE && !turned.includes(spec)));
+  // 알리는 차례는 aq where가 보이는 차례다
+  const rank = (name: string): number => STATE_ENTRIES.findIndex((spec) => name === spec.name || name.startsWith(`${spec.name}/`));
+  for (const items of [report.removed, report.kept, report.failed]) items.sort((a, b) => rank(a.name) - rank(b.name));
+  for (const names of [report.unlinked, report.skipped]) names.sort((a, b) => rank(a) - rank(b));
   return report;
 }

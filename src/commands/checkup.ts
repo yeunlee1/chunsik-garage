@@ -13,11 +13,12 @@ import { assetsDirOf, loadArt } from "../report/assets.ts";
 import { reportHtml } from "../report/html.ts";
 import { reportView } from "../report/view.ts";
 import { pruneCache } from "../state/cache.ts";
-import { StateBusy } from "../state/held.ts";
+import { lstat, StateBusy } from "../state/held.ts";
 import { appendHistory, historyCount, historyEntry, recentAq } from "../state/history.ts";
-import { nextState, openState, updateState, type OpenedState } from "../state/next-state.ts";
-import { KEEP_REPORTS, pruneReports, resultStamp, writeReport, writeResult, writeTempReport, writeTempResult } from "../state/reports.ts";
-import type { StateFile } from "../state/state.ts";
+import { nextState, openReadable, openState, type OpenedState } from "../state/next-state.ts";
+import { KEEP_REPORTS, pruneReports, REPORTS_DIR, resultStamp, writeReport, writeResult, writeTempReport, writeTempResult } from "../state/reports.ts";
+import { saveState, type StateFile } from "../state/state.ts";
+import { inTurn } from "../state/turn.ts";
 import { readWebExports } from "../state/web-exports.ts";
 import { nextNames, notifyNames, type NotifyNames } from "../hook/notify.ts";
 import { PROGRAM_VERSION } from "../version.ts";
@@ -167,39 +168,61 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
   if (opened.unread !== undefined && !saves) notices.push({ kind: "read_failed", what: "state", code: opened.unread });
   let saved = false;
   let resultPath: string | null = null;
+  let reportPath: string | null = null;
+  /** 지금까지 저장한 것으로 그린 결과 화면. 회차는 이력의 줄 수다(설계 13.1) */
+  const page = async (practical: string | null): Promise<string> => {
+    const round = saved ? await historyCount(options.stateDir).catch(() => null) : null;
+    const history = saved ? await recentAq(options.stateDir).catch(() => []) : [];
+    const view = reportView(result, { saved, round, history });
+    const repairs = view.findings.filter((finding) => finding.category === "repair").length;
+    return reportHtml(view, await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs }), practical);
+  };
+  const tidy = async (what: "reports" | "cache", prune: () => Promise<{ skipped: "state" | "reports" | "cache" | null }>): Promise<void> => {
+    try {
+      const { skipped } = await prune();
+      if (skipped !== null) notices.push({ kind: "prune_skipped", what, link: skipped });
+    } catch (error) {
+      notices.push({ kind: "prune_failed", what, code: codeOf(error) });
+    }
+  };
+  // 2교시 성적표 링크(가장 최근 접수나 단독 회차). 저장하는 점검은 상태 폴더의 성적표를 다시 써서 잇고, 저장하지 않는 점검은 상태 폴더에 쓰지 않고 임시 출력 옆에 사본을 둔다
+  const environment = { env: options.env, homedir: options.homedir, platform: options.platform, osRelease: release(), tmpRoot: options.tmpdir };
+  const practical = (write: boolean) => practiceLink({ stateDir: options.stateDir, lang: options.lang, nowMs: () => options.clock.nowMs, environment }, write).catch(() => null);
   // 2교시 시험과 일반 사용이 섞였거나 출처를 확인하지 못하면 결과·상태·이력을 저장하지 않는다(설치 열쇠·마지막 점검 시각·알림·배지 근거를 지킨다)
   if (saves) {
+    // 2교시 잠금을 기다릴 수 있는 일은 차례를 잡기 전에 한다
+    const href = (await practical(true))?.href ?? null;
+    const names = notifyNames(options.env, options.homedir);
     let step: "result" | "state" | "history" = "result";
     try {
-      resultPath = await writeResult(options.stateDir, stamp, result);
-      step = "state";
-      // 지금 읽지 못한 상태 파일을 새 상태로 덮으면 관측 기록, 알림 설정, 그대로 두기로 한 항목을 잃는다
-      if (opened.unread !== undefined) throw new StateBusy(opened.unread);
-      const names = notifyNames(options.env, options.homedir);
-      await updateState(options.stateDir, (latest) => {
-        // 점검하는 동안 상태 파일이 지워졌으면(전체 정리) 지우기 전의 관측 기록을 되살리지 않는다. 없거나 그 뒤에 새로 생긴 파일은 무작위 값이 다르다.
-        // 이번에 설치를 가린 무작위 값만 이어 쓴다
-        const same = latest.broken || latest.state.salt === opened.state.salt;
-        const past = same ? opened.state : { ...latest.state, salt: opened.state.salt, installs: null };
-        return withLatestChoices(nextState(past, gathered.facts, evaluation.windows.today, new Date(options.clock.nowMs).toISOString()), latest, names);
+      // 결과 파일, 상태, 이력, 결과 화면을 한 차례에 쓴다. 나눠 쓰면 그 사이의 전체 정리가 앞에 쓴 것만 지워, 저장했다고 알린 결과 파일이 없다(짝 8차)
+      await inTurn(options.stateDir, async () => {
+        resultPath = await writeResult(options.stateDir, stamp, result);
+        step = "state";
+        // 지금 읽지 못한 상태 파일을 새 상태로 덮으면 관측 기록, 알림 설정, 그대로 두기로 한 항목을 잃는다
+        if (opened.unread !== undefined) throw new StateBusy(opened.unread);
+        const latest = await openReadable(options.stateDir);
+        // 관측 기록은 지금 있는 것에 잇는다. 점검하는 동안 모두 지웠으면 지우기 전 것을 되살리지 않고, 함께 돌던 다른 점검이 먼저 저장했으면 그것에 잇는다.
+        // 무작위 값이 다르면(지워져 없거나 그 뒤에 새로 생긴 파일) 이번에 본 설치의 열쇠와 견줄 수 없어, 이번에 쓴 값으로 처음부터 적는다
+        const past = latest.broken ? opened.state : latest.state.salt === opened.state.salt ? latest.state : { ...latest.state, salt: opened.state.salt, installs: null };
+        await saveState(options.stateDir, withLatestChoices(nextState(past, gathered.facts, evaluation.windows.today, new Date(options.clock.nowMs).toISOString()), latest, names));
+        step = "history";
+        await appendHistory(options.stateDir, historyEntry(evaluation, options.clock.nowMs));
+        saved = true;
+        try {
+          // 차례를 기다리는 동안 전체 정리가 성적표를 지웠으면 잇지 않는다
+          const linked = href !== null && (await lstat(join(options.stateDir, REPORTS_DIR, decodeURIComponent(href))).then((info) => info.isFile(), () => false));
+          reportPath = await writeReport(options.stateDir, stamp, await page(linked ? href : null));
+        } catch (error) {
+          notices.push({ kind: "report_failed", code: codeOf(error) });
+        }
+        // 이번 점검의 결과는 시계가 뒤로 가 있어도 남긴다
+        await tidy("reports", () => pruneReports(options.stateDir, KEEP_REPORTS, stamp));
       });
-      step = "history";
-      await appendHistory(options.stateDir, historyEntry(evaluation, options.clock.nowMs));
-      saved = true;
     } catch (error) {
       notices.push({ kind: "save_failed", step, code: codeOf(error) });
     }
-    if (saved) {
-      // 이번 점검의 결과는 시계가 뒤로 가 있어도 남긴다
-      for (const [what, prune] of [["reports", () => pruneReports(options.stateDir, KEEP_REPORTS, stamp)], ["cache", () => pruneCache(options.stateDir)]] as const) {
-        try {
-          const report = await prune();
-          if (report.skipped !== null) notices.push({ kind: "prune_skipped", what, link: report.skipped });
-        } catch (error) {
-          notices.push({ kind: "prune_failed", what, code: codeOf(error) });
-        }
-      }
-    }
+    if (saved) await tidy("cache", () => pruneCache(options.stateDir));
   } else {
     if (!options.save) notices.push({ kind: "not_saved" });
     if (attributionUnknown) notices.push({ kind: "practice_unknown" });
@@ -212,28 +235,12 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
     }
   }
 
-  // 결과 화면. 저장한 점검은 결과 폴더에, 저장하지 않았거나 결과 폴더에 쓰지 못하면 OS 임시 폴더에 쓴다. 회차는 이력의 줄 수다(설계 13.1, 13.2, 20.2)
-  const round = saved ? await historyCount(options.stateDir).catch(() => null) : null;
-  const history = saved ? await recentAq(options.stateDir).catch(() => []) : [];
-  const view = reportView(result, { saved, round, history });
-  const repairs = view.findings.filter((finding) => finding.category === "repair").length;
-  // 2교시 성적표 링크(가장 최근 접수나 단독 회차). 저장하는 점검은 상태 폴더의 성적표를 다시 써서 잇고, 저장하지 않는 점검은 상태 폴더에 쓰지 않고 임시 출력 옆에 사본을 둔다
-  const environment = { env: options.env, homedir: options.homedir, platform: options.platform, osRelease: release(), tmpRoot: options.tmpdir };
-  const practical = await practiceLink({ stateDir: options.stateDir, lang: options.lang, nowMs: () => options.clock.nowMs, environment }, saved).catch(() => null);
-  const art = await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs });
-  let reportPath: string | null = null;
-  if (saved) {
-    try {
-      reportPath = await writeReport(options.stateDir, stamp, reportHtml(view, art, practical?.href ?? null));
-    } catch (error) {
-      notices.push({ kind: "report_failed", code: codeOf(error) });
-    }
-  }
+  // 저장하지 않았거나 결과 폴더에 쓰지 못한 점검의 결과 화면은 OS 임시 폴더에 쓴다(설계 13.2, 20.2)
   if (reportPath === null) {
-    let companion: string | null = null;
-    if (practical !== null) companion = await writeTempReport(options.tmpdir, `${stamp}-practice`, practical.html).then((path) => encodeURIComponent(basename(path)), () => null);
+    const copy = await practical(false);
+    const companion = copy === null ? null : await writeTempReport(options.tmpdir, `${stamp}-practice`, copy.html).then((path) => encodeURIComponent(basename(path)), () => null);
     try {
-      reportPath = await writeTempReport(options.tmpdir, stamp, reportHtml(view, art, companion));
+      reportPath = await writeTempReport(options.tmpdir, stamp, await page(companion));
     } catch (error) {
       notices.push({ kind: "report_unwritten", code: codeOf(error) });
     }

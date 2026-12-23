@@ -1,10 +1,12 @@
 // aq clean이 지우지 못하는 항목을 만나도 다른 항목은 계속 지우고 알리는지, aq where가 세지 못한 항목을 표시하고 나머지를 세는지, 명령이 던지면 이유를 담은 JSON과 종료 코드 1을 내는지, 지우는 도중의 바꿔치기에 멈추는지 시험한다(설계 19.2, 20.1). 파일 시스템 오류는 꾸며서 낸다
+import { existsSync } from "node:fs";
 import * as fsp from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main } from "../../src/cli.ts";
 import { clean } from "../../src/commands/clean.ts";
 import { where } from "../../src/commands/where.ts";
+import { waitingUpTo } from "../../src/state/held.ts";
 import { emptyPc } from "../helpers/empty-pc.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
@@ -49,6 +51,47 @@ describe("지우다가 오류가 날 때", () => {
     });
     expect(await main(["where"], { env: {}, homedir: root })).toBe(1);
     expect(JSON.parse(String(write.mock.calls[0]![0]))).toEqual({ error: { code: "EACCES", message: "EACCES: permission denied" } });
+  });
+});
+
+describe("다른 명령과 겹치지 않게 지우는 차례", () => {
+  /** 지운 파일의 차례. 차례 표시가 있는 동안 지운 것에는 별표를 붙인다 */
+  const erasing = (): string[] => {
+    const seen: string[] = [];
+    vi.mocked(fsp.unlink).mockImplementation(async (path) => {
+      seen.push(`${relative(dir, String(path)).replaceAll("\\", "/")}${existsSync(join(dir, "state.lock")) ? "*" : ""}`);
+      return actual.unlink(path);
+    });
+    return seen;
+  };
+  const [older, newer] = ["2026-11-10T03-00-00-000Z.json", "2026-11-12T03-00-00-000Z.json"];
+
+  it("전체 정리는 점검이 한 차례에 쓰는 것을 한 차례에 지우고, 그 화면이 잇는 성적표는 그보다 먼저 지운다", async () => {
+    const turned = [`reports/${newer}`, "history.jsonl", "state.json", "badge.svg", "web-exports.json", "web-exports.json.7.tmp"];
+    for (const name of [...turned, "cache/a.json", "tune/job.json", "practice/views/x.html"]) await put(join(dir, name), "1");
+    const seen = erasing();
+    const report = await clean(dir, "all", { environment: emptyPc(root) });
+    // 결과를 알리는 차례는 aq where가 보이는 차례 그대로다
+    expect([report.failed, report.removed.map((item) => item.name)]).toEqual([[], ["cache", "reports", "history.jsonl", "state.json", "tune", "badge.svg", "web-exports.json", "practice"]]);
+    const from = seen.indexOf(`${turned[0]}*`);
+    expect(seen.slice(from, from + 7)).toEqual([...turned, "state.lock"].map((name) => `${name}*`));
+    expect(seen.filter((name) => name.startsWith("state.lock"))).toHaveLength(1);
+    expect(seen.indexOf("practice/views/x.html")).toBeLessThan(from);
+    // 2교시 잠금이 있던 빈 폴더만 남는다
+    expect([await actual.readdir(dir), await actual.readdir(join(dir, "practice"))]).toEqual([["practice"], []]);
+  });
+
+  it("일반 정리도 오래된 결과는 차례를 잡고 지우고, 차례가 오지 않으면 결과만 남겨 알린다", async () => {
+    for (const name of [older, newer]) await put(join(dir, "reports", name), "1");
+    await put(join(dir, "state.json"), "{}");
+    await put(join(dir, "state.lock"), "");
+    const blocked = await waitingUpTo(20, () => clean(dir, "clean", { environment: emptyPc(root) }));
+    expect(blocked.failed).toEqual([{ name: "reports", code: "ELOCKED" }]);
+    expect(blocked.kept.map((item) => item.name)).toEqual(["state.json", "state.lock"]);
+    await actual.rm(join(dir, "state.lock"));
+    const seen = erasing();
+    expect(await clean(dir, "clean", { environment: emptyPc(root) })).toMatchObject({ failed: [], removed: [{ name: "reports", files: 1 }], kept: [{ name: "reports", files: 1 }, { name: "state.json" }] });
+    expect(seen).toEqual([`reports/${older}*`, "state.lock*"]);
   });
 });
 

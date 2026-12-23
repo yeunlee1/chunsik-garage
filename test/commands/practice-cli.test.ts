@@ -934,6 +934,16 @@ describe("두 도구 접수", () => {
     const html = await readFile(checkup.body.run.reportPath, "utf8");
     expect(html).toContain("../practice/groups/" + plan.body.groupId + "/report.html");
     expect(html).not.toContain(plan.body.reportPath);
+    // 저장할 차례를 기다리는 동안 전체 정리가 성적표를 지웠으면 끊긴 링크를 걸지 않는다
+    const page = join(stateOf(), "practice", "groups", plan.body.groupId, "report.html");
+    await rm(page);
+    await writeFile(join(stateOf(), "state.lock"), "");
+    const waiting = run(["checkup", "--no-open", "--lang", "ko"], context);
+    while (!existsSync(page)) await new Promise((resolve) => setTimeout(resolve, 10));
+    await rm(join(stateOf(), "practice"), { recursive: true });
+    await rm(join(stateOf(), "state.lock"));
+    const saved = (await waiting).body.run;
+    expect([saved.saved, (await readFile(saved.reportPath, "utf8")).includes("../practice/")]).toEqual([true, false]);
   });
   async function twoTools(over: Partial<NonNullable<CliContext["practice"]>> = {}, writerLeft: false | "unreaped" | "output" | "spawn_failed" = false, onRun?: () => Promise<void>) {
     await writeFile(join(bin, "claude.exe"), "fake Claude binary");

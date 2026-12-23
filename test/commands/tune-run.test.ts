@@ -595,6 +595,16 @@ describe("프로젝트가 다시 켠 스킬", () => {
     expect(await verify()).toEqual([false, [], "verified"]);
   });
 
+  it("플러그인의 설치 기록에만 적힌 프로젝트도 본다. 그 기록을 읽지 못하면 꺼져 있다고 적지 않고 그 파일을 알린다", async () => {
+    const installed = join(home, ".claude", "plugins", "installed_plugins.json");
+    await put(installed, "{");
+    expect(await verify()).toEqual([null, [unseen("Claude Code", installed)], "written"]);
+    await put(installed, JSON.stringify({ version: 2, plugins: { "tool@market": [{ scope: "project", projectPath: again(), installPath: join(root, "tool") }] } }));
+    expect(await verify()).toEqual([true, [], "written"]);
+    await turnOff();
+    expect(await verify()).toEqual([false, [], "verified"]);
+  });
+
   it("전역 파일에서 한 번 안 프로젝트는 그 목록에서 빠지거나 그 파일을 읽지 못하게 된 뒤에도 본다", async () => {
     const [list] = globalFiles();
     await put(list, JSON.stringify({ projects: { [again()]: {} } }));
@@ -840,7 +850,7 @@ describe("스킬과 플러그인을 끈 정비", () => {
   it("항목마다 다른 까닭을 도구 하나의 알림으로 묶고, 겹치는 경로는 한 번만 적는다", async () => {
     const { workId } = (await apply([SKILL, PLUGIN])).work;
     const verify = async () => (await runTuneVerify({ ...run(at(LATER)), workId })).run;
-    // 프로젝트 설정은 둘 다 다시 켤 수 있고, 플러그인의 설치 기록은 플러그인만의 까닭이다
+    // 둘 다 프로젝트의 설정이 다시 켤 수 있고, 플러그인의 설치 기록에는 프로젝트의 목록도 들었다
     const [project, installed] = [join(folders()[0], ".claude", "settings.json"), join(home, ".claude", "plugins", "installed_plugins.json")];
     for (const path of [project, installed]) await put(path, "{");
     const broken = await verify();

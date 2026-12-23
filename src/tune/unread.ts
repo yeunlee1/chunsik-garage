@@ -1,7 +1,7 @@
 // 셋팅 사실에서 지금 읽지 못한 설정 파일과 폴더의 경로를 낸다. 정비의 계획은 안 쓰는 것을 판정하지 못한 까닭으로, 확인은 꺼져 있다고 하지 못하는 까닭으로 알린다(설계 16.5, 16.7)
 import { join } from "node:path";
 import { unread } from "../core/readability.ts";
-import { SKILLS_DIR } from "../scan/plugins.ts";
+import { installedPluginsPath, SKILLS_DIR } from "../scan/plugins.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, ProjectFact, SkillFact } from "../scan/types.ts";
 
 /** 읽지 못한 Claude Code의 셋팅. 쓰임마다 가른다 */
@@ -40,7 +40,7 @@ export function claudeUnread(facts: ClaudeSetupFacts, claudeJson: string): Claud
     global: [...at(facts.settings.user, join(home, "settings.json")), ...facts.settings.managedParts.flatMap((part) => at(part.status, part.path))],
     settings: projects.flatMap(({ root, settingsStatus, localSettingsStatus }) => [...at(settingsStatus, join(root, ".claude", "settings.json")), ...at(localSettingsStatus, join(root, ".claude", "settings.local.json"))]),
     skillDirs: [...(places.user ? [join(home, "skills")] : []), ...places.projects.map((normRoot) => join(rootOf(projects, normRoot), ".claude", "skills"))],
-    plugins: at(facts.pluginsFile, join(home, "plugins", "installed_plugins.json")),
+    plugins: at(facts.pluginsFile, installedPluginsPath(home)),
     json: at(facts.claudeJson, claudeJson),
     roots: projects.flatMap(({ rootUnread }) => (rootUnread === null ? [] : [rootUnread])),
     servers: projects.flatMap(({ root, mcpJsonStatus }) => at(mcpJsonStatus, join(root, ".mcp.json"))),

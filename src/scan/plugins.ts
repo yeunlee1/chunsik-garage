@@ -489,29 +489,41 @@ export async function readSkillsDirPlugins(refs: readonly SkillsDirPluginRef[]):
   return out;
 }
 
-/** <홈>/plugins/installed_plugins.json의 설치 기록을 (id, 설치 위치)마다 하나로 묶어 읽는다. id와 정규화한 설치 위치 차례다. */
+/** 플러그인의 설치 기록 파일 */
+export const installedPluginsPath = (claudeHome: string): string => join(claudeHome, "plugins", "installed_plugins.json");
+
+/** 설치 기록의 항목 모두. id마다 여럿일 수 있다 */
+async function readInstalls(claudeHome: string): Promise<{ file: PluginsScan["file"]; entries: { id: string; entry: Record<string, unknown> }[] }> {
+  const read = await readJson(installedPluginsPath(claudeHome));
+  if (read.status !== "ok") return { file: read.status, entries: [] };
+  if (!isObject(read.value) || !isObject(read.value.plugins)) return { file: "unparsable", entries: [] };
+  return { file: "ok", entries: Object.entries(read.value.plugins).flatMap(([id, list]) => (Array.isArray(list) ? list.filter(isObject).map((entry) => ({ id, entry })) : [])) };
+}
+
+/** 플러그인을 프로젝트나 로컬 범위로 깐 프로젝트의 경로. 적힌 그대로다 */
+export async function readPluginProjects(claudeHome: string): Promise<{ file: PluginsScan["file"]; paths: string[] }> {
+  const { file, entries } = await readInstalls(claudeHome);
+  return { file, paths: entries.flatMap(({ entry }) => (typeof entry.projectPath === "string" ? [entry.projectPath] : [])) };
+}
+
+/** 설치 기록을 (id, 설치 위치)마다 하나로 묶어 읽는다. id와 정규화한 설치 위치 차례다. */
 export async function scanPlugins(claudeHome: string): Promise<PluginsScan> {
-  const read = await readJson(join(claudeHome, "plugins", "installed_plugins.json"));
-  if (read.status !== "ok") return { file: read.status, plugins: [] };
-  if (!isObject(read.value) || !isObject(read.value.plugins)) return { file: "unparsable", plugins: [] };
+  const { file, entries } = await readInstalls(claudeHome);
+  if (file !== "ok") return { file, plugins: [] };
   const groups = new Map<string, InstallGroup>();
-  for (const id of Object.keys(read.value.plugins)) {
+  for (const { id, entry } of entries) {
     // 도구에 든 플러그인(@builtin)은 플러그인으로 세지 않는다(설계 10 「도구에 든 플러그인」)
-    if (id.endsWith("@builtin")) continue;
-    const entries = read.value.plugins[id];
-    for (const entry of Array.isArray(entries) ? entries : []) {
-      if (!isObject(entry) || typeof entry.installPath !== "string") continue;
-      const key = `${id}\u0000${normalizePath(entry.installPath)}`;
-      let group = groups.get(key);
-      if (group === undefined) {
-        group = { id, installPath: entry.installPath, scopes: new Set(), projectPaths: new Set() };
-        groups.set(key, group);
-      }
-      // 같은 곳을 다른 표기로 적었으면 글자 차례로 가장 앞선 표기를 쓴다
-      if (entry.installPath < group.installPath) group.installPath = entry.installPath;
-      group.scopes.add(typeof entry.scope === "string" ? entry.scope : "unknown");
-      if (typeof entry.projectPath === "string") group.projectPaths.add(normalizePath(entry.projectPath));
+    if (id.endsWith("@builtin") || typeof entry.installPath !== "string") continue;
+    const key = `${id}\u0000${normalizePath(entry.installPath)}`;
+    let group = groups.get(key);
+    if (group === undefined) {
+      group = { id, installPath: entry.installPath, scopes: new Set(), projectPaths: new Set() };
+      groups.set(key, group);
     }
+    // 같은 곳을 다른 표기로 적었으면 글자 차례로 가장 앞선 표기를 쓴다
+    if (entry.installPath < group.installPath) group.installPath = entry.installPath;
+    group.scopes.add(typeof entry.scope === "string" ? entry.scope : "unknown");
+    if (typeof entry.projectPath === "string") group.projectPaths.add(normalizePath(entry.projectPath));
   }
   const markets = await readMarketplaceEntries(claudeHome);
   const plugins: PluginInstall[] = [];

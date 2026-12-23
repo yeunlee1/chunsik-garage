@@ -8923,26 +8923,32 @@ async function readSkillsDirPlugins(refs) {
   }
   return out;
 }
+var installedPluginsPath = (claudeHome2) => join14(claudeHome2, "plugins", "installed_plugins.json");
+async function readInstalls(claudeHome2) {
+  const read = await readJson(installedPluginsPath(claudeHome2));
+  if (read.status !== "ok") return { file: read.status, entries: [] };
+  if (!isObject5(read.value) || !isObject5(read.value.plugins)) return { file: "unparsable", entries: [] };
+  return { file: "ok", entries: Object.entries(read.value.plugins).flatMap(([id, list]) => Array.isArray(list) ? list.filter(isObject5).map((entry) => ({ id, entry })) : []) };
+}
+async function readPluginProjects(claudeHome2) {
+  const { file, entries } = await readInstalls(claudeHome2);
+  return { file, paths: entries.flatMap(({ entry }) => typeof entry.projectPath === "string" ? [entry.projectPath] : []) };
+}
 async function scanPlugins(claudeHome2) {
-  const read = await readJson(join14(claudeHome2, "plugins", "installed_plugins.json"));
-  if (read.status !== "ok") return { file: read.status, plugins: [] };
-  if (!isObject5(read.value) || !isObject5(read.value.plugins)) return { file: "unparsable", plugins: [] };
+  const { file, entries } = await readInstalls(claudeHome2);
+  if (file !== "ok") return { file, plugins: [] };
   const groups = /* @__PURE__ */ new Map();
-  for (const id of Object.keys(read.value.plugins)) {
-    if (id.endsWith("@builtin")) continue;
-    const entries = read.value.plugins[id];
-    for (const entry of Array.isArray(entries) ? entries : []) {
-      if (!isObject5(entry) || typeof entry.installPath !== "string") continue;
-      const key = `${id}\0${normalizePath(entry.installPath)}`;
-      let group = groups.get(key);
-      if (group === void 0) {
-        group = { id, installPath: entry.installPath, scopes: /* @__PURE__ */ new Set(), projectPaths: /* @__PURE__ */ new Set() };
-        groups.set(key, group);
-      }
-      if (entry.installPath < group.installPath) group.installPath = entry.installPath;
-      group.scopes.add(typeof entry.scope === "string" ? entry.scope : "unknown");
-      if (typeof entry.projectPath === "string") group.projectPaths.add(normalizePath(entry.projectPath));
+  for (const { id, entry } of entries) {
+    if (id.endsWith("@builtin") || typeof entry.installPath !== "string") continue;
+    const key = `${id}\0${normalizePath(entry.installPath)}`;
+    let group = groups.get(key);
+    if (group === void 0) {
+      group = { id, installPath: entry.installPath, scopes: /* @__PURE__ */ new Set(), projectPaths: /* @__PURE__ */ new Set() };
+      groups.set(key, group);
     }
+    if (entry.installPath < group.installPath) group.installPath = entry.installPath;
+    group.scopes.add(typeof entry.scope === "string" ? entry.scope : "unknown");
+    if (typeof entry.projectPath === "string") group.projectPaths.add(normalizePath(entry.projectPath));
   }
   const markets = await readMarketplaceEntries(claudeHome2);
   const plugins = [];
@@ -22898,11 +22904,15 @@ async function knownFolders({ stateDir: stateDir2, env, homedir: homedir2 }) {
   const saved = await savedFolders(stateDir2);
   const folders = [...saved ?? []];
   const missed = saved === null ? [join49(stateDir2, FOLDERS_FILE)] : [];
-  for (const path of new Set([homedir2, claudeHome(env, homedir2)].map((dir) => join49(dir, ".claude.json")))) {
+  const home = claudeHome(env, homedir2);
+  for (const path of new Set([homedir2, home].map((dir) => join49(dir, ".claude.json")))) {
     const { status, projects } = await readClaudeJson(path);
     if (unread(status)) missed.push(path);
     folders.push(...projects.map(({ key }) => key).filter((key) => isAbsolute8(key)));
   }
+  const { file, paths } = await readPluginProjects(home);
+  if (unread(file)) missed.push(installedPluginsPath(home));
+  folders.push(...paths.filter((path) => isAbsolute8(path)));
   return { folders: [...new Set(folders)], unread: missed.map((path) => ({ tool: "claude-code", path })) };
 }
 
@@ -22920,7 +22930,7 @@ function claudeUnread(facts, claudeJson) {
     global: [...at(facts.settings.user, join50(home, "settings.json")), ...facts.settings.managedParts.flatMap((part) => at(part.status, part.path))],
     settings: projects.flatMap(({ root, settingsStatus, localSettingsStatus }) => [...at(settingsStatus, join50(root, ".claude", "settings.json")), ...at(localSettingsStatus, join50(root, ".claude", "settings.local.json"))]),
     skillDirs: [...places.user ? [join50(home, "skills")] : [], ...places.projects.map((normRoot) => join50(rootOf(projects, normRoot), ".claude", "skills"))],
-    plugins: at(facts.pluginsFile, join50(home, "plugins", "installed_plugins.json")),
+    plugins: at(facts.pluginsFile, installedPluginsPath(home)),
     json: at(facts.claudeJson, claudeJson),
     roots: projects.flatMap(({ rootUnread }) => rootUnread === null ? [] : [rootUnread]),
     servers: projects.flatMap(({ root, mcpJsonStatus }) => at(mcpJsonStatus, join50(root, ".mcp.json"))),

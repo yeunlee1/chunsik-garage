@@ -47,3 +47,26 @@ it("전역 파일의 절대 경로만 작업 폴더로 본다. 두 자리의 것
   const known = await knownFolders({ stateDir: root, env: {}, homedir: join(root, "home") });
   expect([known.folders.sort(), known.unread]).toEqual([[a, b, c], []]);
 });
+
+it("플러그인의 설치 기록에 적힌 프로젝트도 작업 폴더로 본다. 읽지 못하면 알린다. 설정 폴더를 정해 쓰면 그 폴더의 것을 본다", async () => {
+  const [a, b] = [join(root, "work", "a"), join(root, "work", "b")];
+  const home = join(root, "home");
+  const look = async (env: Record<string, string> = {}) => {
+    const { folders, unread } = await knownFolders({ stateDir: root, env, homedir: home });
+    return [folders, unread];
+  };
+  const file = join(home, ".claude", "plugins", "installed_plugins.json");
+  const installs = (...projectPaths: unknown[]): string => JSON.stringify({ version: 2, plugins: { "one@m": projectPaths.map((projectPath) => ({ scope: "project", projectPath, installPath: "/x" })), "two@m": [{ scope: "user", installPath: "/y" }], "tool@builtin": [{ scope: "local", projectPath: a }] } });
+  expect(await look()).toEqual([[], []]);
+  await put(file, installs(b, b, "work/a", 1, null));
+  expect(await look()).toEqual([[b, a], []]);
+  for (const text of ["{", "[]", "{}", '{"plugins":[]}']) {
+    await put(file, text);
+    expect(await look(), text).toEqual([[], [{ tool: "claude-code", path: file }]]);
+  }
+  await put(file, '{"plugins":{"one@m":{"projectPath":"/a"},"two@m":[null,1]}}');
+  expect(await look()).toEqual([[], []]);
+  const other = join(root, "other");
+  await put(join(other, "plugins", "installed_plugins.json"), installs(a));
+  expect(await look({ CLAUDE_CONFIG_DIR: other })).toEqual([[a], []]);
+});

@@ -231,6 +231,26 @@ describe("네 단위의 후보가 모두 있는 홈", () => {
       expect(run.text.items[A2]).toMatchObject({ blocked: "Turning this off can also turn off or break a plugin in another project (one with the same install ID, or one that depends on this plugin), so it is not changed automatically. If you still want it off, change it yourself as described above.", undo: null });
     });
 
+    it("플러그인의 설치 기록에만 적힌 프로젝트의 것도 본다. 그 프로젝트에 깐 플러그인이 기대는 플러그인은 막는다", async () => {
+      const [tool, market, plugins] = [join(root, "tool"), join(root, "market"), join(home, ".claude", "plugins")];
+      await put(join(tool, ".claude-plugin", "plugin.json"), '{"name":"tool","dependencies":["pack"]}');
+      await put(join(market, ".claude-plugin", "marketplace.json"), '{"name":"market","plugins":[{"name":"tool","source":"./tool"}]}');
+      await put(join(plugins, "known_marketplaces.json"), JSON.stringify({ market: { source: { source: "github" }, installLocation: market } }));
+      await put(work("installed", ".git", "HEAD"), "ref: refs/heads/main\n");
+      await put(work("installed", ".claude", "skills", "idle", "SKILL.md"), skillMd("idle"));
+      const record = (scope: string, projectPath: string) => put(join(plugins, "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "tool@market": [{ scope, projectPath, installPath: tool }] } }));
+      const blocks = async () => {
+        const { plan: planned, run } = await plan();
+        return [planned.items.map(({ blocked }) => blocked), planned.items[0]!.impact, run.notices];
+      };
+      for (const scope of ["project", "local"]) {
+        await record(scope, work("installed"));
+        expect(await blocks(), scope).toEqual([[null, "tied-elsewhere", null, null], { unit: "A1", skills: { user: 1, project: 3, plugin: 0 } }, []]);
+      }
+      await record("project", work("gone"));
+      expect(await blocks()).toEqual([[null, null, null, null], ALL[A1], []]);
+    });
+
     it("보지 못한 곳이 있으면 함께 꺼지는 것이 더 있을 수 있다고 그 자리를 알린다. 읽을 수 있게 되면 알림 없이 다시 본다", async () => {
       const places: [string, string, object][] = [
         [work("opened", ".claude", "skills", "idle", "SKILL.md"), "---\nname: >\n  idle\n---\n", {}],

@@ -1,9 +1,10 @@
-// 정비가 아는 작업 폴더. 한 번 안 것은 상태 폴더의 목록(tune/folders.json)에 남기고, Claude Code의 전역 파일에 적힌 프로젝트와 함께 낸다(설계 16.4, 16.7, 19.1)
+// 정비가 아는 작업 폴더. 한 번 안 것은 상태 폴더의 목록(tune/folders.json)에 남기고, Claude Code의 전역 파일과 플러그인의 설치 기록에 적힌 프로젝트와 함께 낸다(설계 16.4, 16.7, 19.1)
 import { isAbsolute, join } from "node:path";
 import { claudeHome } from "../adapters/claude/locate.ts";
 import { unread } from "../core/readability.ts";
 import { readClaudeJson } from "../scan/claude-json.ts";
 import { isObject } from "../scan/json.ts";
+import { installedPluginsPath, readPluginProjects } from "../scan/plugins.ts";
 import { groupProjects, type ProjectContext } from "../scan/projects.ts";
 import { mkdir, orBusy, readText } from "../state/held.ts";
 import type { ToolPath } from "./still-on.ts";
@@ -42,7 +43,7 @@ export async function rememberFolders(stateDir: string, found: readonly string[]
 }
 
 export interface KnownFolders {
-  /** 적어 둔 목록과 전역 파일에 적힌 프로젝트 */
+  /** 적어 둔 목록과, 전역 파일과 플러그인의 설치 기록에 적힌 프로젝트 */
   folders: string[];
   /** 그 가운데 읽지 못한 파일. 여기에만 적힌 프로젝트가 있을 수 있다. 그 프로젝트가 다시 켜거나 함께 꺼지는 것은 Claude Code의 것이다 */
   unread: ToolPath[];
@@ -53,11 +54,15 @@ export async function knownFolders({ stateDir, env, homedir }: { stateDir: strin
   const saved = await savedFolders(stateDir);
   const folders = [...(saved ?? [])];
   const missed = saved === null ? [join(stateDir, FOLDERS_FILE)] : [];
+  const home = claudeHome(env, homedir);
   // 전역 파일의 자리는 설정 폴더를 정해 쓰는지에 따라 둘이다(claudeJsonPath). 같은 설정 폴더를 어느 쪽으로 열었든 그 프로젝트의 설정이 듣는다
-  for (const path of new Set([homedir, claudeHome(env, homedir)].map((dir) => join(dir, ".claude.json")))) {
+  for (const path of new Set([homedir, home].map((dir) => join(dir, ".claude.json")))) {
     const { status, projects } = await readClaudeJson(path);
     if (unread(status)) missed.push(path);
     folders.push(...projects.map(({ key }) => key).filter((key) => isAbsolute(key)));
   }
+  const { file, paths } = await readPluginProjects(home);
+  if (unread(file)) missed.push(installedPluginsPath(home));
+  folders.push(...paths.filter((path) => isAbsolute(path)));
   return { folders: [...new Set(folders)], unread: missed.map((path) => ({ tool: "claude-code", path })) };
 }

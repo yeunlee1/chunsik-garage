@@ -97,7 +97,7 @@ Only the program changes settings files. Never open, edit, or rewrite a settings
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" tune plan --lang <lang>
    ```
 
-2. The program prints `{"plan": {...}, "run": {...}}`. List each entry of `plan.items` with its sentences, which are in the `text.items` object of `run` under the same item ID: the title, the change, the impact, and the reason it cannot be changed automatically when there is one. Also relay the notice sentences in the `text.notices` list of `run`. If there are no items, stop. Say there is nothing to turn off now, but when a notice says something could not be read or told apart, say only what that notice says.
+2. The program prints `{"plan": {...}, "run": {...}}`. List each entry of `plan.items` with its sentences, which are in the `text.items` object of `run` under the same item ID: the title, the change, the impact, and the reason it cannot be changed automatically when there is one. Also relay the notice sentences in the `text.notices` list of `run`. If there are no items, stop. Say there is nothing to turn off now, but when a notice says something could not be read or told apart, or may be missing from the plan, say only what that notice says.
 3. Ask which items to apply. Apply only what the user picks, and never an item that has a reason it cannot be changed automatically. Before applying, ask the user not to install plugins or change settings in other sessions for a moment.
 4. Run the apply with the plan ID and the picked item IDs. `plan.planId` is null when the plan was not saved; then it cannot be applied, so say so and stop.
 

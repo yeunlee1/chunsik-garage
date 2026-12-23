@@ -470,9 +470,9 @@ describe("정비의 되돌리기(0.1.1)", () => {
     expect(tune).toMatch(/`nothing-to-undo` means/);
   });
 
-  it("항목이 없어도 읽지 못했다는 알림이 있으면 끌 것이 없다고 하지 않는다", () => {
+  it("항목이 없어도 읽지 못했거나 빠졌을 수 있다는 알림이 있으면 끌 것이 없다고 하지 않는다", () => {
     const tune = section("## 5. Tune-up: turning off what is not used");
-    expect(tune).toMatch(/If there are no items, stop\.[^\n]*when a notice says something could not be read or told apart, say only what that notice says/);
+    expect(tune).toMatch(/If there are no items, stop\.[^\n]*when a notice says something could not be read or told apart, or may be missing from the plan, say only what that notice says/);
   });
 });
 

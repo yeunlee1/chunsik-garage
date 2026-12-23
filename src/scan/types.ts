@@ -43,6 +43,8 @@ export interface SkillFact {
   readable: boolean;
   /** 머리말에 name이 있는데 값을 읽지 못했다. 기록의 이름 꼴에는 폴더 이름만 들었다 */
   nameUnreadable: boolean;
+  /** SKILL.md를 읽은 출력에 나올 머리말의 표지(skills.ts의 headerMark). 이름이 없으면 설명 글의 지문이고, 모르면 null이다 */
+  headerMark: string | null;
   /** 관리 정책의 skillOverrides가 이 이름을 정한다(바꿀 수 없음) */
   managedFixed: boolean;
   /** 훅을 가진 플러그인에 들었거나, 어느 훅 명령에 이 스킬의 경로가 나온다(E5 ⑤) */

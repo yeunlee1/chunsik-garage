@@ -8,8 +8,8 @@ import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
 import { geminiMcpServerCandidates } from "../../src/adapters/gemini/parser.ts";
 import type { ToolSetup } from "../../src/core/metrics/setup.ts";
 import { projectUsage, projectLookup } from "../../src/core/projects.ts";
-import { cliDays, codexReadKey, codexSkillPlace, customUse, gateEfficiency, GEMINI_BUILTIN_SKILLS, instructionFacts, LEGACY_SHARED_HOOK, s6, safeguardFacts, stageOf, skillNameForm, useObservationComplete, type StageFacts } from "../../src/core/stage.ts";
-import { skillNameForm as parserSkillNameForm } from "../../src/adapters/codex/parser.ts";
+import { cliDays, codexReadKey, codexReadKeys, codexSkillPlace, customUse, gateEfficiency, GEMINI_BUILTIN_SKILLS, instructionFacts, LEGACY_SHARED_HOOK, s6, safeguardFacts, stageOf, useObservationComplete, type StageFacts } from "../../src/core/stage.ts";
+import { skillReadKeyText } from "../../src/adapters/codex/parser.ts";
 import { stageConditionText } from "../../src/core/copy/next-grade.ts";
 import { globalInstructionPresence } from "../../src/core/metrics/setup.ts";
 import { toolTotals } from "../../src/core/totals.ts";
@@ -55,8 +55,8 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     const use = customUse([claude({ skills }, [on("2026-11-10", { skillSignals: { aq: { tool: 1 } }, skillSuccesses: { aq: 1 } }), on("2026-11-11", { skillSignals: { helper: { tool: 1 } }, skillSuccesses: { helper: 1 } })])], windows, SELF);
     expect(use.days.skills).toEqual(["2026-11-11"]);
   });
-  it("Codex는 읽은 SKILL.md의 자리와 출력에 나온 머리말 이름의 짝을 깐 스킬의 자리·이름과 맞춘다. 이름만 같은 다른 자리, 다른 스킬의 머리말, 깔지 않은 이름은 세지 않는다(짝 5·7차)", () => {
-    const skills = [skill("helper", { path: "/home/u/.codex/skills/helper", recordNames: ["helper-skill"] }), skill("linked", { path: "/home/u/.codex/skills/linked", realPath: "/home/u/dev/kit/skills/linked" })];
+  it("Codex는 읽은 SKILL.md의 자리와 출력에 나온 머리말 표지의 짝을 깐 스킬의 자리·표지와 맞춘다. 이름만 같은 다른 자리, 다른 스킬의 머리말, 깔지 않은 이름은 세지 않는다(짝 5·7차)", () => {
+    const skills = [skill("helper-skill", { path: "/home/u/.codex/skills/helper" }), skill("linked", { path: "/home/u/.codex/skills/linked", realPath: "/home/u/dev/kit/skills/linked" })];
     const key = (path: string, name: string) => codexReadKey(codexSkillPlace(path)!, name);
     const use = customUse(
       [
@@ -73,16 +73,18 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     // 자리는 끝 셋만 견준다. 연결로 깐 스킬은 연결을 푼 실제 자리로 읽어도 그 스킬이다
     expect(use.days.skills).toEqual(["2026-11-10", "2026-11-12"]);
     expect([codexSkillPlace("/home/u/.codex/skills/helper"), codexSkillPlace("/home/u/.codex/skills/team/review"), codexSkillPlace("/home/u/.codex/helper"), codexSkillPlace("helper")]).toEqual([".codex/skills/helper", "skills/team/review", null, null]);
-    expect(codexReadKey(".codex/skills/helper", ' "Helper" ')).toBe(fnv1a64(".codex/skills/helper|helper"));
+    expect(codexReadKey(".codex/skills/helper", "helper")).toBe(fnv1a64(skillReadKeyText(".codex/skills/helper", "helper")));
   });
   it("머리말 이름이 있는 Codex 스킬은 폴더 이름의 머리말을 그 스킬로 보지 않는다(짝 8차)", () => {
-    const skills = [skill("release-notes", { path: "/home/u/.codex/skills/folder-alias", recordNames: ["release-notes"] })];
+    const skills = [skill("release-notes", { path: "/home/u/.codex/skills/folder-alias" })];
     const key = (name: string) => codexReadKey(codexSkillPlace("/home/u/.codex/skills/folder-alias")!, name);
     const use = customUse([codex({ skills }, [on("2026-11-10", { skillReads: { [key("folder-alias")]: 1 } }), on("2026-11-11", { skillReads: { [key("release-notes")]: 1 } })])], windows, SELF);
     expect(use.days.skills).toEqual(["2026-11-11"]);
   });
-  it("스킬 이름의 견주는 꼴은 해석기와 평가가 같다", () => {
-    for (const name of ["helper", ' "Pair  Working" ', "'x'", "  A b  "]) expect(skillNameForm(name)).toBe(parserSkillNameForm(name));
+  it("머리말의 표지를 모르는 Codex 스킬은 어떤 읽기와도 맞지 않는다. 이름이 없는 스킬의 표지는 설명 글의 지문이라 폴더 이름의 머리말과 맞지 않는다(짝 13차)", () => {
+    const path = "/home/u/.codex/skills/reply";
+    const keyOf = (mark: string) => codexReadKey(codexSkillPlace(path)!, mark);
+    expect([codexReadKeys(skill("reply", { path, headerMark: null })), codexReadKeys(skill("reply", { path, headerMark: "|abc" })), codexReadKeys(skill("team:reply", { path, headerMark: "team:reply" }))]).toEqual([[], [keyOf("|abc")], [keyOf("team:reply")]]);
   });
   it("Gemini CLI는 activate_skill 성공을 스킬 사용으로 센다. 내장 스킬과 이 도구의 스킬 이름은 빼고, 설치 목록은 보지 않는다(짝 5차)", () => {
     // customUse가 Gemini CLI에서 보는 것은 도구 이름, 스킬·MCP 사실, 기록뿐이다

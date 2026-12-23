@@ -3,6 +3,7 @@ import { emptyInstructionSet, instructionWords, type InstructionFile, type Instr
 import type { CodexSafetyFact } from "../../src/scan/codex-settings.ts";
 import type { ClaudeSetupFacts, CodexPluginFact, CodexProjectFact, CodexSetupFacts, EnabledPlaces, HookCommandOwner, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
 import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
+import { skillNameForm } from "../../src/scan/skills.ts";
 
 export const HOME = "/home/u/.claude";
 
@@ -80,6 +81,8 @@ export function skill(name: string, input: Partial<SkillFact> = {}): SkillFact {
     listed: true,
     readable: true,
     nameUnreadable: false,
+    // 머리말에 이름을 적은 스킬이다. 읽지 못했거나 이름을 모르면 표지가 없다
+    headerMark: input.readable === false || input.nameUnreadable === true ? null : skillNameForm(name.slice(name.lastIndexOf(":") + 1)),
     managedFixed: false,
     hookProvided: false,
     usageLastUsedMs: null,

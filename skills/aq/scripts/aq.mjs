@@ -1436,14 +1436,14 @@ function usedSkillNamesOf(tool, cell) {
 function codexSkillPlace(path) {
   const parts = path.split(/[\\/]+/).filter((part) => part !== "");
   if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) return null;
-  return parts.slice(-3).join("/").toLowerCase();
+  return parts.slice(-3).join("/").replace(/["'`]/g, "").normalize("NFC").toLowerCase();
 }
-var skillNameForm = (name) => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
-var codexReadKey = (place, name) => fingerprint64(`${place}|${skillNameForm(name)}`);
+var codexReadKey = (place, mark) => fingerprint64(`${place}|${mark}`);
 function codexReadKeys(skill) {
+  const { headerMark: mark } = skill;
+  if (mark === null) return [];
   const places = [skill.path, skill.realPath].flatMap((path) => path === null ? [] : [codexSkillPlace(path)]).filter((place) => place !== null);
-  const names2 = [skill.name, ...skill.recordNames].map((name) => name.slice(name.lastIndexOf(":") + 1));
-  return [...new Set(places.flatMap((place) => names2.map((name) => codexReadKey(place, name))))];
+  return [...new Set(places.map((place) => codexReadKey(place, mark)))];
 }
 var skillMatches = (tool, skill, name) => tool === "codex" ? codexReadKeys(skill).includes(name) : skill.recordNames.includes(name) || lastSegment(skill.path) === name;
 function hookVerdict(fingerprint, owners, ids, self, root) {
@@ -7439,9 +7439,10 @@ function readScalar(raw) {
 }
 var YAML_TRUE = /* @__PURE__ */ new Set(["true", "True", "TRUE"]);
 var YAML_FALSE = /* @__PURE__ */ new Set(["false", "False", "FALSE"]);
+var KEY_LINE = /^(?:(["'])([^"'\\]+)\1|(?![?,[\]{}&*!|>"'%@`<]|-\s)([^:#\s](?:[^:#]*[^:#\s])?))\s*:(?:\s+(.*))?$/;
 function parseFrontmatter(text) {
   const lines2 = text.split("\n").map((line) => line.replace(/\r$/, ""));
-  const none = { present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [] };
+  const none = noFrontmatter();
   if (lines2[0]?.trim() !== "---") return none;
   const end = lines2.findIndex((line, index) => index > 0 && line.trim() === "---");
   if (end === -1) return none;
@@ -7452,7 +7453,9 @@ function parseFrontmatter(text) {
   };
   if (lines2[end] !== lines2[end].trimStart()) mark("name");
   let previous = null;
+  let flow = false;
   let nameSeen = false;
+  let describedAs = null;
   for (const line of lines2.slice(1, end)) {
     if (line.trim() === "") continue;
     if (/^\s/.test(line) || /^-(\s|$)/.test(line) && previous !== null && fields[previous] === "") {
@@ -7462,16 +7465,20 @@ function parseFrontmatter(text) {
         mark("name");
         delete fields.name;
       }
+      if (previous === "description") describedAs = `${describedAs} ${line.trim()}`;
       continue;
     }
-    if (line.startsWith("#")) continue;
-    const match = /^([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(line);
+    if (line.startsWith("#") || flow && /^[\]}]\s*(?:#.*)?$/.test(line)) continue;
+    const match = KEY_LINE.exec(line);
     if (match === null) {
       mark("name");
       previous = null;
       continue;
     }
-    previous = match[1];
+    previous = match[2] ?? match[3];
+    const raw = match[4] ?? "";
+    flow = /^[[{]/.test(raw.trim());
+    if (previous === "description") describedAs = raw.trim();
     if (previous === "name") {
       if (nameSeen) {
         mark("name");
@@ -7480,11 +7487,18 @@ function parseFrontmatter(text) {
       }
       nameSeen = true;
     }
-    const value = readScalar(match[2] ?? "");
-    if (value === null) mark(match[1]);
-    else fields[match[1]] = value;
+    const value = readScalar(raw);
+    if (value === null) mark(previous);
+    else fields[previous] = value;
   }
-  return { present: true, fields, unreadable };
+  return { present: true, fields, unreadable, describedAs };
+}
+var noFrontmatter = () => ({ present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [], describedAs: null });
+var skillNameForm = (name) => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+function headerMark(front) {
+  if (front.describedAs === null || front.unreadable.includes("name")) return null;
+  const name = skillNameForm(front.fields.name ?? "");
+  return name !== "" ? name : `|${fnv1a64(front.describedAs)}`;
 }
 async function contentHash(dir, maxBytes = CONTENT_HASH_MAX_BYTES) {
   let base;
@@ -7537,7 +7551,7 @@ async function readSkillFolder(path, dirName) {
   if (!info.isDir) return null;
   const skillMd = await readText2(join13(path, "SKILL.md"));
   if (skillMd.status === "missing") return null;
-  const front = skillMd.status === "ok" ? parseFrontmatter(skillMd.text) : { present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [] };
+  const front = skillMd.status === "ok" ? parseFrontmatter(skillMd.text) : noFrontmatter();
   const name = front.fields.name;
   return {
     dirName,
@@ -7550,6 +7564,7 @@ async function readSkillFolder(path, dirName) {
     hasFrontmatter: front.present,
     declaredName: name !== void 0 && name !== "" ? name : null,
     nameUnreadable: front.unreadable.includes("name"),
+    headerMark: headerMark(front),
     // 읽지 못한 값은 기본값(모델이 부를 수 있음, 사람이 부를 수 있음)으로 둔다
     disableModelInvocation: YAML_TRUE.has(front.fields["disable-model-invocation"] ?? ""),
     userInvocable: !YAML_FALSE.has(front.fields["user-invocable"] ?? ""),
@@ -7603,13 +7618,15 @@ var CODEX_SHELL_TOOLS = ["shell"];
 var NON_TOOL_ITEMS = /* @__PURE__ */ new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
 var CALL_TYPES = /* @__PURE__ */ new Set(["function_call", "custom_tool_call", "web_search_call"]);
 var SKILL_MD = /SKILL\.md(?=[\s"'`;|&)<>,\]}]|\\["'`]|$)/gi;
-var PATH_STOP = /[\s"'`(=,;|&<>]/;
-var ESCAPE = /\\(?=[^\p{L}\p{N}._-])/gu;
+var QUOTES = /["'`]/g;
+var BEFORE_PATH = /^.*[\s(=,;|&<>]/s;
+var HIDDEN = /((?<!\\)\\+|`)([^\p{L}\p{N}._\\/-])/gu;
+var PATH_WINDOW = 4096;
 var LINE_CONTINUED = /(?:\\|(?<=\s)`)\r?\n/g;
 var COMMAND_BREAK = /;|&&|\|\||\||\n|&/g;
 var READ_VERB = /(?:^|[\s"'(`=.])(?:cat|type|gc|get-content|sed|head|tail|less|more|nl|bat|awk|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile)(?=[\s"'`()]|$)/i;
 function unescapeCode(text) {
-  return text.replace(/\\(.)/gs, (_, next) => next === "n" ? "\n" : next === "t" ? "	" : next === "r" ? "\r" : next);
+  return text.replace(/(String\.raw`(?:\\.|[^\\`])*`)|\\(.)/gs, (_, raw, next) => raw ?? (next === "n" ? "\n" : next === "t" ? "	" : next === "r" ? "\r" : next));
 }
 var EXEC_CALLS = /* @__PURE__ */ new Set(["exec", "shell", "exec_command", "local_shell", "unified_exec"]);
 function commandTextOf(raw) {
@@ -7619,37 +7636,41 @@ function commandTextOf(raw) {
   } catch {
     return unescapeCode(raw);
   }
-  const textOf = (value) => typeof value === "string" ? value : Array.isArray(value) ? value.filter((part) => typeof part === "string").map((part) => /\s/.test(part) ? `"${part}"` : part).join(" ") : null;
+  const textOf = (value) => typeof value === "string" ? value : Array.isArray(value) ? value.filter((part) => typeof part === "string").map((part) => /[\s;&|<>()=,]/.test(part) ? `"${part}"` : part).join(" ") : null;
   if (typeof args !== "object" || args === null || Array.isArray(args)) return textOf(args) ?? "";
   const record = args;
   return ["cmd", "command", "input"].flatMap((key) => textOf(record[key]) ?? []).join("\n");
 }
-function pathBefore(command2, at2, reads) {
-  const quote = /^\\?["'`]/.exec(command2.slice(at2 + "SKILL.md".length))?.[0];
-  const open9 = quote === void 0 ? -1 : command2.lastIndexOf(quote, at2 - 1);
-  if (open9 !== -1 && reads(open9)) return { path: command2.slice(open9 + quote.length, at2), from: open9 };
-  let from = at2;
-  while (from > 0 && (!PATH_STOP.test(command2[from - 1]) || command2[from - 2] === "\\")) from--;
-  const path = command2.slice(from, at2);
-  return { path: path.endsWith("/") ? path.replace(ESCAPE, "") : path, from };
+function placesBefore(before) {
+  const separator = before.at(-1);
+  if (separator !== "/" && separator !== "\\") return [];
+  const text = before.replace(HIDDEN, (_, by, char) => (separator === "\\" ? by : "") + (char < "\x80" ? String.fromCharCode(57344 + char.charCodeAt(0)) : char));
+  const started = (part) => part.replace(BEFORE_PATH, "");
+  const places = /* @__PURE__ */ new Set();
+  for (const path of [started(text.replace(QUOTES, " ")), ...before.search(QUOTES) === -1 ? [] : [text.replace(QUOTES, "")]]) {
+    const parts = path.split(/[\\/]+/).slice(0, -1);
+    if (parts.length < 3 || !parts.slice(0, -1).some((part) => started(part).toLowerCase() === "skills")) continue;
+    const [first, ...rest] = parts.slice(-3);
+    for (const top of parts.length > 3 ? [started(first), first] : [started(first)]) places.add([top, ...rest].join("/"));
+  }
+  return [...places].map((place) => place.replace(/[\ue000-\ue07f]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 57344)).replace(QUOTES, "").normalize("NFC").toLowerCase());
 }
 function skillFilePlaces(text) {
   if (!/skill\.md/i.test(text)) return [];
   const command2 = text.replace(LINE_CONTINUED, " ");
   const reads = (from) => {
-    const before = command2.slice(0, from).replace(/'[^'\n]*'|"[^"\n]*"/g, (quoted) => quoted.replace(/[;&|]/g, " "));
+    const before = command2.slice(0, from).replace(/[\\`][;&|]|'[^'\n]*'|"[^"\n]*"/g, (text2) => text2.replace(/[;&|]/g, " "));
     let start = 0;
     for (const brk of before.matchAll(COMMAND_BREAK)) start = brk.index + brk[0].length;
     return READ_VERB.test(before.slice(start));
   };
   const places = /* @__PURE__ */ new Set();
-  for (const match of command2.matchAll(SKILL_MD)) {
-    const { path, from } = pathBefore(command2, match.index, reads);
-    if (!/[\\/]$/.test(path)) continue;
-    const parts = path.split(/[\\/]+/).filter((part) => part !== "");
-    if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) continue;
-    if (!reads(from)) continue;
-    places.add(parts.slice(-3).join("/").toLowerCase());
+  for (const { index: at2, 0: file } of command2.matchAll(SKILL_MD)) {
+    const found = placesBefore(command2.slice(Math.max(0, at2 - PATH_WINDOW), at2));
+    if (found.length === 0) continue;
+    const quote = /^\\?["'`]/.exec(command2.slice(at2 + file.length, at2 + file.length + 2))?.[0];
+    const open9 = quote === void 0 ? -1 : command2.lastIndexOf(quote, at2 - 1);
+    if (reads(at2) || open9 !== -1 && reads(open9)) for (const place of found) places.add(place);
   }
   return [...places];
 }
@@ -7671,7 +7692,6 @@ function outputTextOf(output) {
   const content = obj2(output)?.content;
   return typeof content === "string" ? content : "";
 }
-var skillNameForm2 = (name) => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 function fencedLines(lines2) {
   const fenced = lines2.map(() => false);
   let open9 = null;
@@ -7686,23 +7706,27 @@ function fencedLines(lines2) {
   }
   return fenced;
 }
-function skillHeaderNames(text) {
-  const lines2 = text.split(/\r?\n/).map((line) => line.replace(/^\s*L?\d+(?:[:|]\s?|\t)/, "").replace(/\s+$/, ""));
+var LINE_NUMBER = /^\s*L?\d+(?:[:|]|\t)/;
+function skillHeaderMarks(text) {
+  const raw = text.split(/\r?\n/).map((line) => line.trimEnd());
+  const bare = raw.map((line) => line.replace(LINE_NUMBER, ""));
+  const lines2 = bare.map((line, at2) => line !== raw[at2] ? line.replace(/^\s/, "") : line);
   const fenced = fencedLines(lines2);
-  const names2 = /* @__PURE__ */ new Set();
+  const marks = /* @__PURE__ */ new Set();
   for (let index = 0; index < lines2.length; index++) {
     if (fenced[index] || lines2[index] !== "---") continue;
-    const close = lines2.findIndex((other, at2) => at2 > index && other.trim() === "---");
-    if (close === -1) break;
-    const header2 = parseFrontmatter(lines2.slice(index, close + 1).join("\n"));
-    const described = Object.hasOwn(header2.fields, "description") || header2.unreadable.includes("description");
-    if (!described || header2.unreadable.includes("name")) continue;
-    names2.add(skillNameForm2(header2.fields.name ?? ""));
+    const own = raw[index] === "---" ? raw : bare[index] === "---" ? bare : lines2;
+    let close = index + 1;
+    while (close < own.length && own[close].trim() !== "---") close++;
+    if (close === own.length) continue;
+    const mark = headerMark(parseFrontmatter(own.slice(index, close + 1).join("\n")));
+    if (mark === null) continue;
+    marks.add(mark);
     index = close;
   }
-  return [...names2].sort();
+  return [...marks].sort();
 }
-var skillReadKeyText = (place, name) => `${place}|${name}`;
+var skillReadKeyText = (place, mark) => `${place}|${mark}`;
 var CODEX_PARSER_VERSION = 8;
 var SUB_THREAD_SOURCES = /* @__PURE__ */ new Set(["subagent", "guardian_review", "memory_consolidation"]);
 var obj2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -7938,12 +7962,11 @@ var CodexSessionParser = class {
       const pending = callId === null ? void 0 : this.pendingSkillReads.get(callId);
       if (pending === void 0) return;
       this.pendingSkillReads.delete(callId);
-      const names2 = skillHeaderNames(outputTextOf(payload.output));
+      const marks = skillHeaderMarks(outputTextOf(payload.output));
       const reads = this.day(pending.date).skillReads;
       for (const place of pending.places) {
-        for (const found of names2) {
-          if (found === "" && pending.places.length > 1) continue;
-          const key = fnv1a64(skillReadKeyText(place, found === "" ? skillNameForm2(place.slice(place.lastIndexOf("/") + 1)) : found));
+        for (const mark of marks) {
+          const key = fnv1a64(skillReadKeyText(place, mark));
           reads[key] = (Object.hasOwn(reads, key) ? reads[key] : 0) + 1;
         }
       }
@@ -14868,6 +14891,7 @@ async function scanClaudeSetup(input) {
       targetCreatedMs: folder.targetCreatedMs,
       readable: folder.readable,
       nameUnreadable: folder.nameUnreadable,
+      headerMark: folder.headerMark,
       ...usageOf2(fields.recordNames.map((name) => claudeJson.skillUsage[name]))
     });
   };
@@ -15738,6 +15762,7 @@ async function scanCodexSetup(input) {
         listed: enabled,
         readable: found.folder.readable,
         nameUnreadable: found.folder.nameUnreadable,
+        headerMark: found.folder.headerMark,
         managedFixed: false,
         hookProvided: false,
         usageLastUsedMs: null,

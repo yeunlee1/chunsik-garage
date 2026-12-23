@@ -23,6 +23,7 @@ const skill = (over: Partial<SkillFact>): SkillFact => ({
   listed: true,
   readable: true,
   nameUnreadable: false,
+  headerMark: "a",
   managedFixed: false,
   hookProvided: false,
   usageLastUsedMs: null,

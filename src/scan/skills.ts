@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
+import { fnv1a64 } from "../adapters/common/hash.ts";
 import { entryInfo, listDir, readText } from "./fs.ts";
 
 export interface SkillFolder {
@@ -23,6 +24,8 @@ export interface SkillFolder {
   declaredName: string | null;
   /** 머리말에 name이 있는데 값을 읽지 못했다(블록 값, 닫히지 않은 인용 등) */
   nameUnreadable: boolean;
+  /** 이 SKILL.md를 읽은 출력에 나올 머리말의 표지(headerMark). 머리말이 없거나 이름을 모르면 null */
+  headerMark: string | null;
   disableModelInvocation: boolean;
   /** 머리말의 user-invocable이 false가 아니면 참 */
   userInvocable: boolean;
@@ -48,6 +51,8 @@ export interface Frontmatter {
   fields: Record<string, string>;
   /** 열쇠는 있는데 값을 읽지 못한 것(블록 값, 흐름 값, 닫히지 않은 인용) */
   unreadable: string[];
+  /** description의 글. 여러 줄이면 빈칸 하나로 잇고 따옴표나 블록 표시는 풀지 않는다. 같은 머리말인지 견줄 때만 쓴다. 열쇠가 없으면 null */
+  describedAs: string | null;
 }
 
 /** 큰따옴표 안의 한 글자 탈출(YAML 1.2). */
@@ -139,14 +144,21 @@ const YAML_TRUE = new Set(["true", "True", "TRUE"]);
 const YAML_FALSE = new Set(["false", "False", "FALSE"]);
 
 /**
+ * 들여쓰지 않은 "열쇠: 값" 줄. 열쇠는 따옴표로 써도 같은 열쇠고, 한글 같은 다른 글자여도 된다. YAML에서 뜻이 있는 글자로 시작하는 것(닻·별칭·꼬리표, 여러 줄 열쇠, <<로 합친 묶음 등)은
+ * 이름을 정할 수 있어 열쇠로 읽지 않는다
+ */
+const KEY_LINE = /^(?:(["'])([^"'\\]+)\1|(?![?,[\]{}&*!|>"'%@`<]|-\s)([^:#\s](?:[^:#]*[^:#\s])?))\s*:(?:\s+(.*))?$/;
+
+/**
  * 맨 앞의 --- 줄과 닫는 --- 줄 사이에서 들여쓰지 않은 "열쇠: 값" 줄만 읽는다. 들여쓴 줄과 들여쓰지 않은 목록(묶음의 안쪽)은 보지 않는다.
- * 이름을 정할 수 있는 줄을 이 방법으로 다 읽지 못하면 name을 읽지 못한 열쇠로 둔다. 이 방법으로 읽지 못하는 최상위 줄(따옴표로 쓴 열쇠, 여러 줄 열쇠, 흐름 꼴)이 있거나, name의 값이 다음 줄로 이어지거나,
+ * 여러 줄로 적은 흐름 값([ {)의 들여쓰지 않은 닫는 괄호도 그 값의 끝이다.
+ * 이름을 정할 수 있는 줄을 이 방법으로 다 읽지 못하면 name을 읽지 못한 열쇠로 둔다. 이 방법으로 읽지 못하는 최상위 줄(여러 줄 열쇠, 머리말 전체를 괄호로 쓴 꼴)이 있거나, name의 값이 다음 줄로 이어지거나,
  * 최상위 열쇠 앞에 들여쓴 줄이 있거나(머리말 전체를 들여썼다), 닫는 --- 줄이 들여써 있거나(블록 값 안의 줄일 수 있다), name이 두 번 나올 때다.
  * 이름이 없는 것으로 넘기면 그 스킬의 이름 꼴이 모자란다는 것을 평가가 알 수 없다(설계 11.3 E5)
  */
 export function parseFrontmatter(text: string): Frontmatter {
   const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
-  const none: Frontmatter = { present: false, fields: Object.create(null) as Record<string, string>, unreadable: [] };
+  const none = noFrontmatter();
   if (lines[0]?.trim() !== "---") return none;
   const end = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
   if (end === -1) return none;
@@ -159,7 +171,10 @@ export function parseFrontmatter(text: string): Frontmatter {
   if (lines[end] !== lines[end]!.trimStart()) mark("name");
   /** 바로 앞의 열쇠. 들여쓴 줄과 들여쓰지 않은 목록은 그 값이 이어지는 것이거나 그 묶음의 안쪽이다 */
   let previous: string | null = null;
+  /** 바로 앞 열쇠의 값이 괄호로 시작했다 */
+  let flow = false;
   let nameSeen = false;
+  let describedAs: string | null = null;
   for (const line of lines.slice(1, end)) {
     if (line.trim() === "") continue;
     // 값이 빈 열쇠 바로 뒤의 들여쓰지 않은 목록도 그 열쇠의 값이다(YAML의 블록 목록)
@@ -172,17 +187,21 @@ export function parseFrontmatter(text: string): Frontmatter {
         mark("name");
         delete fields.name;
       }
+      if (previous === "description") describedAs = `${describedAs} ${line.trim()}`;
       continue;
     }
-    if (line.startsWith("#")) continue;
-    const match = /^([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(line);
+    if (line.startsWith("#") || (flow && /^[\]}]\s*(?:#.*)?$/.test(line))) continue;
+    const match = KEY_LINE.exec(line);
     if (match === null) {
       // 이 방법으로 읽지 못하는 줄이다. 그 줄이 이름을 정할 수 있다
       mark("name");
       previous = null;
       continue;
     }
-    previous = match[1]!;
+    previous = (match[2] ?? match[3])!;
+    const raw = match[4] ?? "";
+    flow = /^[[{]/.test(raw.trim());
+    if (previous === "description") describedAs = raw.trim();
     if (previous === "name") {
       // name이 두 번 나오면 어느 값이 이름인지 모른다
       if (nameSeen) {
@@ -192,11 +211,27 @@ export function parseFrontmatter(text: string): Frontmatter {
       }
       nameSeen = true;
     }
-    const value = readScalar(match[2] ?? "");
-    if (value === null) mark(match[1]!);
-    else fields[match[1]!] = value;
+    const value = readScalar(raw);
+    if (value === null) mark(previous);
+    else fields[previous] = value;
   }
-  return { present: true, fields, unreadable };
+  return { present: true, fields, unreadable, describedAs };
+}
+
+const noFrontmatter = (): Frontmatter => ({ present: false, fields: Object.create(null) as Record<string, string>, unreadable: [], describedAs: null });
+
+/** 스킬 이름의 견주는 꼴. 앞뒤 따옴표와 빈칸을 떼고 빈칸을 하나로 줄여 작은 글자로 바꾼다 */
+export const skillNameForm = (name: string): string => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * 스킬 머리말의 표지. 실행 출력에 나온 머리말(adapters/codex/parser.ts)이 깐 스킬의 것인지를 이 표지로 견준다. 이름이 있으면 그 이름의 견주는 꼴이다.
+ * 이름이 없는 머리말은 `|`와 설명 글의 지문이다. Codex는 그 스킬을 폴더 이름으로 부르지만, 이름 없이 설명만 적은 다른 문서(명령 문서 같은 것)의 머리말도
+ * 같은 꼴이라 폴더 이름으로 단정하지 않는다(짝 13차). description 열쇠가 없거나 이름을 읽지 못했으면 null이다
+ */
+export function headerMark(front: Frontmatter): string | null {
+  if (front.describedAs === null || front.unreadable.includes("name")) return null;
+  const name = skillNameForm(front.fields.name ?? "");
+  return name !== "" ? name : `|${fnv1a64(front.describedAs)}`;
 }
 
 /** 폴더 안 모든 파일로 지문을 만든다. 링크가 하나라도 있거나 읽지 못하거나 합이 상한을 넘으면 null이다. */
@@ -253,8 +288,7 @@ export async function readSkillFolder(path: string, dirName: string): Promise<Sk
   if (!info.isDir) return null;
   const skillMd = await readText(join(path, "SKILL.md"));
   if (skillMd.status === "missing") return null;
-  const front: Frontmatter =
-    skillMd.status === "ok" ? parseFrontmatter(skillMd.text) : { present: false, fields: Object.create(null) as Record<string, string>, unreadable: [] };
+  const front = skillMd.status === "ok" ? parseFrontmatter(skillMd.text) : noFrontmatter();
   const name = front.fields.name;
   return {
     dirName,
@@ -267,6 +301,7 @@ export async function readSkillFolder(path: string, dirName: string): Promise<Sk
     hasFrontmatter: front.present,
     declaredName: name !== undefined && name !== "" ? name : null,
     nameUnreadable: front.unreadable.includes("name"),
+    headerMark: headerMark(front),
     // 읽지 못한 값은 기본값(모델이 부를 수 있음, 사람이 부를 수 있음)으로 둔다
     disableModelInvocation: YAML_TRUE.has(front.fields["disable-model-invocation"] ?? ""),
     userInvocable: !YAML_FALSE.has(front.fields["user-invocable"] ?? ""),

@@ -25,6 +25,7 @@ const skill = (scope: SkillFact["scope"], name: string, projectRoot: string | nu
   listed: true,
   readable: true,
   nameUnreadable: false,
+  headerMark: name,
   managedFixed: false,
   hookProvided: false,
   usageLastUsedMs: null,

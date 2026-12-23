@@ -67,8 +67,56 @@ describe("Codex가 읽은 SKILL.md", () => {
   const at = (...parts: string[]): string => join(home, ".agents", "skills", ...parts, "SKILL.md");
   const read = (path: string): string => `Get-Content -Raw -LiteralPath '${path}'`;
 
+  it("출력에 나온 머리말이 그 스킬의 것일 때만 쓴 날이다. 이름이 없는 스킬은 설명 글로 가르므로 다른 문서의 이름 없는 머리말과 섞이지 않는다", async () => {
+    const stage = join(home, ".claude", "commands", "stage.md");
+    const either = `if (Test-Path -LiteralPath '${stage}') { ${read(stage)} } else { ${read(at("reply"))} }`;
+    const cases: [string, string, Call, number][] = [
+      ["그 스킬을 읽음", REPLY, { command: read(at("reply")), output: REPLY }, 1],
+      ["갈래의 다른 문서만 읽음", REPLY, { command: either, output: STAGE }, 0],
+      ["다른 문서를 읽고 스킬은 찾기만 함", REPLY, { command: `${read(stage)}; Select-String -Quiet 없는말 '${at("reply")}'`, output: STAGE }, 0],
+      ["다른 문서를 읽고 스킬 경로는 주석", REPLY, { command: `${read(stage)} # ${at("reply")}`, output: STAGE }, 0],
+      ["이름 없는 스킬을 읽음", NAMELESS, { command: read(at("reply")), output: NAMELESS }, 1],
+      ["이름 없는 스킬을 다른 문서와 함께 읽음", NAMELESS, { command: `Get-Content '${stage}', '${at("reply")}'`, output: `${STAGE}${NAMELESS}` }, 1],
+      ["이름 없는 스킬이지만 다른 문서만 읽음", NAMELESS, { command: either, output: STAGE }, 0],
+      // 이름을 적은 스킬의 머리말에는 이름이 나온다. 설명이 같아도 이름 없는 머리말은 그 파일의 것이 아니다
+      ["설명이 같은 이름 없는 문서만 읽음", REPLY, { command: either, output: NAMELESS }, 0],
+    ];
+    for (const [name, file, call, days] of cases) {
+      await put(at("reply"), file);
+      await session(1, work, [call]);
+      expect(await skillDays(), name).toBe(days);
+    }
+  });
 
+  it("이름의 꼴과 머리말을 적는 법이 달라도 읽은 스킬을 찾는다", async () => {
+    const headers = ["name: team:reply\ndescription: x", '"name": "reply"\n"description": "x"', "name : reply\ndescription : x", "allowed-tools: [\n  Read,\n  Bash\n]\nname: reply\ndescription: x", "작성자: 정비소\nname: ' Reply '\ndescription: |\n  여러 줄\n  설명"];
+    for (const header of headers) {
+      const text = `---\n${header}\n---\n${BODY}`;
+      await put(at("reply"), text);
+      await session(1, work, [{ command: read(at("reply")), output: text }]);
+      expect(await skillDays(), header).toBe(1);
+    }
+    // 이름을 읽지 못하는 머리말이면 쓴 날을 다 보지 못한 것이다
+    await put(at("reply"), `---\n? name\n: reply\ndescription: x\n---\n${BODY}`);
+    expect(await skillDays()).toBe("incomplete");
+  });
 
+  it("경로를 적는 법이 달라도 같은 파일이다(원문 글, 겹쳐 적은 작은따옴표, 가린 빈칸)", async () => {
+    const windows = (path: string): string => path.replaceAll("/", "\\");
+    const code = (literal: string): string => `text((await tools.exec_command({cmd:${literal}})).output)`;
+    const cases: [string[], (path: string) => Omit<Call, "output">][] = [
+      [["reply"], (path) => ({ code: true, command: code(`String.raw\`${read(windows(path))}\``) })],
+      [["reply"], (path) => ({ code: true, command: code(JSON.stringify(read(windows(path)))) })],
+      [["reply"], (path) => ({ code: true, command: code(`String.raw\`${read(path.replaceAll("\\", "/"))}\``) })],
+      [["team's tools", "reply"], (path) => ({ command: `Get-Content -Raw -LiteralPath '${windows(path).replaceAll("'", "''")}'` })],
+      [["team tools", "reply"], (path) => ({ command: `Get-Content -Raw ${windows(path).replaceAll(" ", "` ")}` })],
+    ];
+    for (const [parts, call] of cases) {
+      await put(at(...parts), REPLY);
+      await session(1, work, [{ ...call(at(...parts)), output: REPLY }]);
+      expect(await skillDays(), call(at(...parts)).command).toBe(1);
+    }
+  });
 
   it("하위 세션이 읽은 프로젝트 스킬은 띄운 세션의 프로젝트로 센다. 하위 폴더나 따로 뗀 작업 폴더에서 돌아도 같다(짝 13차)", async () => {
     const skill = join(work, ".agents", "skills", "reply", "SKILL.md");

@@ -5607,12 +5607,13 @@ var STATE_ENTRIES = [
   // 2교시 실전 시험(0.7.0). 일반 정리는 보관 기한이 지난 것만, 전체 정리는 진행 중 회차가 없을 때 제외 색인까지 지운다
   { name: "practice", kind: "dir", removedBy: "all" }
 ];
-var WRITING = /^(state\.json|badge\.svg|web-exports\.json)\.\d+\.tmp$/;
+var WRITING = /^(state\.json|badge\.svg|web-exports\.json)\.([1-9]\d{0,9})\.tmp$/;
+var MAX_PID = 4294967295;
 async function leftovers(dir) {
   const found = [];
   for (const item2 of await readdir3(dir, { withFileTypes: true })) {
-    const of = WRITING.exec(item2.name)?.[1];
-    if (of !== void 0 && item2.isFile()) found.push({ name: item2.name, of });
+    const [, of, pid] = WRITING.exec(item2.name) ?? [];
+    if (of !== void 0 && Number(pid) <= MAX_PID && item2.isFile()) found.push({ name: item2.name, of });
   }
   return found;
 }
@@ -6135,6 +6136,7 @@ var KEEP_REPORTS = 20;
 var TEMP_PREFIX = "chunsik-garage-result-";
 var TEMP_REPORT_PREFIX = "chunsik-garage-report-";
 var STAMPED = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)\.(json|html)$/;
+var stampOf = (name) => STAMPED.exec(name)?.[1] ?? null;
 function resultStamp(nowMs) {
   return new Date(nowMs).toISOString().replace(/[:.]/g, "-");
 }
@@ -6188,9 +6190,8 @@ async function staleReports(stateDir2, keep = KEEP_REPORTS, keepStamp = null) {
   if (!info.isDirectory()) return { skipped: null, boundary, paths: [] };
   const files = [];
   for (const name of await readdir5(reports)) {
-    const match = STAMPED.exec(name);
-    if (match === null) continue;
-    if ((await lstat4(join10(reports, name))).isFile()) files.push({ name, stamp: match[1] });
+    const stamp = stampOf(name);
+    if (stamp !== null && (await lstat4(join10(reports, name))).isFile()) files.push({ name, stamp });
   }
   const stamps = new Set(files.map((file) => file.stamp));
   const others = [...stamps].filter((stamp) => stamp !== keepStamp).sort().reverse();
@@ -23796,18 +23797,17 @@ async function lstatOrNull(path) {
 }
 async function cleanReports(path, boundary) {
   const names2 = (await readdir11(path)).sort();
-  const base = (name) => name.replace(/\.[^.]*$/, "");
   let latest = null;
   for (const name of names2) {
-    const info = await lstat11(join52(path, name));
-    if (info.isFile() && (latest === null || base(name) > latest)) latest = base(name);
+    const stamp = stampOf(name);
+    if (stamp !== null && (latest === null || stamp > latest) && (await lstat11(join52(path, name))).isFile()) latest = stamp;
   }
   const removed = { name: "reports", files: 0, bytes: 0 };
   const kept = { name: "reports", files: 0, bytes: 0 };
   for (const name of names2) {
     const full = join52(path, name);
     const info = await lstat11(full);
-    if (info.isFile() && base(name) === latest) {
+    if (latest !== null && stampOf(name) === latest && info.isFile()) {
       kept.files++;
       kept.bytes += info.size;
       continue;

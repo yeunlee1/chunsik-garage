@@ -13,6 +13,8 @@ const TEMP_PREFIX = "chunsik-garage-result-";
 const TEMP_REPORT_PREFIX = "chunsik-garage-report-";
 /** 이 도구가 결과 폴더에 쓰는 이름. 시각 뒤에 결과 화면(.html)이나 평가 결과 파일(.json)이 붙는다 */
 const STAMPED = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)\.(json|html)$/;
+/** 점검의 결과 파일이면 이름에 든 시각. 쓰다 꺼져 남은 임시 파일이나 사용자가 둔 파일이면 null이다 */
+export const stampOf = (name: string): string | null => STAMPED.exec(name)?.[1] ?? null;
 
 /** 평가 시계의 UTC 시각을 파일 이름에 쓸 수 있게 적는다. 2026-11-13T13-23-34-938Z 꼴이다 */
 export function resultStamp(nowMs: number): string {
@@ -93,9 +95,8 @@ export async function staleReports(stateDir: string, keep: number = KEEP_REPORTS
 
   const files: { name: string; stamp: string }[] = [];
   for (const name of await readdir(reports)) {
-    const match = STAMPED.exec(name);
-    if (match === null) continue;
-    if ((await lstat(join(reports, name))).isFile()) files.push({ name, stamp: match[1]! });
+    const stamp = stampOf(name);
+    if (stamp !== null && (await lstat(join(reports, name))).isFile()) files.push({ name, stamp });
   }
   const stamps = new Set(files.map((file) => file.stamp));
   const others = [...stamps].filter((stamp) => stamp !== keepStamp).sort().reverse();

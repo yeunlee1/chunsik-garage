@@ -5,6 +5,7 @@ import { normalizePath } from "../adapters/claude/locate.ts";
 import type { PlanEnvironment } from "../practice/plan.ts";
 import { cleanAllPractice } from "../practice/retention.ts";
 import { expectedRealDir, leftovers, removeTree, sizesOf, STATE_ENTRIES, treeSize, type CleanLevel, type StateEntrySpec } from "../state/folder.ts";
+import { stampOf } from "../state/reports.ts";
 import { STATE_FILE } from "../state/state.ts";
 import { inTurn, TURN_FILE } from "../state/turn.ts";
 import { WEB_EXPORTS_FILE } from "../state/web-exports.ts";
@@ -48,21 +49,20 @@ async function lstatOrNull(path: string) {
   }
 }
 
-/** 결과 폴더에서 이름의 끝 확장자를 뗀 것이 가장 큰(가장 최근 시각) 보통 파일들만 남기고 나머지를 지운다. */
+/** 결과 폴더에서 이름의 시각이 가장 늦은 점검의 결과(보통 파일)만 남기고 나머지를 지운다. */
 async function cleanReports(path: string, boundary: string): Promise<{ removed: CleanItem; kept: CleanItem }> {
   const names = (await readdir(path)).sort();
-  const base = (name: string): string => name.replace(/\.[^.]*$/, "");
   let latest: string | null = null;
   for (const name of names) {
-    const info = await lstat(join(path, name));
-    if (info.isFile() && (latest === null || base(name) > latest)) latest = base(name);
+    const stamp = stampOf(name);
+    if (stamp !== null && (latest === null || stamp > latest) && (await lstat(join(path, name))).isFile()) latest = stamp;
   }
   const removed: CleanItem = { name: "reports", files: 0, bytes: 0 };
   const kept: CleanItem = { name: "reports", files: 0, bytes: 0 };
   for (const name of names) {
     const full = join(path, name);
     const info = await lstat(full);
-    if (info.isFile() && base(name) === latest) {
+    if (latest !== null && stampOf(name) === latest && info.isFile()) {
       kept.files++;
       kept.bytes += info.size;
       continue;

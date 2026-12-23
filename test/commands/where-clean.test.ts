@@ -24,10 +24,10 @@ const exists = async (path: string): Promise<boolean> =>
 
 async function fill(): Promise<void> {
   await put(join(dir, "cache", "claude-code", "a.json"), "12345");
-  await put(join(dir, "reports", "20261101-090000.json"), "old");
-  await put(join(dir, "reports", "20261101-090000.html"), "old-html");
-  await put(join(dir, "reports", "20261113-010203.json"), "newest");
-  await put(join(dir, "reports", "20261113-010203.html"), "newest-html");
+  await put(join(dir, "reports", "2026-11-01T09-00-00-000Z.json"), "old");
+  await put(join(dir, "reports", "2026-11-01T09-00-00-000Z.html"), "old-html");
+  await put(join(dir, "reports", "2026-11-13T01-02-03-000Z.json"), "newest");
+  await put(join(dir, "reports", "2026-11-13T01-02-03-000Z.html"), "newest-html");
   await put(join(dir, "history.jsonl"), "{}\n");
   await put(join(dir, "state.json"), "{}");
   await put(join(dir, "notified", "2026-11-13"), "");
@@ -71,7 +71,7 @@ describe("aq clean", () => {
     await fill();
     const report = await clean(dir, "clean", { environment: emptyPc(root) });
     expect(await exists(join(dir, "cache"))).toBe(false);
-    expect((await readdir(join(dir, "reports"))).sort()).toEqual(["20261113-010203.html", "20261113-010203.json"]);
+    expect((await readdir(join(dir, "reports"))).sort()).toEqual(["2026-11-13T01-02-03-000Z.html", "2026-11-13T01-02-03-000Z.json"]);
     expect(await exists(join(dir, "state.json"))).toBe(true);
     expect(await exists(join(dir, "history.jsonl"))).toBe(true);
     expect(await exists(join(dir, "tune", "job-1.json"))).toBe(true);
@@ -81,6 +81,18 @@ describe("aq clean", () => {
       { name: "reports", files: 2, bytes: 3 + 8 },
     ]);
     expect(report.kept.find((k) => k.name === "reports")).toEqual({ name: "reports", files: 2, bytes: 6 + 11 });
+  });
+
+  it.each([
+    ["다음 점검이 평가 결과를 쓰다 꺼졌다", "2026-11-14T01-02-03-000Z.json.4321.tmp"],
+    ["가장 최근 점검이 결과 화면을 다시 쓰다 꺼졌다", "2026-11-13T01-02-03-000Z.html.4321.tmp"],
+    ["사용자가 둔 파일이 있다", "result.pdf"],
+  ])("clean은 점검의 결과가 아닌 파일을 가장 최근 결과로 보고 진짜 결과를 지우지 않는다: %s", async (_, name) => {
+    await fill();
+    await put(join(dir, "reports", name), "12");
+    const report = await clean(dir, "clean", { environment: emptyPc(root) });
+    expect((await readdir(join(dir, "reports"))).sort()).toEqual(["2026-11-13T01-02-03-000Z.html", "2026-11-13T01-02-03-000Z.json"]);
+    expect([report.removed, report.kept].map((items) => items.find((item) => item.name === "reports"))).toEqual([{ name: "reports", files: 3, bytes: 3 + 8 + 2 }, { name: "reports", files: 2, bytes: 6 + 11 }]);
   });
 
   it("--all은 이 도구가 두는 것을 모두 지우고 다른 이름은 남긴다", async () => {
@@ -97,7 +109,9 @@ describe("aq clean", () => {
     await put(join(dir, "state.json.222.tmp"), "4567");
     await put(join(dir, "badge.svg.7.tmp"), "<svg");
     const mine = ["state.json", "state.json.11.tmp", "state.json.222.tmp", "badge.svg.7.tmp", "web-exports.json.4321.tmp"];
-    const theirs = ["history.jsonl.5.tmp", "my-state.json.11.tmp", "notes.11.tmp", "state.json.33.tmp", "state.json.bak.tmp", "state.json.old", "web-exports.json.tmp"];
+    // 프로세스 번호로 나올 수 없는 숫자(0, 앞에 0을 붙인 일련번호, 32비트를 넘는 수)도 남의 것이다
+    const numbered = ["badge.svg.0.tmp", "state.json.00.tmp", "state.json.0001.tmp", "state.json.4294967296.tmp", "web-exports.json.9999999999999999.tmp"];
+    const theirs = ["history.jsonl.5.tmp", "my-state.json.11.tmp", "notes.11.tmp", "state.json.33.tmp", "state.json.bak.tmp", "state.json.old", "web-exports.json.tmp", ...numbered].sort();
     for (const name of theirs) await (name === "state.json.33.tmp" ? put(join(dir, name, "inside.txt"), "a folder") : put(join(dir, name), "not ours"));
     const report = await where(dir);
     expect(report.others).toEqual(theirs);
@@ -138,17 +152,17 @@ describe("aq clean", () => {
 
   it("clean에서 결과 폴더가 링크면 가장 최근 결과를 남길 수 없으므로 건드리지 않는다", async () => {
     const outside = join(root, "outside-reports");
-    await put(join(outside, "20261101-090000.json"), "old");
+    await put(join(outside, "2026-11-01T09-00-00-000Z.json"), "old");
     await linkDir(outside, join(dir, "reports"));
     const report = await clean(dir, "clean", { environment: emptyPc(root) });
     expect(report.skipped).toEqual(["reports"]);
-    expect(await exists(join(outside, "20261101-090000.json"))).toBe(true);
+    expect(await exists(join(outside, "2026-11-01T09-00-00-000Z.json"))).toBe(true);
   });
 
   it("결과 폴더 안에 바깥 폴더를 가리키는 링크가 있을 때 --all은 링크만 지운다", async () => {
     const outside = join(root, "outside-shared");
     await put(join(outside, "keep.txt"), "keep");
-    await put(join(dir, "reports", "20261113-010203.json"), "x");
+    await put(join(dir, "reports", "2026-11-13T01-02-03-000Z.json"), "x");
     await linkDir(outside, join(dir, "reports", "shared"));
     await clean(dir, "all", { environment: emptyPc(root) });
     expect(await exists(join(dir, "reports"))).toBe(false);

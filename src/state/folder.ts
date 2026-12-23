@@ -43,15 +43,16 @@ export interface TreeSize {
   links: number;
 }
 
-/** 상태 폴더 바로 아래의 기록을 바꿔 쓰는 동안의 임시 파일(replaceFile, src/state/held.ts). 쓰다 꺼지면 남는다 */
-const WRITING = /^(state\.json|badge\.svg|web-exports\.json)\.\d+\.tmp$/;
+/** 상태 폴더 바로 아래의 기록을 바꿔 쓰는 동안의 임시 파일(replaceFile, src/state/held.ts). 쓰다 꺼지면 남는다. 가운데는 프로세스 번호(앞에 0이 붙지 않는 32비트 양의 정수)다 */
+const WRITING = /^(state\.json|badge\.svg|web-exports\.json)\.([1-9]\d{0,9})\.tmp$/;
+const MAX_PID = 0xffff_ffff;
 
-/** 바꿔 쓰다 꺼져 남은 임시 파일의 이름과 그 기록(of). 이름의 꼴이 같아도 보통 파일이 아니면 이 도구의 것이 아니다 */
+/** 바꿔 쓰다 꺼져 남은 임시 파일의 이름과 그 기록(of). 프로세스 번호로 나올 수 없는 숫자이거나 보통 파일이 아니면 이 도구의 것이 아니다 */
 export async function leftovers(dir: string): Promise<{ name: string; of: string }[]> {
   const found: { name: string; of: string }[] = [];
   for (const item of await readdir(dir, { withFileTypes: true })) {
-    const of = WRITING.exec(item.name)?.[1];
-    if (of !== undefined && item.isFile()) found.push({ name: item.name, of });
+    const [, of, pid] = WRITING.exec(item.name) ?? [];
+    if (of !== undefined && Number(pid) <= MAX_PID && item.isFile()) found.push({ name: item.name, of });
   }
   return found;
 }

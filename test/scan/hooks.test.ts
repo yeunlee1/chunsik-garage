@@ -37,6 +37,55 @@ it("필수 값이 공백뿐이거나 명령이 주석과 성공만 돌려주는 
   }
 });
 
+/** 셸 도구에 건 확인 훅 하나가 막을 수 있는 훅인지와, 돌린 명령으로 세는지 */
+const guardOf = (command: string): { canBlock: boolean; counted: boolean } => {
+  const events = { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command }] }] };
+  return { canBlock: preToolUseGuards(events, "user", null)[0]!.canBlock, counted: hookCommandStrings(events).length > 0 };
+};
+
+it("줄바꿈 꼴(LF·CRLF)과 문장을 가르는 기호 바로 뒤의 주석도 주석이고, 조건 없이 도는 exit 뒤의 문장은 돌지 않는다", () => {
+  const idle = [
+    "exit 0 # disabled\r\n",
+    "exit 0\r\n# disabled\r\n",
+    "# 끔\r\n# node guard.mjs\r\nexit 0",
+    "true;# disabled",
+    "true &# disabled",
+    "(exit 0) # 끔",
+    "true && exit 0",
+    "exit 0\nnode guard.mjs",
+    "# 잠시 끔\r\nexit 0\r\nnode guard.mjs\r\n",
+    "true; exit; node guard.mjs",
+    "exit 0 && node guard.mjs",
+  ];
+  for (const command of idle) expect(guardOf(command), JSON.stringify(command)).toEqual({ canBlock: false, counted: false });
+});
+
+it("따옴표 안이나 역슬래시 뒤, 낱말 가운데의 #과 기호는 글자이고, 건너뛰거나 따로 도는 exit 뒤의 문장은 돈다", () => {
+  const working = [
+    "node guard.mjs # exit 0\r\n",
+    "exit 2\r\n",
+    "node guard#1.mjs",
+    'node "C:\\hooks\\#guard.mjs"',
+    "node 'a;# b.mjs'",
+    'node "say \\"hi\\" # not a comment"',
+    "echo \\# ; exit 2",
+    "'exit 0'; node guard.mjs",
+    '"true;# x"',
+    "true || exit 0; node guard.mjs",
+    "(exit 0); node guard.mjs",
+    "(true; exit 0); node guard.mjs",
+    "true | exit 0; node guard.mjs",
+    "true#guard",
+    "exit 0 & node guard.mjs",
+    "exit 0 | node guard.mjs",
+    "cmd /c exit 0; node guard.mjs",
+    "test -f off && exit 0; node guard.mjs",
+    "if [ -f off ]; then exit 0; fi; node guard.mjs",
+    "'exit 0",
+  ];
+  for (const command of working) expect(guardOf(command), JSON.stringify(command)).toEqual({ canBlock: true, counted: true });
+});
+
 describe("매처", () => {
   it("Bash|PowerShell, ^(Bash|PowerShell)$, 매처 없음은 셋 다 셸 명령 도구에 맞는다", () => {
     for (const matcher of ["Bash|PowerShell", "^(Bash|PowerShell)$", undefined, "", "*"]) {

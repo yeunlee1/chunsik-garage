@@ -8288,12 +8288,28 @@ var REQUIRED_FIELDS = /* @__PURE__ */ new Map([
   ["agent", ["prompt"]]
 ]);
 var NO_OP_STATEMENT = /^(?:true|:|(?:cmd(?:\.exe)?\s+\/c\s+)?exit(?:\s+\/b)?(?:\s+0)?)?$/i;
+var EXIT_STATEMENT = /^exit(?:\s+0)?$/i;
+var COMMENT = /(^|[\s;&|()])#[^\n]*/g;
+var SEPARATOR = /(&&|\|\||[\n;&|()])/;
+function isNoOpCommand(command2) {
+  const parts = command2.replace(COMMENT, "$1").split(SEPARATOR);
+  let depth = 0;
+  for (let i = 0; i < parts.length; i += 2) {
+    const text = parts[i].trim();
+    const before = parts[i - 1] ?? "";
+    const after = parts[i + 1] ?? "";
+    if (!NO_OP_STATEMENT.test(text)) return false;
+    const always = ["", ";", "\n", "&"].includes(before) && depth === 0;
+    if (always && EXIT_STATEMENT.test(text) && after !== "&" && after !== "|") return true;
+    if (after === "(") depth++;
+    if (after === ")") depth--;
+  }
+  return true;
+}
 function isNoOp(handler) {
   const required = REQUIRED_FIELDS.get(handler.type) ?? [];
   if (required.some((field) => handler[field].trim() === "")) return true;
-  if (handler.type !== "command") return false;
-  const statements2 = handler.command.split("\n").flatMap((line) => line.replace(/(^|\s)#.*$/, "").split(";"));
-  return statements2.every((statement) => NO_OP_STATEMENT.test(statement.trim()));
+  return handler.type === "command" && isNoOpCommand(handler.command);
 }
 function isHandler(handler) {
   if (!isObject4(handler) || typeof handler.type !== "string") return false;

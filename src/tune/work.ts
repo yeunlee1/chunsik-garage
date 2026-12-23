@@ -42,8 +42,6 @@ export interface TuneWork {
   appVersion: string;
   items: WorkItem[];
   files: WorkFile[];
-  /** 스킬이나 플러그인을 끈 적용이 알던 작업 폴더. 그 기록이 없어지거나 다른 기록 폴더를 쓰는 환경에서도 확인이 그 프로젝트의 설정을 다시 본다(설계 16.7). 이 칸이 없는 앞 버전의 기록은 확인할 때 채운다 */
-  projects?: string[];
 }
 
 /** 계획 ID와 작업 ID의 꼴. 경로로 쓰이는 글이라 이 밖의 글자는 받지 않는다 */

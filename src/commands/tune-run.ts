@@ -9,6 +9,7 @@ import type { ToolId } from "../adapters/types.ts";
 import { readText } from "../state/held.ts";
 import { verifyText, workItemText, workNoticeText, type WorkNotice } from "../tune/copy.ts";
 import { replaceSetting, runFiles, trySave, type EngineIo, type EngineNotice } from "../tune/engine.ts";
+import { knownFolders, rememberFolders } from "../tune/folders.ts";
 import { readTarget, sameSlot, slotOf, type Slot, type SlotUnknown, type TuneItem } from "../tune/items.ts";
 import { PLANS_DIR, planIdOf, type TunePlan } from "../tune/plan.ts";
 import { stillOn, type StillOn } from "../tune/still-on.ts";
@@ -24,7 +25,7 @@ export type TuneRunOptions = Omit<TunePlanOptions, "save"> & {
 };
 
 export interface TuneWorkOutcome {
-  /** 이번 작업의 기록(되돌리기면 되돌리기 작업의 기록). 작업 폴더의 목록(projects)은 뺀 것이다 */
+  /** 이번 작업의 기록(되돌리기면 되돌리기 작업의 기록) */
   work: TuneWork;
   run: { durationMs: number; notices: WorkNotice[]; text: { items: Record<string, string>; notices: string[] } };
 }
@@ -82,12 +83,7 @@ const newWork = (options: TuneRunOptions, kind: TuneWork["kind"], planId: string
 });
 const engineIo = (options: TuneRunOptions): EngineIo => ({ read: readTarget, replace: replaceSetting, save: (work) => saveWork(options.stateDir, work), ...options.io });
 
-/** 명령의 출력에 싣는 작업 기록. 작업 폴더의 목록은 상태 폴더에만 두고 AI 대화로 보내지 않는다(설계 19.1) */
-function shown({ projects: _projects, ...work }: TuneWork): TuneWork {
-  return work;
-}
-
-/** 프로젝트의 설정이 다시 켤 수 있는데 그 프로젝트를 기록으로만 아는 단위. Codex(A4)는 신뢰한 프로젝트의 목록이 사용자 설정에 있고, 막는 목록(A3)은 다시 켜지지 않는다 */
+/** 프로젝트의 설정이 다시 켤 수 있어 확인이 작업 폴더를 알아야 하는 단위. Codex(A4)는 신뢰한 프로젝트의 목록이 사용자 설정에 있고, 막는 목록(A3)은 다시 켜지지 않는다 */
 const needsFolders = (work: TuneWork): boolean => work.items.some((item) => item.unit === "A1" || item.unit === "A2");
 
 /** 다시 계획하라는 까닭(계획과 지금이 다른 것) */
@@ -107,7 +103,7 @@ function noticesOf(work: TuneWork, engine: readonly EngineNotice[], reconciled: 
 function outcomeOf(options: TuneRunOptions, started: number, work: TuneWork, notices: WorkNotice[]): TuneWorkOutcome {
   const now = options.now ?? Date.now;
   const text = { items: Object.fromEntries(work.items.map((item) => [item.id, workItemText(item, work.kind, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, work.kind, options.lang)) };
-  return { work: shown(work), run: { durationMs: now() - started, notices, text } };
+  return { work, run: { durationMs: now() - started, notices, text } };
 }
 
 /** aq tune apply <계획 ID> <항목 ID…>. 판정을 다시 해, 승인받은 항목이 여전히 후보이고 바꿀 변경이 계획과 같을 때만 바꾼다(「6단계 계획 전 결정」 6번) */
@@ -136,8 +132,8 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
       work.items.push({ id, unit: base.unit, tool: base.tool, target: base.target, file: base.file, key: base.key, before: "current" in base ? { present: true, value: base.current } : { present: false }, after: afterOf(base), state, reason });
     }
     work.files = filesOf(work.items);
-    if (needsFolders(work)) work.projects = judged.folders;
     // 기록을 먼저 쓰고 나서 바꾼다(16.4)
+    if (needsFolders(work)) await rememberFolders(options.stateDir, [...(await knownFolders(options)).folders, ...judged.folders]);
     await saveWork(options.stateDir, work);
     const engine = await runFiles(work, engineIo(options), new Map(plan.files.map((file) => [file.path, file.fingerprint])));
     return outcomeOf(options, started, work, noticesOf(work, engine, reconciled));
@@ -221,9 +217,10 @@ export async function runTuneVerify(options: TuneRunOptions & { workId: string }
     const target = await loadWork(options.stateDir, options.workId);
     if (target === null || target.kind !== "apply") throw failure("work-not-found", `no apply run: ${options.workId}`);
     settled(target);
-    const gathered = await gatherTune({ ...options, cache: true }, target.projects ?? []);
+    const known = await knownFolders(options);
+    const gathered = await gatherTune({ ...options, cache: true }, known.folders);
     const attributionUnknown = gathered.practice.attribution === "unknown";
-    const seen = { facts: gathered.facts, claudeJson: claudeJsonPath(options.env, options.homedir), unplaced: gathered.unplaced };
+    const seen = { facts: gathered.facts, claudeJson: claudeJsonPath(options.env, options.homedir), unplaced: [...known.unread, ...gathered.unplaced] };
     const results: VerifyResult[] = [];
     // 값은 그대로인데 켜짐을 모르는 항목의 까닭
     const unknown: StillOn[] = [];
@@ -244,15 +241,18 @@ export async function runTuneVerify(options: TuneRunOptions & { workId: string }
       }
       results.push({ id: item.id, ...value, stillOn: found.on });
     }
-    // 이번에 안 작업 폴더도 남겨, 그 기록이 없어진 뒤의 확인도 그 프로젝트를 본다
-    if (needsFolders(target)) target.projects = [...new Set([...(target.projects ?? []), ...gathered.folders])].sort();
-    const unsaved = await trySave(engineIo(options), target);
+    // 이번에 본 프로젝트를 먼저 남긴다. 그 기록이 없어진 뒤의 확인도 다시 봐야 하므로, 남기지 못하면 확인됨으로도 적지 않는다
+    const save = async (work: TuneWork): Promise<void> => {
+      if (needsFolders(work)) await rememberFolders(options.stateDir, [...known.folders, ...gathered.folders]);
+      await engineIo(options).save(work);
+    };
+    const unsaved = await trySave({ save }, target);
     const notices: WorkNotice[] = reconciled.length > 0 ? [{ kind: "reconciled", count: reconciled.length }] : [];
     if (unsaved !== null) notices.push({ kind: "record-unsaved", code: unsaved });
     if (attributionUnknown) notices.push({ kind: "practice-unknown" });
     notices.push(...unreadNotices(unknown));
     for (const [tool, path] of elsewhere) notices.push({ kind: "other-home", tool, path });
     const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, target.kind, options.lang)) };
-    return { work: shown(target), run: { durationMs: now() - started, results, notices, text } };
+    return { work: target, run: { durationMs: now() - started, results, notices, text } };
   });
 }

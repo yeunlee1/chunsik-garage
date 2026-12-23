@@ -171,10 +171,9 @@ describe("gatherCheckupInput", () => {
     await utimes(codex, FILE_TIME / 1000, FILE_TIME / 1000);
     expect(await places()).toEqual([known, [{ tool: "claude-code", path: lost }, { tool: "codex", path: codex }]]);
   });
-  it("정비의 확인에는 프로젝트 목록 대신 지금 알 수 있는 프로젝트 모두의 셋팅을 준다. 적용할 때 알던 것, 기록에서 안 것, 도구의 설정에 적힌 것이다", async () => {
+  it("정비의 확인에는 프로젝트 목록 대신 지금 알 수 있는 프로젝트 모두의 셋팅을 준다. 확인이 준 것과 기록에서 안 것이고, Codex는 사용자 설정에서 신뢰한 것도 본다", async () => {
     const at = (name: string): string => join(root, "work", name);
-    for (const name of ["known", "listed", "trusted"]) await put(join(at(name), ".git", "HEAD"), "ref: refs/heads/main\n");
-    await put(join(home, ".claude.json"), JSON.stringify({ projects: { [at("listed")]: {}, "work/relative": {} } }));
+    for (const name of ["known", "trusted"]) await put(join(at(name), ".git", "HEAD"), "ref: refs/heads/main\n");
     await put(join(home, ".codex", "config.toml"), `[projects.${JSON.stringify(at("trusted"))}]\ntrust_level = "trusted"\n[projects."work/relative"]\ntrust_level = "trusted"\n[projects.${JSON.stringify(at("denied"))}]\ntrust_level = "untrusted"\n`);
     const roots = async (overrides: Partial<CheckupInputOptions> = {}) => {
       const { claude, codex } = (await gatherCheckupInput(options(overrides))).facts;
@@ -182,8 +181,8 @@ describe("gatherCheckupInput", () => {
     };
     const norm = (...paths: string[]): string[] => paths.map((path) => normalizePath(path)).sort();
     expect(await roots()).toEqual([norm(proj), norm(proj)]);
-    expect(await roots({ knownFolders: [] })).toEqual([norm(proj, other, at("listed")), norm(proj, other, at("trusted"))]);
-    expect(await roots({ knownFolders: [at("known"), proj] })).toEqual([norm(proj, other, at("listed"), at("known")), norm(proj, other, at("trusted"), at("known"))]);
+    expect(await roots({ knownFolders: [] })).toEqual([norm(proj, other), norm(proj, other, at("trusted"))]);
+    expect(await roots({ knownFolders: [at("known"), proj] })).toEqual([norm(proj, other, at("known")), norm(proj, other, at("trusted"), at("known"))]);
   });
   it("기록 폴더가 없어도 입력 묶음을 만든다. 평가는 점수 없이 나온다", async () => {
     const { input, collected } = await gatherCheckupInput(options({ homedir: join(root, "nobody") }));

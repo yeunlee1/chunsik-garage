@@ -1,7 +1,8 @@
 // 셋팅 사실에서 지금 읽지 못한 설정 파일과 폴더의 경로를 낸다. 정비의 계획은 안 쓰는 것을 판정하지 못한 까닭으로, 확인은 꺼져 있다고 하지 못하는 까닭으로 알린다(설계 16.5, 16.7)
 import { join } from "node:path";
 import { unread } from "../core/readability.ts";
-import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, ProjectFact } from "../scan/types.ts";
+import { SKILLS_DIR } from "../scan/plugins.ts";
+import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, ProjectFact, SkillFact } from "../scan/types.ts";
 
 /** 읽지 못한 Claude Code의 셋팅. 쓰임마다 가른다 */
 export interface ClaudeUnread {
@@ -13,8 +14,16 @@ export interface ClaudeUnread {
   skillDirs: string[];
   /** 플러그인의 설치 기록 */
   plugins: string[];
-  /** 서버를 정의하는 전역 파일(.claude.json)과 프로젝트의 .mcp.json */
+  /** 전역 파일(.claude.json). 프로젝트의 목록과 사용자·로컬 범위의 서버가 들었다 */
+  json: string[];
+  /** 프로젝트의 .mcp.json */
   servers: string[];
+  /** 사용자와 프로젝트의 스킬 가운데 읽지 못한 SKILL.md. 폴더째 막혔으면 스킬인지 플러그인의 폴더인지도 모른다 */
+  skills: string[];
+  /** 사용자와 프로젝트의 스킬 가운데 읽었지만 이름을 정할 수 없는 SKILL.md */
+  skillNames: string[];
+  /** 스킬 폴더에 둔 플러그인의 매니페스트. 그 플러그인의 이름이 들었다 */
+  manifests: string[];
 }
 
 const at = (status: FileStatus | null, path: string): string[] => (unread(status) ? [path] : []);
@@ -24,12 +33,17 @@ const rootOf = (projects: readonly ProjectFact[], normRoot: string): string => p
 /** claudeJson은 전역 파일의 경로다 */
 export function claudeUnread(facts: ClaudeSetupFacts, claudeJson: string): ClaudeUnread {
   const { home, projects, unreadableSkillPlaces: places } = facts;
+  const files = (of: (skill: SkillFact) => boolean): string[] => facts.skills.filter(of).map(({ path }) => join(path, "SKILL.md"));
   return {
     global: [...at(facts.settings.user, join(home, "settings.json")), ...facts.settings.managedParts.flatMap((part) => at(part.status, part.path))],
     settings: projects.flatMap(({ root, settingsStatus, localSettingsStatus }) => [...at(settingsStatus, join(root, ".claude", "settings.json")), ...at(localSettingsStatus, join(root, ".claude", "settings.local.json"))]),
     skillDirs: [...(places.user ? [join(home, "skills")] : []), ...places.projects.map((normRoot) => join(rootOf(projects, normRoot), ".claude", "skills"))],
     plugins: at(facts.pluginsFile, join(home, "plugins", "installed_plugins.json")),
-    servers: [...at(facts.claudeJson, claudeJson), ...projects.flatMap(({ root, mcpJsonStatus }) => at(mcpJsonStatus, join(root, ".mcp.json")))],
+    json: at(facts.claudeJson, claudeJson),
+    servers: projects.flatMap(({ root, mcpJsonStatus }) => at(mcpJsonStatus, join(root, ".mcp.json"))),
+    skills: files((skill) => skill.scope !== "plugin" && !skill.readable),
+    skillNames: files((skill) => skill.scope !== "plugin" && skill.readable && skill.nameUnreadable),
+    manifests: facts.plugins.flatMap(({ id, installPath, manifest }) => (id.endsWith(`@${SKILLS_DIR}`) ? at(manifest, join(installPath, ".claude-plugin", "plugin.json")) : [])),
   };
 }
 

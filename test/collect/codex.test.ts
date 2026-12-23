@@ -172,6 +172,8 @@ describe("기록 폴더와 읽은 양", () => {
       expect(result.mergedSessions).toBe(1);
       expect([...result.folders].sort()).toEqual(["C:/work/a", "C:/work/b"]);
       expect([...result.unplaced].sort()).toEqual([...list.unreadableDirs, ...lost].sort());
+      // 관측을 막는 것은 절반 넘게 깨진 기록, 없어진 기록, 열지 못한 폴더다
+      expect(codexUnreadableCount(result.read)).toBe(3);
     }
   });
 

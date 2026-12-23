@@ -50,7 +50,7 @@ export interface CheckupInputOptions {
   webExports?: readonly WebExportEntry[];
   /** 상태 폴더. 주면 2교시 출처 등록부를 읽어 시험 기록을 세기 전에 가른다(읽기만 한다) */
   stateDir?: string;
-  /** 정비의 확인만 준다. 적용할 때 알던 작업 폴더다. 주면 셋팅을 프로젝트 목록(설계 10)이 아니라 지금 알 수 있는 프로젝트 모두에서 읽는다. 이것과 기록에서 안 작업 폴더, 도구의 설정에 적힌 프로젝트다(설계 16.7) */
+  /** 정비의 확인만 준다. 기록 밖에서 아는 작업 폴더다. 주면 셋팅을 프로젝트 목록(설계 10)이 아니라 지금 알 수 있는 프로젝트 모두에서 읽는다. 이것과 기록에서 안 작업 폴더, Codex는 신뢰한 프로젝트까지다(설계 16.7) */
   knownFolders?: readonly string[];
 }
 
@@ -151,8 +151,7 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
     }
   }
 
-  const everyProject = options.knownFolders !== undefined;
-  const places = { cwds: everyProject ? [...new Set([...folders, ...options.knownFolders!])].sort() : [...cwds].sort(), everyProject };
+  const places = options.knownFolders === undefined ? [...cwds].sort() : [...new Set([...folders, ...options.knownFolders])].sort();
   // Claude 시험이 전역 집계의 스킬·플러그인 마지막 사용 시각을 바꿨을 수 있다. 문항을 띄우기 전 모습과 시험·일반 기록으로 시험 몫을 띄우기 전 값으로 돌려 판정하고,
   // 가르지 못한 열쇠가 판정에 쓰이는 설치에 닿으면 그 점검의 판정·E5·정비 후보와 AQ를 확정하지 않는다(설계 「Claude 지원 전에 해결할 것」). 집계 파일은 고치지 않는다
   const spans = claudeExamSpans(origins, options.clock.nowMs);
@@ -169,14 +168,14 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
     homedir: options.homedir,
     tmpdir: options.tmpdir,
     platform: options.platform,
-    ...places,
+    cwds: places,
     claudeAiNames: [...claudeAiNames].sort(),
     salt: options.state.salt,
     ...(options.managedDir === undefined ? {} : { managedDir: options.managedDir }),
     ...(spans.length === 0 ? {} : { usage: attribute }),
   });
-  const codexFacts = await scanCodexSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, ...places, salt: options.state.salt });
-  const geminiFacts = await scanGeminiSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: places.cwds, salt: options.state.salt });
+  const codexFacts = await scanCodexSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: places, everyProject: options.knownFolders !== undefined, salt: options.state.salt });
+  const geminiFacts = await scanGeminiSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: places, salt: options.state.salt });
 
   const claudeUnreadable = unreadableCount(claude.read);
   const claudeObserved = { skills: claudeObservation(claude.summaries, claudeUnreadable, "skill"), mcp: claudeObservation(claude.summaries, claudeUnreadable, "mcp") };

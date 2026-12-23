@@ -39,14 +39,15 @@ function look({ unit, target }: Target, { facts, claudeJson, unplaced }: Seen): 
     const { global, projects } = codexUnread(codex, claude.projects);
     return { found: codex.mcpServers.some(serverOn), global: of("codex", global), hidden: of("codex", projects) };
   }
-  const { global, settings, skillDirs, plugins, servers } = claudeUnread(claude, claudeJson);
-  // 어느 작업 폴더의 것인지 모르는 기록이 있으면 보지 못한 프로젝트가 있을 수 있다
-  const seen = (found: boolean, ...hidden: string[][]) => ({ found, global: of("claude-code", global), hidden: [...of("claude-code", [settings, ...hidden].flat()), ...unplaced] });
+  const { global, settings, json, skillDirs, plugins, servers, skills, skillNames, manifests } = claudeUnread(claude, claudeJson);
+  // 프로젝트의 목록이 든 전역 파일을 읽지 못했거나 어느 작업 폴더의 것인지 모르는 기록이 있으면 보지 못한 프로젝트가 있을 수 있다
+  const seen = (found: boolean, ...hidden: string[][]) => ({ found, global: of("claude-code", global), hidden: [...of("claude-code", [settings, json, ...hidden].flat()), ...unplaced] });
   switch (unit) {
     case "A1":
-      return seen(claude.skills.some((skill) => skill.enabled && skill.recordNames.includes(target)), skillDirs);
+      return seen(claude.skills.some((skill) => skill.enabled && skill.recordNames.includes(target)), skillDirs, skills, skillNames);
     case "A2":
-      return seen(claude.plugins.some((plugin) => plugin.id === target && plugin.enabled), plugins, target.endsWith(`@${SKILLS_DIR}`) ? skillDirs : []);
+      // 스킬 폴더에 둔 플러그인의 이름은 매니페스트에 있다. 읽지 못하면 폴더 이름으로 불려 끈 이름이 보이지 않는다
+      return seen(claude.plugins.some((plugin) => plugin.id === target && plugin.enabled), plugins, ...(target.endsWith(`@${SKILLS_DIR}`) ? [skillDirs, skills, manifests] : []));
     case "A3":
       // 막는 목록은 플러그인의 서버를 등록 이름으로만 막는다. 같은 이름의 플러그인 서버는 끈 대상이 아니다
       return seen(claude.mcpServers.some((server) => server.scope !== "plugin" && serverOn(server)), servers);

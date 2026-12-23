@@ -54,9 +54,17 @@ describe("켜진 곳을 숨길 수 있는 읽지 못한 것", () => {
     ["사용자의 스킬 폴더", { unreadableSkillPlaces: { user: true, projects: [], plugins: [] } }, join(HOME, "skills"), ["A1"]],
     ["프로젝트의 스킬 폴더", { projects: [project("/Work/A", { normRoot: root })], unreadableSkillPlaces: { user: false, projects: [root], plugins: [] } }, join("/Work/A", ".claude", "skills"), ["A1"]],
     ["플러그인의 설치 기록", { pluginsFile: "unparsable" }, join(HOME, "plugins", "installed_plugins.json"), ["A2"]],
-    ["전역 파일", { claudeJson: "unparsable" }, JSON_FILE, ["A3"]],
+    // 서버의 정의와 함께 프로젝트의 목록이 들었다
+    ["전역 파일", { claudeJson: "unparsable" }, JSON_FILE, ["A1", "A2", "A3"]],
     ["프로젝트의 .mcp.json", { projects: [project(root, { mcpJsonStatus: "unreadable" })] }, join(root, ".mcp.json"), ["A3"]],
+    ["사용자의 읽지 못한 SKILL.md", { skills: [skill("odd", { readable: false })] }, join(HOME, "skills", "odd", "SKILL.md"), ["A1"]],
+    ["프로젝트의 이름을 정할 수 없는 SKILL.md", { skills: [skill("odd", { scope: "project", projectRoot: root, path: `${root}/.claude/skills/odd`, nameUnreadable: true })] }, join(root, ".claude", "skills", "odd", "SKILL.md"), ["A1"]],
+    // 플러그인의 스킬은 이름 앞에 플러그인의 이름이 붙어 끈 스킬과 같은 이름일 수 없다
+    ["플러그인의 읽지 못한 SKILL.md", { skills: [skill("p:odd", { scope: "plugin", pluginId: "p@m", readable: false })] }, "", []],
+    ["플러그인의 이름을 정할 수 없는 SKILL.md", { skills: [skill("p:odd", { scope: "plugin", pluginId: "p@m", nameUnreadable: true })] }, "", []],
     ["플러그인의 스킬 폴더", { unreadableSkillPlaces: { user: false, projects: [], plugins: ["p@m"] } }, "", []],
+    // 설치한 플러그인의 이름은 설치 기록에서 온다
+    ["다른 플러그인의 매니페스트", { plugins: [plugin("q@m", { manifest: "unreadable" }), plugin("q-main@skills-dir", { manifest: "unparsable" })] }, "", []],
   ];
   it.each(CASES)("%s", (_, unread, path, units) => {
     for (const item of [A1, A2, A3]) {
@@ -64,14 +72,24 @@ describe("켜진 곳을 숨길 수 있는 읽지 못한 것", () => {
       const kept = item.unit !== "A3";
       expect(stillOn(item, kept, seen(unread)), item.unit).toEqual(units.includes(item.unit) ? claudeUnknown(path) : OFF);
       // 찾은 것은 그대로 켜진 것이다
-      expect(stillOn(item, kept, seen({ skills: [skill("idle")], plugins: [plugin("p@m")], mcpServers: [mcpServer("db")], ...unread })), item.unit).toEqual(ON);
+      const found = { skills: [skill("idle"), ...(unread.skills ?? [])], plugins: [plugin("p@m"), ...(unread.plugins ?? [])], mcpServers: [mcpServer("db")] };
+      expect(stillOn(item, kept, seen({ ...unread, ...found })), item.unit).toEqual(ON);
     }
     expect(stillOn(A4, true, seen(unread))).toEqual(OFF);
   });
 
-  it("스킬 폴더에 둔 플러그인은 스킬 폴더를 읽지 못하면 모른다", () => {
+  it("스킬 폴더에 둔 플러그인의 이름은 매니페스트에 있다. 스킬 폴더나 그 안의 매니페스트를 읽지 못했거나 폴더째 막혀 스킬인지도 모르면 모른다", () => {
     const item = { unit: "A2", target: "p@skills-dir" } as const;
+    const folder = join(HOME, "skills", "p-main");
     expect(stillOn(item, true, seen({ unreadableSkillPlaces: { user: true, projects: [], plugins: [] } }))).toEqual(claudeUnknown(join(HOME, "skills")));
+    for (const manifest of ["unparsable", "unreadable"] as const) {
+      const named = plugin("p-main@skills-dir", { installPath: folder, manifest, compositionKnown: false });
+      expect(stillOn(item, true, seen({ plugins: [named] }))).toEqual(claudeUnknown(join(folder, ".claude-plugin", "plugin.json")));
+      expect(stillOn(item, true, seen({ plugins: [named, plugin("p@skills-dir")] }))).toEqual(ON);
+    }
+    expect(stillOn(item, true, seen({ skills: [skill("p-main", { path: folder, readable: false })] }))).toEqual(claudeUnknown(join(folder, "SKILL.md")));
+    // 읽은 SKILL.md가 든 폴더는 플러그인이 아니다
+    expect(stillOn(item, true, seen({ skills: [skill("p-main", { path: folder, nameUnreadable: true })], plugins: [plugin("q@skills-dir"), plugin("q@m", { manifest: "unreadable" })] }))).toEqual(OFF);
   });
 
   it("사용자 설정이나 관리 정책을 읽지 못하면 꺼 둔 것이 켜진 것으로 보이므로, 켜진 곳을 찾았어도 모른다. 숨길 수 있는 다른 것도 함께 낸다", () => {

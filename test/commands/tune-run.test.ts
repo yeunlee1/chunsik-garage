@@ -1,5 +1,5 @@
 // aq tune apply·verify·undo를 임시 홈 폴더로 시험한다. 점검이 관측 기록을 남긴 뒤 계획하고, 그 계획대로 바꾸고, 확인하고, 되돌린다(설계 7.4, 16.4~16.7, 「6단계 2부 계획 전 결정」)
-import { cp, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import zlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,8 +9,10 @@ import { runTunePlan } from "../../src/commands/tune-plan.ts";
 import { runTuneApply, runTuneUndo, runTuneVerify, type TuneRunOptions } from "../../src/commands/tune-run.ts";
 import { fingerprintOf } from "../../src/tune/items.ts";
 import { practiceDir } from "../../src/practice/state.ts";
+import { StateBusy } from "../../src/state/held.ts";
 import { writeWebExports } from "../../src/state/web-exports.ts";
-import { loadWork, saveWork, takeLock } from "../../src/tune/work.ts";
+import { FOLDERS_FILE } from "../../src/tune/folders.ts";
+import { listWorks, loadWork, saveWork, takeLock } from "../../src/tune/work.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
 import { linkDir, makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
@@ -571,9 +573,65 @@ describe("프로젝트가 다시 켠 스킬", () => {
     expect(await verify()).toEqual([null, [unseen("Claude Code", path())], "written"]);
   });
 
-  it("기록이 없는 프로젝트도 Claude Code의 전역 파일에 적혀 있으면 본다", async () => {
-    await put(join(home, ".claude.json"), JSON.stringify({ projects: { [again()]: {} } }));
+  // 설정 폴더를 정하지 않으면 홈의 것, 기본 폴더라도 정해 쓰면 그 폴더 안의 것이다
+  const globalFiles = () => [join(home, ".claude.json"), join(home, ".claude", ".claude.json")] as const;
+  const environments = (): Record<string, string>[] => [{}, { CLAUDE_CONFIG_DIR: join(home, ".claude") }];
+
+  it.each([0, 1])("기록이 없는 프로젝트도 Claude Code의 전역 파일에 적혀 있으면 어느 자리의 것이든 본다. 그 파일을 읽지 못하면 꺼져 있다고 적지 않고 그 파일을 알린다: %i", async (which) => {
+    const list = globalFiles()[which]!;
+    for (const env of environments()) {
+      await put(list, "{");
+      expect(await verify(env)).toEqual([null, [unseen("Claude Code", list)], "written"]);
+      const open = await seal(list);
+      expect(await verify(env)).toEqual([null, [unseen("Claude Code", list)], "written"]);
+      await open();
+    }
+    await put(list, JSON.stringify({ projects: { [again()]: {}, "work/relative": {} } }));
+    for (const env of environments()) {
+      await rm(join(stateDir, FOLDERS_FILE), { force: true });
+      expect(await verify(env)).toEqual([true, [], "written"]);
+    }
+    await turnOff();
+    expect(await verify()).toEqual([false, [], "verified"]);
+  });
+
+  it("전역 파일에서 한 번 안 프로젝트는 그 목록에서 빠지거나 그 파일을 읽지 못하게 된 뒤에도 본다", async () => {
+    const [list] = globalFiles();
+    await put(list, JSON.stringify({ projects: { [again()]: {} } }));
     expect(await verify()).toEqual([true, [], "written"]);
+    for (const text of ["{}", "{"]) {
+      await put(list, text);
+      for (const env of environments()) expect(await verify(env)).toEqual([true, [], "written"]);
+    }
+    await turnOff();
+    expect(await verify()).toEqual([null, [unseen("Claude Code", list)], "written"]);
+  });
+
+  it("안 작업 폴더의 목록이 풀리지 않으면 꺼져 있다고 적지 않고 그 파일을 알리며, 덮어쓰지 않는다. 지금 읽지 못하면 그만둔다", async () => {
+    const list = join(stateDir, FOLDERS_FILE);
+    await turnOff();
+    for (const text of ["{", "[]", '{"folders":[1]}']) {
+      await put(list, text);
+      expect(await verify()).toEqual([null, [unseen("Claude Code", list)], "written"]);
+      expect(await readFile(list, "utf8")).toBe(text);
+    }
+    const open = await seal(list);
+    await expect(verify()).rejects.toThrow(StateBusy);
+    await open();
+    await rm(list);
+    expect(await verify()).toEqual([false, [], "verified"]);
+  });
+
+  it("이번에 본 작업 폴더를 남기지 못하면 확인됨으로 적지 않고 저장하지 못했다고 알린다", async () => {
+    await turnOff();
+    // 임시 파일의 자리에 폴더가 있어 쓰지 못한다
+    const blocked = join(stateDir, `${FOLDERS_FILE}.${process.pid}.tmp`);
+    await mkdir(blocked, { recursive: true });
+    const { run: outcome } = await runTuneVerify({ ...run(), workId: WORK_ID });
+    expect([outcome.results[0]!.stillOn, outcome.notices]).toEqual([false, [{ kind: "record-unsaved", code: expect.stringMatching(/^E[A-Z]+$/) }]]);
+    expect((await loadWork(stateDir, WORK_ID))!.items[0]!.state).toBe("written");
+    await rm(blocked, { recursive: true });
+    expect(await verify()).toEqual([false, [], "verified"]);
   });
 
   it("전에 본 프로젝트는 그 기록이 없는 기록 폴더를 쓰는 환경에서도 다시 본다", async () => {
@@ -584,12 +642,14 @@ describe("프로젝트가 다시 켠 스킬", () => {
     expect(await verify(other)).toEqual([true, [], "verified"]);
   });
 
-  it("작업 폴더의 목록은 상태 폴더의 작업 기록에만 두고 명령의 출력에는 내지 않는다", async () => {
+  it("안 작업 폴더는 상태 폴더의 목록에만 둔다. 앞 버전이 통째로 출력하는 작업 기록에도, 명령의 출력에도 넣지 않는다", async () => {
     await claudeSession();
     const outcomes = [await runTuneVerify({ ...run(), workId: WORK_ID }), await runTuneUndo({ ...run({ random: () => "000008" }), workId: WORK_ID, itemIds: [] })];
     const proj = join(root, "work", "proj");
-    expect((await loadWork(stateDir, WORK_ID))!.projects).toEqual([again(), proj]);
-    for (const path of [again(), proj]) expect(JSON.stringify(outcomes)).not.toContain(JSON.stringify(path).slice(1, -1));
+    expect(JSON.parse(await readFile(join(stateDir, FOLDERS_FILE), "utf8"))).toEqual({ folders: [again(), proj] });
+    const records = await Promise.all((await readdir(join(stateDir, "tune"))).filter((name) => name.startsWith("2026-")).map((name) => readFile(join(stateDir, "tune", name), "utf8")));
+    expect(records).toHaveLength(2);
+    for (const path of [again(), proj]) for (const text of [JSON.stringify(outcomes), ...records]) expect(text).not.toContain(JSON.stringify(path).slice(1, -1));
   });
 });
 
@@ -602,8 +662,9 @@ describe("스킬과 플러그인을 끈 정비", () => {
   const skills = () => join(home, ".claude", "skills");
   const folders = () => [join(root, "work", "proj"), join(root, "work", "seen")] as const;
   let made = 0;
-  const plan = async () => (await runTunePlan({ ...common(), ...at(LATER), save: true, random: () => `abc12${++made}` })).plan;
-  const apply = async (itemIds: string[]) => runTuneApply({ ...run({ ...at(LATER), random: () => `00000${++made}` }), planId: (await plan()).planId!, itemIds });
+  const random = (): string => String(++made).padStart(6, "0");
+  const plan = async () => (await runTunePlan({ ...common(), ...at(LATER), save: true, random })).plan;
+  const apply = async (itemIds: string[]) => runTuneApply({ ...run({ ...at(LATER), random }), planId: (await plan()).planId!, itemIds });
 
   beforeEach(async () => {
     const [used, seen] = folders();
@@ -616,22 +677,71 @@ describe("스킬과 플러그인을 끈 정비", () => {
     await record(join(home, ".claude", "projects", "p-proj", "s8.jsonl"), `${[asked(used), assistant({ id: "a-8", at: time, cwd: used, usage: { input: 10, output: 5 } })].join("\n")}\n`, LATER - DAY);
     // 응답이 없어 점검의 프로젝트 목록에 들지 않는 세션
     await record(join(home, ".claude", "projects", "p-seen", "s9.jsonl"), `${asked(seen)}\n`, LATER - DAY);
-    await runCheckup({ ...common(), ...at(LATER - 20 * DAY), save: true } satisfies CheckupOptions);
+    await watched();
   });
 
-  it("적용할 때 알던 작업 폴더를 작업 기록에 남긴다. 서버만 막은 적용과 그 확인은 남기지 않고, 모두 출력에는 싣지 않는다", async () => {
+  /** 정비하기 20일 전에 점검했다. 그때부터 지켜본 설치다 */
+  const watched = () => runCheckup({ ...common(), ...at(LATER - 20 * DAY), save: true } satisfies CheckupOptions);
+  const saved = async (): Promise<string[] | null> => readFile(join(stateDir, FOLDERS_FILE), "utf8").then((text) => (JSON.parse(text) as { folders: string[] }).folders, () => null);
+
+  it("적용할 때 알던 작업 폴더를 목록에 남긴다. 서버만 막은 적용과 그 확인은 남기지 않고, 모두 작업 기록과 출력에는 싣지 않는다", async () => {
     expect((await plan()).items.map((item) => item.id).sort()).toEqual([SKILL, PLUGIN, ITEM]);
     const [used, seen] = folders();
-    for (const [id, projects] of [[ITEM, undefined], [SKILL, [used, seen]], [PLUGIN, [used, seen]]] as const) {
+    const listed = join(root, "work", "listed");
+    await put(join(home, ".claude", ".claude.json"), JSON.stringify({ projects: { [listed]: {} } }));
+    for (const [id, known] of [[ITEM, null], [SKILL, [listed, used, seen]], [PLUGIN, [listed, used, seen]]] as const) {
+      await rm(join(stateDir, FOLDERS_FILE), { force: true });
       const applied = await apply([id]);
       const { workId } = applied.work;
       expect(applied.work.items.map((item) => item.state)).toEqual(["written"]);
-      expect((await loadWork(stateDir, workId))!.projects).toEqual(projects);
+      expect(await saved()).toEqual(known);
       const verified = await runTuneVerify({ ...run(at(LATER)), workId });
       expect([verified.run.results, verified.run.notices]).toEqual([[{ id, kept: true, stillOn: false }], []]);
-      expect((await loadWork(stateDir, workId))!.projects).toEqual(projects);
-      for (const outcome of [applied, verified]) expect(JSON.stringify(outcome)).not.toContain(JSON.stringify(seen).slice(1, -1));
+      expect(await saved()).toEqual(known);
+      for (const text of [JSON.stringify([applied, verified]), JSON.stringify(await loadWork(stateDir, workId))]) for (const path of [seen, listed]) expect(text).not.toContain(JSON.stringify(path).slice(1, -1));
     }
+  });
+
+  it("알던 작업 폴더를 남기지 못하면 아무것도 바꾸지 않는다. 풀리지 않는 목록은 덮어쓰지 않고 적용한다", async () => {
+    const list = join(stateDir, FOLDERS_FILE);
+    const { planId } = await plan();
+    const again = () => runTuneApply({ ...run({ ...at(LATER), random }), planId: planId!, itemIds: [SKILL] });
+    await mkdir(list, { recursive: true });
+    await expect(again()).rejects.toThrow(StateBusy);
+    // 작업 기록도 남기지 않는다. 남기면 다음 계획이 끝나지 않은 작업이 있다고 한다
+    expect([await readFile(settings, "utf8"), await listWorks(stateDir)]).toEqual([ORIGINAL, []]);
+    await rm(list, { recursive: true });
+    await put(list, "{");
+    expect((await again()).work.items.map((item) => item.state)).toEqual(["written"]);
+    expect(await readFile(list, "utf8")).toBe("{");
+  });
+
+  it("이름이 든 파일을 읽지 못하면 다른 곳에서 켜졌어도 꺼져 있다고 하지 않고 그 파일을 알린다", async () => {
+    // 플러그인의 이름은 폴더가 아니라 매니페스트에 있고, 프로젝트의 스킬은 폴더의 이름이 다르다
+    await rename(join(skills(), "pack"), join(skills(), "pack-main"));
+    await watched();
+    const manifest = join(skills(), "pack-main", ".claude-plugin", "plugin.json");
+    const { workId } = (await apply([SKILL, PLUGIN])).work;
+    const verify = async () => {
+      const { results, notices } = (await runTuneVerify({ ...run(at(LATER)), workId })).run;
+      return [...results.map(({ stillOn }) => stillOn), ...notices.flatMap((notice) => (notice.kind === "unjudged" ? notice.paths : [notice.kind]))];
+    };
+    const project = join(folders()[0], ".claude");
+    const renamed = join(project, "skills", "idle-main", "SKILL.md");
+    await put(renamed, "---\nname: idle\n---\n");
+    await put(join(project, "settings.json"), '{"skillOverrides":{"idle":"on"},"enabledPlugins":{"pack@skills-dir":true}}');
+    expect(await verify()).toEqual([true, true]);
+    await put(manifest, "{");
+    expect(await verify()).toEqual([true, null, manifest]);
+    // 이름을 정할 수 없는 꼴이다. 그 스킬을 켠 것은 다른 이름으로 적었다
+    await put(renamed, "---\nname: >\n  idle\n---\n");
+    await put(join(project, "settings.json"), '{"skillOverrides":{"idle-main":"on"},"enabledPlugins":{"pack@skills-dir":true}}');
+    expect(await verify()).toEqual([null, null, renamed, manifest]);
+    await put(manifest, '{"name":"pack"}');
+    expect(await verify()).toEqual([null, true, renamed]);
+    await put(renamed, "---\nname: other\n---\n");
+    await put(join(project, "settings.json"), "{}");
+    expect(await verify()).toEqual([false, false]);
   });
 
   it("항목마다 다른 까닭을 도구 하나의 알림으로 묶고, 겹치는 경로는 한 번만 적는다", async () => {

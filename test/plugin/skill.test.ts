@@ -359,7 +359,7 @@ describe("알림 표", () => {
     const known = new Set<string>([...RUN_NOTICE_KINDS, ...NOTICE_KINDS]);
     const practice = section("## 13. Practical exam (pilot)");
     for (const kind of kindsIn(body.replace(practice, ""))) expect([kind, known.has(kind)]).toEqual([kind, true]);
-    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "retest_already_used", "retest_version_unsupported", "retest_source_not_done", "retest_source_expired", "retest_source_missing_result", "retest_source_is_retest", "consent_required", "choose_tools", "report_unwritten"]);
+    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "supervisor_stopped", "retest_already_used", "retest_version_unsupported", "retest_source_not_done", "retest_source_expired", "retest_source_missing_result", "retest_source_is_retest", "consent_required", "choose_tools", "report_unwritten"]);
     for (const kind of kindsIn(practice)) expect([kind, practiceStatuses.has(kind)]).toEqual([kind, true]);
     expect(kindsIn(section("## 3. What to tell the user"))).toEqual(["score_withheld"]);
   });
@@ -367,6 +367,17 @@ describe("알림 표", () => {
   it("실전 결과를 여는 두 안내(단독 회차·접수)는 성적표를 이번에 쓰지 못한 때 출력의 결과를 전하고 같은 명령으로 다시 열라고 한다", () => {
     const practice = section("## 13. Practical exam (pilot)");
     expect(practice.split("If the output says `report_unwritten` and gives no report path").length - 1).toBe(2);
+  });
+
+  it("정리 안내는 지우지 못한 것·잠금·끝나지 않은 시험의 번호를, 실전 안내는 멈춘 시험을 잇거나 끝내는 명령과 기다리는 시험의 번호를 전하라고 한다", () => {
+    const cleaning = section("## 8. Where the files are and cleaning up");
+    expect(cleaning).toMatch(/If `failed` is not empty, say what could not be removed .*running the same command later removes the rest\./);
+    expect(cleaning).toMatch(/If `practice\.status` is `locked`, .*none of it was removed/);
+    expect(cleaning).toMatch(/`practice\.status` is `active`, and `practice\.id` is that exam\..*Without `practice\.id`, an exam record could not be read/);
+    const practice = section("## 13. Practical exam (pilot)");
+    expect(practice).toMatch(/If a status or result has `next`, the exam stopped before it ended, .*only when the user chooses, run `next\.resume` .*`next\.cancel` to end the exam\./);
+    expect(practice).toMatch(/`waitingFor` is the other exam a tool waits for; look at that one with the status command too/);
+    expect(practice).toMatch(/`busy` means another exam on this PC has not ended, .*look at that exam \(`examId`\) with the status command/);
   });
 
   it("결과 화면 줄의 표는 맞는 첫 행을 쓰고, 알림 종류가 조건인 행은 그 종류의 문장을 쓴다", () => {

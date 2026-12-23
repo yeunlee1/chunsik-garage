@@ -32,20 +32,33 @@ function withExpiredStatus(mode: LegacyMode): Record<string, unknown> {
   return { ...expected[mode], [key]: { ...answer, body: { ...answer.body, text } } };
 }
 
+/** 감독자가 없이 멈춘 예약(L)의 조회. 0.7.0은 예약이라고만 했고, 지금은 멈췄다고 알리고 이어 가는 명령과 취소 명령을 더한다 */
+function withStopped(mode: LegacyMode, base: Record<string, unknown>): Record<string, unknown> {
+  if (mode !== "read" && mode !== "damaged") return base;
+  const next = { resume: "practice start --plan L.plan --confirm", cancel: "practice cancel L.exam" };
+  const answers = ["L.exam status ko", "L.exam result ko", "L.exam result en"].map((key) => {
+    const answer = base[key] as { body: { text?: string; phase: string } };
+    expect(answer.body.phase).toBe("reserved");
+    const text = answer.body.text?.replace(/예약$/, "감독 프로그램 멈춤");
+    return [key, { ...answer, body: { ...answer.body, ...(text === undefined ? {} : { text }), next } }];
+  });
+  return { ...base, ...Object.fromEntries(answers) };
+}
+
 /**
- * 0.7.0과 일부러 다르게 한 것만 기대값에 더한다. 문항 기록을 지운 회차의 상태 글(위)과, 상세 기록을 정리할 때 회차 폴더에 따로 남기는 작성자 종료 증거(writers.json)다
+ * 0.7.0과 일부러 다르게 한 것만 기대값에 더한다. 문항 기록을 지운 회차의 상태 글과 감독자 없이 멈춘 예약의 안내(위), 상세 기록을 정리할 때 회차 폴더에 따로 남기는 작성자 종료 증거(writers.json)다
  * (접수의 다음 도구를 띄우기 전에, 상세 기록이 지워진 뒤에도 앞 작성자의 종료를 같은 근거로 판정하도록)
  */
 function withIntended(mode: LegacyMode): Record<string, unknown> {
-  const base = withExpiredStatus(mode);
+  const base = withStopped(mode, withExpiredStatus(mode));
   if (mode !== "later31" && mode !== "later91") return base;
   const kept = KEPT_EXAMS.map((name) => `added practice/exams/${name}/writers.json`);
   return { ...base, "files changed": [...(base["files changed"] as string[]), ...kept].sort(), "file count after": (base["file count after"] as number) + kept.length };
 }
 
 const CASES: [LegacyMode, string][] = [
-  ["read", "31일 뒤 조회(요약만 남은 원시험, 재시험의 원본, 취소, 예약)와 1교시 점검이 0.7.0과 같고 파일을 바꾸지 않는다(지운 문항 수만 말하지 않는다)"],
-  ["damaged", "깨진 회차와 다음 형식(examSchema 2)의 회차만 기록 없음이고, 나머지 회차는 0.7.0과 같게 읽는다(지운 문항 수만 말하지 않는다)"],
+  ["read", "31일 뒤 조회(요약만 남은 원시험, 재시험의 원본, 취소, 예약)와 1교시 점검이 0.7.0과 같고 파일을 바꾸지 않는다(지운 문항 수를 말하지 않고 멈춘 예약을 알리는 것만 다르다)"],
+  ["damaged", "깨진 회차와 다음 형식(examSchema 2)의 회차만 기록 없음이고, 나머지 회차는 0.7.0과 같게 읽는다(지운 문항 수를 말하지 않고 멈춘 예약을 알리는 것만 다르다)"],
   ["write", "승인 전 계획의 정책 확인, 재시험 계획, 예약 중 시작, 취소, 예약 회차의 재기동과 감독이 0.7.0과 같다"],
   ["later31", "끝난 지 31일 뒤의 정리와 조회가 0.7.0과 같다(작성자 종료 증거를 따로 남기고 지운 문항 수를 말하지 않는 것만 다르다)"],
   ["later91", "원시험이 끝난 지 91일 뒤의 정리와 조회가 0.7.0과 같다(작성자 종료 증거를 따로 남기는 것만 다르다)"],

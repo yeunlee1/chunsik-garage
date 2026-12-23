@@ -17315,8 +17315,10 @@ var states = {
   earlier_writer_running: ["\uC55E \uB3C4\uAD6C\uC758 \uC751\uC2DC \uD504\uB85C\uADF8\uB7A8\uC774 \uB05D\uB0AC\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uB05D\uB09C \uAC83\uC774 \uD655\uC778\uB418\uBA74 \uC774\uC5B4 \uAC08 \uC218 \uC788\uC2B5\uB2C8\uB2E4.", "Could not confirm that the earlier tool's exam program stopped. You can continue once it is confirmed."],
   other_exam_running: ["\uB2E4\uB978 \uD68C\uCC28\uAC00 \uB05D\uB098\uAE30\uB97C \uAE30\uB2E4\uB9BD\uB2C8\uB2E4.", "Waiting for another exam to finish."],
   storage_busy: ["\uC0C1\uD0DC \uC800\uC7A5\uC18C\uAC00 \uC7A0\uACA8 \uC788\uC2B5\uB2C8\uB2E4.", "The state store is busy."],
+  locked: ["\uC0C1\uD0DC \uC800\uC7A5\uC18C\uAC00 \uC7A0\uACA8 \uC788\uC2B5\uB2C8\uB2E4.", "The state store is busy."],
   state_unknown: ["\uB2E4\uB978 \uD68C\uCC28\uC758 \uC0C1\uD0DC\uB97C \uC54C \uC218 \uC5C6\uC5B4 \uAE30\uB2E4\uB9BD\uB2C8\uB2E4.", "Waiting because another exam's state is unknown."],
   launch_failed: ["\uAC10\uB3C5 \uD504\uB85C\uADF8\uB7A8\uC744 \uB744\uC6B0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not start the exam supervisor."],
+  supervisor_stopped: ["\uAC10\uB3C5 \uD504\uB85C\uADF8\uB7A8\uC774 \uBA48\uCDC4\uC2B5\uB2C8\uB2E4.", "The exam supervisor stopped."],
   error: ["\uCC98\uB9AC \uC911 \uC624\uB958\uAC00 \uB0AC\uC2B5\uB2C8\uB2E4.", "An error occurred."],
   stale: ["\uC870\uAC74\uC774 \uBC14\uB00C\uC5C8\uC2B5\uB2C8\uB2E4. \uC0C8 \uACC4\uD68D\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.", "Conditions changed. Create a new plan."],
   superseded: ["\uC0C8 \uACC4\uD68D\uC73C\uB85C \uBC14\uB00C\uC5C8\uC2B5\uB2C8\uB2E4.", "Replaced by a newer plan."],
@@ -17434,7 +17436,9 @@ function practiceReportHtml({ id, asOf, lang, rows }) {
     const reason = row.reason === null ? "" : "<p>" + esc(reasonPhrase(row.reason)) + "</p>";
     const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778 " + row.exitUnconfirmed + "\uBB38\uD56D" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
     const anyway = row.reason === "writer_exit_unconfirmed";
-    const next = row.next === null ? "" : "<p>" + (ko ? anyway ? "\uADF8\uB798\uB3C4 \uC774\uC5B4 \uAC00\uAE30 " : "\uC774\uC5B4 \uAC00\uAE30 " : anyway ? "Continue anyway with " : "Continue with ") + command(row.next) + "</p>";
+    const label = row.next?.startsWith("practice cancel ") ? row.phase === "cancelling" ? ko ? "\uCDE8\uC18C \uB05D\uB0B4\uAE30 " : "Finish cancelling with " : ko ? "\uCDE8\uC18C\uD558\uAE30 " : "Cancel with " : ko ? anyway ? "\uADF8\uB798\uB3C4 \uC774\uC5B4 \uAC00\uAE30 " : "\uC774\uC5B4 \uAC00\uAE30 " : anyway ? "Continue anyway with " : "Continue with ";
+    const next = row.next === null ? "" : "<p>" + label + command(row.next) + "</p>";
+    const waiting = row.waitingFor === void 0 ? "" : "<p>" + (ko ? "\uAE30\uB2E4\uB9AC\uB294 \uD68C\uCC28 " : "Waiting for ") + command(row.waitingFor) + "</p>";
     const roundName = (round) => ko ? "\uC7AC\uC2DC\uD5D8 " + round + "\uD68C\uCC28" : "Retest " + round;
     const itemList = (views) => "<ul>" + views.map((item2) => "<li><span>" + esc(item2.title) + "</span><strong>" + (item2.total === null ? esc(item2.status) : esc(String(item2.total)) + " / " + item2.max.total) + "</strong></li>").join("") + "</ul>";
     const items = row.items.length === 0 ? "" : row.comparison === void 0 ? itemList(row.items) : [...new Set(row.items.map((item2) => item2.round))].map((round) => "<h3>" + esc(roundName(round)) + "</h3>" + itemList(row.items.filter((item2) => item2.round === round))).join("");
@@ -17448,7 +17452,7 @@ function practiceReportHtml({ id, asOf, lang, rows }) {
       return metric(esc(row.phase === "done" ? ko ? "\uD68C\uCC28\uBCC4 \uC810\uC218" : "Scores by run" : phrase(row.phase)), true) + "<p>" + esc(noMedian[why ?? "no_total"][ko ? 0 : 1]) + "</p>";
     };
     const runsOf = (comparison) => comparison === void 0 ? "" : '<ul class="runs">' + comparison.runs.map((run2) => "<li><span>" + esc((run2.examId === row.examId ? roundName(run2.round) : ko ? "\uC6D0\uC2DC\uD5D8" : "Original exam") + " \xB7 " + new Date(run2.finishedAt).toLocaleDateString(lang)) + "</span><strong>" + (run2.total === null ? ko ? "\uCD1D\uC810 \uC5C6\uC74C" : "No total" : run2.total + " / 100") + "</strong></li>").join("") + "</ul>";
-    const content = (comparison) => headOf(comparison) + (count3 ? "<p>" + esc(count3) + "</p>" : "") + (progress ? "<p>" + esc(progress) + "</p>" : "") + reason + exit + next + runsOf(comparison) + (items ? "<details><summary>" + (ko ? "\uBB38\uD56D\uBCC4 \uACB0\uACFC" : "Item results") + "</summary>" + items + "<p>" + esc(usage2) + "</p></details>" : "");
+    const content = (comparison) => headOf(comparison) + (count3 ? "<p>" + esc(count3) + "</p>" : "") + (progress ? "<p>" + esc(progress) + "</p>" : "") + reason + waiting + exit + next + runsOf(comparison) + (items ? "<details><summary>" + (ko ? "\uBB38\uD56D\uBCC4 \uACB0\uACFC" : "Item results") + "</summary>" + items + "<p>" + esc(usage2) + "</p></details>" : "");
     const original = row.comparison?.runs.find((run2) => run2.examId !== row.examId);
     const originalUntil = original === void 0 ? null : expiryOf(original.finishedAt);
     const later = row.comparison === void 0 || originalUntil === null ? "" : "<template data-later>" + content({ runs: row.comparison.runs.filter((run2) => run2 !== original), spread: null, reason: "original_unavailable" }) + "</template>";
@@ -21111,19 +21115,34 @@ function defaultLauncher(ctx) {
     });
   });
 }
+async function readLaunch(stateDir2, examId) {
+  try {
+    const launch = JSON.parse(await readFile24(launchPath(stateDir2, examId), "utf8"));
+    const at = typeof launch.at === "string" ? Date.parse(launch.at) : Number.NaN;
+    return Number.isFinite(at) ? { at, used: launch.used !== false } : null;
+  } catch {
+    return null;
+  }
+}
 async function launchState(ctx, examId) {
   try {
     const lock = JSON.parse(await readFile24(join45(examDir(ctx.stateDir, examId), "supervisor.lock"), "utf8"));
     if (typeof lock.pid === "number" && isAlive(lock.pid)) return "running";
   } catch {
   }
-  try {
-    const launch = JSON.parse(await readFile24(launchPath(ctx.stateDir, examId), "utf8"));
-    const at = typeof launch.at === "string" ? Date.parse(launch.at) : Number.NaN;
-    if (launch.used === false && Number.isFinite(at) && ctx.nowMs() - at < LAUNCH_PENDING_MS) return "pending";
-  } catch {
-  }
-  return "launched";
+  const launch = await readLaunch(ctx.stateDir, examId);
+  return launch !== null && !launch.used && ctx.nowMs() - launch.at < LAUNCH_PENDING_MS ? "pending" : "launched";
+}
+async function supervisorStopped(ctx, exam) {
+  if (!ACTIVE_EXAM_PHASES.includes(exam.phase) || await launchState(ctx, exam.examId) !== "launched") return false;
+  const since = (await readLaunch(ctx.stateDir, exam.examId))?.at ?? Date.parse(exam.createdAt);
+  return ctx.nowMs() - since >= LAUNCH_PENDING_MS;
+}
+function recoveryOf(exam, plan) {
+  const group = plan?.conditions.groupId;
+  const tool = plan?.conditions.tool ?? "codex";
+  const [resume, cancel] = group === void 0 ? [`practice start --plan ${exam.planId} --confirm`, `practice cancel ${exam.examId}`] : [`practice start --group ${group} --tool ${tool} --confirm`, `practice cancel ${group} --tool ${tool}`];
+  return exam.cancelRequestedAt === null ? { resume, cancel } : { cancel };
 }
 var SAFE_CODES = /* @__PURE__ */ new Set(["EACCES", "EPERM", "ENOENT", "EBUSY", "ENOSPC", "EEXIST", "EISDIR", "ENOTDIR", "EMFILE", "ENFILE", "ETIMEDOUT", "EROFS", "EIO"]);
 var safeCode = (error) => {
@@ -21151,6 +21170,12 @@ async function ensureSupervisor(ctx, examId) {
   }
   return { supervisor };
 }
+async function settleCancel(ctx, examId) {
+  const launched = await ensureSupervisor(ctx, examId).catch((error) => ({ failed: safeCode(error) }));
+  if (!("failed" in launched)) return { state: "requested" };
+  const closed = await updateExam(ctx.stateDir, examId, (exam) => exam.phase === "reserved" && exam.cancelRequestedAt !== null ? { ...exam, phase: "cancelled", finishedAt: iso2(ctx), reason: "user_cancelled" } : exam);
+  return closed?.phase === "cancelled" ? { state: "closed" } : { state: "launch_failed", code: launched.failed };
+}
 async function runPracticeStart(ctx, options) {
   if (!options.confirm) return { status: "confirm_required" };
   const plan = isPracticeId(options.planId) ? await loadPlan(ctx.stateDir, options.planId) : null;
@@ -21170,6 +21195,7 @@ async function runPracticeStart(ctx, options) {
   if (outcome.status === "consent_required") {
     const late = await retestBlocked(ctx, plan);
     if (late !== null) return { status: late };
+    if (options.groupId !== void 0 && (await currentFor(ctx, plan)).fingerprint !== plan.fingerprint) return { status: "stale" };
   }
   if (outcome.status !== "started") return outcome;
   const group = plan.conditions.groupId;
@@ -21270,12 +21296,16 @@ async function runPracticeStatus(ctx, examId) {
   const doneCount = items.filter((item2) => item2.phase !== "registered" && item2.phase !== "delivered" && item2.phase !== "pending").length;
   const position = Math.min(total, doneCount + (active === null ? 0 : 1));
   const working = active !== null && (active.phase === "delivered" || Boolean(active.deliveredAt));
-  const text = expired ? `${label} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]} \xB7 ${ctx.lang === "ko" ? "\uC0C1\uC138 \uC131\uC801 \uB9CC\uB8CC" : "detailed results expired"}` : active === null ? `${label} \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `${label} \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `${label} \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
-  return { status: "ok", examId, ...examinee === "codex" ? {} : { examinee }, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item2) => ({ key: item2.key, round: item2.round ?? 1, phase: codeText(item2.phase), reason: codeText(item2.reason) })), text };
+  const stopped = await supervisorStopped(ctx, exam);
+  const text = expired ? `${label} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]} \xB7 ${ctx.lang === "ko" ? "\uC0C1\uC138 \uC131\uC801 \uB9CC\uB8CC" : "detailed results expired"}` : stopped ? `${label} \xB7 ${position}/${total} \xB7 ${ctx.lang === "ko" ? "\uAC10\uB3C5 \uD504\uB85C\uADF8\uB7A8 \uBA48\uCDA4" : "exam supervisor stopped"}` : active === null ? `${label} \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `${label} \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `${label} \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
+  return { status: "ok", examId, ...examinee === "codex" ? {} : { examinee }, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item2) => ({ key: item2.key, round: item2.round ?? 1, phase: codeText(item2.phase), reason: codeText(item2.reason) })), text, ...stopped ? { next: recoveryOf(exam, plan) } : {} };
 }
 async function runPracticeCancel(ctx, examId) {
   if (!isPracticeId(examId)) return { status: "missing" };
-  return { status: await requestCancel(ctx.stateDir, examId, iso2(ctx)) };
+  const status = await requestCancel(ctx.stateDir, examId, iso2(ctx));
+  if (status !== "requested" && status !== "finished") return { status };
+  const settled2 = await settleCancel(ctx, examId);
+  return settled2.state === "launch_failed" ? { status: "launch_failed", examId, code: settled2.code, next: { retry: `practice cancel ${examId}` } } : { status };
 }
 async function runPracticeResult(ctx, examId) {
   const exam = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
@@ -21287,7 +21317,8 @@ async function runPracticeResult(ctx, examId) {
     const until = summary === null ? null : expiryOf(summary.finishedAt);
     if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { examId: summary.examId, finishedAt: summary.finishedAt, tool: summary.tool, outcome: summary.outcome, examRulesVersion: summary.examRulesVersion, suiteVersion: summary.suiteVersion, summaryUntil: until.summaryUntil } };
     if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportReason(exam.reason) };
-    return { status: exam.phase === "done" || exam.phase === "cancelled" ? "missing_result" : "in_progress", phase: exam.phase };
+    if (exam.phase === "done" || exam.phase === "cancelled") return { status: "missing_result", phase: exam.phase };
+    return { status: "in_progress", phase: exam.phase, ...await supervisorStopped(ctx, exam) ? { next: recoveryOf(exam, await loadPlan(ctx.stateDir, exam.planId)) } : {} };
   }
   const expiry = expiryOf(result.finishedAt);
   if (expiry === null || Date.parse(expiry.summaryUntil) <= now) return { status: "missing" };
@@ -21408,9 +21439,9 @@ async function continueGroup(ctx, groupId, manual, acceptFor = null) {
   if (current === null) return;
   const index = await readPracticeIndex(ctx.stateDir);
   for (const row of current.rows) {
-    const waiting = row.status === "waiting_for_cleanup";
-    if (row.status !== "queued" && row.status !== "started" && row.status !== "launch_failed" && !(manual && waiting)) continue;
     const exam = index.exams.find((entry) => entry.planId === row.planId);
+    const resumable = row.status === "waiting_for_cleanup" || row.status === "stale" && exam !== void 0;
+    if (row.status !== "queued" && row.status !== "started" && row.status !== "launch_failed" && !(manual && resumable)) continue;
     if (exam && !ACTIVE_EXAM_PHASES.includes(exam.phase)) {
       await changeGroupRow(ctx, groupId, row, { status: exam.phase, examId: exam.examId });
       continue;
@@ -21453,8 +21484,10 @@ async function cancelGroup(ctx, groupId, tool, all) {
   if (lock === null) return { status: "locked" };
   const at = iso2(ctx);
   const cancellations = [];
+  let grading = [];
   try {
     const index = await readPracticeIndex(ctx.stateDir);
+    grading = index.exams.filter((exam) => exam.phase === "grading" && group.rows.some((row) => matches(row) && row.planId === exam.planId)).map((exam) => exam.examId);
     const finished = (row) => index.exams.some((exam) => exam.planId === row.planId && (exam.phase === "grading" || !ACTIVE_EXAM_PHASES.includes(exam.phase) && exam.phase !== "cancelled"));
     if (!await lock.held()) return { status: "locked" };
     const updated = await updateGroupRows(ctx.stateDir, groupId, (rows) => rows.map((row) => matches(row) && !finished(row) ? { ...row, status: "cancelled", reason: "user_cancelled" } : row));
@@ -21469,9 +21502,8 @@ async function cancelGroup(ctx, groupId, tool, all) {
   } finally {
     await lock.release();
   }
-  for (const entry of cancellations) {
-    if (entry.status === "requested" && entry.examId !== null) await ensureSupervisor(ctx, entry.examId).catch(() => void 0);
-  }
+  for (const entry of cancellations) if (entry.status === "requested" && entry.examId !== null) entry.status = (await settleCancel(ctx, entry.examId)).state;
+  for (const examId of grading) await ensureSupervisor(ctx, examId).catch(() => void 0);
   return { ...await writeGroupReport(ctx, groupId, false), cancellations };
 }
 async function writeGroupReport(ctx, groupId, open10) {
@@ -21494,8 +21526,9 @@ async function writeGroupReport(ctx, groupId, open10) {
   const opened = open10 ? await (ctx.hooks?.openReport ?? openInBrowser)(result.reportPath, ctx.environment?.platform ?? process.platform) : false;
   return { ...result, opened, ...open10 && !opened ? { notice: "report_unopened" } : {} };
 }
+var FINAL_ROW_STATUSES = ["cancelled", "unsupported", "stale", "superseded", "cost_cap_unenforceable", "cost_cap_unknown", "retest_already_used", "retest_source_not_done", "retest_source_expired", "retest_source_missing_result"];
 function nextFor(groupId, row, policyChecked) {
-  if (["cancelled", "unsupported", "stale", "superseded"].includes(row.status)) return null;
+  if (FINAL_ROW_STATUSES.includes(row.status)) return null;
   const command2 = `practice ${policyChecked ? "start" : "policy"} --group ${groupId} --tool ${row.tool} --confirm`;
   return policyChecked && row.status === "waiting_for_cleanup" && row.reason === "writer_exit_unconfirmed" ? `${command2} --accept-leftovers` : command2;
 }
@@ -21513,10 +21546,14 @@ async function buildPracticeReport(ctx, id) {
     try {
       const exam = index.exams.find((entry) => entry.examId === row.examId && entry.planId === row.planId) ?? index.exams.find((entry) => entry.planId === row.planId);
       const plan = await loadPlan(ctx.stateDir, row.planId);
+      const planless = plan === null && await loadPlan(ctx.stateDir, row.initialPlanId) === null;
       const next = group === null ? null : nextFor(group.groupId, row, plan?.conditions.policy.status === "checked");
-      const gone = exam === void 0 ? row.examId !== null || ["done", "unmeasured"].includes(row.status) : retentionOf(exam, ctx.nowMs()) === "gone";
+      const gone = exam === void 0 ? row.examId !== null || ["done", "unmeasured"].includes(row.status) || planless && !FINAL_ROW_STATUSES.includes(row.status) : retentionOf(exam, ctx.nowMs()) === "gone";
       if (gone) return { ...blank2, phase: "missing", reason: null };
-      if (exam === void 0) return { ...blank2, phase: reportCode(row.status), reason: reportReason(row.reason), next };
+      if (exam === void 0) {
+        const waitingFor = row.reason === "other_exam_running" ? activeExamId(index, groupId) : null;
+        return { ...blank2, phase: reportCode(row.status), reason: reportReason(row.reason), next, ...waitingFor === null ? {} : { waitingFor } };
+      }
       const examId = exam.examId;
       const status = await runPracticeStatus(ctx, examId);
       const result = await runPracticeResult(ctx, examId);
@@ -21526,7 +21563,9 @@ async function buildPracticeReport(ctx, id) {
       const cancelling = active && "cancelRequestedAt" in status && status.cancelRequestedAt !== null;
       const phase = result.status === "expired" ? "expired" : result.status === "missing" ? "missing" : cancelling ? "cancelling" : exam.phase;
       const cancelledEmpty = result.status === "missing_result" && exam.phase === "cancelled" && items.length === 0;
-      const reason = cancelledEmpty ? "user_cancelled" : result.status === "missing_result" || result.status === "missing" ? "missing_result" : result.status === "unmeasured" && "reason" in result ? result.reason ?? null : row.reason;
+      const stopped = await supervisorStopped(ctx, exam);
+      const recovery = recoveryOf(exam, plan);
+      const reason = stopped && row.status !== "launch_failed" ? row.status === "stale" ? "stale" : "supervisor_stopped" : cancelledEmpty ? "user_cancelled" : result.status === "missing_result" || result.status === "missing" ? "missing_result" : result.status === "unmeasured" && "reason" in result ? result.reason ?? null : row.reason;
       const summaryExpiry = result.status === "expired" && "summary" in result && result.summary !== void 0 ? expiryOf(result.summary.finishedAt) : null;
       const runs = Math.max(1, Math.min(plan?.conditions.runs ?? 1, 2));
       const done = items.filter((item2) => !["registered", "delivered", "pending"].includes(item2.phase)).length;
@@ -21551,8 +21590,8 @@ async function buildPracticeReport(ctx, id) {
         progress: expired ? null : { done: Math.min(done, 3 * runs), total: 3 * runs },
         // 진행 중인 문항의 응시 프로그램은 아직 도는 것이 정상이라 끝난 회차만 센다
         exitUnconfirmed: active ? 0 : items.filter(writerMayRemain).length,
-        // 진행 중인 회차는 감독자가 잇는다. 감독자를 띄우지 못한 행만 다시 시작 명령을 보인다
-        next: active && row.status === "launch_failed" ? next : null
+        // 진행 중인 회차는 감독자가 잇는다. 감독자를 띄우지 못했거나 끊긴 행만 명령을 보인다
+        next: stopped ? (row.status === "stale" ? void 0 : recovery.resume) ?? recovery.cancel : active && row.status === "launch_failed" ? next : null
       };
     } catch {
       return blank2;

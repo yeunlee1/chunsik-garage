@@ -29,6 +29,8 @@ export interface PracticeReportRow {
   exitUnconfirmed: number;
   /** 이 행을 이어 가는 다음 명령(사람이 부른다). 없으면 null */
   next: string | null;
+  /** 이 행이 끝나기를 기다리는 다른 회차(접수에 속하면 접수)의 번호. 기다릴 때만 있다 */
+  waitingFor?: string;
 }
 
 const states: Record<string, [string, string]> = {
@@ -85,8 +87,10 @@ const states: Record<string, [string, string]> = {
   earlier_writer_running: ["앞 도구의 응시 프로그램이 끝났는지 확인하지 못했습니다. 끝난 것이 확인되면 이어 갈 수 있습니다.", "Could not confirm that the earlier tool's exam program stopped. You can continue once it is confirmed."],
   other_exam_running: ["다른 회차가 끝나기를 기다립니다.", "Waiting for another exam to finish."],
   storage_busy: ["상태 저장소가 잠겨 있습니다.", "The state store is busy."],
+  locked: ["상태 저장소가 잠겨 있습니다.", "The state store is busy."],
   state_unknown: ["다른 회차의 상태를 알 수 없어 기다립니다.", "Waiting because another exam's state is unknown."],
   launch_failed: ["감독 프로그램을 띄우지 못했습니다.", "Could not start the exam supervisor."],
+  supervisor_stopped: ["감독 프로그램이 멈췄습니다.", "The exam supervisor stopped."],
   error: ["처리 중 오류가 났습니다.", "An error occurred."],
   stale: ["조건이 바뀌었습니다. 새 계획이 필요합니다.", "Conditions changed. Create a new plan."],
   superseded: ["새 계획으로 바뀌었습니다.", "Replaced by a newer plan."],
@@ -225,7 +229,11 @@ export function practiceReportHtml({ id, asOf, lang, rows }: { id: string; asOf:
     const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "응시 프로그램 종료 미확인 " + row.exitUnconfirmed + "문항" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
     // 앞 도구가 띄운 다른 프로그램이 남았을 수 있는 대기에서 보이는 명령은 그 위험을 받아들이고 잇는 명령이다
     const anyway = row.reason === "writer_exit_unconfirmed";
-    const next = row.next === null ? "" : "<p>" + (ko ? (anyway ? "그래도 이어 가기 " : "이어 가기 ") : anyway ? "Continue anyway with " : "Continue with ") + command(row.next) + "</p>";
+    const label = row.next?.startsWith("practice cancel ")
+      ? (row.phase === "cancelling" ? (ko ? "취소 끝내기 " : "Finish cancelling with ") : ko ? "취소하기 " : "Cancel with ")
+      : ko ? (anyway ? "그래도 이어 가기 " : "이어 가기 ") : anyway ? "Continue anyway with " : "Continue with ";
+    const next = row.next === null ? "" : "<p>" + label + command(row.next) + "</p>";
+    const waiting = row.waitingFor === undefined ? "" : "<p>" + (ko ? "기다리는 회차 " : "Waiting for ") + command(row.waitingFor) + "</p>";
     const roundName = (round: number) => ko ? "재시험 " + round + "회차" : "Retest " + round;
     const itemList = (views: readonly ItemView[]) => "<ul>" + views.map(item => "<li><span>" + esc(item.title) + "</span><strong>" +
       (item.total === null ? esc(item.status) : esc(String(item.total)) + " / " + item.max.total) + "</strong></li>").join("") + "</ul>";
@@ -246,7 +254,7 @@ export function practiceReportHtml({ id, asOf, lang, rows }: { id: string; asOf:
     const runsOf = (comparison: Comparison | undefined) => comparison === undefined ? "" : '<ul class="runs">' + comparison.runs.map(run => "<li><span>" +
       esc((run.examId === row.examId ? roundName(run.round) : ko ? "원시험" : "Original exam") + " · " + new Date(run.finishedAt).toLocaleDateString(lang)) + "</span><strong>" +
       (run.total === null ? (ko ? "총점 없음" : "No total") : run.total + " / 100") + "</strong></li>").join("") + "</ul>";
-    const content = (comparison: Comparison | undefined) => headOf(comparison) + (count ? '<p>' + esc(count) + '</p>' : '') + (progress ? '<p>' + esc(progress) + '</p>' : '') + reason + exit + next + runsOf(comparison) +
+    const content = (comparison: Comparison | undefined) => headOf(comparison) + (count ? '<p>' + esc(count) + '</p>' : '') + (progress ? '<p>' + esc(progress) + '</p>' : '') + reason + waiting + exit + next + runsOf(comparison) +
       (items ? '<details><summary>' + (ko ? "문항별 결과" : "Item results") + '</summary>' + items + '<p>' + esc(usage) + '</p></details>' : '');
     // 원시험의 자세한 성적은 재시험보다 먼저 만료된다. 열어 둔 화면도 그때부터 원시험 점수와 그 점수로 낸 중앙값을 뺀다
     const original = row.comparison?.runs.find(run => run.examId !== row.examId);

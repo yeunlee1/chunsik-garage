@@ -300,11 +300,11 @@ export const WORK_COPY: Texts<WorkCopy> = {
     },
     rewritten: {
       overwritten: {
-        apply: "Another program wrote {path} again after the change. Check it with aq tune verify.",
+        apply: "Another program wrote {path} again after the change. Check it with aq tune verify {work}.",
         undo: "Another program wrote {path} again after the undo. Check the current settings.",
       },
       unread: {
-        apply: "{path} was changed but could not be read again right after, so whether the change is still in place was not checked. Check it with aq tune verify in a moment.",
+        apply: "{path} was changed but could not be read again right after, so whether the change is still in place was not checked. In a moment, check it with aq tune verify {work}.",
         undo: "{path} was changed back but could not be read again right after, so whether that is still in place was not checked. Check the current settings in a moment.",
       },
     },
@@ -359,11 +359,11 @@ export const WORK_COPY: Texts<WorkCopy> = {
     },
     rewritten: {
       overwritten: {
-        apply: "{path}를 바꾼 뒤 다른 프로그램이 다시 썼습니다. aq tune verify로 확인하세요.",
+        apply: "{path}를 바꾼 뒤 다른 프로그램이 다시 썼습니다. aq tune verify {work} 명령으로 확인하세요.",
         undo: "{path}를 되돌린 뒤 다른 프로그램이 다시 썼습니다. 지금 설정을 확인하세요.",
       },
       unread: {
-        apply: "{path}를 바꿨지만 바로 다시 읽지 못해 그대로인지 보지 못했습니다. 잠시 뒤 aq tune verify로 확인하세요.",
+        apply: "{path}를 바꿨지만 바로 다시 읽지 못해 그대로인지 보지 못했습니다. 잠시 뒤 aq tune verify {work} 명령으로 확인하세요.",
         undo: "{path}를 되돌렸지만 바로 다시 읽지 못해 그대로인지 보지 못했습니다. 잠시 뒤 지금 설정을 확인하세요.",
       },
     },
@@ -407,10 +407,10 @@ export function workItemText(item: WorkItem, kind: TuneWork["kind"], lang: Lang)
   }
 }
 
-export function workNoticeText(notice: WorkNotice, kind: TuneWork["kind"], lang: Lang): string {
+export function workNoticeText(notice: WorkNotice, { kind, workId }: Pick<TuneWork, "kind" | "workId">, lang: Lang): string {
   const { notices: lines, rewritten } = WORK_COPY[lang];
   if (notice.kind === "reconciled") return fill(lines.reconciled, { count: notice.count });
-  if (notice.kind === "overwritten" || notice.kind === "unread") return fill(rewritten[notice.kind][kind], { path: notice.path });
+  if (notice.kind === "overwritten" || notice.kind === "unread") return fill(rewritten[notice.kind][kind], { path: notice.path, work: workId });
   if (notice.kind === "record-unsaved") return fill(lines["record-unsaved"], { code: notice.code });
   if (notice.kind === "unjudged") return fill(lines.unjudged, { tool: TOOL_NAMES[notice.tool][lang], paths: pathList(notice.paths, lang) });
   if (notice.kind === "other-home") return fill(lines["other-home"], { tool: TOOL_NAMES[notice.tool][lang], path: notice.path });

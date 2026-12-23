@@ -113,16 +113,17 @@ describe("설정 글의 이름(6단계 1부 구현 검증)", () => {
 });
 
 describe("되돌리기의 문장", () => {
-  it("되돌리기에서 나올 수 있는 까닭과 알림은 계획·적용·확인을 다시 하라고 하지 않는다. 적용의 문장은 그대로다", () => {
+  it("되돌리기에서 나올 수 있는 까닭과 알림은 계획·적용·확인을 다시 하라고 하지 않는다. 적용의 문장은 그대로고, 확인하라는 명령에는 그 작업의 번호를 적는다", () => {
     const REASONS = ["unreadable", "record-unsaved", "changed-before-write", "overwritten", "changed-after-write", "already-set", "changed-since-apply", "not-written", "interrupted", ...BLOCKS];
+    const [undo, apply] = [{ kind: "undo", workId: "20261112T000000Z-0000ff" }, { kind: "apply", workId: "20261112T000000Z-0000ff" }] as const;
     const NOTICES = [{ kind: "overwritten", path: FILE }, { kind: "unread", path: FILE }, { kind: "record-unsaved", code: "EBUSY" }, { kind: "reconciled", count: 1 }, { kind: "new-session" }, { kind: "restart-codex" }] as const;
     const did = (reason: string, kind: TuneWork["kind"], lang: "en" | "ko") =>
       workItemText({ ...item(), state: (BLOCKS as readonly string[]).includes(reason) ? "rejected" : "not_applied", reason, before: { present: false }, after: { present: true, value: "off" } }, kind, lang);
     for (const [lang, wrong] of [["ko", /계획하|다시 적용|aq tune (plan|apply|verify)/], ["en", /[Pp]lan again|[Aa]pply it again|aq tune (plan|apply|verify)/]] as const) {
       for (const reason of REASONS) expect(did(reason, "undo", lang), `${lang} ${reason}`).not.toMatch(wrong);
-      for (const notice of NOTICES) expect(workNoticeText(notice, "undo", lang), `${lang} ${notice.kind}`).not.toMatch(wrong);
+      for (const notice of NOTICES) expect(workNoticeText(notice, undo, lang), `${lang} ${notice.kind}`).not.toMatch(wrong);
       for (const reason of ["changed-before-write", "overwritten"]) expect(did(reason, "apply", lang)).toMatch(wrong);
-      expect(NOTICES.slice(0, 2).map((notice) => wrong.test(workNoticeText(notice, "apply", lang)))).toEqual([true, true]);
+      for (const notice of NOTICES.slice(0, 2)) expect(workNoticeText(notice, apply, lang)).toContain(`aq tune verify ${apply.workId}`);
     }
   });
 });
@@ -137,7 +138,7 @@ describe("실행 알림의 문장", () => {
   it("읽지 못한 것은 자리를 셋까지 적고 나머지는 수로 적는다. 점검 결과에 나온다는 말은 기록에만 한다", () => {
     const paths = ["/a", "/b", "/c", "/d", "/e"];
     const plan = (count: number, lang: "en" | "ko") => tuneNoticeText({ kind: "setup_unread", tool: "codex", paths: paths.slice(0, count) }, lang);
-    const verify = (count: number, lang: "en" | "ko") => workNoticeText({ kind: "unjudged", tool: "gemini", paths: paths.slice(0, count) }, "apply", lang);
+    const verify = (count: number, lang: "en" | "ko") => workNoticeText({ kind: "unjudged", tool: "gemini", paths: paths.slice(0, count) }, { kind: "apply", workId: "w" }, lang);
     expect(plan(3, "ko")).toBe("Codex의 셋팅 가운데 없거나 읽지 못한 것이 있어(/a, /b, /c) 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 읽을 수 있게 되면 다시 계획하세요.");
     expect(plan(4, "en")).toBe("Codex: some setup is missing or could not be read (/a, /b, /c and 1 more), so unused ones may be missing from this plan. Plan again once it can be read.");
     expect(verify(5, "ko")).toBe("Gemini CLI의 기록이나 셋팅 가운데 읽지 못한 것이 있어(/a, /b, /c 외 2개) 다른 설정 층에서도 꺼져 있는지 보지 못했습니다. 읽을 수 있게 되면 다시 확인하세요.");

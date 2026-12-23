@@ -23150,11 +23150,11 @@ var WORK_COPY = {
     },
     rewritten: {
       overwritten: {
-        apply: "Another program wrote {path} again after the change. Check it with aq tune verify.",
+        apply: "Another program wrote {path} again after the change. Check it with aq tune verify {work}.",
         undo: "Another program wrote {path} again after the undo. Check the current settings."
       },
       unread: {
-        apply: "{path} was changed but could not be read again right after, so whether the change is still in place was not checked. Check it with aq tune verify in a moment.",
+        apply: "{path} was changed but could not be read again right after, so whether the change is still in place was not checked. In a moment, check it with aq tune verify {work}.",
         undo: "{path} was changed back but could not be read again right after, so whether that is still in place was not checked. Check the current settings in a moment."
       }
     },
@@ -23209,11 +23209,11 @@ var WORK_COPY = {
     },
     rewritten: {
       overwritten: {
-        apply: "{path}\uB97C \uBC14\uAFBC \uB4A4 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC774 \uB2E4\uC2DC \uC37C\uC2B5\uB2C8\uB2E4. aq tune verify\uB85C \uD655\uC778\uD558\uC138\uC694.",
+        apply: "{path}\uB97C \uBC14\uAFBC \uB4A4 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC774 \uB2E4\uC2DC \uC37C\uC2B5\uB2C8\uB2E4. aq tune verify {work} \uBA85\uB839\uC73C\uB85C \uD655\uC778\uD558\uC138\uC694.",
         undo: "{path}\uB97C \uB418\uB3CC\uB9B0 \uB4A4 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC774 \uB2E4\uC2DC \uC37C\uC2B5\uB2C8\uB2E4. \uC9C0\uAE08 \uC124\uC815\uC744 \uD655\uC778\uD558\uC138\uC694."
       },
       unread: {
-        apply: "{path}\uB97C \uBC14\uAFE8\uC9C0\uB9CC \uBC14\uB85C \uB2E4\uC2DC \uC77D\uC9C0 \uBABB\uD574 \uADF8\uB300\uB85C\uC778\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 aq tune verify\uB85C \uD655\uC778\uD558\uC138\uC694.",
+        apply: "{path}\uB97C \uBC14\uAFE8\uC9C0\uB9CC \uBC14\uB85C \uB2E4\uC2DC \uC77D\uC9C0 \uBABB\uD574 \uADF8\uB300\uB85C\uC778\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 aq tune verify {work} \uBA85\uB839\uC73C\uB85C \uD655\uC778\uD558\uC138\uC694.",
         undo: "{path}\uB97C \uB418\uB3CC\uB838\uC9C0\uB9CC \uBC14\uB85C \uB2E4\uC2DC \uC77D\uC9C0 \uBABB\uD574 \uADF8\uB300\uB85C\uC778\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uC9C0\uAE08 \uC124\uC815\uC744 \uD655\uC778\uD558\uC138\uC694."
       }
     },
@@ -23253,10 +23253,10 @@ function workItemText(item2, kind, lang) {
       return copy2.unknown;
   }
 }
-function workNoticeText(notice, kind, lang) {
+function workNoticeText(notice, { kind, workId }, lang) {
   const { notices: lines2, rewritten } = WORK_COPY[lang];
   if (notice.kind === "reconciled") return fill(lines2.reconciled, { count: notice.count });
-  if (notice.kind === "overwritten" || notice.kind === "unread") return fill(rewritten[notice.kind][kind], { path: notice.path });
+  if (notice.kind === "overwritten" || notice.kind === "unread") return fill(rewritten[notice.kind][kind], { path: notice.path, work: workId });
   if (notice.kind === "record-unsaved") return fill(lines2["record-unsaved"], { code: notice.code });
   if (notice.kind === "unjudged") return fill(lines2.unjudged, { tool: TOOL_NAMES[notice.tool][lang], paths: pathList(notice.paths, lang) });
   if (notice.kind === "other-home") return fill(lines2["other-home"], { tool: TOOL_NAMES[notice.tool][lang], path: notice.path });
@@ -23868,7 +23868,7 @@ function noticesOf(work, engine, reconciled) {
 }
 function outcomeOf(options, started, work, notices2) {
   const now = options.now ?? Date.now;
-  const text = { items: Object.fromEntries(work.items.map((item2) => [item2.id, workItemText(item2, work.kind, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, work.kind, options.lang)) };
+  const text = { items: Object.fromEntries(work.items.map((item2) => [item2.id, workItemText(item2, work.kind, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, work, options.lang)) };
   return { work, run: { durationMs: now() - started, notices: notices2, text } };
 }
 async function runTuneApply(options) {
@@ -23988,7 +23988,7 @@ async function runTuneVerify(options) {
     if (attributionUnknown) notices2.push({ kind: "practice-unknown" });
     notices2.push(...unreadNotices(unknown));
     for (const [tool, path] of elsewhere) notices2.push({ kind: "other-home", tool, path });
-    const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, target.kind, options.lang)) };
+    const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, target, options.lang)) };
     return { work: target, run: { durationMs: now() - started, results, notices: notices2, text } };
   });
 }

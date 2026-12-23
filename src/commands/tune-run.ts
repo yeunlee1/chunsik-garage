@@ -105,7 +105,7 @@ function noticesOf(work: TuneWork, engine: readonly EngineNotice[], reconciled: 
 
 function outcomeOf(options: TuneRunOptions, started: number, work: TuneWork, notices: WorkNotice[]): TuneWorkOutcome {
   const now = options.now ?? Date.now;
-  const text = { items: Object.fromEntries(work.items.map((item) => [item.id, workItemText(item, work.kind, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, work.kind, options.lang)) };
+  const text = { items: Object.fromEntries(work.items.map((item) => [item.id, workItemText(item, work.kind, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, work, options.lang)) };
   return { work, run: { durationMs: now() - started, notices, text } };
 }
 
@@ -256,7 +256,7 @@ export async function runTuneVerify(options: TuneRunOptions & { workId: string }
     if (attributionUnknown) notices.push({ kind: "practice-unknown" });
     notices.push(...unreadNotices(unknown));
     for (const [tool, path] of elsewhere) notices.push({ kind: "other-home", tool, path });
-    const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, target.kind, options.lang)) };
+    const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, target, options.lang)) };
     return { work: target, run: { durationMs: now() - started, results, notices, text } };
   });
 }

@@ -23099,6 +23099,7 @@ var TUNE_COPY = {
       tied: "If you still want it off, change it yourself as described above.",
       undo: "Change it back yourself to the value before the apply."
     },
+    skillByName: "It may also be turned on in your user settings under the name in its SKILL.md.",
     notices: {
       not_saved: "This plan was not saved, so it cannot be applied. To apply it, run aq tune plan again without --no-save.",
       plan_unsaved: "The plan could not be written to the state folder ({code}), so it cannot be applied.",
@@ -23152,6 +23153,7 @@ var TUNE_COPY = {
       tied: "\uADF8\uB798\uB3C4 \uB044\uB824\uBA74 \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
       undo: "\uC801\uC6A9\uD558\uAE30 \uC804 \uAC12\uC73C\uB85C \uC9C1\uC811 \uB418\uB3CC\uB9AC\uC138\uC694."
     },
+    skillByName: "\uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0 SKILL.md\uC758 \uC774\uB984\uC73C\uB85C \uCF1C \uB450\uC5C8\uC744 \uC218\uB3C4 \uC788\uC2B5\uB2C8\uB2E4.",
     notices: {
       not_saved: "\uC800\uC7A5\uD558\uC9C0 \uC54A\uC740 \uACC4\uD68D\uC774\uB77C \uC801\uC6A9\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. \uC801\uC6A9\uD558\uB824\uBA74 --no-save \uC5C6\uC774 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       plan_unsaved: "\uC0C1\uD0DC \uD3F4\uB354\uC5D0 \uACC4\uD68D\uC744 \uC4F0\uC9C0 \uBABB\uD574({code}) \uC801\uC6A9\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.",
@@ -23196,10 +23198,12 @@ function keyText(key) {
 }
 var BY_HAND = { "file-unreadable": "unreadable", "on-elsewhere": "elsewhere", "tied-elsewhere": "tied" };
 function blockedText(block, key, tool, kind, lang) {
-  const { blocked, byHand } = TUNE_COPY[lang];
+  const { blocked, byHand, skillByName } = TUNE_COPY[lang];
   const parent = key.kind === "toml-table-key" ? "mcp_servers" : key.parent;
   const reason = fill(blocked[block], { tool: TOOL_NAMES[tool][lang], parent, key: keyText(key) });
-  return `${reason} ${byHand[kind === "undo" ? "undo" : BY_HAND[block] ?? "apply"]}`;
+  if (kind === "undo") return `${reason} ${byHand.undo}`;
+  const how = byHand[BY_HAND[block] ?? "apply"];
+  return block === "on-elsewhere" && parent === "skillOverrides" ? `${reason} ${how} ${skillByName}` : `${reason} ${how}`;
 }
 function tuneItemText(item2, lang) {
   const copy2 = TUNE_COPY[lang];

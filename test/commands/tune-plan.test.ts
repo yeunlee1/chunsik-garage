@@ -289,8 +289,9 @@ describe("네 단위의 후보가 모두 있는 홈", () => {
     await put(join(proj, ".claude", "settings.json"), '{"skillOverrides":{"idle":"on"},"enabledPlugins":{"pack@skills-dir":true}}');
     const { plan: planned, run } = await plan();
     expect(blocks(planned)).toEqual([[A1, "off", "on-elsewhere"], [A2, false, "on-elsewhere"], B3, B4]);
-    const byHand = "Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.";
-    expect(run.text.items[A1]).toMatchObject({ blocked: `Another setting turns this on, so it stays on even when your user settings turn it off, and it is not changed automatically. ${byHand}`, undo: null });
+    const byHand = "Another setting turns this on, so it stays on even when your user settings turn it off, and it is not changed automatically. Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.";
+    expect(run.text.items[A1]).toMatchObject({ blocked: `${byHand} It may also be turned on in your user settings under the name in its SKILL.md.`, undo: null });
+    expect(run.text.items[A2]).toMatchObject({ blocked: byHand, undo: null });
     // 기본이 꺼짐인 플러그인을 프로젝트의 설정만 켰다. 사용자 설정에는 아무 값도 없다
     await put(settings, "{}");
     const pack = join(skills(), "pack", ".claude-plugin", "plugin.json");

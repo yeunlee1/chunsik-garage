@@ -23,6 +23,8 @@ interface TuneCopy {
   blocked: Record<TuneBlock, string>;
   /** 직접 고치는 법. 바꾸는 법은 계획에 적혀 있지만, 되돌리기에서 그대로 하라고 하면 다시 끄라는 말이 된다 */
   byHand: { apply: string; unreadable: string; elsewhere: string; tied: string; undo: string };
+  /** 다른 설정이 켜 둔 스킬에만 잇는 말. 스킬은 폴더의 이름과 SKILL.md의 이름 어느 쪽으로도 켤 수 있다 */
+  skillByName: string;
   notices: Record<TuneRunNotice["kind"], string>;
   /** 읽지 못한 것의 경로나 이름을 앞의 몇 개만 적고 나머지를 세는 말 */
   morePaths: string;
@@ -68,6 +70,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       tied: "If you still want it off, change it yourself as described above.",
       undo: "Change it back yourself to the value before the apply.",
     },
+    skillByName: "It may also be turned on in your user settings under the name in its SKILL.md.",
     notices: {
       not_saved: "This plan was not saved, so it cannot be applied. To apply it, run aq tune plan again without --no-save.",
       plan_unsaved: "The plan could not be written to the state folder ({code}), so it cannot be applied.",
@@ -121,6 +124,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       tied: "그래도 끄려면 위에 적은 대로 직접 바꾸세요.",
       undo: "적용하기 전 값으로 직접 되돌리세요.",
     },
+    skillByName: "사용자 설정에 SKILL.md의 이름으로 켜 두었을 수도 있습니다.",
     notices: {
       not_saved: "저장하지 않은 계획이라 적용할 수 없습니다. 적용하려면 --no-save 없이 다시 계획하세요.",
       plan_unsaved: "상태 폴더에 계획을 쓰지 못해({code}) 적용할 수 없습니다.",
@@ -187,10 +191,12 @@ const BY_HAND: Partial<Record<TuneBlock, Exclude<keyof TuneCopy["byHand"], "undo
 
 /** 자동으로 고칠 수 없는 까닭의 문장. 계획 항목과 작업 기록의 거절된 항목이 같이 쓴다 */
 function blockedText(block: TuneBlock, key: TuneKey, tool: TuneItem["tool"], kind: TuneWork["kind"], lang: Lang): string {
-  const { blocked, byHand } = TUNE_COPY[lang];
+  const { blocked, byHand, skillByName } = TUNE_COPY[lang];
   const parent = key.kind === "toml-table-key" ? "mcp_servers" : key.parent;
   const reason = fill(blocked[block], { tool: TOOL_NAMES[tool][lang], parent, key: keyText(key) });
-  return `${reason} ${byHand[kind === "undo" ? "undo" : (BY_HAND[block] ?? "apply")]}`;
+  if (kind === "undo") return `${reason} ${byHand.undo}`;
+  const how = byHand[BY_HAND[block] ?? "apply"];
+  return block === "on-elsewhere" && parent === "skillOverrides" ? `${reason} ${how} ${skillByName}` : `${reason} ${how}`;
 }
 
 export function tuneItemText(item: TuneItem, lang: Lang): TuneItemText {

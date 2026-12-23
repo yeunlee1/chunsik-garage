@@ -57,13 +57,16 @@ describe("항목의 문장", () => {
   });
 
   it("사용자 설정에서 꺼도 꺼지지 않는 것은 켠 곳을, 다른 플러그인까지 영향을 받는 것은 그 영향을 말한다", () => {
-    const blocked = (block: TuneBlock) => [tuneItemText(item({ blocked: block }), "ko").blocked, tuneItemText(item({ blocked: block }), "en").blocked];
-    expect(blocked("on-elsewhere")).toEqual([
+    const blocked = (block: TuneBlock, input: Partial<TuneItem> = {}) => [tuneItemText(item({ ...input, blocked: block }), "ko").blocked, tuneItemText(item({ ...input, blocked: block }), "en").blocked];
+    const plugin: Partial<TuneItem> = { unit: "A2", target: "p@m", key: { kind: "json-entry", parent: "enabledPlugins", name: "p@m" }, next: false, impact: { unit: "A2", skills: 3 } };
+    const elsewhere = [
       "다른 설정이 켜고 있어서 사용자 설정에서 꺼도 그대로 켜져 있으므로 자동으로 고치지 않습니다. 켠 곳에서 직접 끄세요. 대개 프로젝트의 .claude/settings.json이나 .claude/settings.local.json입니다.",
       "Another setting turns this on, so it stays on even when your user settings turn it off, and it is not changed automatically. Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.",
-    ]);
+    ];
+    expect(blocked("on-elsewhere", plugin)).toEqual(elsewhere);
+    // 스킬은 폴더의 이름과 다른 이름으로도 켤 수 있다. 플러그인에는 그런 이름이 없다(짝 13차)
+    expect(blocked("on-elsewhere")).toEqual([`${elsewhere[0]} 사용자 설정에 SKILL.md의 이름으로 켜 두었을 수도 있습니다.`, `${elsewhere[1]} It may also be turned on in your user settings under the name in its SKILL.md.`]);
     // 꺼지는 곳이 없으므로 함께 꺼진다고 하지 않는다. 이미 그 값이면 바꾼다고 하지 않는다(짝 12차)
-    const plugin: Partial<TuneItem> = { unit: "A2", target: "p@m", key: { kind: "json-entry", parent: "enabledPlugins", name: "p@m" }, next: false, impact: { unit: "A2", skills: 3 } };
     const shown = (input: Partial<TuneItem>, lang: "ko" | "en") => { const { change, impact } = tuneItemText(item({ blocked: "on-elsewhere", ...input }), lang); return [change, impact]; };
     expect(shown({ current: "off" }, "ko")).toEqual([`${FILE}의 skillOverrides에서 이름 "idle"의 값은 이미 "off"입니다.`, "사용자 설정에서 꺼도 꺼지는 곳이 없습니다."]);
     expect(shown({ current: "off" }, "en")).toEqual([`In ${FILE}, "idle" under skillOverrides is already "off".`, "Turning it off in your user settings turns nothing off."]);

@@ -78,6 +78,11 @@ describe("Codex가 읽은 SKILL.md", () => {
       ["이름 없는 스킬을 읽음", NAMELESS, { command: read(at("reply")), output: NAMELESS }, 1],
       ["이름 없는 스킬을 다른 문서와 함께 읽음", NAMELESS, { command: `Get-Content '${stage}', '${at("reply")}'`, output: `${STAGE}${NAMELESS}` }, 1],
       ["이름 없는 스킬이지만 다른 문서만 읽음", NAMELESS, { command: either, output: STAGE }, 0],
+      // 읽는 방법을 몰라도 이름과 설명이 모두 그 스킬의 것이면 읽은 것이다. 이름만 같으면 다른 문서일 수 있다(짝 14차)
+      ["변수에 담아 읽음", REPLY, { command: `$f = '${at("reply")}'; if (Test-Path $f) { Get-Content -Raw $f }`, output: REPLY }, 1],
+      ["목록에 담아 차례로 읽음", REPLY, { command: `$files = @('${stage}', '${at("reply")}'); foreach ($f in $files) { Get-Content $f }`, output: `${STAGE}${REPLY}` }, 1],
+      ["직접 만든 함수로 읽음", REPLY, { command: `function show($p) { Get-Content $p -Encoding utf8 }\nshow '${at("reply")}'`, output: REPLY }, 1],
+      ["검사기에 넘기기만 하고 이름이 같은 다른 문서를 읽음", REPLY, { command: `python validate.py '${at("reply")}'; ${read(stage)}`, output: REPLY.replace("자료 정리", "다른 글") }, 0],
       // 이름을 적은 스킬의 머리말에는 이름이 나온다. 설명이 같아도 이름 없는 머리말은 그 파일의 것이 아니다
       ["설명이 같은 이름 없는 문서만 읽음", REPLY, { command: either, output: NAMELESS }, 0],
     ];

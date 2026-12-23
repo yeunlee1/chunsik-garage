@@ -309,7 +309,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       targetCreatedMs: folder.targetCreatedMs,
       readable: folder.readable,
       nameUnreadable: folder.nameUnreadable,
-      headerMark: folder.headerMark,
+      headerMarks: folder.headerMarks,
       ...usageOf(fields.recordNames.map((name) => claudeJson.skillUsage[name])),
     });
   };

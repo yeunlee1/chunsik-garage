@@ -190,7 +190,7 @@ export async function scanCodexSetup(input: CodexScanInput): Promise<CodexSetupF
         listed: enabled,
         readable: found.folder.readable,
         nameUnreadable: found.folder.nameUnreadable,
-        headerMark: found.folder.headerMark,
+        headerMarks: found.folder.headerMarks,
         managedFixed: false,
         hookProvided: false,
         usageLastUsedMs: null,

@@ -7,7 +7,7 @@ import { maxVersion } from "../common/version.ts";
 import type { CodexIdFallback } from "../types.ts";
 import { outerTypeOf } from "../common/outer-type.ts";
 import { canonicalDay, emptyDay, emptyToolCounts, type DayCell, type SessionKind, type SessionSummary, type TokenCounts, type ToolCounts } from "../types.ts";
-import { headerMark, parseFrontmatter } from "../../scan/skills.ts";
+import { headerMarks, parseFrontmatter, skillNameForm, type HeaderMarks } from "../../scan/skills.ts";
 
 /** 실행 층(item_completed)의 도구 종류와 그 공통 이름. 상태를 보는 종류는 결과와 오류를 낸다(설계 9.6) */
 export const EXEC_TOOLS: ReadonlyMap<string, { name: string; status: boolean }> = new Map([
@@ -41,14 +41,24 @@ const HIDDEN = /((?<!\\)\\+|`)([^\p{L}\p{N}._\\/-])/gu;
 const PATH_WINDOW = 4096;
 /** 다음 줄로 이은 명령(줄 끝의 역빗금, PowerShell은 빈칸 뒤의 억음 부호). 한 줄로 본다 */
 const LINE_CONTINUED = /(?:\\|(?<=\s)`)\r?\n/g;
-/** 명령 하나를 가르는 글자. 파이프 뒤의 명령도 따로 본다 */
-const COMMAND_BREAK = /;|&&|\|\||\||\n|&/g;
+/** 한 줄에서 마지막 명령의 앞부분. ;와 &, |가 명령을 가른다. 파이프 뒤의 명령도 따로 본다 */
+const EARLIER_COMMANDS = /^.*[;&|]/s;
+/** 주석의 시작(셸과 PowerShell). 낱말의 처음에 온 #부터 그 줄 끝까지는 돌지 않는다 */
+const COMMENT_START = /(?:^|[\s;|&()])#/;
 /**
- * 파일 글을 읽는 명령. 스킬 파일의 경로가 이 명령과 같은 마디에, 경로보다 앞에 나와야 연 것으로 본다. 경로를 찍기만 하거나(echo, Write-Output) 옮기거나 있는지만 보는 명령은 세지 않는다(짝 5차).
- * Codex가 스킬을 쓸 때 SKILL.md를 여는 흔한 꼴(cat, sed -n, head, Get-Content, type)과 코드 실행 도구 안의 파일 읽기 함수(readFile, readFileSync)를 담았다.
- * 경로를 변수에 먼저 담고 뒤에서 읽는 꼴과 파이썬 open() 같은 드문 꼴은 놓친다
+ * 파일 글을 읽는 명령과 함수. 경로보다 앞의 같은 마디에 있으면 그 파일을 연 것이다. Codex가 스킬을 쓸 때 SKILL.md를 여는 흔한 꼴(cat, sed -n, head, Get-Content, type)과
+ * 코드 실행 도구의 함수(readFile), PowerShell에서 부르는 닷넷 읽기([IO.File]::ReadAllText, 짝 14차), 파이썬·루비의 open()과 read()를 담았다
  */
-const READ_VERB = /(?:^|[\s"'(`=.])(?:cat|type|gc|get-content|sed|head|tail|less|more|nl|bat|awk|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile)(?=[\s"'`()]|$)/i;
+const READ_VERB =
+  /(?:^|[\s"'(`=.:])(?:(?:cat|tac|type|gc|get-content|sed|head|tail|less|more|nl|bat|batcat|awk|gawk|cut|iconv|perl|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile|readalltext|readalllines|readlines|readallbytes|opentext|openread|streamreader|file_get_contents)(?=[\s"'`()\]]|$)|(?:open|read)\()/i;
+/**
+ * 파일 글을 읽지 않는 것이 분명한 명령과 함수. 경로를 찍거나, 있는지·언제 것인지만 보거나, 견주거나, 옮기거나 쓰는 것이다(짝 5차). 읽는 이름과 함께 있으면 읽은 것이다(Write-Output (Get-Content …)).
+ * 변수에 담는 것($f = Get-Item …)은 뒤에서 읽을 수 있어 뺀다
+ */
+const NOT_READING =
+  /(?<![\w./\\$-]|=\s*(?:[$@]?\(\s*)?)(?:echo|printf|write-(?:output|host)|ls|dir|gci|(?:get|copy|move|remove|new)-item|get-(?:childitem|filehash)|stat|wc|(?:md5|sha\d*)sum|test|test-path|cp|copy|mv|move|rm|del|ln|mkdir|touch|chmod|tee|tee-object|(?:set|add)-content|out-file|diff|cmp|git)(?=["'`(\s]|$)(?!\s*=)|\[\s+(?:!\s*)?-\w\s|(?<!\w)(?:exists|isfile|stat|copy\w*|write\w*)(?:sync)?\(/i;
+/** 경로로 출력을 돌려 쓰는 꼴(cat … > 경로) */
+const WRITES_TO = /(?<![=-])>\s*[^\s"'`>]*$/;
 
 /**
  * 코드 실행 도구(custom_tool_call의 자유 글)는 명령을 코드의 글자 안에 적는다. 줄바꿈 같은 탈출 글자를 풀어야 명령이 갈린다. 역빗금 둘은 역빗금 하나다.
@@ -80,52 +90,77 @@ export function commandTextOf(raw: string): string {
   return ["cmd", "command", "input"].flatMap((key) => textOf(record[key]) ?? []).join("\n");
 }
 
+/** 명령 글에 적힌 스킬 파일 하나 */
+export interface SkillFileRef {
+  /** 스킬 폴더의 이름(견주는 꼴). SKILL.md만 적었으면 비어 있다 */
+  folder: string;
+  /** 깐 스킬의 자리와 맞춰 볼 자리들. 위쪽에 skills 폴더가 없으면 비어 있다 */
+  places: string[];
+  /** 읽는 명령에 적혔으면 true, 읽지 않는 것이 분명한 명령에만 적혔으면 false다. 둘 다 아니면 null이다(변수나 목록에 담아 뒤에서 읽기, 직접 만든 함수) */
+  read: boolean | null;
+}
+
+/** 폴더 이름과 머리말 이름을 견주는 꼴. 따옴표 글자는 명령마다 적는 법이 달라 뗀다 */
+const nameForm = (name: string): string => skillNameForm(name).replace(QUOTES, "").normalize("NFC");
+
 /**
- * SKILL.md 바로 앞의 글(before)에서 스킬 폴더의 자리를 낸다. 스킬 폴더 경로의 끝 셋을 작은 글자로 이은 것이고('.codex/skills/<이름>', 묶음 폴더 안이면 'skills/<묶음>/<이름>'), 위쪽 어딘가에 skills 폴더가 있어야 한다.
+ * SKILL.md 바로 앞의 글(before)에서 그 파일의 자리를 낸다. id는 적힌 경로로, 같은 파일을 두 번 적은 것을 가린다. 자리(places)는 스킬 폴더 경로의 끝 셋을 작은 글자로 이은 것이고('.codex/skills/<이름>', 묶음 폴더 안이면 'skills/<묶음>/<이름>'), 위쪽 어딘가에 skills 폴더가 있어야 한다.
  * 뒤의 둘은 경로 구분 사이에 있어 폴더 이름의 빈칸이나 괄호, 따옴표를 적는 법과 상관없이 분명하다. 따옴표가 있는 명령에서 맨 앞 것의 빈칸은 폴더 이름의 것일 수도 있고 거기서 경로가 시작할 수도 있어 둘 다 낸다.
  * 깐 스킬의 자리와 맞춰 보는 데만 쓰므로 틀린 쪽은 아무것과도 맞지 않는다(짝 12·13차)
  */
-function placesBefore(before: string): string[] {
+function fileBefore(before: string): { id: string; folder: string; places: string[] } | null {
   const separator = before.at(-1);
-  // SKILL.md 바로 앞은 경로 구분이어야 한다(xSKILL.md는 아니다)
-  if (separator !== "/" && separator !== "\\") return [];
+  // SKILL.md 바로 앞은 경로 구분이어야 한다. 다른 이름의 끝이면(xSKILL.md) 스킬 파일이 아니고, 이름만 적었으면 어느 폴더의 것인지 모른다
+  if (separator !== "/" && separator !== "\\") return /[\p{L}\p{N}_.-]$/u.test(before.slice(-2)) ? null : { id: "", folder: "", places: [] };
   // 가린 기호에서는 끊지 않으므로 안 쓰는 글자로 바꿔 두었다가 되돌린다. 역빗금 경로의 역빗금은 경로 구분으로 남긴다(억음 부호는 뒤에서 따옴표와 함께 뗀다)
   const text = before.replace(HIDDEN, (_, by: string, char: string) => (separator === "\\" ? by : "") + (char < "\x80" ? String.fromCharCode(0xe000 + char.charCodeAt(0)) : char));
   const started = (part: string): string => part.replace(BEFORE_PATH, "");
+  const plain = (part: string): string => part.replace(/[\ue000-\ue07f]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xe000)).replace(QUOTES, "").normalize("NFC").toLowerCase();
   const places = new Set<string>();
   // 따옴표가 없으면 끊는 글자(따옴표도 경로의 시작일 수 있다) 바로 뒤가 경로다. 있으면 그 글자가 폴더 이름의 것일 수 있어 앞의 글까지 함께 본다
-  for (const path of [started(text.replace(QUOTES, " ")), ...(before.search(QUOTES) === -1 ? [] : [text.replace(QUOTES, "")])]) {
-    const parts = path.split(/[\\/]+/).slice(0, -1);
+  const paths = [started(text.replace(QUOTES, " ")), ...(before.search(QUOTES) === -1 ? [] : [text.replace(QUOTES, "")])].map((path) => path.split(/[\\/]+/).slice(0, -1));
+  for (const parts of paths) {
     if (parts.length < 3 || !parts.slice(0, -1).some((part) => started(part).toLowerCase() === "skills")) continue;
     const [first, ...rest] = parts.slice(-3) as [string, string, string];
     for (const top of parts.length > 3 ? [started(first), first] : [started(first)]) places.add([top, ...rest].join("/"));
   }
-  return [...places].map((place) => place.replace(/[\ue000-\ue07f]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xe000)).replace(QUOTES, "").normalize("NFC").toLowerCase());
+  const parts = paths.at(-1)!;
+  const folder = nameForm(plain(parts.length > 1 ? parts.at(-1)! : started(parts[0] ?? "")));
+  const found = [...new Set([...places].map(plain))];
+  return { id: [plain(paths[0]!.join("/")), ...found].join("\n"), folder, places: found };
 }
 
 /**
- * 명령 글에서 읽는 스킬 파일의 자리(placesBefore). core/stage.ts의 codexSkillPlace와 같은 꼴이다. 한 명령에 같은 자리가 여럿이어도 한 번이다(짝 5·6차).
- * 읽는 명령이 같은 마디에 경로보다 앞에 있어야 한다. 따옴표로 감싼 경로면 여는 따옴표 앞도 본다(감싼 폴더 이름의 ;나 &는 명령을 가르지 않는다)
+ * 명령 글에 적힌 스킬 파일들. 자리는 core/stage.ts의 codexSkillPlace와 같은 꼴이다. 같은 파일이 여럿이어도 하나고, 주석에 적힌 것은 넣지 않는다(짝 5·6·14차).
+ * 읽는 명령에 적혔는지는 경로보다 앞의 같은 마디로 가린다. 따옴표로 감싼 경로면 여는 따옴표 앞도 본다(감싼 폴더 이름의 ;나 &는 명령을 가르지 않는다)
  */
-export function skillFilePlaces(text: string): string[] {
+export function skillFiles(text: string): SkillFileRef[] {
   if (!/skill\.md/i.test(text)) return [];
   const command = text.replace(LINE_CONTINUED, " ");
-  const reads = (from: number): boolean => {
-    // 경로 앞에서 닫힌 따옴표 안의 구분 글자(sed -n '1,120p;120q')와 가린 구분 글자(R\&D)는 명령을 가르지 않는다
-    const before = command.slice(0, from).replace(/[\\`][;&|]|'[^'\n]*'|"[^"\n]*"/g, (text) => text.replace(/[;&|]/g, " "));
-    let start = 0;
-    for (const brk of before.matchAll(COMMAND_BREAK)) start = brk.index! + brk[0].length;
-    return READ_VERB.test(before.slice(start));
+  /** from 앞의 같은 마디. 그 줄에서 앞서 주석이 시작됐으면 null이다 */
+  const clauseBefore = (from: number): string | null => {
+    // 경로 앞에서 닫힌 따옴표 안의 구분 글자(sed -n '1,120p;120q')와 가린 구분 글자(R\&D)는 명령을 가르지 않는다. 주석 글자도 같다
+    const line = command.slice(command.lastIndexOf("\n", from - 1) + 1, from).replace(/[\\`][;&|#]|'[^']*'|"[^"]*"/g, (text) => text.replace(/[;&|#]/g, " "));
+    return COMMENT_START.test(line) ? null : line.replace(EARLIER_COMMANDS, "");
   };
-  const places = new Set<string>();
+  const files = new Map<string, SkillFileRef>();
   for (const { index: at, 0: file } of command.matchAll(SKILL_MD)) {
-    const found = placesBefore(command.slice(Math.max(0, at - PATH_WINDOW), at));
-    if (found.length === 0) continue;
+    const found = fileBefore(command.slice(Math.max(0, at - PATH_WINDOW), at));
+    if (found === null) continue;
+    const { id, folder, places } = found;
+    const known = files.get(id);
+    // 읽은 것이 분명한 파일과 견줄 자리가 없는 파일은 다시 볼 것이 없다
+    if (known !== undefined && (known.read === true || places.length === 0)) continue;
     const quote = /^\\?["'`]/.exec(command.slice(at + file.length, at + file.length + 2))?.[0];
     const open = quote === undefined ? -1 : command.lastIndexOf(quote, at - 1);
-    if (reads(at) || (open !== -1 && reads(open))) for (const place of found) places.add(place);
+    const clauses = (open === -1 ? [at] : [at, open]).map(clauseBefore).filter((clause) => clause !== null);
+    if (clauses.length === 0) continue;
+    const said = (verb: RegExp): boolean => clauses.some((clause) => verb.test(clause));
+    const read = said(WRITES_TO) ? false : said(READ_VERB) ? true : said(NOT_READING) ? false : null;
+    // 한 번이라도 읽은 것이 앞선다. 모르는 것은 읽지 않는 것보다 앞선다
+    if (known === undefined || known.read === false || read === true) files.set(id, { folder, places, read });
   }
-  return [...places];
+  return [...files.values()];
 }
 
 /** 실행 결과의 글. 글(옛 꼴의 {output} JSON 글이면 그 안)이거나 글 조각(text)의 배열이다 */
@@ -165,22 +200,22 @@ function fencedLines(lines: readonly string[]): boolean[] {
   return fenced;
 }
 
-/** 줄 앞의 번호(nl, cat -n, rg -n 꼴). 뒤의 빈칸 하나는 번호에 딸린 것일 수 있다 */
-const LINE_NUMBER = /^\s*L?\d+(?:[:|]|\t)/;
+/** 줄 앞의 번호(nl, cat -n, rg -n, awk의 NR 꼴). 빈 줄은 번호만 남는다. 뒤의 빈칸 하나는 번호에 딸린 것일 수 있다 */
+const LINE_NUMBER = /^\s*L?\d+(?:[:|\t ]|$)/;
 
 /**
  * 출력에 나온 스킬 머리말의 표지들. 줄 앞의 번호(nl, cat -n, rg -n 꼴)를 떼고, 닫힌 코드 울타리 밖에서 들여쓰지 않은 --- 줄로 시작하는 머리말을
- * 스캐너와 같은 해석기(scan/skills.ts의 parseFrontmatter, YAML 따옴표와 주석을 푼다)로 읽어, description 열쇠가 있는 머리말의 표지(headerMark. 이름이나, 이름이 없으면 설명 글의 지문)만 모은다.
+ * 스캐너와 같은 해석기(scan/skills.ts의 parseFrontmatter, YAML 따옴표와 주석을 푼다)로 읽어, description 열쇠가 있는 머리말의 표지 둘(headerMarks)만 모은다. 같은 머리말은 하나다.
  * 스킬 파일의 글이 실제로 모델에게 보였다는 근거다. 명령을 글로 찍기만 했거나, 다른 파일에서 경로를 찾기만 했거나, 읽기가 실패한 것은 머리말이 없다(짝 6차).
  * 표지를 함께 내는 것은 한 호출에 경로가 여럿일 때 어느 스킬의 머리말이 나왔는지 가르기 위해서다(짝 7차). 본문의 예시 줄은 머리말이 아니다(짝 8차).
  * 파일의 뒷부분만 읽거나 스킬 안을 검색한 것은 놓친다(그날 머리말까지 읽은 호출이 있으면 그날은 센다)
  */
-export function skillHeaderMarks(text: string): string[] {
+export function skillHeaders(text: string): HeaderMarks[] {
   const raw = text.split(/\r?\n/).map((line) => line.trimEnd());
   const bare = raw.map((line) => line.replace(LINE_NUMBER, ""));
   const lines = bare.map((line, at) => (line !== raw[at] ? line.replace(/^\s/, "") : line));
   const fenced = fencedLines(lines);
-  const marks = new Set<string>();
+  const found = new Map<string, HeaderMarks>();
   for (let index = 0; index < lines.length; index++) {
     if (fenced[index] || lines[index] !== "---") continue;
     // 첫 줄에 번호가 없으면 번호를 붙이지 않은 출력이다. 설명 글의 10:30 같은 앞머리를 번호로 떼지 않는다. 번호 뒤의 빈칸도 첫 줄에 있을 때만 뗀다(설명 글의 들여쓰기일 수 있다)
@@ -188,17 +223,38 @@ export function skillHeaderMarks(text: string): string[] {
     let close = index + 1;
     while (close < own.length && own[close]!.trim() !== "---") close++;
     if (close === own.length) continue;
-    const mark = headerMark(parseFrontmatter(own.slice(index, close + 1).join("\n")));
+    const marks = headerMarks(parseFrontmatter(own.slice(index, close + 1).join("\n")));
     // 머리말이 아니면 본문의 가로줄이다. 그 짝으로 본 줄이 다음 파일 머리말의 첫 줄일 수 있어 건너뛰지 않는다
-    if (mark === null) continue;
-    marks.add(mark);
+    if (marks === null) continue;
+    found.set(marks.whole, marks);
     index = close;
   }
-  return [...marks].sort();
+  return [...found.values()];
 }
 
 /** 읽은 스킬 파일 하나의 열쇠 글. 자리(끝 셋)와 출력에 나온 머리말의 표지를 잇는다. 지문으로만 남긴다 */
 export const skillReadKeyText = (place: string, mark: string): string => `${place}|${mark}`;
+
+/**
+ * 실행 호출 하나에서 읽은 스킬 파일의 열쇠 글들. 읽지 않은 것이 분명한 자리를 뺀 자리마다 출력에 나온 머리말의 표지를 잇는다.
+ * 어느 파일의 머리말인지 분명하면 이름만 잇는다. 그래야 설명을 고친 뒤에도 옛 기록이 맞는다. 읽는 명령에 적혔고, 적힌 파일과 나온 머리말의 수가 같고, 폴더 이름과 머리말 이름이 하나씩 모두 짝을 이루거나
+ * 하나씩만 남아 그 둘이 짝일 때다(이름을 폴더와 다르게 지은 스킬). 그 밖에는 읽지 않은 파일이 섞였을 수 있다(돌지 않은 갈래, 찾기만 한 명령, 실패한 읽기, 모르는 명령).
+ * 그때는 이름이 같은 다른 스킬의 머리말일 수 있어 설명까지 잇는다. 이름과 설명이 모두 깐 스킬과 같은 글이 나왔으면 읽는 방법을 몰라도 읽은 것이다.
+ * 어느 폴더의 것인지 모르게 적은 파일(SKILL.md만 적은 것, 폴더 이름 자리의 *나 변수)은 짝이 될 머리말이 없어 저절로 그렇게 된다(짝 14차)
+ */
+export function skillReadTexts(files: readonly SkillFileRef[], headers: readonly HeaderMarks[]): string[] {
+  const loneNames = headers.map(({ name }) => nameForm(name));
+  const loneFolders = files.map(({ folder }) => folder).filter((folder) => {
+    const at = loneNames.indexOf(folder);
+    if (at !== -1) loneNames.splice(at, 1);
+    return at === -1;
+  });
+  const clear = files.length === headers.length && loneFolders.length <= 1;
+  /** 이 머리말이 이 파일의 것인지 이름만으로 안다 */
+  const known = ({ folder, read }: SkillFileRef, name: string): boolean => read === true && clear && (loneFolders.length === 0 ? name === folder : folder === loneFolders[0] && name === loneNames[0]);
+  const texts = files.filter(({ read }) => read !== false).flatMap((file) => headers.flatMap(({ name, whole }) => file.places.map((place) => skillReadKeyText(place, known(file, nameForm(name)) ? name : whole))));
+  return [...new Set(texts)];
+}
 
 export const CODEX_PARSER_VERSION = 8;
 
@@ -300,8 +356,8 @@ export class CodexSessionParser {
   /** 지금 묶음(턴, 또는 턴 밖)에서 날짜마다 센 호출 층과 실행 층의 도구 수. 날짜를 몰라 세지 못한 줄은 넣지 않는다 */
   private readonly groupCalls = new Map<LocalDate, number>();
   private readonly groupExec = new Map<LocalDate, number>();
-  /** 스킬 파일을 읽는 것으로 보이는 실행 호출(call_id → 그 날짜와 자리). 출력에 스킬 머리말이 나와야 센다(짝 6차). 자리 글은 메모리에만 있고 요약에는 지문만 남는다 */
-  private readonly pendingSkillReads = new Map<string, { date: LocalDate; places: string[] }>();
+  /** 스킬 파일을 읽는 것으로 보이는 실행 호출(call_id → 그 날짜와 적힌 스킬 파일들). 출력에 스킬 머리말이 나와야 센다(짝 6차). 자리 글은 메모리에만 있고 요약에는 지문만 남는다 */
+  private readonly pendingSkillReads = new Map<string, { date: LocalDate; files: SkillFileRef[] }>();
   private readonly unknownItemTypes = nameRecord<number>();
   private instructionChars: { ascii: number; other: number } | null = null;
   /** 자기 기록의 지문(이어받아 뺀 것도 넣는다. 손자 세션이 같은 앞부분을 다시 이어받을 수 있다) */
@@ -468,9 +524,9 @@ export class CodexSessionParser {
         this.groupCalls.set(date, (this.groupCalls.get(date) ?? 0) + 1);
         const callName = str(payload.name);
         const text = callName !== null && EXEC_CALLS.has(callName) ? (typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null) : null;
-        const places = text === null ? [] : skillFilePlaces(commandTextOf(text));
+        const files = text === null ? [] : skillFiles(commandTextOf(text));
         // 스킬 파일을 읽은 것은 그 호출의 출력에 스킬 머리말(name·description 줄)이 나와야 확인된다. 출력이 올 때까지 자리를 메모리에만 들고 있는다(짝 6차)
-        if (places.length > 0 && callId !== null) this.pendingSkillReads.set(callId, { date, places });
+        if (files.some(({ places, read }) => read !== false && places.length > 0) && callId !== null) this.pendingSkillReads.set(callId, { date, files });
       }
       return;
     }
@@ -481,14 +537,11 @@ export class CodexSessionParser {
       const pending = callId === null ? undefined : this.pendingSkillReads.get(callId);
       if (pending === undefined) return;
       this.pendingSkillReads.delete(callId!);
-      const marks = skillHeaderMarks(outputTextOf(payload.output));
-      // 자리와 머리말 표지의 짝마다 지문으로 센다(글은 남기지 않음). 평가는 깐 스킬의 설치 자리와 표지의 짝과 맞춘다. 다른 스킬이나 문서의 머리말은 표지가 달라 맞지 않는다(짝 7·13차)
+      // 자리와 머리말 표지의 짝마다 지문으로 센다(글은 남기지 않음). 평가는 깐 스킬의 설치 자리와 표지의 짝과 맞춘다. 다른 스킬이나 문서의 머리말은 표지가 달라 맞지 않는다(짝 7·13·14차)
       const reads = this.day(pending.date).skillReads;
-      for (const place of pending.places) {
-        for (const mark of marks) {
-          const key = fnv1a64(skillReadKeyText(place, mark));
-          reads[key] = (Object.hasOwn(reads, key) ? reads[key]! : 0) + 1;
-        }
+      for (const text of skillReadTexts(pending.files, skillHeaders(outputTextOf(payload.output)))) {
+        const key = fnv1a64(text);
+        reads[key] = (Object.hasOwn(reads, key) ? reads[key]! : 0) + 1;
       }
       return;
     }

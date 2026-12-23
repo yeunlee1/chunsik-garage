@@ -93,7 +93,7 @@ function usedSkillNamesOf(tool: ToolSetup, cell: DayCell): string[] {
 
 /**
  * Codex 스킬 설치 자리. 스킬 폴더 경로의 끝 셋을 작은 글자로 이은 것이다('.codex/skills/<이름>', 묶음 폴더 안이면 'skills/<묶음>/<이름>').
- * 해석기가 SKILL.md를 읽는 명령에서 같은 꼴로 만든다(adapters/codex/parser.ts의 skillFilePlaces). 위쪽에 skills 폴더가 없으면 null이다. 명령마다 적는 법이 다른 따옴표 글자는 양쪽에서 뗀다(짝 13차).
+ * 해석기가 SKILL.md를 읽는 명령에서 같은 꼴로 만든다(adapters/codex/parser.ts의 skillFiles). 위쪽에 skills 폴더가 없으면 null이다. 명령마다 적는 법이 다른 따옴표 글자는 양쪽에서 뗀다(짝 13차).
  * 이름만 같은 다른 자리(설치하지 않은 복사본)를 설치의 사용으로 세지 않는다(짝 5·6차)
  */
 export function codexSkillPlace(path: string): string | null {
@@ -102,19 +102,21 @@ export function codexSkillPlace(path: string): string | null {
   return parts.slice(-3).join("/").replace(/["'`]/g, "").normalize("NFC").toLowerCase();
 }
 
-/** Codex 스킬 읽기 하나의 열쇠. 자리와 출력에 나온 머리말의 표지(scan/skills.ts의 headerMark)의 짝의 지문이다(adapters/codex/parser.ts의 skillReadKeyText와 같은 글) */
+/** Codex 스킬 읽기 하나의 열쇠. 자리와 출력에 나온 머리말의 표지(scan/skills.ts의 headerMarks)의 짝의 지문이다(adapters/codex/parser.ts의 skillReadKeyText와 같은 글) */
 export const codexReadKey = (place: string, mark: string): string => fingerprint64(`${place}|${mark}`);
 
 /**
  * 깐 Codex 스킬 하나가 남길 수 있는 읽기 열쇠. 설치 자리(또는 연결을 푼 실제 자리)와 그 SKILL.md 머리말의 표지의 짝이다. 표지는 머리말 이름이고, 이름이 없는 스킬은 설명 글의 지문이다.
+ * 한 명령에 적힌 스킬 파일의 머리말이 다 나오지 않은 기록은 이름과 설명을 이은 표지로 남는다(adapters/codex/parser.ts의 skillReadTexts, 짝 14차).
  * 폴더 이름은 열쇠가 아니다. 머리말이 폴더 이름인 다른 파일이나, 이름 없이 설명만 적은 다른 문서를 읽은 것을 그 스킬로 세지 않는다(짝 8·13차).
+ * 표지를 모르는 스킬(이름을 읽지 못함)은 열쇠가 없다. 폴더 이름을 대면 이름을 바꾸기 전의 사용이나 다른 스킬의 사용이 맞는다(짝 12차).
  * 한 호출에 여러 스킬의 경로가 있어도, 출력에 머리말이 나온 그 스킬의 표지와 자리가 함께 맞아야 그 스킬을 쓴 것이다(짝 7차)
  */
 export function codexReadKeys(skill: SkillFact): string[] {
-  const { headerMark: mark } = skill;
-  if (mark === null) return [];
+  const { headerMarks: marks } = skill;
+  if (marks === null) return [];
   const places = [skill.path, skill.realPath].flatMap((path) => (path === null ? [] : [codexSkillPlace(path)])).filter((place): place is string => place !== null);
-  return [...new Set(places.map((place) => codexReadKey(place, mark)))];
+  return [...new Set(places.flatMap((place) => [codexReadKey(place, marks.name), codexReadKey(place, marks.whole)]))];
 }
 
 /** 설치가 기록의 이름과 맞는가. Codex는 설치 자리와 머리말 표지의 짝, 그 밖은 이름 꼴이나 폴더 이름이다 */
@@ -209,8 +211,7 @@ export function customUse(
     const owners = new Map<string, HookCommandOwner>(tool.tool === "claude-code" ? tool.setup.hooks.commandOwners.map((owner) => [owner.fingerprint, owner]) : []);
     const installed = tool.setup.skills.filter((skill) => skill.enabled);
     const selfSkills = installed.filter((skill) => isSelfSkill(skill, ids, self));
-    // Codex는 읽은 파일의 머리말 이름으로 맞춘다. 이름을 모르는 스킬에 폴더 이름을 대면 이름을 바꾸기 전의 사용이나 다른 스킬의 사용이 맞는다(짝 12차)
-    const otherSkills = installed.filter((skill) => !isSelfSkill(skill, ids, self) && (tool.tool !== "codex" || !nameUnknown(skill)));
+    const otherSkills = installed.filter((skill) => !isSelfSkill(skill, ids, self));
     if (tool.tool === "claude-code") observable.hooks = true;
     observable.skills = true;
     observable.mcp = true;

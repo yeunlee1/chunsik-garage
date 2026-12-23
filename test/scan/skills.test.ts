@@ -197,8 +197,10 @@ describe("머리말 값 읽기(YAML 한 줄 값)", () => {
     await put(join(root, "q", "SKILL.md"), '---\n? name\n: idle\n---\n');
     expect(await readSkillFolder(join(root, "q"), "q")).toMatchObject({ declaredName: null, nameUnreadable: true });
   });
-  it("머리말의 표지는 이름의 견주는 꼴이다. 이름이 없으면 설명 글의 지문이고, 설명이 없거나 이름을 모르거나 읽지 못하면 없다. 설명 글은 남지 않는다(짝 13차)", async () => {
-    const markOf = async (text: string) => { await put(join(root, "m", "SKILL.md"), text); return (await readSkillFolder(join(root, "m"), "m"))!.headerMark; };
+  it("머리말의 표지는 이름의 견주는 꼴과, 거기에 설명 글의 지문을 이은 것이다. 이름이 없으면 둘 다 설명 글의 지문이고, 설명이 없거나 이름을 모르거나 읽지 못하면 없다. 설명 글은 남지 않는다(짝 13·14차)", async () => {
+    const marksOf = async (text: string) => { await put(join(root, "m", "SKILL.md"), text); return (await readSkillFolder(join(root, "m"), "m"))!.headerMarks; };
+    const markOf = async (text: string) => (await marksOf(text))?.name ?? null;
+    expect([await marksOf("---\nname: Reply\ndescription: 비밀 설명\n---\n"), await marksOf("---\ndescription: 비밀 설명\n---\n")]).toEqual([{ name: "reply", whole: `reply|${fnv1a64("비밀 설명")}` }, { name: `|${fnv1a64("비밀 설명")}`, whole: `|${fnv1a64("비밀 설명")}` }]);
     expect([await markOf('---\nname: " Pair  Working "\ndescription: x\n---\n'), await markOf("---\nname: team:reply\ndescription: x\n---\n")]).toEqual(["pair working", "team:reply"]);
     const nameless = await markOf("---\ndescription: >\n  비밀 설명\n  둘째 줄\n---\n");
     expect(nameless).toBe(`|${fnv1a64("> 비밀 설명 둘째 줄")}`);
@@ -206,7 +208,7 @@ describe("머리말 값 읽기(YAML 한 줄 값)", () => {
     expect(await markOf("---\ndescription: 다른 설명\n---\n")).not.toBe(nameless);
     for (const text of ["---\nname: a\n---\n", "---\nname: |\n  a\ndescription: x\n---\n", "# 머리말 없음\n"]) expect(await markOf(text), text).toBeNull();
     await mkdir(join(root, "locked", "SKILL.md"), { recursive: true });
-    expect(await readSkillFolder(join(root, "locked"), "locked")).toMatchObject({ readable: false, headerMark: null });
+    expect(await readSkillFolder(join(root, "locked"), "locked")).toMatchObject({ readable: false, headerMarks: null });
   });
 });
 

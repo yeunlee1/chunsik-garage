@@ -1437,10 +1437,10 @@ function codexSkillPlace(path) {
 }
 var codexReadKey = (place, mark) => fingerprint64(`${place}|${mark}`);
 function codexReadKeys(skill) {
-  const { headerMark: mark } = skill;
-  if (mark === null) return [];
+  const { headerMarks: marks } = skill;
+  if (marks === null) return [];
   const places = [skill.path, skill.realPath].flatMap((path) => path === null ? [] : [codexSkillPlace(path)]).filter((place) => place !== null);
-  return [...new Set(places.map((place) => codexReadKey(place, mark)))];
+  return [...new Set(places.flatMap((place) => [codexReadKey(place, marks.name), codexReadKey(place, marks.whole)]))];
 }
 var skillMatches = (tool, skill, name) => tool === "codex" ? codexReadKeys(skill).includes(name) : skill.recordNames.includes(name) || lastSegment(skill.path) === name;
 function hookVerdict(fingerprint, owners, ids, self, root) {
@@ -1488,7 +1488,7 @@ function customUse(tools2, windows, self, lookup = () => null) {
     const owners = new Map(tool.tool === "claude-code" ? tool.setup.hooks.commandOwners.map((owner) => [owner.fingerprint, owner]) : []);
     const installed = tool.setup.skills.filter((skill) => skill.enabled);
     const selfSkills = installed.filter((skill) => isSelfSkill(skill, ids, self));
-    const otherSkills = installed.filter((skill) => !isSelfSkill(skill, ids, self) && (tool.tool !== "codex" || !nameUnknown(skill)));
+    const otherSkills = installed.filter((skill) => !isSelfSkill(skill, ids, self));
     if (tool.tool === "claude-code") observable.hooks = true;
     observable.skills = true;
     observable.mcp = true;
@@ -7506,10 +7506,11 @@ function parseFrontmatter(text) {
 }
 var noFrontmatter = () => ({ present: false, fields: /* @__PURE__ */ Object.create(null), unreadable: [], describedAs: null });
 var skillNameForm = (name) => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
-function headerMark(front) {
+function headerMarks(front) {
   if (front.describedAs === null || front.unreadable.includes("name")) return null;
   const name = skillNameForm(front.fields.name ?? "");
-  return name !== "" ? name : `|${fnv1a64(front.describedAs)}`;
+  const whole = `${name}|${fnv1a64(front.describedAs)}`;
+  return { name: name !== "" ? name : whole, whole };
 }
 async function contentHash(dir, maxBytes = CONTENT_HASH_MAX_BYTES) {
   let base;
@@ -7575,7 +7576,7 @@ async function readSkillFolder(path, dirName) {
     hasFrontmatter: front.present,
     declaredName: name !== void 0 && name !== "" ? name : null,
     nameUnreadable: front.unreadable.includes("name"),
-    headerMark: headerMark(front),
+    headerMarks: headerMarks(front),
     // 읽지 못한 값은 기본값(모델이 부를 수 있음, 사람이 부를 수 있음)으로 둔다
     disableModelInvocation: YAML_TRUE.has(front.fields["disable-model-invocation"] ?? ""),
     userInvocable: !YAML_FALSE.has(front.fields["user-invocable"] ?? ""),
@@ -7634,8 +7635,11 @@ var BEFORE_PATH = /^.*[\s(=,;|&<>]/s;
 var HIDDEN = /((?<!\\)\\+|`)([^\p{L}\p{N}._\\/-])/gu;
 var PATH_WINDOW = 4096;
 var LINE_CONTINUED = /(?:\\|(?<=\s)`)\r?\n/g;
-var COMMAND_BREAK = /;|&&|\|\||\||\n|&/g;
-var READ_VERB = /(?:^|[\s"'(`=.])(?:cat|type|gc|get-content|sed|head|tail|less|more|nl|bat|awk|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile)(?=[\s"'`()]|$)/i;
+var EARLIER_COMMANDS = /^.*[;&|]/s;
+var COMMENT_START = /(?:^|[\s;|&()])#/;
+var READ_VERB = /(?:^|[\s"'(`=.:])(?:(?:cat|tac|type|gc|get-content|sed|head|tail|less|more|nl|bat|batcat|awk|gawk|cut|iconv|perl|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile|readalltext|readalllines|readlines|readallbytes|opentext|openread|streamreader|file_get_contents)(?=[\s"'`()\]]|$)|(?:open|read)\()/i;
+var NOT_READING = /(?<![\w./\\$-]|=\s*(?:[$@]?\(\s*)?)(?:echo|printf|write-(?:output|host)|ls|dir|gci|(?:get|copy|move|remove|new)-item|get-(?:childitem|filehash)|stat|wc|(?:md5|sha\d*)sum|test|test-path|cp|copy|mv|move|rm|del|ln|mkdir|touch|chmod|tee|tee-object|(?:set|add)-content|out-file|diff|cmp|git)(?=["'`(\s]|$)(?!\s*=)|\[\s+(?:!\s*)?-\w\s|(?<!\w)(?:exists|isfile|stat|copy\w*|write\w*)(?:sync)?\(/i;
+var WRITES_TO = /(?<![=-])>\s*[^\s"'`>]*$/;
 function unescapeCode(text) {
   return text.replace(/(String\.raw`(?:\\.|[^\\`])*`)|\\(.)/gs, (_, raw, next) => raw ?? (next === "n" ? "\n" : next === "t" ? "	" : next === "r" ? "\r" : next));
 }
@@ -7652,38 +7656,48 @@ function commandTextOf(raw) {
   const record = args;
   return ["cmd", "command", "input"].flatMap((key) => textOf(record[key]) ?? []).join("\n");
 }
-function placesBefore(before) {
+var nameForm = (name) => skillNameForm(name).replace(QUOTES, "").normalize("NFC");
+function fileBefore(before) {
   const separator = before.at(-1);
-  if (separator !== "/" && separator !== "\\") return [];
+  if (separator !== "/" && separator !== "\\") return /[\p{L}\p{N}_.-]$/u.test(before.slice(-2)) ? null : { id: "", folder: "", places: [] };
   const text = before.replace(HIDDEN, (_, by, char) => (separator === "\\" ? by : "") + (char < "\x80" ? String.fromCharCode(57344 + char.charCodeAt(0)) : char));
   const started = (part) => part.replace(BEFORE_PATH, "");
+  const plain = (part) => part.replace(/[\ue000-\ue07f]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 57344)).replace(QUOTES, "").normalize("NFC").toLowerCase();
   const places = /* @__PURE__ */ new Set();
-  for (const path of [started(text.replace(QUOTES, " ")), ...before.search(QUOTES) === -1 ? [] : [text.replace(QUOTES, "")]]) {
-    const parts = path.split(/[\\/]+/).slice(0, -1);
-    if (parts.length < 3 || !parts.slice(0, -1).some((part) => started(part).toLowerCase() === "skills")) continue;
-    const [first, ...rest] = parts.slice(-3);
-    for (const top of parts.length > 3 ? [started(first), first] : [started(first)]) places.add([top, ...rest].join("/"));
+  const paths = [started(text.replace(QUOTES, " ")), ...before.search(QUOTES) === -1 ? [] : [text.replace(QUOTES, "")]].map((path) => path.split(/[\\/]+/).slice(0, -1));
+  for (const parts2 of paths) {
+    if (parts2.length < 3 || !parts2.slice(0, -1).some((part) => started(part).toLowerCase() === "skills")) continue;
+    const [first, ...rest] = parts2.slice(-3);
+    for (const top of parts2.length > 3 ? [started(first), first] : [started(first)]) places.add([top, ...rest].join("/"));
   }
-  return [...places].map((place) => place.replace(/[\ue000-\ue07f]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 57344)).replace(QUOTES, "").normalize("NFC").toLowerCase());
+  const parts = paths.at(-1);
+  const folder = nameForm(plain(parts.length > 1 ? parts.at(-1) : started(parts[0] ?? "")));
+  const found = [...new Set([...places].map(plain))];
+  return { id: [plain(paths[0].join("/")), ...found].join("\n"), folder, places: found };
 }
-function skillFilePlaces(text) {
+function skillFiles(text) {
   if (!/skill\.md/i.test(text)) return [];
   const command2 = text.replace(LINE_CONTINUED, " ");
-  const reads = (from) => {
-    const before = command2.slice(0, from).replace(/[\\`][;&|]|'[^'\n]*'|"[^"\n]*"/g, (text2) => text2.replace(/[;&|]/g, " "));
-    let start = 0;
-    for (const brk of before.matchAll(COMMAND_BREAK)) start = brk.index + brk[0].length;
-    return READ_VERB.test(before.slice(start));
+  const clauseBefore = (from) => {
+    const line = command2.slice(command2.lastIndexOf("\n", from - 1) + 1, from).replace(/[\\`][;&|#]|'[^']*'|"[^"]*"/g, (text2) => text2.replace(/[;&|#]/g, " "));
+    return COMMENT_START.test(line) ? null : line.replace(EARLIER_COMMANDS, "");
   };
-  const places = /* @__PURE__ */ new Set();
+  const files = /* @__PURE__ */ new Map();
   for (const { index: at2, 0: file } of command2.matchAll(SKILL_MD)) {
-    const found = placesBefore(command2.slice(Math.max(0, at2 - PATH_WINDOW), at2));
-    if (found.length === 0) continue;
+    const found = fileBefore(command2.slice(Math.max(0, at2 - PATH_WINDOW), at2));
+    if (found === null) continue;
+    const { id, folder, places } = found;
+    const known6 = files.get(id);
+    if (known6 !== void 0 && (known6.read === true || places.length === 0)) continue;
     const quote = /^\\?["'`]/.exec(command2.slice(at2 + file.length, at2 + file.length + 2))?.[0];
     const open9 = quote === void 0 ? -1 : command2.lastIndexOf(quote, at2 - 1);
-    if (reads(at2) || open9 !== -1 && reads(open9)) for (const place of found) places.add(place);
+    const clauses = (open9 === -1 ? [at2] : [at2, open9]).map(clauseBefore).filter((clause) => clause !== null);
+    if (clauses.length === 0) continue;
+    const said = (verb) => clauses.some((clause) => verb.test(clause));
+    const read = said(WRITES_TO) ? false : said(READ_VERB) ? true : said(NOT_READING) ? false : null;
+    if (known6 === void 0 || known6.read === false || read === true) files.set(id, { folder, places, read });
   }
-  return [...places];
+  return [...files.values()];
 }
 function outputTextOf(output) {
   if (typeof output === "string") {
@@ -7717,27 +7731,39 @@ function fencedLines(lines2) {
   }
   return fenced;
 }
-var LINE_NUMBER = /^\s*L?\d+(?:[:|]|\t)/;
-function skillHeaderMarks(text) {
+var LINE_NUMBER = /^\s*L?\d+(?:[:|\t ]|$)/;
+function skillHeaders(text) {
   const raw = text.split(/\r?\n/).map((line) => line.trimEnd());
   const bare = raw.map((line) => line.replace(LINE_NUMBER, ""));
   const lines2 = bare.map((line, at2) => line !== raw[at2] ? line.replace(/^\s/, "") : line);
   const fenced = fencedLines(lines2);
-  const marks = /* @__PURE__ */ new Set();
+  const found = /* @__PURE__ */ new Map();
   for (let index = 0; index < lines2.length; index++) {
     if (fenced[index] || lines2[index] !== "---") continue;
     const own = raw[index] === "---" ? raw : bare[index] === "---" ? bare : lines2;
     let close = index + 1;
     while (close < own.length && own[close].trim() !== "---") close++;
     if (close === own.length) continue;
-    const mark = headerMark(parseFrontmatter(own.slice(index, close + 1).join("\n")));
-    if (mark === null) continue;
-    marks.add(mark);
+    const marks = headerMarks(parseFrontmatter(own.slice(index, close + 1).join("\n")));
+    if (marks === null) continue;
+    found.set(marks.whole, marks);
     index = close;
   }
-  return [...marks].sort();
+  return [...found.values()];
 }
 var skillReadKeyText = (place, mark) => `${place}|${mark}`;
+function skillReadTexts(files, headers) {
+  const loneNames = headers.map(({ name }) => nameForm(name));
+  const loneFolders = files.map(({ folder }) => folder).filter((folder) => {
+    const at2 = loneNames.indexOf(folder);
+    if (at2 !== -1) loneNames.splice(at2, 1);
+    return at2 === -1;
+  });
+  const clear = files.length === headers.length && loneFolders.length <= 1;
+  const known6 = ({ folder, read }, name) => read === true && clear && (loneFolders.length === 0 ? name === folder : folder === loneFolders[0] && name === loneNames[0]);
+  const texts = files.filter(({ read }) => read !== false).flatMap((file) => headers.flatMap(({ name, whole }) => file.places.map((place) => skillReadKeyText(place, known6(file, nameForm(name)) ? name : whole))));
+  return [...new Set(texts)];
+}
 var CODEX_PARSER_VERSION = 8;
 var SUB_THREAD_SOURCES = /* @__PURE__ */ new Set(["subagent", "guardian_review", "memory_consolidation"]);
 var obj2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -7809,7 +7835,7 @@ var CodexSessionParser = class {
   /** 지금 묶음(턴, 또는 턴 밖)에서 날짜마다 센 호출 층과 실행 층의 도구 수. 날짜를 몰라 세지 못한 줄은 넣지 않는다 */
   groupCalls = /* @__PURE__ */ new Map();
   groupExec = /* @__PURE__ */ new Map();
-  /** 스킬 파일을 읽는 것으로 보이는 실행 호출(call_id → 그 날짜와 자리). 출력에 스킬 머리말이 나와야 센다(짝 6차). 자리 글은 메모리에만 있고 요약에는 지문만 남는다 */
+  /** 스킬 파일을 읽는 것으로 보이는 실행 호출(call_id → 그 날짜와 적힌 스킬 파일들). 출력에 스킬 머리말이 나와야 센다(짝 6차). 자리 글은 메모리에만 있고 요약에는 지문만 남는다 */
   pendingSkillReads = /* @__PURE__ */ new Map();
   unknownItemTypes = nameRecord();
   instructionChars = null;
@@ -7962,8 +7988,8 @@ var CodexSessionParser = class {
         this.groupCalls.set(date, (this.groupCalls.get(date) ?? 0) + 1);
         const callName = str2(payload.name);
         const text = callName !== null && EXEC_CALLS.has(callName) ? typeof payload.input === "string" ? payload.input : typeof payload.arguments === "string" ? payload.arguments : null : null;
-        const places = text === null ? [] : skillFilePlaces(commandTextOf(text));
-        if (places.length > 0 && callId !== null) this.pendingSkillReads.set(callId, { date, places });
+        const files = text === null ? [] : skillFiles(commandTextOf(text));
+        if (files.some(({ places, read }) => read !== false && places.length > 0) && callId !== null) this.pendingSkillReads.set(callId, { date, files });
       }
       return;
     }
@@ -7973,13 +7999,10 @@ var CodexSessionParser = class {
       const pending = callId === null ? void 0 : this.pendingSkillReads.get(callId);
       if (pending === void 0) return;
       this.pendingSkillReads.delete(callId);
-      const marks = skillHeaderMarks(outputTextOf(payload.output));
       const reads = this.day(pending.date).skillReads;
-      for (const place of pending.places) {
-        for (const mark of marks) {
-          const key = fnv1a64(skillReadKeyText(place, mark));
-          reads[key] = (Object.hasOwn(reads, key) ? reads[key] : 0) + 1;
-        }
+      for (const text of skillReadTexts(pending.files, skillHeaders(outputTextOf(payload.output)))) {
+        const key = fnv1a64(text);
+        reads[key] = (Object.hasOwn(reads, key) ? reads[key] : 0) + 1;
       }
       return;
     }
@@ -14902,7 +14925,7 @@ async function scanClaudeSetup(input) {
       targetCreatedMs: folder.targetCreatedMs,
       readable: folder.readable,
       nameUnreadable: folder.nameUnreadable,
-      headerMark: folder.headerMark,
+      headerMarks: folder.headerMarks,
       ...usageOf2(fields.recordNames.map((name) => claudeJson.skillUsage[name]))
     });
   };
@@ -15773,7 +15796,7 @@ async function scanCodexSetup(input) {
         listed: enabled,
         readable: found.folder.readable,
         nameUnreadable: found.folder.nameUnreadable,
-        headerMark: found.folder.headerMark,
+        headerMarks: found.folder.headerMarks,
         managedFixed: false,
         hookProvided: false,
         usageLastUsedMs: null,

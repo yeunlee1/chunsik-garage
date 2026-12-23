@@ -3,9 +3,12 @@ import { emptyInstructionSet, instructionWords, type InstructionFile, type Instr
 import type { CodexSafetyFact } from "../../src/scan/codex-settings.ts";
 import type { ClaudeSetupFacts, CodexPluginFact, CodexProjectFact, CodexSetupFacts, EnabledPlaces, HookCommandOwner, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
 import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
-import { skillNameForm } from "../../src/scan/skills.ts";
+import { skillNameForm, type HeaderMarks } from "../../src/scan/skills.ts";
 
 export const HOME = "/home/u/.claude";
+
+/** 이름이 있는 머리말의 표지 둘. 설명 글의 지문 자리에는 0을 둔다 */
+export const marksOf = (name: string): HeaderMarks => ({ name, whole: `${name}|0` });
 
 /** 내용이 있는 지침 파일 하나 */
 export function instructionFile(path: string, input: Partial<InstructionFile> = {}): InstructionFile {
@@ -82,7 +85,7 @@ export function skill(name: string, input: Partial<SkillFact> = {}): SkillFact {
     readable: true,
     nameUnreadable: false,
     // 머리말에 이름을 적은 스킬이다. 읽지 못했거나 이름을 모르면 표지가 없다
-    headerMark: input.readable === false || input.nameUnreadable === true ? null : skillNameForm(name.slice(name.lastIndexOf(":") + 1)),
+    headerMarks: input.readable === false || input.nameUnreadable === true ? null : marksOf(skillNameForm(name.slice(name.lastIndexOf(":") + 1))),
     managedFixed: false,
     hookProvided: false,
     usageLastUsedMs: null,

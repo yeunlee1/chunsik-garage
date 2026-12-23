@@ -84,7 +84,9 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
   it("머리말의 표지를 모르는 Codex 스킬은 어떤 읽기와도 맞지 않는다. 이름이 없는 스킬의 표지는 설명 글의 지문이라 폴더 이름의 머리말과 맞지 않는다(짝 13차)", () => {
     const path = "/home/u/.codex/skills/reply";
     const keyOf = (mark: string) => codexReadKey(codexSkillPlace(path)!, mark);
-    expect([codexReadKeys(skill("reply", { path, headerMark: null })), codexReadKeys(skill("reply", { path, headerMark: "|abc" })), codexReadKeys(skill("team:reply", { path, headerMark: "team:reply" }))]).toEqual([[], [keyOf("|abc")], [keyOf("team:reply")]]);
+    const keys = (headerMarks: { name: string; whole: string } | null) => codexReadKeys(skill("reply", { path, headerMarks }));
+    // 이름이 있으면 설명까지 이은 표지의 열쇠도 그 스킬의 것이다(짝 14차)
+    expect([keys(null), keys({ name: "|abc", whole: "|abc" }), keys({ name: "team:reply", whole: "team:reply|abc" })]).toEqual([[], [keyOf("|abc")], [keyOf("team:reply"), keyOf("team:reply|abc")]]);
   });
   it("Gemini CLI는 activate_skill 성공을 스킬 사용으로 센다. 내장 스킬과 이 도구의 스킬 이름은 빼고, 설치 목록은 보지 않는다(짝 5차)", () => {
     // customUse가 Gemini CLI에서 보는 것은 도구 이름, 스킬·MCP 사실, 기록뿐이다

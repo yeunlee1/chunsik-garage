@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { emptyInstructionSet } from "../../src/scan/instructions.ts";
 import { codexInstallKeysOf, codexMcpInstallKey, codexSkillInstallKey, codexUnseenInUnreadablePlace, mcpInstallKey, skillInstallKey } from "../../src/scan/identity.ts";
 import type { CodexPluginFact, CodexProjectFact, CodexSetupFacts, McpFact, SkillFact } from "../../src/scan/types.ts";
+import { marksOf } from "../helpers/facts.ts";
 
 const P = "c:/work/p";
 const Q = "c:/work/q";
@@ -25,7 +26,7 @@ const skill = (scope: SkillFact["scope"], name: string, projectRoot: string | nu
   listed: true,
   readable: true,
   nameUnreadable: false,
-  headerMark: name,
+  headerMarks: marksOf(name),
   managedFixed: false,
   hookProvided: false,
   usageLastUsedMs: null,

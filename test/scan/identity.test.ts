@@ -5,6 +5,7 @@ import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { installKeysOf, mcpInstallKey, skillInstallKey, unseenInUnreadablePlace } from "../../src/scan/identity.ts";
 import { emptyInstructionSet } from "../../src/scan/instructions.ts";
 import type { ClaudeSetupFacts, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
+import { marksOf } from "../helpers/facts.ts";
 
 const skill = (over: Partial<SkillFact>): SkillFact => ({
   scope: "user",
@@ -23,7 +24,7 @@ const skill = (over: Partial<SkillFact>): SkillFact => ({
   listed: true,
   readable: true,
   nameUnreadable: false,
-  headerMark: "a",
+  headerMarks: marksOf("a"),
   managedFixed: false,
   hookProvided: false,
   usageLastUsedMs: null,

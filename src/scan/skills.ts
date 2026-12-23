@@ -24,8 +24,8 @@ export interface SkillFolder {
   declaredName: string | null;
   /** 머리말에 name이 있는데 값을 읽지 못했다(블록 값, 닫히지 않은 인용 등) */
   nameUnreadable: boolean;
-  /** 이 SKILL.md를 읽은 출력에 나올 머리말의 표지(headerMark). 머리말이 없거나 이름을 모르면 null */
-  headerMark: string | null;
+  /** 이 SKILL.md를 읽은 출력에 나올 머리말의 표지(headerMarks). 머리말이 없거나 이름을 모르면 null */
+  headerMarks: HeaderMarks | null;
   disableModelInvocation: boolean;
   /** 머리말의 user-invocable이 false가 아니면 참 */
   userInvocable: boolean;
@@ -224,14 +224,22 @@ const noFrontmatter = (): Frontmatter => ({ present: false, fields: Object.creat
 export const skillNameForm = (name: string): string => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
- * 스킬 머리말의 표지. 실행 출력에 나온 머리말(adapters/codex/parser.ts)이 깐 스킬의 것인지를 이 표지로 견준다. 이름이 있으면 그 이름의 견주는 꼴이다.
- * 이름이 없는 머리말은 `|`와 설명 글의 지문이다. Codex는 그 스킬을 폴더 이름으로 부르지만, 이름 없이 설명만 적은 다른 문서(명령 문서 같은 것)의 머리말도
- * 같은 꼴이라 폴더 이름으로 단정하지 않는다(짝 13차). description 열쇠가 없거나 이름을 읽지 못했으면 null이다
+ * 스킬 머리말의 표지 둘. 실행 출력에 나온 머리말(adapters/codex/parser.ts)이 깐 스킬의 것인지를 이 표지로 견준다. name은 이름의 견주는 꼴이고, whole은 거기에 `|`와 설명 글의 지문을 이은 것이다.
+ * 한 명령에 스킬 파일이 여럿 적혀 어느 것의 머리말인지 모를 때 whole까지 맞춘다. 이름이 같고 설명이 다른 스킬을 가르기 위해서다(짝 14차).
+ * 이름이 없는 머리말은 둘 다 `|`와 설명 글의 지문이다. Codex는 그 스킬을 폴더 이름으로 부르지만, 이름 없이 설명만 적은 다른 문서(명령 문서 같은 것)의 머리말도
+ * 같은 꼴이라 폴더 이름으로 단정하지 않는다(짝 13차)
  */
-export function headerMark(front: Frontmatter): string | null {
+export interface HeaderMarks {
+  name: string;
+  whole: string;
+}
+
+/** 머리말의 표지 둘. description 열쇠가 없거나 이름을 읽지 못했으면 null이다 */
+export function headerMarks(front: Frontmatter): HeaderMarks | null {
   if (front.describedAs === null || front.unreadable.includes("name")) return null;
   const name = skillNameForm(front.fields.name ?? "");
-  return name !== "" ? name : `|${fnv1a64(front.describedAs)}`;
+  const whole = `${name}|${fnv1a64(front.describedAs)}`;
+  return { name: name !== "" ? name : whole, whole };
 }
 
 /** 폴더 안 모든 파일로 지문을 만든다. 링크가 하나라도 있거나 읽지 못하거나 합이 상한을 넘으면 null이다. */
@@ -301,7 +309,7 @@ export async function readSkillFolder(path: string, dirName: string): Promise<Sk
     hasFrontmatter: front.present,
     declaredName: name !== undefined && name !== "" ? name : null,
     nameUnreadable: front.unreadable.includes("name"),
-    headerMark: headerMark(front),
+    headerMarks: headerMarks(front),
     // 읽지 못한 값은 기본값(모델이 부를 수 있음, 사람이 부를 수 있음)으로 둔다
     disableModelInvocation: YAML_TRUE.has(front.fields["disable-model-invocation"] ?? ""),
     userInvocable: !YAML_FALSE.has(front.fields["user-invocable"] ?? ""),

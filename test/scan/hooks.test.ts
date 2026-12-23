@@ -56,6 +56,11 @@ it("줄바꿈 꼴(LF·CRLF)과 문장을 가르는 기호 바로 뒤의 주석�
     "# 잠시 끔\r\nexit 0\r\nnode guard.mjs\r\n",
     "true; exit; node guard.mjs",
     "exit 0 && node guard.mjs",
+    "true ||\nexit 0",
+    "(true)\nexit 0\nnode guard.mjs",
+    "true &\nexit 0\nnode guard.mjs",
+    "exit 0 && true; node log.mjs & node guard.mjs",
+    "true && exit 0\nnode guard.mjs",
   ];
   for (const command of idle) expect(guardOf(command), JSON.stringify(command)).toEqual({ canBlock: false, counted: false });
 });
@@ -75,6 +80,14 @@ it("따옴표 안이나 역슬래시 뒤, 낱말 가운데의 #과 기호는 글
     "(exit 0); node guard.mjs",
     "(true; exit 0); node guard.mjs",
     "true | exit 0; node guard.mjs",
+    // 줄 끝의 ||와 |는 다음 줄로 이어진다. 빈 줄이나 주석이 끼어도 같다
+    "true ||\nexit 0\nnode guard.mjs",
+    "true || # 끔\r\n\r\nexit 0\r\nnode guard.mjs",
+    "true |\nexit 0\nnode guard.mjs",
+    "true |& exit 0\nnode guard.mjs",
+    // &&와 ||로 이은 목록이 &로 끝나면 목록째 따로 돌아 exit가 바깥 셸을 끝내지 않는다
+    "exit 0 && true & node guard.mjs",
+    "exit 0 || (true; true) & node guard.mjs",
     "true#guard",
     "exit 0 & node guard.mjs",
     "exit 0 | node guard.mjs",

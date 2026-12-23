@@ -66,23 +66,39 @@ const EXIT_STATEMENT = /^exit(?:\s+0)?$/i;
 /** 낱말 머리의 #부터 줄 끝까지는 주석이다 */
 const COMMENT = /(^|[\s;&|()])#[^\n]*/g;
 
+/** &&, ||, | 뒤의 빈 줄은 문장을 끝내지 않는다. 다음 줄의 문장도 그 기호에 걸린다. |&도 파이프다 */
+const CONTINUED = /(&&|\|)[&\s]+/g;
+
 /** 문장을 가르는 기호. 묶음째 잡아 split이 문장과 기호를 번갈아 내게 한다 */
 const SEPARATOR = /(&&|\|\||[\n;&|()])/;
+
+/** 이 기호부터 보아 &&와 ||로 이은 목록이 &로 끝나는가. 그런 목록은 통째로 따로 돌아 안의 exit가 바깥 셸을 끝내지 않는다 */
+function runsBehind(parts: readonly string[], from: number): boolean {
+  let depth = 0;
+  for (let i = from; i < parts.length; i += 2) {
+    const mark = parts[i]!;
+    if (mark === "(") depth++;
+    else if (mark === ")") depth--;
+    else if (depth === 0 && !["&&", "||", "|"].includes(mark)) return mark === "&";
+  }
+  return false;
+}
 
 /**
  * 하는 일이 없는 명령이다. 주석을 뺀 모든 문장이 비었거나 성공만 돌려준다. 조건 없이 도는 exit(괄호·파이프·뒤에서 돌리기가 아닌 것)는 그 셸을 끝내므로 뒤의 문장은 보지 않는다.
  * 그 앞에 다른 문장이 하나라도 있으면 뜻을 추측하거나 실행해 보지 않고 일이 있는 것으로 본다. 따옴표는 풀지 않는다. 따옴표나 역슬래시가 든 문장은 어디에서 끊겨도 다른 문장이다
  */
 function isNoOpCommand(command: string): boolean {
-  const parts = command.replace(COMMENT, "$1").split(SEPARATOR);
+  const parts = command.replace(COMMENT, "$1").replace(CONTINUED, "$1").split(SEPARATOR);
   let depth = 0;
   for (let i = 0; i < parts.length; i += 2) {
     const text = parts[i]!.trim();
     const before = parts[i - 1] ?? "";
     const after = parts[i + 1] ?? "";
     if (!NO_OP_STATEMENT.test(text)) return false;
-    const always = ["", ";", "\n", "&"].includes(before) && depth === 0;
-    if (always && EXIT_STATEMENT.test(text) && after !== "&" && after !== "|") return true;
+    // 앞의 문장은 모두 성공이라 && 뒤는 늘 돌고 || 뒤는 돌지 않는다
+    const runsHere = depth === 0 && ![before, after].includes("|") && before !== "||" && !runsBehind(parts, i + 1);
+    if (runsHere && EXIT_STATEMENT.test(text)) return true;
     if (after === "(") depth++;
     if (after === ")") depth--;
   }

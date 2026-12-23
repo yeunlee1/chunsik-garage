@@ -8356,17 +8356,28 @@ var REQUIRED_FIELDS = /* @__PURE__ */ new Map([
 var NO_OP_STATEMENT = /^(?:true|:|(?:cmd(?:\.exe)?\s+\/c\s+)?exit(?:\s+\/b)?(?:\s+0)?)?$/i;
 var EXIT_STATEMENT = /^exit(?:\s+0)?$/i;
 var COMMENT = /(^|[\s;&|()])#[^\n]*/g;
+var CONTINUED = /(&&|\|)[&\s]+/g;
 var SEPARATOR = /(&&|\|\||[\n;&|()])/;
+function runsBehind(parts, from) {
+  let depth = 0;
+  for (let i = from; i < parts.length; i += 2) {
+    const mark = parts[i];
+    if (mark === "(") depth++;
+    else if (mark === ")") depth--;
+    else if (depth === 0 && !["&&", "||", "|"].includes(mark)) return mark === "&";
+  }
+  return false;
+}
 function isNoOpCommand(command2) {
-  const parts = command2.replace(COMMENT, "$1").split(SEPARATOR);
+  const parts = command2.replace(COMMENT, "$1").replace(CONTINUED, "$1").split(SEPARATOR);
   let depth = 0;
   for (let i = 0; i < parts.length; i += 2) {
     const text = parts[i].trim();
     const before = parts[i - 1] ?? "";
     const after = parts[i + 1] ?? "";
     if (!NO_OP_STATEMENT.test(text)) return false;
-    const always = ["", ";", "\n", "&"].includes(before) && depth === 0;
-    if (always && EXIT_STATEMENT.test(text) && after !== "&" && after !== "|") return true;
+    const runsHere = depth === 0 && ![before, after].includes("|") && before !== "||" && !runsBehind(parts, i + 1);
+    if (runsHere && EXIT_STATEMENT.test(text)) return true;
     if (after === "(") depth++;
     if (after === ")") depth--;
   }

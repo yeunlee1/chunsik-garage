@@ -1,5 +1,5 @@
 // aq checkup의 실행(상태 열기, 입력 모으기, 평가, 결과 조립, 저장 또는 임시 폴더, 실행 기록)을 임시 홈 폴더로 시험한다(설계 7.4, 12.2, 12.3, 18.1, 19.2, 20.1, 20.2)
-import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -174,6 +174,37 @@ describe("저장하는 점검", () => {
     expect((await runCheckup(options({ clock: cleared }))).run.saved).toBe(true);
     const after = await loadState(stateDir);
     expect(after.status === "ok" && after.state.ignoredRules).toBeUndefined();
+  });
+
+  it.each([
+    ["지우기만 했으면", null],
+    ["지운 뒤 알림을 새로 켰으면", { on: true, lang: "en", names: [] }],
+  ] as const)("점검이 도는 동안 모두 지웠으면 지우기 전의 알림, 그대로 두기로 한 항목, 관측 기록이 점검의 저장으로 돌아오지 않는다: %s", async (_, chosen) => {
+    await runCheckup(options({ clock: { timeZone: "Asia/Seoul", nowMs: NOW - 10 * 86_400_000 } }));
+    const before = await loadState(stateDir);
+    if (before.status !== "ok") throw new Error(before.status);
+    expect(before.state.installs!.map((record) => record.firstSeen)).toContain("2026-11-02");
+    await saveState(stateDir, { ...before.state, notify: { on: true, lang: "ko", names: [] }, ignoredRules: ["S2"] });
+    // 상태를 연 뒤 처음 시계를 볼 때 다른 명령이 모두 지운 것처럼 지운다. 그 뒤에 고른 것이 있으면 새 상태 파일이 생긴다
+    let cleaned = false;
+    const clock = {
+      timeZone: "Asia/Seoul",
+      get nowMs() {
+        const path = join(stateDir, "state.json");
+        if (!cleaned) (rmSync(path), chosen === null ? undefined : writeFileSync(path, JSON.stringify({ ...newState(), notify: chosen })));
+        cleaned = true;
+        return NOW;
+      },
+    };
+    expect((await runCheckup(options({ clock }))).run.saved).toBe(true);
+    const after = await loadState(stateDir);
+    if (after.status !== "ok") throw new Error(after.status);
+    expect(after.state.notify === null ? null : { ...after.state.notify, names: [] }).toEqual(chosen);
+    expect(after.state.ignoredRules).toBeUndefined();
+    expect(new Set(after.state.installs!.map((record) => record.firstSeen))).toEqual(new Set(["2026-11-12"]));
+    // 무작위 값은 이번 점검이 설치를 가린 것과 같아야 다음 점검이 이어 본다
+    expect(after.state.installs!.map((record) => record.key)).toEqual(before.state.installs!.map((record) => record.key));
+    expect(after.state.salt).toBe(before.state.salt);
   });
 
   it("넣은 웹 채팅 내보내기의 목록을 지금 읽지 못했으면 깨졌다고 하지 않고, 웹 채팅을 빼고 셌다고 알린다", async () => {

@@ -175,9 +175,14 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
       step = "state";
       // 지금 읽지 못한 상태 파일을 새 상태로 덮으면 관측 기록, 알림 설정, 그대로 두기로 한 항목을 잃는다
       if (opened.unread !== undefined) throw new StateBusy(opened.unread);
-      const next = nextState(opened.state, gathered.facts, evaluation.windows.today, new Date(options.clock.nowMs).toISOString());
       const names = notifyNames(options.env, options.homedir);
-      await updateState(options.stateDir, (latest) => withLatestChoices(next, latest, names));
+      await updateState(options.stateDir, (latest) => {
+        // 점검하는 동안 상태 파일이 지워졌으면(전체 정리) 지우기 전의 관측 기록을 되살리지 않는다. 없거나 그 뒤에 새로 생긴 파일은 무작위 값이 다르다.
+        // 이번에 설치를 가린 무작위 값만 이어 쓴다
+        const same = latest.broken || latest.state.salt === opened.state.salt;
+        const past = same ? opened.state : { ...latest.state, salt: opened.state.salt, installs: null };
+        return withLatestChoices(nextState(past, gathered.facts, evaluation.windows.today, new Date(options.clock.nowMs).toISOString()), latest, names);
+      });
       step = "history";
       await appendHistory(options.stateDir, historyEntry(evaluation, options.clock.nowMs));
       saved = true;
@@ -241,10 +246,10 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
 }
 
 /**
- * 저장할 다음 상태에 사용자가 고른 것(알림, 그대로 두기로 한 항목)을 맞춘다. 점검이 도는 동안 다른 명령(aq notify off 같은 것)이 바꿨을 수 있어, 저장할 차례에 다시 읽은 상태(latest)의 것을 쓴다(7단계 구현 검증).
+ * 저장할 다음 상태에 사용자가 고른 것(알림, 그대로 두기로 한 항목)을 맞춘다. 점검이 도는 동안 다른 명령(aq notify off, aq clean --all 같은 것)이 바꿨을 수 있어, 저장할 차례에 다시 읽은 상태(latest)의 것을 쓴다(7단계 구현 검증).
  * 알림이 켜져 있으면 알림용 이름 목록을 훅과 같은 함수로 지은 지금 것(names)으로 바꾼다(설계 18.1)
  */
 export function withLatestChoices(next: StateFile, latest: OpenedState, names: NotifyNames): StateFile {
-  const { notify, ignoredRules } = latest.fresh || latest.broken ? next : latest.state;
+  const { notify, ignoredRules } = latest.broken ? next : latest.state;
   return { ...next, notify: notify?.on === true ? { ...notify, names: nextNames(notify.names, names) } : notify, ignoredRules };
 }

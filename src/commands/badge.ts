@@ -1,11 +1,11 @@
 // aq badge. 이력에서 AQ가 있는 가장 최근 점검으로 README·프로필에 붙일 배지 그림을 상태 폴더에 만들고, 붙일 한 줄을 준다. 바깥을 부르지 않는다(설계 「0.2.0에서 정한 것」)
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fill } from "../core/copy/format.ts";
 import type { Lang } from "../core/copy/lang.ts";
 import { gradeOf, type Grade } from "../core/score.ts";
 import { badgeSvg } from "../report/badge.ts";
-import { rename } from "../state/held.ts";
+import { replaceFile } from "../state/held.ts";
 import { recentAq, type HistoryPoint } from "../state/history.ts";
 
 export const BADGE_FILE = "badge.svg";
@@ -34,14 +34,10 @@ export async function runBadge(options: { stateDir: string; lang: Lang; timeZone
   if (latest === undefined) throw failure("no-score", "no saved checkup has an AQ");
   const { grade } = gradeOf(latest.aq);
   const path = join(options.stateDir, BADGE_FILE);
-  // 쓰다 끊겨도 반쪽 그림이 남지 않게 옆 이름에 쓰고 바꾼다
-  const temp = `${path}.${process.pid}.tmp`;
   try {
     await mkdir(options.stateDir, { recursive: true });
-    await writeFile(temp, badgeSvg({ aq: latest.aq, grade }));
-    await rename(temp, path);
+    await replaceFile(path, badgeSvg({ aq: latest.aq, grade }));
   } catch (error) {
-    await rm(temp, { force: true }).catch(() => undefined);
     throw failure("badge-unwritten", `could not write the badge (${(error as NodeJS.ErrnoException).code ?? "unknown"})`);
   }
   const copy = COPY[options.lang];

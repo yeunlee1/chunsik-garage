@@ -394,7 +394,7 @@ describe("알림 표", () => {
   });
 
   it("상태 폴더의 파일이 쓰이고 있어 멈춘 명령은 바뀐 것이 없다고 하고 다시 부르자고 하게 한다", () => {
-    expect(section("## 2. When the program fails")).toMatch(/For the commands in the sections below, the code `state-busy` means .*another program was using it or because the command may not write to `~\/\.chunsik-garage`.*Nothing was changed\. Say that, and offer to run the same command again in a moment\./);
+    expect(section("## 2. When the program fails")).toMatch(/\n- Say more only where this skill tells you what a code means and what to offer\. For the commands in the sections below, the code `state-busy` means .*another program was using it or because the command may not write to `~\/\.chunsik-garage`.*Nothing was changed\. Say that, and offer to run the same command again in a moment\./);
   });
 
   it("결과 화면 줄의 표는 맞는 첫 행을 쓰고, 알림 종류가 조건인 행은 그 종류의 문장을 쓴다", () => {

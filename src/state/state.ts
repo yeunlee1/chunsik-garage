@@ -1,10 +1,10 @@
 // 상태 파일(state.json)을 읽고 쓴다. 이 PC에서 만든 무작위 값, 마지막 점검 시각, 설치마다의 관측 기록을 둔다. 임시 파일에 쓰고 이름을 바꾼다(설계 18.1, 19.1)
 import { randomBytes } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { LocalDate } from "../adapters/common/dates.ts";
 import { RULES, type RuleId } from "../core/rules.ts";
-import { readFile, rename } from "./held.ts";
+import { readFile, replaceFile } from "./held.ts";
 
 export const STATE_SCHEMA = 1;
 export const STATE_FILE = "state.json";
@@ -118,14 +118,5 @@ export async function loadState(dir: string): Promise<StateLoad> {
 
 export async function saveState(dir: string, state: StateFile): Promise<void> {
   await mkdir(dir, { recursive: true });
-  const target = join(dir, STATE_FILE);
-  const temporary = `${target}.${process.pid}.tmp`;
-  try {
-    await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`);
-    await rename(temporary, target);
-  } catch (error) {
-    // 쓰다 막히면 임시 파일을 남기지 않는다. 상태 폴더 바로 아래의 임시 파일은 aq clean이 모른다
-    await rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
+  await replaceFile(join(dir, STATE_FILE), `${JSON.stringify(state, null, 2)}\n`);
 }

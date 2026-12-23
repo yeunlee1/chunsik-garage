@@ -69,6 +69,21 @@ export const stat = patient("stat");
 export const unlink = patient("unlink");
 export const writeFile = patient("writeFile");
 
+/**
+ * 옆의 임시 파일에 쓰고 이름을 바꿔친다. 쓰다 끊겨도 반쪽 파일이 되지 않는다. 실패하면 임시 파일을 지우고 그 오류를 낸다(쓰려던 내용이 남지 않게).
+ * 그 사이에 프로세스가 꺼지면 임시 파일이 남는다. 상태 폴더 바로 아래에 남은 것은 leftovers(src/state/folder.ts)가 이 이름으로 알아본다
+ */
+export async function replaceFile(path: string, text: string): Promise<void> {
+  const temporary = `${path}.${process.pid}.tmp`;
+  try {
+    await fs.writeFile(temporary, text);
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 /** 기록 파일의 글. 없으면 null이고, 있는데 지금 읽지 못하면 StateBusy를 낸다 */
 export async function readText(path: string): Promise<string | null> {
   try {

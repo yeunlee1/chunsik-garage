@@ -14,10 +14,11 @@ describe("저장 앞의 사용자가 고른 것", () => {
     expect(withLatestChoices(next, now(withNotify({ on: false, lang: "ko", names: ["skill:a"] })), names("mcp:db")).notify).toEqual({ on: false, lang: "ko", names: ["skill:a"] });
   });
 
-  it("켜져 있으면 알림용 이름 목록을 지금 것으로 새로 짓고, 상태 파일이 없거나 깨졌으면 처음 읽은 알림 칸을 쓴다", () => {
+  it("켜져 있으면 알림용 이름 목록을 지금 것으로 새로 짓고, 그 사이 상태 파일이 깨졌으면 처음 읽은 알림 칸을 쓴다. 그 사이 지웠으면 되살리지 않는다", () => {
     expect(withLatestChoices(withNotify(null), now(withNotify({ on: true, lang: "en", names: [] })), names("mcp:db")).notify).toEqual({ on: true, lang: "en", names: ["mcp:db"] });
-    for (const over of [{ fresh: true }, { broken: true }]) {
-      expect(withLatestChoices(withNotify({ on: true, lang: "ko", names: null }), now(newState(), over), names("mcp:db")).notify).toEqual({ on: true, lang: "ko", names: ["mcp:db"] });
-    }
+    const next = { ...withNotify({ on: true, lang: "ko", names: null }), ignoredRules: ["S2" as const] };
+    expect(withLatestChoices(next, now(newState(), { broken: true }), names("mcp:db"))).toMatchObject({ notify: { on: true, lang: "ko", names: ["mcp:db"] }, ignoredRules: ["S2"] });
+    const cleaned = withLatestChoices(next, now(newState(), { fresh: true }), names("mcp:db"));
+    expect([cleaned.notify, cleaned.ignoredRules]).toEqual([null, undefined]);
   });
 });

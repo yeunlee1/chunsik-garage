@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
 import type { PlanEnvironment } from "../practice/plan.ts";
 import { cleanAllPractice } from "../practice/retention.ts";
-import { expectedRealDir, removeTree, STATE_ENTRIES, treeSize, type CleanLevel, type StateEntrySpec } from "../state/folder.ts";
+import { expectedRealDir, leftovers, removeTree, sizesOf, STATE_ENTRIES, treeSize, type CleanLevel, type StateEntrySpec } from "../state/folder.ts";
+import { STATE_FILE } from "../state/state.ts";
+import { inTurn, TURN_FILE } from "../state/turn.ts";
+import { WEB_EXPORTS_FILE } from "../state/web-exports.ts";
 import { prunePracticeData } from "./practice.ts";
 
 export interface CleanItem {
@@ -30,6 +33,9 @@ export interface CleanReport {
   /** 2교시 자료의 정리 결과. 전체 정리에서 진행 중 회차가 있거나 잠금을 못 잡으면 지우지 않는다. limit은 정리 뒤 과거 시험 구별의 한계다 */
   practice?: { status: string; limit?: string; id?: string };
 }
+
+/** 여러 명령이 차례를 맞춰 고치는 기록 */
+const TURNED: readonly string[] = [STATE_FILE, WEB_EXPORTS_FILE];
 
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
 
@@ -77,9 +83,12 @@ export interface CleanOptions {
 /** 상태 폴더에 두는 것 하나를 수준에 따라 지우거나 남긴다. */
 async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, level: CleanLevel, report: CleanReport, options: CleanOptions): Promise<void> {
   const path = join(dir, spec.name);
+  /** 그 기록을 바꿔 쓰다 꺼져 남은 임시 파일. 쓰려던 내용(내보내기 파일의 자리 따위)이 들어 있어 그 기록과 함께 다룬다 */
+  const left = async () => (await leftovers(dir)).filter(({ of }) => of === spec.name).map(({ name }) => join(dir, name));
   const info = await lstatOrNull(path);
-  if (info === null) return;
-  if (spec.name === "practice" && !info.isSymbolicLink()) {
+  if (info === null && (await left()).length === 0) return;
+  const link = info?.isSymbolicLink() ?? false;
+  if (spec.name === "practice" && !link) {
     if (level === "clean") {
       // 보관 기한이 지난 것만 지운다
       // 만료된 성적이 있는 성적표는 지우지 않고 그것을 뺀 화면으로 다시 쓴다(다른 도구의 성적과 재시험의 성적은 살아 있다)
@@ -99,23 +108,31 @@ async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, l
   }
   if (spec.name === "reports" && level === "clean") {
     // 가장 최근 점검의 결과를 남기며 지운다. 결과 폴더가 링크면 안을 지우지 않는다
-    if (info.isSymbolicLink()) {
+    if (link) {
       report.skipped.push(spec.name);
-    } else if (info.isDirectory()) {
+    } else if (info?.isDirectory()) {
       const { removed, kept } = await cleanReports(path, boundary);
       if (removed.files > 0) report.removed.push(removed);
       if (kept.files > 0) report.kept.push(kept);
     }
     return;
   }
-  if (spec.removedBy === "clean" || level === "all") {
-    const size = await removeTree(path, boundary);
-    // 항목이 링크면 removeTree는 링크 자체만 지운다
-    if (info.isSymbolicLink()) report.unlinked.push(spec.name);
-    else report.removed.push({ name: spec.name, files: size.files, bytes: size.bytes });
+  if (spec.name === TURN_FILE && level === "all") {
+    // 다른 명령이 고치는 중인 표시는 지우지 않는다. 차례를 잡았다 놓으면 버려진 표시가 치워진다
+    await inTurn(dir, async () => undefined);
     return;
   }
-  const size = await treeSize(path);
+  if (spec.removedBy === "clean" || level === "all") {
+    // 고치는 명령과 겹치면, 그 명령이 앞서 읽은 것을 뒤늦게 써서 지운 설정이 돌아온다. 그래서 차례를 잡고 지운다.
+    // 차례를 잡은 동안의 임시 파일은 지금 쓰는 것이 아니라 남은 것이다
+    const remove = async () => sizesOf([path, ...(await left())], (each) => removeTree(each, boundary));
+    const size = await (TURNED.includes(spec.name) ? inTurn(dir, remove) : remove());
+    // 항목이 링크면 removeTree는 링크 자체만 지운다
+    if (link) report.unlinked.push(spec.name);
+    if (!link || size.files > 0) report.removed.push({ name: spec.name, files: size.files, bytes: size.bytes });
+    return;
+  }
+  const size = await sizesOf([path, ...(await left())], treeSize);
   report.kept.push({ name: spec.name, files: size.files, bytes: size.bytes });
 }
 

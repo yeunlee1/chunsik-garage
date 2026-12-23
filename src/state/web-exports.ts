@@ -1,9 +1,9 @@
 // 사용자가 가져온 웹 채팅 내보내기 파일의 자리를 상태 폴더의 web-exports.json에 적고 읽는다. 대화 글은 적지 않고 도구, 파일의 자리, 넣은 때만 둔다. 도구마다 마지막에 넣은 파일 하나다(설계 「0.5.0에서 정한 것」)
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { WebToolId } from "../adapters/web/conversation.ts";
 import { WEB_TOOLS } from "../adapters/web/observation.ts";
-import { readText, rename, StateBusy } from "./held.ts";
+import { readText, replaceFile, StateBusy } from "./held.ts";
 import { rewrite } from "./turn.ts";
 
 export const WEB_EXPORTS_FILE = "web-exports.json";
@@ -60,7 +60,7 @@ export async function updateWebExports(stateDir: string, change: (loaded: WebExp
   return (await rewrite(stateDir, { read: () => openWebExports(stateDir), change, write: (entries) => writeWebExports(stateDir, entries) })).now;
 }
 
-/** 쓴다. 비면 파일을 지운다. 임시 파일에 쓰고 이름을 바꾼다 */
+/** 쓴다. 비면 파일을 지운다 */
 export async function writeWebExports(stateDir: string, entries: readonly WebExportEntry[]): Promise<void> {
   const path = join(stateDir, WEB_EXPORTS_FILE);
   if (entries.length === 0) {
@@ -69,9 +69,7 @@ export async function writeWebExports(stateDir: string, entries: readonly WebExp
   }
   await mkdir(stateDir, { recursive: true });
   const sorted = [...entries].sort((a, b) => (a.tool < b.tool ? -1 : 1));
-  const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(temporary, `${JSON.stringify({ schema: WEB_EXPORTS_SCHEMA, exports: sorted }, null, 2)}\n`);
-  await rename(temporary, path);
+  await replaceFile(path, `${JSON.stringify({ schema: WEB_EXPORTS_SCHEMA, exports: sorted }, null, 2)}\n`);
 }
 
 /** 그 도구의 자리를 바꾸거나 더한 목록 */

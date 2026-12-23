@@ -28,7 +28,7 @@ A program on this PC computes the AQ score. Run it and relay its summary. The pr
 - The shell cannot find `node`, or the program stops with exit code 2 and says Node.js 22 or later is required: tell the user the checkup needs Node.js 22 or later, then stop.
 - The program stops with exit code 1 and prints `{"error": {"code": ..., "message": ...}}`: tell the user the checkup stopped with an error and give `error.code`. Do not retry with other options unless the user asks.
 - After the program fails, your whole reply is one line as Chunsik with the error face `(;_;)`. Do not guess the cause, and do not add anything the program did not print, such as the options you passed, files, or what to do next.
-- For the commands in the sections below, the code `state-busy` means a file the program needs could not be read or saved, because another program was using it or because the command may not write to `~/.chunsik-garage`, for example in a sandbox. Nothing was changed. Say that, and offer to run the same command again in a moment.
+- Say more only where this skill tells you what a code means and what to offer. For the commands in the sections below, the code `state-busy` means a file the program needs could not be read or saved, because another program was using it or because the command may not write to `~/.chunsik-garage`, for example in a sandbox. Nothing was changed. Say that, and offer to run the same command again in a moment.
 
 ## 3. What to tell the user
 

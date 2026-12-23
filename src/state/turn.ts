@@ -5,7 +5,7 @@ import { open, orBusy, stat, StateBusy, unlink, waitLimit } from "./held.ts";
 
 /** 차례 표시. 고쳐 쓰는 동안만 있다 */
 export const TURN_FILE = "state.lock";
-/** 고쳐 쓰는 데는 몇 초면 되므로, 이보다 오래된 표시는 쓰다 꺼진 명령이 남긴 것이다 */
+/** 고쳐 쓰는 데는 몇 초면 되므로, 만든 때가 이보다 먼(시계를 뒤로 돌려 앞날로 보이는 것도) 표시는 쓰다 꺼진 명령이 남긴 것이다 */
 const STALE_MS = 30_000;
 
 /** 차례 표시를 배타로 만든다. 다른 명령의 것이 있으면 거짓이다 */
@@ -17,11 +17,12 @@ async function claim(path: string): Promise<boolean> {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
   const at = await stat(path).then(({ mtimeMs }) => mtimeMs, () => Date.now());
-  if (Date.now() - at > STALE_MS) await unlink(path).catch(() => undefined);
+  if (Math.abs(Date.now() - at) > STALE_MS) await unlink(path).catch(() => undefined);
   return false;
 }
 
-const inTurn = <T>(stateDir: string, act: () => Promise<T>): Promise<T> =>
+/** 차례를 잡고 act를 한다. 남이 버린 표시는 치우고 잡으며, 기다려도 차례가 오지 않으면 StateBusy를 낸다. 전체 정리도 이 차례에 지운다 */
+export const inTurn = <T>(stateDir: string, act: () => Promise<T>): Promise<T> =>
   orBusy(async () => {
     const path = join(stateDir, TURN_FILE);
     // 앞 명령도 막힌 파일을 읽을 때와 바꿔칠 때 한 번씩 기다린다

@@ -3,11 +3,13 @@ import { existsSync } from "node:fs";
 import { open, readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { clean } from "../../src/commands/clean.ts";
 import { runIgnore } from "../../src/commands/ignore.ts";
 import { runNotify } from "../../src/commands/notify.ts";
 import { StateBusy, waitingUpTo } from "../../src/state/held.ts";
 import { loadState, newState, saveState } from "../../src/state/state.ts";
-import { TURN_FILE } from "../../src/state/turn.ts";
+import { rewrite, TURN_FILE } from "../../src/state/turn.ts";
+import { emptyPc } from "../helpers/empty-pc.ts";
 import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
 
 let home: string;
@@ -78,6 +80,40 @@ describe("상태 파일을 고치는 차례", () => {
     }
     expect(await readFile(path, "utf8")).toBe(before);
     expect(await readdir(stateDir)).toEqual(["state.json"]);
+  });
+
+  it("전체 정리는 고치는 명령의 차례가 끝난 뒤에 지운다. 그 명령이 뒤늦게 써서 지운 설정이 돌아오지 않는다", async () => {
+    await saveState(stateDir, { ...newState(), notify: { on: true, lang: "ko", names: [] } });
+    const slow = rewrite(stateDir, {
+      read: () => loadState(stateDir),
+      change: (now) => (now.status === "ok" ? now.state : null),
+      write: async (state) => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await saveState(stateDir, state);
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const [report] = await Promise.all([clean(stateDir, "all", { environment: emptyPc(home) }), slow]);
+    expect(report).toMatchObject({ failed: [], removed: [{ name: "state.json", files: 1 }] });
+    expect(await readdir(stateDir)).toEqual([]);
+  });
+
+  it("전체 정리는 차례가 오지 않으면 그 기록을 지우지 않고 알리며, 꺼진 명령이 남긴 표시는 치운다", async () => {
+    await saveState(stateDir, newState());
+    const mark = join(stateDir, TURN_FILE);
+    await writeFile(mark, "");
+    const blocked = await waitingUpTo(50, () => clean(stateDir, "all", { environment: emptyPc(home) }));
+    expect(blocked.failed).toEqual([{ name: "state.json", code: "ELOCKED" }, { name: TURN_FILE, code: "ELOCKED" }]);
+    expect((await readdir(stateDir)).sort()).toEqual(["state.json", TURN_FILE]);
+    // 시계를 뒤로 돌려 앞날에 만든 것으로 보이는 표시도 버려진 것이다
+    for (const seconds of [-40, 3600]) {
+      await saveState(stateDir, newState());
+      await writeFile(mark, "");
+      const at = Date.now() / 1000 + seconds;
+      await utimes(mark, at, at);
+      expect(await clean(stateDir, "all", { environment: emptyPc(home) })).toMatchObject({ failed: [], removed: [{ name: "state.json", files: 1 }] });
+      expect(await readdir(stateDir)).toEqual([]);
+    }
   });
 
   it("고칠 것이 없으면 상태 폴더를 만들지 않는다", async () => {

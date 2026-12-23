@@ -1,11 +1,12 @@
 // aq where. 상태 폴더의 위치와, 그 안에 둔 것마다 있는지·파일 수·바이트를 알린다. 링크는 따라가지 않는다(설계 7.4, 19.2)
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { STATE_ENTRIES, treeSize, type CleanLevel } from "../state/folder.ts";
+import { leftovers, STATE_ENTRIES, treeSize, type CleanLevel } from "../state/folder.ts";
 
 export interface WhereEntry {
   name: string;
   kind: "dir" | "file";
+  /** 바꿔 쓰다 꺼져 남은 임시 파일만 있어도 참이고, 그 파일도 함께 센다(aq clean --all이 함께 지운다) */
   exists: boolean;
   /** 링크이면 참이다. 링크의 대상은 세지 않는다 */
   link: boolean;
@@ -43,21 +44,28 @@ export async function where(dir: string): Promise<WhereReport> {
   report.exists = dirInfo !== undefined;
   report.link = dirInfo?.isSymbolicLink() ?? false;
   const inside = report.exists && !report.link;
+  const left = inside ? await leftovers(dir) : [];
   for (const spec of STATE_ENTRIES) {
     const entry: WhereEntry = { name: spec.name, kind: spec.kind, exists: false, link: false, files: 0, bytes: 0, removedBy: spec.removedBy, unreadable: false };
     if (inside) {
+      const own = join(dir, spec.name);
+      const mine = left.filter(({ of }) => of === spec.name).map(({ name }) => join(dir, name));
+      entry.exists = mine.length > 0;
       try {
-        const info = await lstat(join(dir, spec.name));
+        entry.link = (await lstat(own)).isSymbolicLink();
         entry.exists = true;
-        entry.link = info.isSymbolicLink();
-        if (!entry.link) {
-          const size = await treeSize(join(dir, spec.name));
-          entry.files = size.files;
-          entry.bytes = size.bytes;
-        }
       } catch (error) {
-        // 하나를 세지 못해도 나머지는 센다(설계 20.1)
         if (!isMissing(error)) entry.unreadable = true;
+      }
+      for (const path of [own, ...mine]) {
+        try {
+          const size = await treeSize(path);
+          entry.files += size.files;
+          entry.bytes += size.bytes;
+        } catch {
+          // 하나를 세지 못해도 나머지는 센다(설계 20.1)
+          entry.unreadable = true;
+        }
       }
     }
     report.files += entry.files;
@@ -65,7 +73,7 @@ export async function where(dir: string): Promise<WhereReport> {
     report.entries.push(entry);
   }
   if (inside) {
-    const known = new Set(STATE_ENTRIES.map((spec) => spec.name));
+    const known = new Set([...STATE_ENTRIES, ...left].map(({ name }) => name));
     report.others = (await readdir(dir)).filter((name) => !known.has(name)).sort();
   }
   return report;

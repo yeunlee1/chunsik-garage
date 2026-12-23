@@ -43,7 +43,32 @@ export interface TreeSize {
   links: number;
 }
 
+/** 상태 폴더 바로 아래의 기록을 바꿔 쓰는 동안의 임시 파일(replaceFile, src/state/held.ts). 쓰다 꺼지면 남는다 */
+const WRITING = /^(state\.json|badge\.svg|web-exports\.json)\.\d+\.tmp$/;
+
+/** 바꿔 쓰다 꺼져 남은 임시 파일의 이름과 그 기록(of). 이름의 꼴이 같아도 보통 파일이 아니면 이 도구의 것이 아니다 */
+export async function leftovers(dir: string): Promise<{ name: string; of: string }[]> {
+  const found: { name: string; of: string }[] = [];
+  for (const item of await readdir(dir, { withFileTypes: true })) {
+    const of = WRITING.exec(item.name)?.[1];
+    if (of !== undefined && item.isFile()) found.push({ name: item.name, of });
+  }
+  return found;
+}
+
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+
+/** 여러 경로에 each를 하고 그 크기를 더한다 */
+export async function sizesOf(paths: readonly string[], each: (path: string) => Promise<TreeSize>): Promise<TreeSize> {
+  const total: TreeSize = { files: 0, bytes: 0, links: 0 };
+  for (const path of paths) {
+    const { files, bytes, links } = await each(path);
+    total.files += files;
+    total.bytes += bytes;
+    total.links += links;
+  }
+  return total;
+}
 
 /** 경로 아래의 파일 수와 바이트를 센다. 링크는 따라가지 않고 수만 센다. 없으면 0이다. */
 export async function treeSize(path: string): Promise<TreeSize> {

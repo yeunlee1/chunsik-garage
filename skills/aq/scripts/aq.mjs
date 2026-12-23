@@ -4,7 +4,7 @@
 import { homedir, release as release2, tmpdir as tmpdir8 } from "node:os";
 
 // src/commands/badge.ts
-import { mkdir as mkdir3, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
+import { mkdir as mkdir3 } from "node:fs/promises";
 import { join as join2 } from "node:path";
 
 // src/core/score.ts
@@ -152,7 +152,17 @@ var rm = patient("rm");
 var rmdir = patient("rmdir");
 var stat = patient("stat");
 var unlink = patient("unlink");
-var writeFile = patient("writeFile");
+var writeFile2 = patient("writeFile");
+async function replaceFile(path, text) {
+  const temporary = `${path}.${process.pid}.tmp`;
+  try {
+    await fs.writeFile(temporary, text);
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => void 0);
+    throw error;
+  }
+}
 async function readText(path) {
   try {
     return await readFile(path, "utf8");
@@ -499,13 +509,10 @@ async function runBadge(options) {
   if (latest === void 0) throw failure("no-score", "no saved checkup has an AQ");
   const { grade } = gradeOf(latest.aq);
   const path = join2(options.stateDir, BADGE_FILE);
-  const temp = `${path}.${process.pid}.tmp`;
   try {
     await mkdir3(options.stateDir, { recursive: true });
-    await writeFile2(temp, badgeSvg({ aq: latest.aq, grade }));
-    await rename(temp, path);
+    await replaceFile(path, badgeSvg({ aq: latest.aq, grade }));
   } catch (error) {
-    await rm2(temp, { force: true }).catch(() => void 0);
     throw failure("badge-unwritten", `could not write the badge (${error.code ?? "unknown"})`);
   }
   const copy2 = COPY[options.lang];
@@ -5600,7 +5607,26 @@ var STATE_ENTRIES = [
   // 2교시 실전 시험(0.7.0). 일반 정리는 보관 기한이 지난 것만, 전체 정리는 진행 중 회차가 없을 때 제외 색인까지 지운다
   { name: "practice", kind: "dir", removedBy: "all" }
 ];
+var WRITING = /^(state\.json|badge\.svg|web-exports\.json)\.\d+\.tmp$/;
+async function leftovers(dir) {
+  const found = [];
+  for (const item2 of await readdir3(dir, { withFileTypes: true })) {
+    const of = WRITING.exec(item2.name)?.[1];
+    if (of !== void 0 && item2.isFile()) found.push({ name: item2.name, of });
+  }
+  return found;
+}
 var isMissing2 = (error) => error?.code === "ENOENT";
+async function sizesOf(paths, each) {
+  const total = { files: 0, bytes: 0, links: 0 };
+  for (const path of paths) {
+    const { files, bytes, links } = await each(path);
+    total.files += files;
+    total.bytes += bytes;
+    total.links += links;
+  }
+  return total;
+}
 async function treeSize(path) {
   const total = { files: 0, bytes: 0, links: 0 };
   const walk = async (current) => {
@@ -5957,7 +5983,7 @@ function codexUnseenInUnreadablePlace(facts) {
 
 // src/state/state.ts
 import { randomBytes } from "node:crypto";
-import { mkdir as mkdir5, rm as rm3, writeFile as writeFile4 } from "node:fs/promises";
+import { mkdir as mkdir5 } from "node:fs/promises";
 import { join as join8 } from "node:path";
 var STATE_SCHEMA = 1;
 var STATE_FILE = "state.json";
@@ -6025,16 +6051,8 @@ async function loadState(dir) {
 }
 async function saveState(dir, state) {
   await mkdir5(dir, { recursive: true });
-  const target = join8(dir, STATE_FILE);
-  const temporary = `${target}.${process.pid}.tmp`;
-  try {
-    await writeFile4(temporary, `${JSON.stringify(state, null, 2)}
+  await replaceFile(join8(dir, STATE_FILE), `${JSON.stringify(state, null, 2)}
 `);
-    await rename(temporary, target);
-  } catch (error) {
-    await rm3(temporary, { force: true }).catch(() => void 0);
-    throw error;
-  }
 }
 
 // src/state/turn.ts
@@ -6050,7 +6068,7 @@ async function claim(path) {
     if (error.code !== "EEXIST") throw error;
   }
   const at = await stat(path).then(({ mtimeMs }) => mtimeMs, () => Date.now());
-  if (Date.now() - at > STALE_MS) await unlink(path).catch(() => void 0);
+  if (Math.abs(Date.now() - at) > STALE_MS) await unlink(path).catch(() => void 0);
   return false;
 }
 var inTurn = (stateDir2, act) => orBusy(async () => {
@@ -6110,7 +6128,7 @@ function nextState(state, facts, today, startedAt) {
 }
 
 // src/state/reports.ts
-import { lstat as lstat4, mkdir as mkdir7, readdir as readdir5, realpath as realpath4, rm as rm4, writeFile as writeFile5 } from "node:fs/promises";
+import { lstat as lstat4, mkdir as mkdir7, readdir as readdir5, realpath as realpath4 } from "node:fs/promises";
 import { join as join10 } from "node:path";
 var REPORTS_DIR = "reports";
 var KEEP_REPORTS = 20;
@@ -6120,18 +6138,8 @@ var STAMPED = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)\.(json|html)$/;
 function resultStamp(nowMs) {
   return new Date(nowMs).toISOString().replace(/[:.]/g, "-");
 }
-async function writeText(path, text) {
-  const temporary = `${path}.${process.pid}.tmp`;
-  try {
-    await writeFile5(temporary, text);
-    await rename(temporary, path);
-  } catch (error) {
-    await rm4(temporary, { force: true }).catch(() => void 0);
-    throw error;
-  }
-}
 async function writeJson(path, value) {
-  await writeText(path, `${JSON.stringify(value, null, 2)}
+  await replaceFile(path, `${JSON.stringify(value, null, 2)}
 `);
 }
 async function writeResult(stateDir2, stamp, result) {
@@ -6150,12 +6158,12 @@ async function writeReport(stateDir2, stamp, html) {
   const reports = join10(stateDir2, REPORTS_DIR);
   await mkdir7(reports, { recursive: true });
   const path = join10(reports, `${stamp}.html`);
-  await writeText(path, html);
+  await replaceFile(path, html);
   return path;
 }
 async function writeTempReport(tmpdir9, stamp, html) {
   const path = join10(tmpdir9, `${TEMP_REPORT_PREFIX}${stamp}.html`);
-  await writeText(path, html);
+  await replaceFile(path, html);
   return path;
 }
 async function staleReports(stateDir2, keep = KEEP_REPORTS, keepStamp = null) {
@@ -6198,7 +6206,7 @@ async function pruneReports(stateDir2, keep = KEEP_REPORTS, keepStamp = null) {
 }
 
 // src/state/web-exports.ts
-import { mkdir as mkdir8, rm as rm5, writeFile as writeFile6 } from "node:fs/promises";
+import { mkdir as mkdir8, rm as rm2 } from "node:fs/promises";
 import { join as join11 } from "node:path";
 
 // src/adapters/web/observation.ts
@@ -6261,15 +6269,13 @@ async function updateWebExports(stateDir2, change) {
 async function writeWebExports(stateDir2, entries) {
   const path = join11(stateDir2, WEB_EXPORTS_FILE);
   if (entries.length === 0) {
-    await rm5(path, { force: true });
+    await rm2(path, { force: true });
     return;
   }
   await mkdir8(stateDir2, { recursive: true });
   const sorted = [...entries].sort((a, b) => a.tool < b.tool ? -1 : 1);
-  const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile6(temporary, `${JSON.stringify({ schema: WEB_EXPORTS_SCHEMA, exports: sorted }, null, 2)}
+  await replaceFile(path, `${JSON.stringify({ schema: WEB_EXPORTS_SCHEMA, exports: sorted }, null, 2)}
 `);
-  await rename(temporary, path);
 }
 function withExport(entries, entry) {
   return [...entries.filter((other) => other.tool !== entry.tool), entry];
@@ -13175,7 +13181,7 @@ async function collectGeminiFromList(home, list, options) {
 
 // src/collect/web.ts
 import { createHash as createHash11 } from "node:crypto";
-import { mkdir as mkdir11, open as open8, readFile as readFile9, rename as rename3, stat as stat9, writeFile as writeFile7 } from "node:fs/promises";
+import { mkdir as mkdir11, open as open8, readFile as readFile9, rename as rename3, stat as stat9, writeFile as writeFile4 } from "node:fs/promises";
 import { join as join28 } from "node:path";
 
 // src/adapters/web/source.ts
@@ -13889,7 +13895,7 @@ async function storeWebCached(dir, entry) {
   await mkdir11(dir, { recursive: true });
   const target = entryPath(dir, entry.key.normPath);
   const temporary = `${target}.${process.pid}.tmp`;
-  await writeFile7(temporary, JSON.stringify(entry));
+  await writeFile4(temporary, JSON.stringify(entry));
   await rename3(temporary, target);
 }
 var sha2562 = (text) => createHash11("sha256").update(text).digest("hex");
@@ -18788,7 +18794,7 @@ async function runCodexItem(options) {
 
 // src/practice/public.ts
 import { createHash as createHash19, randomBytes as randomBytes5 } from "node:crypto";
-import { rm as rm7 } from "node:fs/promises";
+import { rm as rm4 } from "node:fs/promises";
 import { dirname as dirname13, join as join42, parse as parse4 } from "node:path";
 
 // src/practice/runner.ts
@@ -19682,12 +19688,12 @@ async function runOne(options, files, env, item2, timeoutMs) {
     const scratch = join40(root, "scratch");
     for (const [path, body] of Object.entries(files)) {
       await mkdir(dirname11(join40(repo, path)), { recursive: true });
-      await writeFile(join40(repo, path), body);
+      await writeFile2(join40(repo, path), body);
     }
     await mkdir(scratch, { recursive: true });
     if (item2.via === "function") {
       const harness = join40(scratch, HARNESS_FILE);
-      await writeFile(harness, HARNESS_SOURCE);
+      await writeFile2(harness, HARNESS_SOURCE);
       const nonce = randomBytes3(12).toString("hex");
       const result2 = await run2({
         command: process.execPath,
@@ -19705,7 +19711,7 @@ async function runOne(options, files, env, item2, timeoutMs) {
       return output.ok && sameJson(output.value, item2.expected) ? { status: "pass", detail: null } : { status: "fail", detail: "mismatch" };
     }
     const input = join40(scratch, "input.json");
-    await writeFile(input, JSON.stringify(item2.input));
+    await writeFile2(input, JSON.stringify(item2.input));
     const result = await run2({ command: process.execPath, args: [join40(repo, options.spec.bin), input], env, cwd: repo, timeoutMs, closeGraceMs: 2e3 });
     const verdict = judge(result);
     if (verdict !== null) return verdict;
@@ -19724,7 +19730,7 @@ async function runOne(options, files, env, item2, timeoutMs) {
 
 // src/practice/submission.ts
 import { createHash as createHash18, randomBytes as randomBytes4 } from "node:crypto";
-import { rm as rm6 } from "node:fs/promises";
+import { rm as rm3 } from "node:fs/promises";
 import { dirname as dirname12, isAbsolute as isAbsolute6, join as join41, relative as relative7, sep as sep2 } from "node:path";
 var hashOf2 = (body) => createHash18("sha256").update(body).digest("hex");
 function manifestFingerprint(files) {
@@ -19789,7 +19795,7 @@ async function freezeSubmission(options) {
     for (const { entry, body } of first.entries) {
       if (body === null) continue;
       await mkdir(dirname12(join41(staging, "files", entry.path)), { recursive: true });
-      await writeFile(join41(staging, "files", entry.path), body);
+      await writeFile2(join41(staging, "files", entry.path), body);
     }
     await options.afterCopy?.();
     const second = await snapshotAllowed(options.workspace, options.allowed);
@@ -19803,7 +19809,7 @@ async function freezeSubmission(options) {
     }
     const manifest = { files: firstList, fingerprint: manifestFingerprint(firstList) };
     await mkdir(staging, { recursive: true });
-    await writeFile(join41(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
+    await writeFile2(join41(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
 `);
     await mkdir(dirname12(options.dest), { recursive: true });
     await rename(staging, options.dest);
@@ -19811,7 +19817,7 @@ async function freezeSubmission(options) {
   } catch {
     return { status: "unmeasured", reason: "io_error" };
   } finally {
-    await rm6(staging, { recursive: true, force: true }).catch(() => void 0);
+    await rm3(staging, { recursive: true, force: true }).catch(() => void 0);
   }
 }
 async function readFrozen(dir, expected) {
@@ -19905,7 +19911,7 @@ var PUBLIC_RUN_MS = 6e4;
 var PUBLIC_CASE_MS = 1e4;
 var writeAtomic = async (path, text) => {
   const temporary = `${path}.${randomBytes5(4).toString("hex")}.tmp`;
-  await writeFile(temporary, text);
+  await writeFile2(temporary, text);
   await rename(temporary, path);
 };
 var isMarker = (value) => {
@@ -20174,7 +20180,7 @@ var PublicDesk = class {
       try {
         const value = JSON.parse(await readFile(path, "utf8"));
         request = typeof value === "object" && value !== null ? value : null;
-        await rm7(path, { force: true });
+        await rm4(path, { force: true });
       } catch {
         continue;
       }
@@ -20270,7 +20276,7 @@ var PublicDesk = class {
     const mark = { open: open9, itemToken: this.options.marker.itemToken, root: await realpath(this.options.workspace), pid: process.pid };
     await mkdir(this.dir(""), { recursive: true });
     const temp = join42(this.dir(""), `${DESK_FILE}.${randomBytes5(4).toString("hex")}.tmp`);
-    await writeFile(temp, JSON.stringify(mark));
+    await writeFile2(temp, JSON.stringify(mark));
     await rename(temp, join42(this.dir(""), DESK_FILE));
   }
   /**
@@ -20470,7 +20476,7 @@ async function createWorkspace(options) {
   await mkdir(dir, { mode: 448 });
   if (options.marker !== void 0) {
     await mkdir(join43(dir, MARKER_DIR), { recursive: true });
-    await writeFile(join43(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}
+    await writeFile2(join43(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}
 `);
   }
   const skeleton = gitSkeleton();
@@ -20478,7 +20484,7 @@ async function createWorkspace(options) {
   for (const sub of skeleton.dirs) await mkdir(join43(dir, sub), { recursive: true });
   for (const [path, body] of Object.entries(files)) {
     await mkdir(dirname14(join43(dir, path)), { recursive: true });
-    await writeFile(join43(dir, path), body);
+    await writeFile2(join43(dir, path), body);
   }
   const expected = treeFingerprint(files);
   const read = await readTree2(dir, (path) => path === MARKER_DIR);
@@ -22483,9 +22489,12 @@ async function runCheckup(options) {
       resultPath2 = await writeResult(options.stateDir, stamp, result);
       step = "state";
       if (opened.unread !== void 0) throw new StateBusy(opened.unread);
-      const next = nextState(opened.state, gathered.facts, evaluation.windows.today, new Date(options.clock.nowMs).toISOString());
       const names2 = notifyNames(options.env, options.homedir);
-      await updateState(options.stateDir, (latest2) => withLatestChoices(next, latest2, names2));
+      await updateState(options.stateDir, (latest2) => {
+        const same = latest2.broken || latest2.state.salt === opened.state.salt;
+        const past = same ? opened.state : { ...latest2.state, salt: opened.state.salt, installs: null };
+        return withLatestChoices(nextState(past, gathered.facts, evaluation.windows.today, new Date(options.clock.nowMs).toISOString()), latest2, names2);
+      });
       step = "history";
       await appendHistory(options.stateDir, historyEntry(evaluation, options.clock.nowMs));
       saved = true;
@@ -22543,7 +22552,7 @@ async function runCheckup(options) {
   return { summary: checkupSummary(result, reportPath), run: run2, result };
 }
 function withLatestChoices(next, latest, names2) {
-  const { notify, ignoredRules } = latest.fresh || latest.broken ? next : latest.state;
+  const { notify, ignoredRules } = latest.broken ? next : latest.state;
   return { ...next, notify: notify?.on === true ? { ...notify, names: nextNames(notify.names, names2) } : notify, ignoredRules };
 }
 
@@ -23725,6 +23734,7 @@ async function runTuneVerify(options) {
 // src/commands/clean.ts
 import { lstat as lstat11, readdir as readdir11, realpath as realpath8 } from "node:fs/promises";
 import { join as join52 } from "node:path";
+var TURNED = [STATE_FILE, WEB_EXPORTS_FILE];
 var isMissing7 = (error) => error?.code === "ENOENT";
 async function lstatOrNull(path) {
   try {
@@ -23760,9 +23770,11 @@ async function cleanReports(path, boundary) {
 }
 async function cleanEntry(dir, boundary, spec, level, report, options) {
   const path = join52(dir, spec.name);
+  const left = async () => (await leftovers(dir)).filter(({ of }) => of === spec.name).map(({ name }) => join52(dir, name));
   const info = await lstatOrNull(path);
-  if (info === null) return;
-  if (spec.name === "practice" && !info.isSymbolicLink()) {
+  if (info === null && (await left()).length === 0) return;
+  const link2 = info?.isSymbolicLink() ?? false;
+  if (spec.name === "practice" && !link2) {
     if (level === "clean") {
       const pruned = await prunePracticeData({ stateDir: dir, nowMs: () => options.nowMs ?? Date.now(), environment: options.environment });
       report.practice = { status: pruned.status };
@@ -23778,22 +23790,27 @@ async function cleanEntry(dir, boundary, spec, level, report, options) {
     return;
   }
   if (spec.name === "reports" && level === "clean") {
-    if (info.isSymbolicLink()) {
+    if (link2) {
       report.skipped.push(spec.name);
-    } else if (info.isDirectory()) {
+    } else if (info?.isDirectory()) {
       const { removed, kept } = await cleanReports(path, boundary);
       if (removed.files > 0) report.removed.push(removed);
       if (kept.files > 0) report.kept.push(kept);
     }
     return;
   }
-  if (spec.removedBy === "clean" || level === "all") {
-    const size2 = await removeTree(path, boundary);
-    if (info.isSymbolicLink()) report.unlinked.push(spec.name);
-    else report.removed.push({ name: spec.name, files: size2.files, bytes: size2.bytes });
+  if (spec.name === TURN_FILE && level === "all") {
+    await inTurn(dir, async () => void 0);
     return;
   }
-  const size = await treeSize(path);
+  if (spec.removedBy === "clean" || level === "all") {
+    const remove = async () => sizesOf([path, ...await left()], (each) => removeTree(each, boundary));
+    const size2 = await (TURNED.includes(spec.name) ? inTurn(dir, remove) : remove());
+    if (link2) report.unlinked.push(spec.name);
+    if (!link2 || size2.files > 0) report.removed.push({ name: spec.name, files: size2.files, bytes: size2.bytes });
+    return;
+  }
+  const size = await sizesOf([path, ...await left()], treeSize);
   report.kept.push({ name: spec.name, files: size.files, bytes: size.bytes });
 }
 async function clean(dir, level, options) {
@@ -23816,7 +23833,7 @@ async function clean(dir, level, options) {
 }
 
 // src/commands/doctor.ts
-import { mkdir as mkdir13, rm as rm8, stat as stat12, writeFile as writeFile8 } from "node:fs/promises";
+import { mkdir as mkdir13, rm as rm5, stat as stat12, writeFile as writeFile5 } from "node:fs/promises";
 import { join as join53 } from "node:path";
 import * as zlib3 from "node:zlib";
 function hasZstd() {
@@ -23826,8 +23843,8 @@ async function canWrite(dir) {
   const probe = join53(dir, `.write-probe-${process.pid}`);
   try {
     await mkdir13(dir, { recursive: true });
-    await writeFile8(probe, "ok");
-    await rm8(probe, { force: true });
+    await writeFile5(probe, "ok");
+    await rm5(probe, { force: true });
     return true;
   } catch {
     return false;
@@ -23884,20 +23901,27 @@ async function where(dir) {
   report.exists = dirInfo !== void 0;
   report.link = dirInfo?.isSymbolicLink() ?? false;
   const inside2 = report.exists && !report.link;
+  const left = inside2 ? await leftovers(dir) : [];
   for (const spec of STATE_ENTRIES) {
     const entry = { name: spec.name, kind: spec.kind, exists: false, link: false, files: 0, bytes: 0, removedBy: spec.removedBy, unreadable: false };
     if (inside2) {
+      const own = join54(dir, spec.name);
+      const mine = left.filter(({ of }) => of === spec.name).map(({ name }) => join54(dir, name));
+      entry.exists = mine.length > 0;
       try {
-        const info = await lstat12(join54(dir, spec.name));
+        entry.link = (await lstat12(own)).isSymbolicLink();
         entry.exists = true;
-        entry.link = info.isSymbolicLink();
-        if (!entry.link) {
-          const size = await treeSize(join54(dir, spec.name));
-          entry.files = size.files;
-          entry.bytes = size.bytes;
-        }
       } catch (error) {
         if (!isMissing8(error)) entry.unreadable = true;
+      }
+      for (const path of [own, ...mine]) {
+        try {
+          const size = await treeSize(path);
+          entry.files += size.files;
+          entry.bytes += size.bytes;
+        } catch {
+          entry.unreadable = true;
+        }
       }
     }
     report.files += entry.files;
@@ -23905,7 +23929,7 @@ async function where(dir) {
     report.entries.push(entry);
   }
   if (inside2) {
-    const known6 = new Set(STATE_ENTRIES.map((spec) => spec.name));
+    const known6 = new Set([...STATE_ENTRIES, ...left].map(({ name }) => name));
     report.others = (await readdir12(dir)).filter((name) => !known6.has(name)).sort();
   }
   return report;

@@ -90,6 +90,27 @@ describe("aq clean", () => {
     expect(report.removed.map((r) => r.name)).toEqual(["cache", "reports", "history.jsonl", "state.json", "notified", "tune", "badge.svg"]);
   });
 
+  it("바꿔 쓰다 꺼져 남은 임시 파일은 그 기록의 몫으로 세고 --all이 지운다. 기록이 없어도 같다. 꼴이 다른 것은 남의 것이다", async () => {
+    await put(join(dir, "web-exports.json.4321.tmp"), "C:/exports/second");
+    await put(join(dir, "state.json"), "{}");
+    await put(join(dir, "state.json.11.tmp"), "123");
+    await put(join(dir, "state.json.222.tmp"), "4567");
+    await put(join(dir, "badge.svg.7.tmp"), "<svg");
+    const mine = ["state.json", "state.json.11.tmp", "state.json.222.tmp", "badge.svg.7.tmp", "web-exports.json.4321.tmp"];
+    const theirs = ["history.jsonl.5.tmp", "my-state.json.11.tmp", "notes.11.tmp", "state.json.33.tmp", "state.json.bak.tmp", "state.json.old", "web-exports.json.tmp"];
+    for (const name of theirs) await (name === "state.json.33.tmp" ? put(join(dir, name, "inside.txt"), "a folder") : put(join(dir, name), "not ours"));
+    const report = await where(dir);
+    expect(report.others).toEqual(theirs);
+    expect(report.entries.filter((e) => e.exists).map((e) => [e.name, e.files, e.bytes])).toEqual([["state.json", 3, 2 + 3 + 4], ["badge.svg", 1, 4], ["web-exports.json", 1, 17]]);
+    const plain = await clean(dir, "clean", { environment: emptyPc(root) });
+    expect(plain.kept).toEqual([{ name: "state.json", files: 3, bytes: 9 }, { name: "badge.svg", files: 1, bytes: 4 }, { name: "web-exports.json", files: 1, bytes: 17 }]);
+    expect((await readdir(dir)).sort()).toEqual([...mine, ...theirs].sort());
+    const all = await clean(dir, "all", { environment: emptyPc(root) });
+    expect(all).toMatchObject({ removed: plain.kept, failed: [], skipped: [], unlinked: [] });
+    expect((await readdir(dir)).sort()).toEqual(theirs);
+    expect(await clean(dir, "all", { environment: emptyPc(root) })).toMatchObject({ removed: [], kept: [], failed: [] });
+  });
+
   it("폴더 안의 링크는 링크만 지우고 대상은 남긴다", async () => {
     const outside = join(root, "outside");
     await put(join(outside, "precious.txt"), "do not delete");
@@ -105,8 +126,12 @@ describe("aq clean", () => {
     await put(join(outside, "job.json"), "{}");
     await put(join(dir, "state.json"), "{}");
     await linkDir(outside, join(dir, "tune"));
+    await linkDir(outside, join(dir, "web-exports.json"));
+    await put(join(dir, "web-exports.json.5.tmp"), "1234");
     const report = await clean(dir, "all", { environment: emptyPc(root) });
-    expect(report.unlinked).toEqual(["tune"]);
+    expect(report.unlinked).toEqual(["tune", "web-exports.json"]);
+    // 링크 옆에 바꿔 쓰다 남은 임시 파일은 이 도구의 것이라 지웠다고 알린다
+    expect(report.removed).toEqual([{ name: "state.json", files: 1, bytes: 2 }, { name: "web-exports.json", files: 1, bytes: 4 }]);
     expect(await exists(join(outside, "job.json"))).toBe(true);
     expect(await exists(join(dir, "tune"))).toBe(false);
   });

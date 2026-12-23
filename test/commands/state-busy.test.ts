@@ -9,7 +9,7 @@ import { makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...real, open: vi.fn(real.open), readFile: vi.fn(real.readFile) };
+  return { ...real, open: vi.fn(real.open), readFile: vi.fn(real.readFile), rename: vi.fn(real.rename) };
 });
 const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
 const { readFile } = actual;
@@ -25,6 +25,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.mocked(fsp.open).mockImplementation(actual.open);
   vi.mocked(fsp.readFile).mockImplementation(actual.readFile);
+  vi.mocked(fsp.rename).mockImplementation(actual.rename);
   await removeTemp(home);
 });
 
@@ -52,6 +53,31 @@ async function whileUnread(name: string, commands: string[][]): Promise<void> {
   await release();
   expect(await readFile(path, "utf8")).toBe(before);
 }
+
+describe("바꿔치지 못한 상태 폴더의 기록", () => {
+  it("앞의 내용을 그대로 두고, 쓰려던 내용이 든 임시 파일도 남기지 않는다", async () => {
+    const chats = async (name: string) => {
+      const path = join(home, name, "conversations.json");
+      await put(path, JSON.stringify([{ uuid: name, created_at: "2026-11-01T00:00:00Z", chat_messages: [{ sender: "human", created_at: "2026-11-01T00:00:00Z" }] }]));
+      return path;
+    };
+    await put(join(stateDir, "history.jsonl"), '{"at":"2026-11-10T01:00:00.000Z","aq":70}\n');
+    for (const args of [["import", "add", await chats("first")], ["notify", "on"], ["badge"]]) expect((await cli(args)).code).toBe(0);
+    const files = async () => (await actual.readdir(stateDir)).sort();
+    const kept = ["badge.svg", "cache", "history.jsonl", "state.json", "web-exports.json"];
+    expect(await files()).toEqual(kept);
+    const texts = async () => Promise.all(["state.json", "web-exports.json", "badge.svg"].map((name) => readFile(join(stateDir, name), "utf8")));
+    const before = await texts();
+    vi.mocked(fsp.rename).mockImplementation(async () => {
+      throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+    });
+    for (const [args, code] of [[["import", "add", await chats("second")], "state-busy"], [["notify", "off"], "state-busy"], [["badge"], "badge-unwritten"]] as const) {
+      const { body } = await waitingUpTo(0, () => cli([...args]));
+      expect([args[0], body.error?.code, await files()]).toEqual([args[0], code, kept]);
+    }
+    expect(await texts()).toEqual(before);
+  });
+});
 
 describe("지금 읽지 못하는 상태 폴더의 기록", () => {
   it("상태 파일: 알림과 그대로 두기의 조회·변경, 정비 계획", async () => {

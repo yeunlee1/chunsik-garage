@@ -64,6 +64,20 @@ describe("세다가 오류가 날 때", () => {
     expect(report.entries.find((e) => e.name === "cache")).toMatchObject({ unreadable: true, files: 0, bytes: 0 });
     expect(report.entries.find((e) => e.name === "state.json")).toMatchObject({ exists: true, unreadable: false, files: 1, bytes: 2 });
   });
+
+  it("바꿔 쓰다 남은 임시 파일을 세지 못해도 그 기록에 표시하고 나머지를 센다", async () => {
+    await put(join(dir, "state.json"), "{}");
+    await put(join(dir, "state.json.7.tmp"), "1234");
+    await put(join(dir, "badge.svg"), "<svg/>");
+    vi.mocked(fsp.lstat).mockImplementation(async (path) => {
+      if (String(path).endsWith(".tmp")) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      return actual.lstat(path);
+    });
+    const report = await where(dir);
+    expect(report.entries.find((e) => e.name === "state.json")).toMatchObject({ exists: true, unreadable: true, files: 1, bytes: 2 });
+    expect(report.entries.find((e) => e.name === "badge.svg")).toMatchObject({ exists: true, unreadable: false, files: 1, bytes: 6 });
+    expect(report.others).toEqual([]);
+  });
 });
 
 describe("지우는 도중의 바꿔치기", () => {

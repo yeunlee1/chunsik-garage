@@ -24,12 +24,12 @@ describe("aq notify", () => {
     expect(on.notify).toEqual({ on: true, lang: "ko" });
     expect(on.run.text).toContain("세션 시작 알림을 켰습니다.");
     const loaded = await loadState(stateDir);
-    const folder = normalizePath(join(home, ".claude"));
-    expect(loaded.status === "ok" && loaded.state.notify).toEqual({ on: true, lang: "ko", names: ["mcp:db"], home: folder });
+    const place = { home: normalizePath(join(home, ".claude")), global: normalizePath(join(home, ".claude.json")) };
+    expect(loaded.status === "ok" && loaded.state.notify).toEqual({ on: true, lang: "ko", names: ["mcp:db"], ...place });
     const off = await runNotify("off", options("en"));
     expect([off.notify.on, off.run.text]).toEqual([false, "Session start notices are off."]);
     const after = await loadState(stateDir);
-    expect(after.status === "ok" && after.state.notify).toEqual({ on: false, lang: "ko", names: ["mcp:db"], home: folder });
+    expect(after.status === "ok" && after.state.notify).toEqual({ on: false, lang: "ko", names: ["mcp:db"], ...place });
   });
 
   it("상태 파일이 깨졌으면 켜거나 끄지 않고 오류로 끝낸다. 상태를 보는 것은 된다", async () => {

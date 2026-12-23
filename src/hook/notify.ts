@@ -1,13 +1,14 @@
 // 세션 시작 알림의 몸. 알림용 이름 목록(설계 18.1)을 짓고, 알릴지 정하고, 오늘 표식을 "없을 때만 만들기"로 만들어 한 줄을 낸다. 훅과 점검이 같은 함수로 이름을 짓는다(18.2)
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { normalizePath } from "../adapters/claude/locate.ts";
+import { claudeHome, claudeJsonPath, normalizePath } from "../adapters/claude/locate.ts";
 import { fill } from "../core/copy/format.ts";
 import type { NotifySettings } from "../state/state.ts";
 
-/** 알림용 이름 목록과 그것을 지은 설정 폴더(home). complete가 거짓이면 이름을 찾는 곳 가운데 있는데 읽지 못한 것이 있다 */
+/** 알림용 이름 목록과 그것을 지은 곳(설정 폴더 home과 MCP 서버를 읽은 전역 파일 global). complete가 거짓이면 이름을 찾는 곳 가운데 있는데 읽지 못한 것이 있다 */
 export interface NotifyNames {
   home: string;
+  global: string;
   names: string[];
   complete: boolean;
 }
@@ -34,30 +35,36 @@ const keysOf = (value: unknown): string[] => (typeof value === "object" && value
  * 훅이 세션마다 돌리므로 파일 두 개를 풀고 폴더 하나의 목록만 읽는다
  */
 export function notifyNames(env: Record<string, string | undefined>, homedir: string): NotifyNames {
-  const configDir = env.CLAUDE_CONFIG_DIR || join(homedir, ".claude");
+  const home = claudeHome(env, homedir);
+  const globalFile = claudeJsonPath(env, homedir);
   const names = new Set<string>();
   let complete = true;
   try {
-    for (const entry of readdirSync(join(configDir, "skills"), { withFileTypes: true })) if (entry.isDirectory() || entry.isSymbolicLink()) names.add(`skill:${entry.name}`);
+    for (const entry of readdirSync(join(home, "skills"), { withFileTypes: true })) if (entry.isDirectory() || entry.isSymbolicLink()) names.add(`skill:${entry.name}`);
   } catch (error) {
     if (!isMissing(error)) complete = false;
   }
-  const settings = readObject(join(configDir, "settings.json"));
+  const settings = readObject(join(home, "settings.json"));
   if (settings === undefined) complete = false;
   for (const id of keysOf(settings?.enabledPlugins)) names.add(`plugin:${id}`);
-  const global = readObject(env.CLAUDE_CONFIG_DIR ? join(env.CLAUDE_CONFIG_DIR, ".claude.json") : join(homedir, ".claude.json"));
+  const global = readObject(globalFile);
   if (global === undefined) complete = false;
   for (const name of keysOf(global?.mcpServers)) names.add(`mcp:${name}`);
-  return { home: normalizePath(configDir), names: [...names].sort(), complete };
+  return { home: normalizePath(home), global: normalizePath(globalFile), names: [...names].sort(), complete };
 }
 
-/** 두 목록을 견줄 수 있는지. 설정 폴더(CLAUDE_CONFIG_DIR)를 바꿔 쓰면 폴더마다 깐 것이 다르다. 폴더를 적지 않은 옛 목록은 견준다 */
-const sameHome = (known: Pick<NotifySettings, "home">, home: string): boolean => known.home === undefined || known.home === home;
+type Place = Pick<NotifyNames, "home" | "global">;
 
-/** 다음에 둘 목록. 다 읽었으면 지금 것이고, 읽지 못한 곳이 있으면 같은 폴더의 전의 것과 합친다. 읽지 못한 곳의 이름이 빠져 그 뒤의 훅이 새로 깐 것으로 알리지 않게 한다(18.1의 남은 결정) */
-export function nextNames(previous: Pick<NotifySettings, "home" | "names"> | null, { home, names, complete }: NotifyNames): { home: string; names: string[] } {
-  const before = complete || previous === null || !sameHome(previous, home) ? null : previous.names;
-  return { home, names: before === null ? names : [...new Set([...before, ...names])].sort() };
+/**
+ * 두 목록을 견줄 수 있는지. 설정 폴더(CLAUDE_CONFIG_DIR)를 바꿔 쓰면 폴더마다 깐 것이 다르고, 기본 폴더를 적었다가 지우면 폴더는 같아도 전역 파일이 다르다(짝 9차).
+ * 지은 곳을 적지 않은 옛 목록은 견준다
+ */
+const samePlace = (known: Partial<Place>, now: Place): boolean => known.home === undefined || (known.home === now.home && known.global === now.global);
+
+/** 다음에 둘 목록. 다 읽었으면 지금 것이고, 읽지 못한 곳이 있으면 같은 곳에서 지은 전의 것과 합친다. 읽지 못한 곳의 이름이 빠져 그 뒤의 훅이 새로 깐 것으로 알리지 않게 한다(18.1의 남은 결정) */
+export function nextNames(previous: Pick<NotifySettings, "home" | "global" | "names"> | null, { complete, ...now }: NotifyNames): Place & { names: string[] } {
+  const before = complete || previous === null || !samePlace(previous, now) ? null : previous.names;
+  return before === null ? now : { ...now, names: [...new Set([...before, ...now.names])].sort() };
 }
 
 export const HOOK_COPY = {
@@ -79,8 +86,8 @@ export function hookMessage(state: { lastCheckupAt: string | null; notify: Notif
   if (days >= 7) return copy.prefix + fill(copy.days, { days });
   if (notify.names === null) return null;
   const known = new Set(notify.names);
-  const { home, names } = current();
-  return sameHome(notify, home) && names.some((name) => !known.has(name)) ? copy.prefix + copy.fresh : null;
+  const now = current();
+  return samePlace(notify, now) && now.names.some((name) => !known.has(name)) ? copy.prefix + copy.fresh : null;
 }
 
 const localDate = (nowMs: number): string => {

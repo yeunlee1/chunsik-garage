@@ -23,8 +23,9 @@ export interface NotifySettings {
   on: boolean;
   lang: "en" | "ko";
   names: string[] | null;
-  /** names를 지은 Claude Code 설정 폴더(견주기 좋게 다듬은 경로, 0.8.0). 앞 버전이 적은 상태에는 칸이 없다 */
+  /** names를 지은 Claude Code 설정 폴더와 전역 파일(견주기 좋게 다듬은 경로, 0.8.0). 앞 버전이 적은 상태에는 칸이 없다 */
   home?: string;
+  global?: string;
 }
 
 export interface StateFile {
@@ -65,7 +66,7 @@ function reviveNotify(value: unknown): NotifySettings | null | undefined {
   const v = value as Record<string, unknown>;
   if (typeof v.on !== "boolean" || (v.lang !== "en" && v.lang !== "ko")) return undefined;
   if (v.names !== null && (!Array.isArray(v.names) || !v.names.every((name) => typeof name === "string"))) return undefined;
-  return { on: v.on, lang: v.lang, names: v.names === null ? null : [...(v.names as string[])].sort(), ...(typeof v.home === "string" ? { home: v.home } : {}) };
+  return { on: v.on, lang: v.lang, names: v.names === null ? null : [...(v.names as string[])].sort(), ...(typeof v.home === "string" ? { home: v.home } : {}), ...(typeof v.global === "string" ? { global: v.global } : {}) };
 }
 
 const RULE_ORDER = new Map<string, number>(RULES.map((spec, index) => [spec.id, index]));

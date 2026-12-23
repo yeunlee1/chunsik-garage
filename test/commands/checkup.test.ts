@@ -203,7 +203,7 @@ describe("저장하는 점검", () => {
     const after = await loadState(stateDir);
     if (after.status !== "ok") throw new Error(after.status);
     // 이름 목록과 그것을 지은 폴더는 점검이 새로 적는다
-    expect(after.state.notify === null ? null : { ...after.state.notify, names: [], home: undefined }).toEqual(chosen);
+    expect(after.state.notify === null ? null : { ...after.state.notify, names: [], home: undefined, global: undefined }).toEqual(chosen);
     expect(after.state.ignoredRules).toBeUndefined();
     expect(new Set(after.state.installs!.map((record) => record.firstSeen))).toEqual(new Set(["2026-11-12"]));
     // 무작위 값은 이번 점검이 설치를 가린 것과 같아야 다음 점검이 이어 본다

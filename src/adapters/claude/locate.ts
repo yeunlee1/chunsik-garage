@@ -29,6 +29,11 @@ export function claudeHome(env: Record<string, string | undefined>, homedir: str
   return fromEnv ? resolve(fromEnv) : join(homedir, ".claude");
 }
 
+/** Claude Code의 전역 파일(MCP 서버와 도구의 집계). 설정 폴더를 정해 쓰면(기본 폴더를 적어도) 그 폴더 안의 것이고, 정하지 않으면 홈의 것이다 */
+export function claudeJsonPath(env: Record<string, string | undefined>, homedir: string): string {
+  return join(env.CLAUDE_CONFIG_DIR?.trim() ? claudeHome(env, homedir) : homedir, ".claude.json");
+}
+
 export function normalizePath(path: string, platform: NodeJS.Platform = process.platform): string {
   const absolute = resolve(path).replace(/\\/g, "/");
   return platform === "win32" ? absolute.toLowerCase() : absolute;

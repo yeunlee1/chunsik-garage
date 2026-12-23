@@ -2,7 +2,8 @@
 import * as fsp from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { claudeJsonPath, readClaudeJson } from "../../src/scan/claude-json.ts";
+import { claudeJsonPath } from "../../src/adapters/claude/locate.ts";
+import { readClaudeJson } from "../../src/scan/claude-json.ts";
 import { definitionHash, matcherHits, mcpAllowed, projectServerApproved, type McpContext } from "../../src/scan/mcp.ts";
 import { callForm, mcpRecordNames, skillRecordNames, toolForm } from "../../src/scan/names.ts";
 import { viewOf } from "../../src/scan/settings.ts";

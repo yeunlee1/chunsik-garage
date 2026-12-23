@@ -9,6 +9,13 @@ import { join as join2 } from "node:path";
 
 // src/adapters/claude/locate.ts
 import { join, resolve } from "node:path";
+function claudeHome(env, homedir2) {
+  const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
+  return fromEnv ? resolve(fromEnv) : join(homedir2, ".claude");
+}
+function claudeJsonPath(env, homedir2) {
+  return join(env.CLAUDE_CONFIG_DIR?.trim() ? claudeHome(env, homedir2) : homedir2, ".claude.json");
+}
 function normalizePath(path, platform = process.platform) {
   const absolute = resolve(path).replace(/\\/g, "/");
   return platform === "win32" ? absolute.toLowerCase() : absolute;
@@ -45,23 +52,24 @@ function readObject(path) {
 }
 var keysOf = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? Object.keys(value) : [];
 function notifyNames(env, homedir2) {
-  const configDir = env.CLAUDE_CONFIG_DIR || join2(homedir2, ".claude");
+  const home = claudeHome(env, homedir2);
+  const globalFile = claudeJsonPath(env, homedir2);
   const names = /* @__PURE__ */ new Set();
   let complete = true;
   try {
-    for (const entry of readdirSync(join2(configDir, "skills"), { withFileTypes: true })) if (entry.isDirectory() || entry.isSymbolicLink()) names.add(`skill:${entry.name}`);
+    for (const entry of readdirSync(join2(home, "skills"), { withFileTypes: true })) if (entry.isDirectory() || entry.isSymbolicLink()) names.add(`skill:${entry.name}`);
   } catch (error) {
     if (!isMissing(error)) complete = false;
   }
-  const settings = readObject(join2(configDir, "settings.json"));
+  const settings = readObject(join2(home, "settings.json"));
   if (settings === void 0) complete = false;
   for (const id of keysOf(settings?.enabledPlugins)) names.add(`plugin:${id}`);
-  const global = readObject(env.CLAUDE_CONFIG_DIR ? join2(env.CLAUDE_CONFIG_DIR, ".claude.json") : join2(homedir2, ".claude.json"));
+  const global = readObject(globalFile);
   if (global === void 0) complete = false;
   for (const name of keysOf(global?.mcpServers)) names.add(`mcp:${name}`);
-  return { home: normalizePath(configDir), names: [...names].sort(), complete };
+  return { home: normalizePath(home), global: normalizePath(globalFile), names: [...names].sort(), complete };
 }
-var sameHome = (known, home) => known.home === void 0 || known.home === home;
+var samePlace = (known, now) => known.home === void 0 || known.home === now.home && known.global === now.global;
 var HOOK_COPY = {
   en: { prefix: "\u{1F527} Chunsik: ", days: "It has been {days} days since the last checkup. Ask for an AQ checkup.", never: "There is no saved checkup yet. Ask for an AQ checkup.", fresh: "There are newly installed skills, plugins, or MCP servers. Ask for an AQ checkup." },
   ko: { prefix: "\u{1F527} \uCD98\uC2DD\uC774: ", days: "\uB9C8\uC9C0\uB9C9 \uC810\uAC80 \uB4A4 {days}\uC77C \uC9C0\uB0AC\uC2B5\uB2C8\uB2E4. AQ \uC810\uAC80\uD574 \uB2EC\uB77C\uACE0 \uB9D0\uD574 \uBCF4\uC138\uC694.", never: "\uC544\uC9C1 \uC800\uC7A5\uD55C \uC810\uAC80\uC774 \uC5C6\uC2B5\uB2C8\uB2E4. AQ \uC810\uAC80\uD574 \uB2EC\uB77C\uACE0 \uB9D0\uD574 \uBCF4\uC138\uC694.", fresh: "\uC0C8\uB85C \uAE50 \uC2A4\uD0AC\uC774\uB098 \uD50C\uB7EC\uADF8\uC778, MCP \uC11C\uBC84\uAC00 \uC788\uC2B5\uB2C8\uB2E4. AQ \uC810\uAC80\uD574 \uB2EC\uB77C\uACE0 \uB9D0\uD574 \uBCF4\uC138\uC694." }
@@ -77,8 +85,8 @@ function hookMessage(state, current, nowMs) {
   if (days >= 7) return copy.prefix + fill(copy.days, { days });
   if (notify.names === null) return null;
   const known = new Set(notify.names);
-  const { home, names } = current();
-  return sameHome(notify, home) && names.some((name) => !known.has(name)) ? copy.prefix + copy.fresh : null;
+  const now = current();
+  return samePlace(notify, now) && now.names.some((name) => !known.has(name)) ? copy.prefix + copy.fresh : null;
 }
 var localDate = (nowMs) => {
   const date = new Date(nowMs);

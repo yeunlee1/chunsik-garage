@@ -120,7 +120,7 @@ async function whenFree(act) {
     } catch (error) {
       if (!isHeldError(error) || Date.now() >= until) throw error;
     }
-    await new Promise((resolve14) => setTimeout(resolve14, ms));
+    await new Promise((resolve13) => setTimeout(resolve13, ms));
   }
 }
 var StateBusy = class extends Error {
@@ -515,7 +515,7 @@ var inTurn = (stateDir2, act) => orBusy(async () => {
   await mkdir3(stateDir2, { recursive: true });
   while (!await claim(path)) {
     if (Date.now() >= until) throw new StateBusy("ELOCKED");
-    await new Promise((resolve14) => setTimeout(resolve14, 15));
+    await new Promise((resolve13) => setTimeout(resolve13, 15));
   }
   try {
     return await act();
@@ -567,7 +567,7 @@ async function runBadge(options) {
 
 // src/commands/checkup.ts
 import { release } from "node:os";
-import { basename as basename12, join as join47 } from "node:path";
+import { basename as basename12, join as join46 } from "node:path";
 
 // src/adapters/common/dates.ts
 var SCORE_WINDOW_DAYS = 30;
@@ -5245,6 +5245,9 @@ function claudeHome(env, homedir2) {
   const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
   return fromEnv ? resolve(fromEnv) : join5(homedir2, ".claude");
 }
+function claudeJsonPath(env, homedir2) {
+  return join5(env.CLAUDE_CONFIG_DIR?.trim() ? claudeHome(env, homedir2) : homedir2, ".claude.json");
+}
 function normalizePath(path, platform = process.platform) {
   const absolute = resolve(path).replace(/\\/g, "/");
   return platform === "win32" ? absolute.toLowerCase() : absolute;
@@ -6048,7 +6051,7 @@ function reviveNotify(value) {
   const v = value;
   if (typeof v.on !== "boolean" || v.lang !== "en" && v.lang !== "ko") return void 0;
   if (v.names !== null && (!Array.isArray(v.names) || !v.names.every((name) => typeof name === "string"))) return void 0;
-  return { on: v.on, lang: v.lang, names: v.names === null ? null : [...v.names].sort(), ...typeof v.home === "string" ? { home: v.home } : {} };
+  return { on: v.on, lang: v.lang, names: v.names === null ? null : [...v.names].sort(), ...typeof v.home === "string" ? { home: v.home } : {}, ...typeof v.global === "string" ? { global: v.global } : {} };
 }
 var RULE_ORDER = new Map(RULES.map((spec, index) => [spec.id, index]));
 function reviveIgnoredRules(value) {
@@ -6301,26 +6304,27 @@ function readObject(path) {
 }
 var keysOf = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? Object.keys(value) : [];
 function notifyNames(env, homedir2) {
-  const configDir = env.CLAUDE_CONFIG_DIR || join12(homedir2, ".claude");
+  const home = claudeHome(env, homedir2);
+  const globalFile = claudeJsonPath(env, homedir2);
   const names2 = /* @__PURE__ */ new Set();
   let complete = true;
   try {
-    for (const entry of readdirSync(join12(configDir, "skills"), { withFileTypes: true })) if (entry.isDirectory() || entry.isSymbolicLink()) names2.add(`skill:${entry.name}`);
+    for (const entry of readdirSync(join12(home, "skills"), { withFileTypes: true })) if (entry.isDirectory() || entry.isSymbolicLink()) names2.add(`skill:${entry.name}`);
   } catch (error) {
     if (!isMissing3(error)) complete = false;
   }
-  const settings = readObject(join12(configDir, "settings.json"));
+  const settings = readObject(join12(home, "settings.json"));
   if (settings === void 0) complete = false;
   for (const id of keysOf(settings?.enabledPlugins)) names2.add(`plugin:${id}`);
-  const global = readObject(env.CLAUDE_CONFIG_DIR ? join12(env.CLAUDE_CONFIG_DIR, ".claude.json") : join12(homedir2, ".claude.json"));
+  const global = readObject(globalFile);
   if (global === void 0) complete = false;
   for (const name of keysOf(global?.mcpServers)) names2.add(`mcp:${name}`);
-  return { home: normalizePath(configDir), names: [...names2].sort(), complete };
+  return { home: normalizePath(home), global: normalizePath(globalFile), names: [...names2].sort(), complete };
 }
-var sameHome = (known6, home) => known6.home === void 0 || known6.home === home;
-function nextNames(previous, { home, names: names2, complete }) {
-  const before = complete || previous === null || !sameHome(previous, home) ? null : previous.names;
-  return { home, names: before === null ? names2 : [.../* @__PURE__ */ new Set([...before, ...names2])].sort() };
+var samePlace = (known6, now) => known6.home === void 0 || known6.home === now.home && known6.global === now.global;
+function nextNames(previous, { complete, ...now }) {
+  const before = complete || previous === null || !samePlace(previous, now) ? null : previous.names;
+  return before === null ? now : { ...now, names: [.../* @__PURE__ */ new Set([...before, ...now.names])].sort() };
 }
 
 // src/version.ts
@@ -8435,15 +8439,12 @@ var GeminiSessionParser = class {
 };
 
 // src/collect/claude.ts
-import { basename as basename5, dirname as dirname5, join as join22 } from "node:path";
+import { basename as basename5, dirname as dirname5, join as join21 } from "node:path";
 import { open as open4, readFile as readFile6 } from "node:fs/promises";
 import { createHash as createHash8 } from "node:crypto";
 
 // src/practice/origin.ts
-import { join as join21 } from "node:path";
-
-// src/scan/claude-json.ts
-import { join as join15, resolve as resolve3 } from "node:path";
+import { join as join20 } from "node:path";
 
 // src/scan/plugins.ts
 import { basename as basename4, join as join14, resolve as resolve2 } from "node:path";
@@ -8948,10 +8949,6 @@ async function scanPlugins(claudeHome2) {
 }
 
 // src/scan/claude-json.ts
-function claudeJsonPath(env, homedir2) {
-  const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
-  return fromEnv ? join15(resolve3(fromEnv), ".claude.json") : join15(homedir2, ".claude.json");
-}
 var MAX_DATE_MS = 864e13;
 var isObject6 = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 var strings2 = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
@@ -9007,11 +9004,11 @@ async function readClaudeJson(path) {
 
 // src/tune/work.ts
 import { chmod, mkdir as mkdir8 } from "node:fs/promises";
-import { join as join18 } from "node:path";
+import { join as join17 } from "node:path";
 
 // src/tune/items.ts
 import { createHash as createHash6 } from "node:crypto";
-import { dirname as dirname3, join as join17 } from "node:path";
+import { dirname as dirname3, join as join16 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // node_modules/smol-toml/dist/error.js
@@ -10098,7 +10095,7 @@ function tomlToJson(value) {
 }
 
 // src/scan/settings.ts
-import { join as join16 } from "node:path";
+import { join as join15 } from "node:path";
 var MERGE_MAX_DEPTH = 32;
 function managedSettingsDir(platform) {
   if (platform === "win32") return "C:\\Program Files\\ClaudeCode";
@@ -10200,12 +10197,12 @@ async function readManagedLayer(dir) {
     if (value !== null) merged = mergeSettings(merged ?? {}, sanitizeManagedPart(value));
     if (value !== null && Object.hasOwn(value, "hooks") && value.hooks !== null) hookSources.push({ path, hooks: value.hooks });
   };
-  await take(join16(dir, "managed-settings.json"));
-  const dropIns = await listDir(join16(dir, "managed-settings.d"));
+  await take(join15(dir, "managed-settings.json"));
+  const dropIns = await listDir(join15(dir, "managed-settings.d"));
   if (dropIns.status === "ok") {
-    for (const name of dropIns.names) if (!name.startsWith(".") && name.toLowerCase().endsWith(".json")) await take(join16(dir, "managed-settings.d", name));
+    for (const name of dropIns.names) if (!name.startsWith(".") && name.toLowerCase().endsWith(".json")) await take(join15(dir, "managed-settings.d", name));
   } else if (dropIns.status === "unreadable") {
-    parts.push({ path: join16(dir, "managed-settings.d"), status: "unreadable" });
+    parts.push({ path: join15(dir, "managed-settings.d"), status: "unreadable" });
   }
   return { parts, value: merged, hookSources };
 }
@@ -10257,7 +10254,7 @@ function viewOf(value) {
 // src/tune/items.ts
 var fingerprintOf = (bytes) => createHash6("sha256").update(bytes).digest("hex");
 function targetPath(candidate, home) {
-  return join17(home, candidate.unit === "A4" ? "config.toml" : "settings.json");
+  return join16(home, candidate.unit === "A4" ? "config.toml" : "settings.json");
 }
 async function readTarget(path) {
   const folder = await lstat(dirname3(path)).then(
@@ -10519,7 +10516,7 @@ function tuneItem(candidate, context, read) {
 // src/tune/work.ts
 var ID_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/;
 var TUNE_DIR = "tune";
-var LOCK_FILE = join18(TUNE_DIR, "lock");
+var LOCK_FILE = join17(TUNE_DIR, "lock");
 async function writeDurable(path, data, mode) {
   const temporary = `${path}.${process.pid}.tmp`;
   try {
@@ -10537,9 +10534,9 @@ async function writeDurable(path, data, mode) {
     throw error;
   }
 }
-var workPath = (stateDir2, workId) => join18(stateDir2, TUNE_DIR, `${workId}.json`);
+var workPath = (stateDir2, workId) => join17(stateDir2, TUNE_DIR, `${workId}.json`);
 var saveWork = (stateDir2, work) => orBusy(async () => {
-  await mkdir8(join18(stateDir2, TUNE_DIR), { recursive: true });
+  await mkdir8(join17(stateDir2, TUNE_DIR), { recursive: true });
   await writeDurable(workPath(stateDir2, work.workId), `${JSON.stringify(work, null, 2)}
 `);
 });
@@ -10559,7 +10556,7 @@ async function loadWork(stateDir2, workId) {
 }
 async function workIds(stateDir2) {
   try {
-    const names2 = await readdir(join18(stateDir2, TUNE_DIR));
+    const names2 = await readdir(join17(stateDir2, TUNE_DIR));
     return names2.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length)).filter((id) => ID_PATTERN.test(id)).sort();
   } catch (error) {
     const code = error.code ?? "unknown";
@@ -10604,11 +10601,11 @@ function isAlive(pid) {
   }
 }
 async function takeLock(stateDir2, alive = isAlive) {
-  const path = join18(stateDir2, LOCK_FILE);
+  const path = join17(stateDir2, LOCK_FILE);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       await orBusy(async () => {
-        await mkdir8(join18(stateDir2, TUNE_DIR), { recursive: true });
+        await mkdir8(join17(stateDir2, TUNE_DIR), { recursive: true });
         const handle = await open(path, "wx");
         try {
           await handle.writeFile(JSON.stringify({ pid: process.pid, at: (/* @__PURE__ */ new Date()).toISOString() }));
@@ -10708,11 +10705,11 @@ var ACTIVE_EXAM_PHASES = ["reserved", "running", "grading"];
 
 // src/practice/state.ts
 import { createHash as createHash7, randomBytes as randomBytes2 } from "node:crypto";
-import { dirname as dirname4, join as join20 } from "node:path";
+import { dirname as dirname4, join as join19 } from "node:path";
 
 // src/tune/plan.ts
 import { mkdir as mkdir9 } from "node:fs/promises";
-import { join as join19 } from "node:path";
+import { join as join18 } from "node:path";
 var TUNE_VERIFIED = {
   "claude-code": { from: "2.1.220", to: "2.1.325" },
   codex: { from: "0.166.0", to: "0.166.0" },
@@ -10732,11 +10729,11 @@ function versionVerified(tool, version) {
 function planIdOf(nowMs, random) {
   return `${resultStamp(nowMs)}-${random}`;
 }
-var PLANS_DIR = join19("tune", "plans");
+var PLANS_DIR = join18("tune", "plans");
 async function writePlan(stateDir2, plan) {
-  const dir = join19(stateDir2, PLANS_DIR);
+  const dir = join18(stateDir2, PLANS_DIR);
   await mkdir9(dir, { recursive: true });
-  const path = join19(dir, `${plan.planId}.json`);
+  const path = join18(dir, `${plan.planId}.json`);
   await writeJson(path, plan);
   return path;
 }
@@ -10748,15 +10745,15 @@ var LOCK_STALE_MS = 10 * 6e4;
 var LOCK_WAIT_MS = 3e3;
 var EXAM_PHASES = ["reserved", "running", "grading", "done", "cancelled", "unmeasured"];
 var SHA256 = /^[0-9a-f]{64}$/;
-var practiceDir = (stateDir2) => join20(stateDir2, PRACTICE_DIR);
-var plansDir = (stateDir2) => join20(practiceDir(stateDir2), "plans");
-var examsDir = (stateDir2) => join20(practiceDir(stateDir2), "exams");
-var startsDir = (stateDir2) => join20(practiceDir(stateDir2), "starts");
-var planPath = (stateDir2, planId) => join20(plansDir(stateDir2), `${planId}.json`);
-var examDir = (stateDir2, examId) => join20(examsDir(stateDir2), examId);
-var examPath = (stateDir2, examId) => join20(examDir(stateDir2, examId), "exam.json");
-var itemsDir = (stateDir2, examId) => join20(examDir(stateDir2, examId), "items");
-var startLinkPath = (stateDir2, planId) => join20(startsDir(stateDir2), `${planId}.json`);
+var practiceDir = (stateDir2) => join19(stateDir2, PRACTICE_DIR);
+var plansDir = (stateDir2) => join19(practiceDir(stateDir2), "plans");
+var examsDir = (stateDir2) => join19(practiceDir(stateDir2), "exams");
+var startsDir = (stateDir2) => join19(practiceDir(stateDir2), "starts");
+var planPath = (stateDir2, planId) => join19(plansDir(stateDir2), `${planId}.json`);
+var examDir = (stateDir2, examId) => join19(examsDir(stateDir2), examId);
+var examPath = (stateDir2, examId) => join19(examDir(stateDir2, examId), "exam.json");
+var itemsDir = (stateDir2, examId) => join19(examDir(stateDir2, examId), "items");
+var startLinkPath = (stateDir2, planId) => join19(startsDir(stateDir2), `${planId}.json`);
 var isPracticeId = (value) => typeof value === "string" && PRACTICE_ID.test(value);
 function newPracticeId(clock, attempt = 0) {
   const given = attempt === 0 ? clock.random?.() : void 0;
@@ -10922,7 +10919,7 @@ async function createPlan(stateDir2, conditions, clock) {
   }
   throw new Error("could not allocate a plan id");
 }
-var delay = (ms) => new Promise((resolve14) => setTimeout(resolve14, ms));
+var delay = (ms) => new Promise((resolve13) => setTimeout(resolve13, ms));
 async function readLock(path) {
   let mtimeMs;
   let bytes;
@@ -10989,10 +10986,10 @@ async function breakStale(path, seen, alive) {
   }
 }
 async function takePracticeLock(stateDir2, options = {}) {
-  return takeFileLock(join20(practiceDir(stateDir2), "lock"), options);
+  return takeFileLock(join19(practiceDir(stateDir2), "lock"), options);
 }
 async function takeReportLock(stateDir2, options = {}) {
-  return takeFileLock(join20(practiceDir(stateDir2), "report.lock"), options);
+  return takeFileLock(join19(practiceDir(stateDir2), "report.lock"), options);
 }
 async function takeFileLock(path, options = {}) {
   const alive = options.alive ?? isAlive;
@@ -11112,12 +11109,12 @@ async function saveItem(stateDir2, item2) {
   const round = item2.round ?? 1;
   if (!isPracticeId(item2.examId) || !isItemKey(item2.key) || !Number.isInteger(round) || round < 1 || round > 3) throw new Error("invalid item");
   await mkdir(itemsDir(stateDir2, item2.examId), { recursive: true });
-  await writeDurable(join20(itemsDir(stateDir2, item2.examId), itemFileName(item2.key, round)), `${JSON.stringify(item2, null, 2)}
+  await writeDurable(join19(itemsDir(stateDir2, item2.examId), itemFileName(item2.key, round)), `${JSON.stringify(item2, null, 2)}
 `);
 }
 async function readItemSlot(stateDir2, examId, key, round = 1) {
   if (!isPracticeId(examId)) return { status: "broken", code: DAMAGED };
-  return readRecord(join20(itemsDir(stateDir2, examId), itemFileName(key, round)), (value) => {
+  return readRecord(join19(itemsDir(stateDir2, examId), itemFileName(key, round)), (value) => {
     const item2 = value;
     return item2.examId === examId && item2.key === key && (item2.round ?? 1) === round && typeof item2.phase === "string";
   });
@@ -11205,7 +11202,7 @@ async function wasRun(stateDir2, examId) {
     if (codeOf(error) !== "ENOENT") return true;
   }
   try {
-    await stat(join20(practiceDir(stateDir2), "origins", `${examId}.json`));
+    await stat(join19(practiceDir(stateDir2), "origins", `${examId}.json`));
     return true;
   } catch (error) {
     return codeOf(error) !== "ENOENT";
@@ -11384,8 +11381,8 @@ function reservation(plan, examId, clock) {
 }
 
 // src/practice/origin.ts
-var originsDir = (stateDir2) => join21(practiceDir(stateDir2), "origins");
-var originPath = (stateDir2, examId) => join21(originsDir(stateDir2), `${examId}.json`);
+var originsDir = (stateDir2) => join20(practiceDir(stateDir2), "origins");
+var originPath = (stateDir2, examId) => join20(originsDir(stateDir2), `${examId}.json`);
 var SNAPSHOT_STATUS = /* @__PURE__ */ new Set(["ok", "missing", "unparsable", "unreadable"]);
 var isTimes = (value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.entries(value).every(([key, at]) => /^[0-9a-f]{64}$/.test(key) && (at === null || isDateMs(at)));
 var isSnapshot = (value) => {
@@ -11818,7 +11815,7 @@ async function collectClaude(options) {
 }
 async function collectFromList(home, list, options, exam) {
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
-  const cacheDir = options.cacheDir === null ? null : join22(options.cacheDir, "claude-code");
+  const cacheDir = options.cacheDir === null ? null : join21(options.cacheDir, "claude-code");
   const files = [...list.files].sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
   const summaries = [];
   const seen = /* @__PURE__ */ new Set();
@@ -11957,20 +11954,20 @@ function overlappingSessions(summaries) {
 
 // src/collect/codex.ts
 import { createHash as createHash9 } from "node:crypto";
-import { join as join24 } from "node:path";
+import { join as join23 } from "node:path";
 
 // src/adapters/codex/locate.ts
 import { readdir as readdir8, stat as stat5 } from "node:fs/promises";
-import { join as join23, resolve as resolve4 } from "node:path";
+import { join as join22, resolve as resolve3 } from "node:path";
 function codexHome(env, homedir2) {
   const fromEnv = env.CODEX_HOME?.trim();
-  return fromEnv ? resolve4(fromEnv) : join23(homedir2, ".codex");
+  return fromEnv ? resolve3(fromEnv) : join22(homedir2, ".codex");
 }
 var isMissing5 = (error) => error?.code === "ENOENT";
 var DIGITS = /^\d+$/;
 var ROLLOUT = /^rollout-.*?-(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(\.zst)?$/i;
 async function listCodexFiles(home, minChangedMs, statFile = stat5) {
-  const sessions = join23(home, "sessions");
+  const sessions = join22(home, "sessions");
   const files = [];
   const unreadableDirs = [];
   let olderThanWindow = 0;
@@ -11985,7 +11982,7 @@ async function listCodexFiles(home, minChangedMs, statFile = stat5) {
       return true;
     }
     for (const entry of entries) {
-      const path = join23(dir, entry.name);
+      const path = join22(dir, entry.name);
       if (depth < 3) {
         if (DIGITS.test(entry.name) && !entry.isFile()) await walk(path, depth + 1);
         else if (DIGITS.test(entry.name) && entry.isFile()) unreadableDirs.push(path);
@@ -12275,7 +12272,7 @@ var MIXED_MARGIN_MS2 = 1e4;
 var REGISTER_MARGIN_MS2 = 6e4;
 var MARKER_SCAN_LIMIT2 = 8 * 1024 * 1024;
 async function prefixPrints(file, endBytes, expectedDigest, options) {
-  const dir = await mkdtemp(join24(tmpdir(), "aq-codex-prefix-"));
+  const dir = await mkdtemp(join23(tmpdir(), "aq-codex-prefix-"));
   try {
     const handle = await openFile(file.path, "r");
     let bytes;
@@ -12287,7 +12284,7 @@ async function prefixPrints(file, endBytes, expectedDigest, options) {
     } finally {
       await handle.close();
     }
-    const path = join24(dir, baseName(file.path));
+    const path = join23(dir, baseName(file.path));
     await writeBytes(path, bytes);
     const parsed = await parseCopy({ ...file, path, size: endBytes }, null, options);
     return parsed.prints;
@@ -12407,7 +12404,7 @@ async function collectCodex(options) {
 async function collectCodexFromList(home, list, options) {
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
   const lowerBound = options.rescan ? null : windows.collectStartLowerBoundMs;
-  const cacheDir = options.cacheDir === null ? null : join24(options.cacheDir, "codex");
+  const cacheDir = options.cacheDir === null ? null : join23(options.cacheDir, "codex");
   const zstd = options.zstd ?? zstdAvailable();
   const allGroups = groupCopies(list.files).map((group) => ({ ...group, copies: [...group.copies] })).sort((a, b) => byPath(a.copies[0], b.copies[0]));
   const exclude = options.exclude;
@@ -12744,7 +12741,7 @@ function runManaged(spec) {
     callbackError: null
   };
   if (spec.signal?.aborted) return Promise.resolve({ ...state, outcome: "cancelled" });
-  return new Promise((resolve14) => {
+  return new Promise((resolve13) => {
     let settled4 = false;
     let reason = null;
     let used = 0;
@@ -12778,7 +12775,7 @@ function runManaged(spec) {
         child.stderr?.destroy();
       }
       if (reason !== null && state.outcome !== "spawn_failed") state.outcome = reason;
-      resolve14({ ...state, exit: state.exit === null ? null : { ...state.exit } });
+      resolve13({ ...state, exit: state.exit === null ? null : { ...state.exit } });
     };
     const armDeadline = () => {
       if (cleanupDeadline !== null || settled4) return;
@@ -12842,7 +12839,7 @@ function runManaged(spec) {
     } catch (error) {
       state.outcome = "spawn_failed";
       state.spawnError = error.code ?? errorName(error);
-      resolve14({ ...state });
+      resolve13({ ...state });
       return;
     }
     const proc = child;
@@ -12999,19 +12996,19 @@ function usageUnattributed(facts, unattributed) {
 
 // src/collect/gemini.ts
 import { readFile as readFile8 } from "node:fs/promises";
-import { join as join26 } from "node:path";
+import { join as join25 } from "node:path";
 
 // src/adapters/gemini/locate.ts
 import { readdir as readdir9, readFile as readFile7, stat as stat7 } from "node:fs/promises";
-import { join as join25, resolve as resolve5 } from "node:path";
+import { join as join24, resolve as resolve4 } from "node:path";
 function geminiHome(env, homedir2) {
   const fromEnv = env.GEMINI_CLI_HOME?.trim();
-  return join25(fromEnv ? resolve5(fromEnv) : homedir2, ".gemini");
+  return join24(fromEnv ? resolve4(fromEnv) : homedir2, ".gemini");
 }
 function geminiRecordHomes(env, homedir2) {
   const fromEnv = env.GEMINI_CLI_HOME?.trim();
-  const base = fromEnv ? resolve5(fromEnv) : homedir2;
-  return [join25(base, ".gemini"), join25(base, ".cache", ".gemini")];
+  const base = fromEnv ? resolve4(fromEnv) : homedir2;
+  return [join24(base, ".gemini"), join24(base, ".cache", ".gemini")];
 }
 var isMissing6 = (error) => error?.code === "ENOENT";
 var MAIN_FILE = /^session-.*\.(jsonl|json)$/;
@@ -13028,7 +13025,7 @@ async function projectRootOf(path) {
   }
 }
 async function listGeminiFiles(home, minMtimeMs) {
-  const tmp = join25(home, "tmp");
+  const tmp = join24(home, "tmp");
   const files = [];
   const unreadableDirs = [];
   const unreadableFiles = [];
@@ -13056,8 +13053,8 @@ async function listGeminiFiles(home, minMtimeMs) {
   };
   for (const project of projectEntries) {
     if (!project.isDirectory()) continue;
-    const projectDir = join25(tmp, project.name);
-    const chats = join25(projectDir, "chats");
+    const projectDir = join24(tmp, project.name);
+    const chats = join24(projectDir, "chats");
     let entries;
     try {
       entries = await readdir9(chats, { withFileTypes: true });
@@ -13065,7 +13062,7 @@ async function listGeminiFiles(home, minMtimeMs) {
       if (!isMissing6(error)) unreadableDirs.push(chats);
       continue;
     }
-    const rootFile = join25(projectDir, PROJECT_ROOT_FILE);
+    const rootFile = join24(projectDir, PROJECT_ROOT_FILE);
     const { cwd, unread: unread4 } = await projectRootOf(rootFile);
     const listed = files.length;
     const names2 = new Set(entries.map((entry) => entry.name));
@@ -13073,11 +13070,11 @@ async function listGeminiFiles(home, minMtimeMs) {
       if (entry.isFile() && MAIN_FILE.test(entry.name)) {
         const legacy = entry.name.endsWith(".json");
         if (legacy && names2.has(`${entry.name}l`)) continue;
-        await consider(join25(chats, entry.name), { sessionId: entry.name.slice(0, entry.name.lastIndexOf(".")), kind: "main", parentSessionId: null, cwd, legacy });
+        await consider(join24(chats, entry.name), { sessionId: entry.name.slice(0, entry.name.lastIndexOf(".")), kind: "main", parentSessionId: null, cwd, legacy });
         continue;
       }
       if (!entry.isDirectory()) continue;
-      const subDir = join25(chats, entry.name);
+      const subDir = join24(chats, entry.name);
       let subs;
       try {
         subs = await readdir9(subDir, { withFileTypes: true });
@@ -13087,7 +13084,7 @@ async function listGeminiFiles(home, minMtimeMs) {
       }
       for (const sub of subs) {
         if (sub.isFile() && sub.name.endsWith(".jsonl")) {
-          await consider(join25(subDir, sub.name), { sessionId: sub.name.slice(0, -".jsonl".length), kind: "sub", parentSessionId: entry.name, cwd, legacy: false });
+          await consider(join24(subDir, sub.name), { sessionId: sub.name.slice(0, -".jsonl".length), kind: "sub", parentSessionId: entry.name, cwd, legacy: false });
         }
       }
     }
@@ -13138,7 +13135,7 @@ async function parseLegacy(file, parser) {
 }
 async function collectGeminiFromList(home, list, options) {
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
-  const cacheDir = options.cacheDir === null ? null : join26(options.cacheDir, "gemini");
+  const cacheDir = options.cacheDir === null ? null : join25(options.cacheDir, "gemini");
   const files = [...list.files].sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
   const summaries = [];
   const unreadableFiles = [...list.unreadableFiles];
@@ -13220,13 +13217,13 @@ async function collectGeminiFromList(home, list, options) {
 // src/collect/web.ts
 import { createHash as createHash11 } from "node:crypto";
 import { mkdir as mkdir10, open as open8, readFile as readFile9, rename as rename3, stat as stat9, writeFile as writeFile4 } from "node:fs/promises";
-import { join as join28 } from "node:path";
+import { join as join27 } from "node:path";
 
 // src/adapters/web/source.ts
 import { createReadStream as createReadStream3 } from "node:fs";
 import { mkdtemp as mkdtemp2, open as open7, readdir as readdir10, stat as stat8 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import { basename as basename6, join as join27 } from "node:path";
+import { basename as basename6, join as join26 } from "node:path";
 
 // src/adapters/web/chatgpt.ts
 var obj4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -13827,9 +13824,9 @@ async function readZip(source, prefix, collector, timeZone, keepFrom) {
       count3 += await readZip(inner, `${entry.name}/`, collector, timeZone, keepFrom);
       continue;
     }
-    const dir = await mkdtemp2(join27(tmpdir2(), "aq-web-"));
+    const dir = await mkdtemp2(join26(tmpdir2(), "aq-web-"));
     try {
-      const path = join27(dir, "inner.zip");
+      const path = join26(dir, "inner.zip");
       const handle = await open7(path, "w");
       try {
         for await (const chunk of zipEntryChunks(source, entry)) await handle.write(chunk);
@@ -13858,7 +13855,7 @@ async function exportFolderFiles(dir, limit2 = FOLDER_ENTRY_LIMIT) {
         return;
       }
       const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
-      const child = join27(path, entry.name);
+      const child = join26(path, entry.name);
       if (entry.isDirectory()) {
         if (depth < FOLDER_DEPTH) await walk(child, childRel, depth + 1);
         continue;
@@ -14011,7 +14008,7 @@ async function collectOne(tool, entry, options) {
     return result([]);
   };
   if (!info.isFile() && !isFolder) return fail("not-file");
-  const cacheDir = options.cacheDir === null ? null : join28(options.cacheDir, "web");
+  const cacheDir = options.cacheDir === null ? null : join27(options.cacheDir, "web");
   let key = null;
   try {
     if (cacheDir !== null || isFolder) key = await exportKey(entry.path, options.clock.timeZone);
@@ -14050,7 +14047,7 @@ async function primeWebCache(cacheRoot, path, before, exported, keepFrom, timeZo
     const key = await exportKey(path, timeZone);
     if (key === null || !sameKey(key, before)) return;
     const skipped = exported.skipped.tooLong + exported.skipped.broken + exported.skipped.unrecognized;
-    await storeWebCached(join28(cacheRoot, "web"), { key, keptFrom: keepFrom, summaries: exported.summaries, skipped, complete: exported.complete, lastMs: exported.totals.lastMs });
+    await storeWebCached(join27(cacheRoot, "web"), { key, keptFrom: keepFrom, summaries: exported.summaries, skipped, complete: exported.complete, lastMs: exported.totals.lastMs });
   } catch {
   }
 }
@@ -14061,12 +14058,12 @@ async function collectWeb(entries, options) {
 }
 
 // src/scan/claude.ts
-import { basename as basename8, join as join31, relative as relative3 } from "node:path";
+import { basename as basename8, join as join30, relative as relative3 } from "node:path";
 
 // src/scan/instructions.ts
 import { createHash as createHash12 } from "node:crypto";
 import { lstat as lstat7, readlink } from "node:fs/promises";
-import { basename as basename7, dirname as dirname6, isAbsolute, join as join29, parse as parse2, resolve as resolve6 } from "node:path";
+import { basename as basename7, dirname as dirname6, isAbsolute, join as join28, parse as parse2, resolve as resolve5 } from "node:path";
 var MIN_LINE_CHARS = 20;
 var RULES_MAX_DEPTH = 8;
 var MAX_IMPORT_HOPS = 4;
@@ -14104,7 +14101,7 @@ async function markdownFilesUnder(dir) {
     if (listing.status === "unreadable") unreadableDirs.push(current);
     if (listing.status !== "ok") return;
     for (const name of listing.names) {
-      const path = join29(current, name);
+      const path = join28(current, name);
       let info;
       try {
         info = await lstat7(path);
@@ -14186,17 +14183,17 @@ function importsOf(text, style2 = "claude") {
 var NETWORK_PATH = /^(\\\\|\/\/)/;
 function importTarget(token, from, homedir2) {
   if (NETWORK_PATH.test(token)) return null;
-  const target = token.startsWith("~/") || token.startsWith("~\\") ? join29(homedir2, token.slice(2)) : isAbsolute(token) ? token : resolve6(dirname6(from), token);
+  const target = token.startsWith("~/") || token.startsWith("~\\") ? join28(homedir2, token.slice(2)) : isAbsolute(token) ? token : resolve5(dirname6(from), token);
   return NETWORK_PATH.test(target) ? null : target;
 }
 function geminiImportTarget(token, from) {
   if (/^(file|https?):\/\//i.test(token) || NETWORK_PATH.test(token)) return null;
-  const target = resolve6(dirname6(from), token);
+  const target = resolve5(dirname6(from), token);
   return NETWORK_PATH.test(target) ? null : target;
 }
 var MAX_LINK_HOPS = 40;
 async function reachesNetwork(path, ops = { lstat: lstat7, readlink }) {
-  let pending = resolve6(path);
+  let pending = resolve5(path);
   for (let hops = 0; hops <= MAX_LINK_HOPS; hops++) {
     if (NETWORK_PATH.test(pending)) return true;
     const { root } = parse2(pending);
@@ -14204,7 +14201,7 @@ async function reachesNetwork(path, ops = { lstat: lstat7, readlink }) {
     let current = root;
     let followed = false;
     for (let index = 0; index < parts.length && !followed; index++) {
-      current = join29(current, parts[index]);
+      current = join28(current, parts[index]);
       let info;
       try {
         info = await ops.lstat(current);
@@ -14219,7 +14216,7 @@ async function reachesNetwork(path, ops = { lstat: lstat7, readlink }) {
         return false;
       }
       if (NETWORK_PATH.test(target)) return true;
-      pending = join29(resolve6(dirname6(current), target), ...parts.slice(index + 1));
+      pending = join28(resolve5(dirname6(current), target), ...parts.slice(index + 1));
       followed = true;
     }
     if (!followed) return false;
@@ -14281,15 +14278,15 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
   return { set, mentions };
 }
 async function globalInstructionPaths(claudeHome2) {
-  const rules = await markdownFilesUnder(join29(claudeHome2, "rules"));
-  return { paths: [join29(claudeHome2, "CLAUDE.md"), ...rules.paths], unreadableDirs: rules.unreadableDirs };
+  const rules = await markdownFilesUnder(join28(claudeHome2, "rules"));
+  return { paths: [join28(claudeHome2, "CLAUDE.md"), ...rules.paths], unreadableDirs: rules.unreadableDirs };
 }
 async function projectInstructionPaths(root) {
-  const claudeFiles = [join29(root, "CLAUDE.md"), join29(root, ".claude", "CLAUDE.md"), join29(root, "CLAUDE.local.md")];
+  const claudeFiles = [join28(root, "CLAUDE.md"), join28(root, ".claude", "CLAUDE.md"), join28(root, "CLAUDE.local.md")];
   const present2 = [];
   for (const path of claudeFiles) if ((await entryInfo(path)).isFile) present2.push(path);
-  const rules = await markdownFilesUnder(join29(root, ".claude", "rules"));
-  const paths = present2.length > 0 ? [...present2, ...rules.paths] : [join29(root, "AGENTS.md"), join29(root, ".claude", "AGENTS.md"), ...rules.paths];
+  const rules = await markdownFilesUnder(join28(root, ".claude", "rules"));
+  const paths = present2.length > 0 ? [...present2, ...rules.paths] : [join28(root, "AGENTS.md"), join28(root, ".claude", "AGENTS.md"), ...rules.paths];
   return { paths, unreadableDirs: rules.unreadableDirs };
 }
 async function readGlobalInstructions(claudeHome2, mentionTargets, options = null) {
@@ -14504,22 +14501,22 @@ function conflictPairs(user, project, local) {
 }
 
 // src/scan/projects.ts
-import { dirname as dirname7, isAbsolute as isAbsolute2, join as join30, parse as parse3, resolve as resolve7 } from "node:path";
+import { dirname as dirname7, isAbsolute as isAbsolute2, join as join29, parse as parse3, resolve as resolve6 } from "node:path";
 async function mainRootFromGitFile(dir, dotGit) {
   const text = await readText2(dotGit);
   if (text.status !== "ok") return null;
   const match = /^gitdir:\s*(.+?)\s*$/m.exec(text.text);
   if (match === null) return null;
-  const gitDir = isAbsolute2(match[1]) ? match[1] : resolve7(dir, match[1]);
-  const common = await readText2(join30(gitDir, "commondir"));
+  const gitDir = isAbsolute2(match[1]) ? match[1] : resolve6(dir, match[1]);
+  const common = await readText2(join29(gitDir, "commondir"));
   if (common.status !== "ok") return null;
-  const commonDir = resolve7(gitDir, common.text.trim());
+  const commonDir = resolve6(gitDir, common.text.trim());
   return parse3(commonDir).base.toLowerCase() === ".git" ? dirname7(commonDir) : null;
 }
 async function gitRootFrom(start) {
   let dir = start;
   for (; ; ) {
-    const dotGit = join30(dir, ".git");
+    const dotGit = join29(dir, ".git");
     const info = await entryInfo(dotGit);
     if (info.exists && info.isDir) return dir;
     if (info.exists && info.isFile) return await mainRootFromGitFile(dir, dotGit) ?? dir;
@@ -14531,13 +14528,13 @@ async function gitRootFrom(start) {
 var under = (path, base) => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
 function isExcludedFolder(normRoot, normCwd, context) {
   const norm = (path) => normalizePath(path, context.platform);
-  const specials = [context.homedir, join30(context.homedir, "Desktop"), join30(context.homedir, "Documents"), join30(context.homedir, "Downloads")].map(norm);
+  const specials = [context.homedir, join29(context.homedir, "Desktop"), join29(context.homedir, "Documents"), join29(context.homedir, "Downloads")].map(norm);
   const tmp = norm(context.tmpdir);
   const driveRoot = /^[a-z]:\/?$/i.test(normRoot) || normRoot === "/";
   return specials.includes(normRoot) || driveRoot || under(normRoot, tmp) || under(normCwd, tmp);
 }
 async function resolveProject(cwd, context) {
-  const absolute = resolve7(cwd);
+  const absolute = resolve6(cwd);
   const info = await entryInfo(absolute);
   const exists3 = info.exists && info.isDir;
   const gitRoot = exists3 ? await gitRootFrom(absolute) : null;
@@ -14639,14 +14636,14 @@ function projectNamesOf(refs) {
 }
 var slashed = (path) => path.replace(/\\/g, "/");
 async function defaultCopySecrets(input) {
-  const defaultHome = join31(input.homedir, ".claude");
+  const defaultHome = join30(input.homedir, ".claude");
   if (!input.env.CLAUDE_CONFIG_DIR?.trim() || normalizePath(claudeHome(input.env, input.homedir)) === normalizePath(defaultHome)) return [];
   const found = [];
-  const settings = await readJson(join31(defaultHome, "settings.json"));
+  const settings = await readJson(join30(defaultHome, "settings.json"));
   if (settings.status === "ok" && typeof settings.value === "object" && settings.value !== null) {
     for (const key of envSecretKeys(settings.value.env)) found.push({ scope: "settings", server: null, projectRoot: null, field: "env", key });
   }
-  const claudeJson = await readClaudeJson(join31(input.homedir, ".claude.json"));
+  const claudeJson = await readClaudeJson(join30(input.homedir, ".claude.json"));
   for (const entry of claudeJson.userMcpServers) for (const spot of secretSpots(entry.definition)) found.push({ scope: "user", server: entry.name, projectRoot: null, ...spot });
   for (const project of claudeJson.projects) for (const entry of project.mcpServers) for (const spot of secretSpots(entry.definition)) found.push({ scope: "local", server: entry.name, projectRoot: project.normKey, ...spot });
   return sortSecrets(found).map((secret) => ({ ...secret, copy: "default" }));
@@ -14656,7 +14653,7 @@ async function scanClaudeSetup(input) {
   const claudeJsonFile = claudeJsonPath(input.env, input.homedir);
   const read = await readClaudeJson(claudeJsonFile);
   const claudeJson = read.status === "ok" && input.usage !== void 0 ? { ...read, ...input.usage({ skillUsage: read.skillUsage, pluginUsage: read.pluginUsage }) } : read;
-  const userLayer = await readLayer(join31(home, "settings.json"));
+  const userLayer = await readLayer(join30(home, "settings.json"));
   const managedLayer = await readManagedLayer(input.managedDir ?? managedSettingsDir(input.platform));
   const userView = viewOf(userLayer.value);
   const managedView = viewOf(managedLayer.value);
@@ -14679,8 +14676,8 @@ async function scanClaudeSetup(input) {
   const projectNames = projectNamesOf(refs);
   const projectPlace = (ref, path) => `${projectNames.get(ref.normRoot)}/${slashed(relative3(ref.root, path))}`;
   for (const ref of active) {
-    const project = await readLayer(join31(ref.root, ".claude", "settings.json"));
-    const local = await readLayer(join31(ref.root, ".claude", "settings.local.json"));
+    const project = await readLayer(join30(ref.root, ".claude", "settings.json"));
+    const local = await readLayer(join30(ref.root, ".claude", "settings.local.json"));
     unparsableUser(project, (path) => projectPlace(ref, path));
     unparsableUser(local, (path) => projectPlace(ref, path));
     projectLayers.set(ref.normRoot, { project, local });
@@ -14695,9 +14692,9 @@ async function scanClaudeSetup(input) {
   }
   const everyContext = [global, ...contexts.values()];
   const globalRead = await readGlobalInstructions(home, active, { homedir: input.homedir });
-  const userSkillScan = await scanSkillRoot(join31(home, "skills"), { pluginDirs: true });
+  const userSkillScan = await scanSkillRoot(join30(home, "skills"), { pluginDirs: true });
   const projectSkillScans = /* @__PURE__ */ new Map();
-  for (const ref of active) projectSkillScans.set(ref.normRoot, await scanSkillRoot(join31(ref.root, ".claude", "skills"), { pluginDirs: true }));
+  for (const ref of active) projectSkillScans.set(ref.normRoot, await scanSkillRoot(join30(ref.root, ".claude", "skills"), { pluginDirs: true }));
   const skillsDirRefs = [
     ...userSkillScan.pluginDirs.map((path) => ({ path, scope: "user", projectRoot: null })),
     ...active.flatMap((ref) => projectSkillScans.get(ref.normRoot).pluginDirs.map((path) => ({ path, scope: "project", projectRoot: ref.normRoot })))
@@ -14817,7 +14814,7 @@ async function scanClaudeSetup(input) {
   const plugins = [];
   const mcpServers = [];
   for (const plugin of allPlugins) {
-    if (plugin.manifest === "unparsable") problems.push({ kind: "unparsable", owner: "plugin", path: join31(plugin.installPath, ".claude-plugin", "plugin.json"), place: null });
+    if (plugin.manifest === "unparsable") problems.push({ kind: "unparsable", owner: "plugin", path: join30(plugin.installPath, ".claude-plugin", "plugin.json"), place: null });
     const enabledIn = pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
     const hasHooks = plugin.components.includes("hooks");
     const pluginNames = [.../* @__PURE__ */ new Set([plugin.name, plugin.entryName])];
@@ -14925,7 +14922,7 @@ async function scanClaudeSetup(input) {
       seen.add(identity);
       addServer("local", entry, ref.normRoot, mcpAllowed(context.mcp, mcpRecordNames(entry.name, null), entry.definition));
     }
-    const file = join31(ref.root, ".mcp.json");
+    const file = join30(ref.root, ".mcp.json");
     const read2 = await readJson(file);
     const entries = read2.status === "ok" ? mcpMapOf(read2.value) : null;
     const status = read2.status !== "ok" ? read2.status : entries === null ? "unparsable" : "ok";
@@ -15028,15 +15025,15 @@ async function scanClaudeSetup(input) {
 }
 
 // src/scan/codex.ts
-import { isAbsolute as isAbsolute3, join as join35, relative as relative5, resolve as resolve10 } from "node:path";
+import { isAbsolute as isAbsolute3, join as join34, relative as relative5, resolve as resolve9 } from "node:path";
 
 // src/scan/codex-instructions.ts
-import { join as join32 } from "node:path";
+import { join as join31 } from "node:path";
 var NAMES = ["AGENTS.override.md", "AGENTS.md"];
 async function readCodexGlobalInstructions(codexHome2, mentionTargets) {
   const unreadable = [];
   for (const name of NAMES) {
-    const path = join32(codexHome2, name);
+    const path = join31(codexHome2, name);
     if (!(await entryInfo(path)).isFile) continue;
     const read = await readText2(path);
     if (read.status === "unreadable") unreadable.push(path);
@@ -15051,7 +15048,7 @@ async function readCodexGlobalInstructions(codexHome2, mentionTargets) {
 }
 async function readCodexProjectInstructions(root, fallback) {
   for (const name of [...NAMES, ...fallback]) {
-    const path = join32(root, name);
+    const path = join31(root, name);
     if ((await entryInfo(path)).isFile) return (await readInstructionSet([path])).set;
   }
   return emptyInstructionSet();
@@ -15114,12 +15111,12 @@ function codexMcpFacts(input) {
 }
 
 // src/scan/codex-plugins.ts
-import { join as join34, relative as relative4, resolve as resolve8, sep } from "node:path";
+import { join as join33, relative as relative4, resolve as resolve7, sep } from "node:path";
 import { lstat as lstat8 } from "node:fs/promises";
 
 // src/scan/codex-skills.ts
 import { readFile as readFile10 } from "node:fs/promises";
-import { basename as basename9, dirname as dirname8, join as join33 } from "node:path";
+import { basename as basename9, dirname as dirname8, join as join32 } from "node:path";
 var MAX_DEPTH = 6;
 var LIMITS = { maxDirectories: 2e3, maxEntries: 2e4 };
 var CODEX_MANIFEST_PATHS = [".codex-plugin/plugin.json", ".claude-plugin/plugin.json", ".cursor-plugin/plugin.json"];
@@ -15134,7 +15131,7 @@ function codexFrontmatterOk(bytes) {
 }
 async function manifestNamespace(pluginRoot) {
   for (const relative8 of CODEX_MANIFEST_PATHS) {
-    const path = join33(pluginRoot, ...relative8.split("/"));
+    const path = join32(pluginRoot, ...relative8.split("/"));
     if (!(await entryInfo(path)).isFile) continue;
     const read = await readText2(path);
     if (read.status !== "ok") return null;
@@ -15171,7 +15168,7 @@ async function scanCodexSkillRoot(root, limits = LIMITS, namespace = null) {
         break walk;
       }
       entries++;
-      const path = join33(dir, name);
+      const path = join32(dir, name);
       const info = await entryInfo(path);
       if (info.dangling) {
         out.danglingLinks.push(path);
@@ -15209,7 +15206,7 @@ async function scanCodexSkillRoot(root, limits = LIMITS, namespace = null) {
   for (const { dir, viaLink } of found) {
     const folder = await readSkillFolder(dir, basename9(dir));
     if (folder === null) continue;
-    const skillFile = join33(dir, "SKILL.md");
+    const skillFile = join32(dir, "SKILL.md");
     let bytes = null;
     try {
       bytes = await readFile10(skillFile);
@@ -15307,12 +15304,12 @@ async function installRoot(base) {
   const versions = [];
   for (const name of listing.names) {
     if (name === "." || name === ".." || !VERSION_SEGMENT.test(name)) continue;
-    const info = await entryInfo(join34(base, name));
+    const info = await entryInfo(join33(base, name));
     if (info.isDir && !info.isLink) versions.push(name);
   }
   if (versions.length === 0) return { install: "missing", root: null };
   const chosen = versions.includes("local") ? "local" : versions.reduce((best, version) => compareCodexPluginVersions(version, best) > 0 ? version : best);
-  return { install: "ok", root: join34(base, chosen) };
+  return { install: "ok", root: join33(base, chosen) };
 }
 async function findManifest(root) {
   const own = async (path) => {
@@ -15323,7 +15320,7 @@ async function findManifest(root) {
       return error.code === "ENOENT" ? { kind: "none" } : null;
     }
   };
-  const agentPath = join34(root, "plugin.json");
+  const agentPath = join33(root, "plugin.json");
   const agent = await own(agentPath);
   if (agent === null) return { status: "unreadable" };
   if (agent.kind === "dir" || agent.kind === "other") return { status: "missing" };
@@ -15340,11 +15337,11 @@ async function findManifest(root) {
   }
   for (const relativePath of CODEX_MANIFEST_PATHS) {
     const [dir, file] = relativePath.split("/");
-    const parent = await own(join34(root, dir));
+    const parent = await own(join33(root, dir));
     if (parent === null) return { status: "unreadable" };
     if (parent.kind === "none") continue;
     if (parent.kind !== "dir") return { status: "missing" };
-    const path = join34(root, dir, file);
+    const path = join33(root, dir, file);
     const manifest = await own(path);
     if (manifest === null) return { status: "unreadable" };
     if (manifest.kind === "none") continue;
@@ -15356,7 +15353,7 @@ function manifestPath(root, raw) {
   if (typeof raw !== "string" || !raw.startsWith("./")) return null;
   const rest = raw.slice(2);
   if (rest === "" || rest.split(/[\\/]/).includes("..") || rest.startsWith("/") || rest.startsWith("\\") || /^[A-Za-z]:/.test(rest)) return null;
-  const resolved = resolve8(root, rest);
+  const resolved = resolve7(root, rest);
   const inside2 = relative4(root, resolved);
   return inside2 !== "" && !inside2.startsWith("..") && !inside2.startsWith(sep) ? resolved : null;
 }
@@ -15381,7 +15378,7 @@ async function readCodexPlugin(codexHome2, id) {
   const out = { id, idValid: codexPluginIdValid(id), root: null, install: "missing", manifest: "missing", namespace: null, skillRoots: [], mcpServers: [], mcpUnreadable: false, compositionKnown: true };
   if (!out.idValid) return out;
   const at = id.lastIndexOf("@");
-  const located = await installRoot(join34(codexHome2, "plugins", "cache", id.slice(at + 1), id.slice(0, at)));
+  const located = await installRoot(join33(codexHome2, "plugins", "cache", id.slice(at + 1), id.slice(0, at)));
   out.install = located.install;
   out.root = located.root;
   out.compositionKnown = located.install !== "unreadable";
@@ -15421,15 +15418,15 @@ async function readCodexPlugin(codexHome2, id) {
   }
   const listed = typeof manifest.skills === "string" ? [manifest.skills] : Array.isArray(manifest.skills) && manifest.skills.every((item2) => typeof item2 === "string") ? manifest.skills : [];
   const declared = listed.map((raw) => manifestPath(root, raw)).filter((path) => path !== null);
-  const roots = declared.length > 0 ? declared : (await entryInfo(join34(root, "skills"))).isDir ? [join34(root, "skills")] : [];
-  if ((await entryInfo(join34(root, ".codex-plugin", "migrated-command-skills"))).isDir) roots.push(join34(root, ".codex-plugin", "migrated-command-skills"));
+  const roots = declared.length > 0 ? declared : (await entryInfo(join33(root, "skills"))).isDir ? [join33(root, "skills")] : [];
+  if ((await entryInfo(join33(root, ".codex-plugin", "migrated-command-skills"))).isDir) roots.push(join33(root, ".codex-plugin", "migrated-command-skills"));
   out.skillRoots = [...new Set(roots)].sort();
   if (isObject5(manifest.mcpServers)) {
     out.mcpServers = serversOf2(manifest.mcpServers);
     return out;
   }
   const declaredFile = manifestPath(root, manifest.mcpServers);
-  const file = declaredFile ?? ((await entryInfo(join34(root, ".mcp.json"))).isFile ? join34(root, ".mcp.json") : null);
+  const file = declaredFile ?? ((await entryInfo(join33(root, ".mcp.json"))).isFile ? join33(root, ".mcp.json") : null);
   if (file === null) return out;
   const text = await readText2(file);
   if (text.status === "missing") return out;
@@ -15448,9 +15445,9 @@ async function readCodexPlugin(codexHome2, id) {
 }
 
 // src/scan/codex-settings.ts
-import { resolve as resolve9 } from "node:path";
+import { resolve as resolve8 } from "node:path";
 var asciiLower = (text, platform) => platform === "win32" ? text.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : text;
-var trustKeyForm = (path, platform) => asciiLower(resolve9(path).replace(/\\/g, "/"), platform);
+var trustKeyForm = (path, platform) => asciiLower(resolve8(path).replace(/\\/g, "/"), platform);
 function trustOf(user, root, platform = process.platform) {
   const projects = isTable(user.projects) ? user.projects : {};
   const rootForm = trustKeyForm(root, platform);
@@ -15512,8 +15509,8 @@ var cmp4 = (a, b) => (a ?? "") < (b ?? "") ? -1 : (a ?? "") > (b ?? "") ? 1 : 0;
 var SKILL_SCOPE_ORDER2 = { user: 0, project: 1, plugin: 2 };
 var OWNER_ORDER2 = { user: 0, managed: 1, plugin: 2, tool: 3 };
 async function rulePath(raw, home, homedir2) {
-  const expanded = raw === "~" ? homedir2 : raw.startsWith("~/") || raw.startsWith("~\\") ? join35(homedir2, raw.slice(2)) : raw;
-  const absolute = isAbsolute3(expanded) ? expanded : resolve10(home, expanded);
+  const expanded = raw === "~" ? homedir2 : raw.startsWith("~/") || raw.startsWith("~\\") ? join34(homedir2, raw.slice(2)) : raw;
+  const absolute = isAbsolute3(expanded) ? expanded : resolve9(home, expanded);
   return (await entryInfo(absolute)).realPath ?? normalizePath(absolute);
 }
 async function skillRules(user, home, homedir2) {
@@ -15544,15 +15541,15 @@ function configuredIn(merged, id) {
 }
 var loadable = (plugin) => plugin.idValid && plugin.install === "ok" && plugin.manifest === "ok";
 async function codexDefaultCopySecrets(input) {
-  const defaultHome = join35(input.homedir, ".codex");
+  const defaultHome = join34(input.homedir, ".codex");
   if (!input.env.CODEX_HOME?.trim() || normalizePath(codexHome(input.env, input.homedir)) === normalizePath(defaultHome)) return [];
-  const read = await readCodexConfig(join35(defaultHome, "config.toml"));
+  const read = await readCodexConfig(join34(defaultHome, "config.toml"));
   if (read.status !== "ok") return [];
   return codexMcpSecrets(read.value, []).map((secret) => ({ ...secret, copy: "default" }));
 }
 async function scanCodexSetup(input) {
   const home = codexHome(input.env, input.homedir);
-  const userFile = join35(home, "config.toml");
+  const userFile = join34(home, "config.toml");
   const userRead = await readCodexConfig(userFile);
   const user = userRead.status === "ok" ? userRead.value : {};
   const problems = [];
@@ -15570,11 +15567,11 @@ async function scanCodexSetup(input) {
   const perProject = /* @__PURE__ */ new Map();
   for (const ref of active) {
     const trust = trustOf(user, ref.root, input.platform);
-    if (trust !== "trusted" || await sameAsHome(join35(ref.root, ".codex"))) {
+    if (trust !== "trusted" || await sameAsHome(join34(ref.root, ".codex"))) {
       perProject.set(ref.normRoot, { status: null, merged: user, safety: null });
       continue;
     }
-    const file = join35(ref.root, ".codex", "config.toml");
+    const file = join34(ref.root, ".codex", "config.toml");
     const text = await readText2(file);
     const layer = text.status === "ok" ? parseCodexConfig(text.text) : null;
     let status = text.status === "ok" ? layer === null ? "unparsable" : "ok" : text.status;
@@ -15646,13 +15643,13 @@ async function scanCodexSetup(input) {
     }
   };
   const userRoots = [
-    { dir: join35(home, "skills"), place: codexPlace },
-    { dir: join35(input.homedir, ".agents", "skills"), place: homePlace }
+    { dir: join34(home, "skills"), place: codexPlace },
+    { dir: join34(input.homedir, ".agents", "skills"), place: homePlace }
   ].filter((root, index, all) => all.findIndex((other) => normalizePath(other.dir) === normalizePath(root.dir)) === index);
   for (const root of userRoots) addScan(root.dir, await scanCodexSkillRoot(root.dir), root.place, { scope: "user" });
   for (const ref of active) {
-    const dirs = [join35(ref.root, ".agents", "skills")];
-    if (!await sameAsHome(join35(ref.root, ".codex"))) dirs.push(join35(ref.root, ".codex", "skills"));
+    const dirs = [join34(ref.root, ".agents", "skills")];
+    if (!await sameAsHome(join34(ref.root, ".codex"))) dirs.push(join34(ref.root, ".codex", "skills"));
     for (const dir of dirs) addScan(dir, await scanCodexSkillRoot(dir), (path) => projectPlace(ref, path), { scope: "project", projectRoot: ref.normRoot });
   }
   for (const plugin of reads) {
@@ -15712,7 +15709,7 @@ async function scanCodexSetup(input) {
 
 // src/scan/gemini.ts
 import { lstat as lstat9 } from "node:fs/promises";
-import { dirname as dirname10, isAbsolute as isAbsolute4, join as join36, relative as relative6, resolve as resolve11 } from "node:path";
+import { dirname as dirname10, isAbsolute as isAbsolute4, join as join35, relative as relative6, resolve as resolve10 } from "node:path";
 
 // src/scan/gemini-settings.ts
 import { dirname as dirname9, posix, win32 } from "node:path";
@@ -15910,12 +15907,12 @@ var LOCAL_BOUNDARY_OPS = {
   }
 };
 async function importBoundary(dir, markers, ops = LOCAL_BOUNDARY_OPS) {
-  const start = resolve11(dir);
+  const start = resolve10(dir);
   if (markers.length === 0 || await ops.reachesNetwork(start)) return start;
   for (let current = start; ; ) {
     for (const marker2 of markers) {
       if (marker2 === "" || isAbsolute4(marker2) || marker2.includes("..")) continue;
-      const path = join36(current, marker2);
+      const path = join35(current, marker2);
       if (await ops.reachesNetwork(path)) continue;
       if (await ops.exists(path)) return current;
     }
@@ -15930,7 +15927,7 @@ function serverOn(filter, name) {
 }
 async function scanGeminiSetup(input) {
   const home = geminiHome(input.env, input.homedir);
-  const userFile = join36(home, "settings.json");
+  const userFile = join35(home, "settings.json");
   const userRead = await readGeminiSettings(userFile);
   const user = userRead.value;
   const problems = [];
@@ -15947,7 +15944,7 @@ async function scanGeminiSetup(input) {
   const outerKnown = known(userRead.status) && known(defaultsRead.status) && known(systemRead.status);
   const layersWith = (project) => [defaultsRead.value, user, ...project === null ? [] : [project], systemRead.value];
   const folderTrust = folderTrustOn(layersWith(null));
-  const defaultTrustFile = join36(home, "trustedFolders.json");
+  const defaultTrustFile = join35(home, "trustedFolders.json");
   const trustFile = input.env.GEMINI_CLI_TRUSTED_FOLDERS_PATH?.trim() || defaultTrustFile;
   const trustRead = await readGeminiSettings(trustFile);
   const trustStatus = trustRead.status === "ok" && !trustRulesValid(trustRead.value) ? "unparsable" : trustRead.status;
@@ -15964,7 +15961,7 @@ async function scanGeminiSetup(input) {
   const homeReal = (await entryInfo(home)).realPath ?? normalizePath(home);
   const markers = boundaryMarkersOf(layersWith(null));
   const globalRead = await readInstructionSet(
-    contextFileNames(layersWith(null)).map((name) => join36(home, name)),
+    contextFileNames(layersWith(null)).map((name) => join35(home, name)),
     active,
     /* @__PURE__ */ new Set(),
     { homedir: input.homedir, within: await importBoundary(home, markers), style: "gemini" }
@@ -15977,14 +15974,14 @@ async function scanGeminiSetup(input) {
       projects.push({ normRoot: ref.normRoot, scanned: ref.exists && !ref.excluded, trusted, settingsStatus: null, instructions: emptyInstructionSet(), safety: null });
       continue;
     }
-    const dir = join36(ref.root, ".gemini");
+    const dir = join35(ref.root, ".gemini");
     const sameAsHome = normalizePath(dir) === normalizePath(home) || (await entryInfo(dir)).realPath === homeReal;
-    const file = join36(dir, "settings.json");
+    const file = join35(dir, "settings.json");
     const read = sameAsHome ? { status: "missing", value: {} } : await readGeminiSettings(file);
     if (read.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
     const layers = layersWith(read.value);
     const within = await importBoundary(ref.root, boundaryMarkersOf(layers));
-    const instructions = (await readInstructionSet(contextFileNames(layers).map((name) => join36(ref.root, name)), [], realPaths(globalRead.set), { homedir: input.homedir, within, style: "gemini" })).set;
+    const instructions = (await readInstructionSet(contextFileNames(layers).map((name) => join35(ref.root, name)), [], realPaths(globalRead.set), { homedir: input.homedir, within, style: "gemini" })).set;
     projects.push({ normRoot: ref.normRoot, scanned: true, trusted: true, settingsStatus: read.status, instructions, safety: outerKnown && known(read.status) ? geminiSafetyOf(layers, input.platform) : null });
     if (read.status === "ok") projectLayers.push({ normRoot: ref.normRoot, layer: read.value });
   }
@@ -16207,15 +16204,15 @@ async function gatherCheckupInput(options) {
 import { spawn as spawn3 } from "node:child_process";
 import { randomBytes as randomBytes8 } from "node:crypto";
 import { lstat as lstat10, mkdir as mkdir11, mkdtemp as mkdtemp4 } from "node:fs/promises";
-import { dirname as dirname16, join as join46 } from "node:path";
+import { dirname as dirname16, join as join45 } from "node:path";
 
 // src/practice/group.ts
-import { join as join37 } from "node:path";
+import { join as join36 } from "node:path";
 var isGroupId = (value) => typeof value === "string" && value.startsWith("g-") && isPracticeId(value.slice(2));
-var groupsDir = (stateDir2) => join37(practiceDir(stateDir2), "groups");
-var groupDir = (stateDir2, groupId) => join37(groupsDir(stateDir2), groupId);
-var groupReportPath = (stateDir2, groupId) => join37(groupDir(stateDir2, groupId), "report.html");
-var groupPath = (stateDir2, groupId) => join37(groupDir(stateDir2, groupId), "group.json");
+var groupsDir = (stateDir2) => join36(practiceDir(stateDir2), "groups");
+var groupDir = (stateDir2, groupId) => join36(groupsDir(stateDir2), groupId);
+var groupReportPath = (stateDir2, groupId) => join36(groupDir(stateDir2, groupId), "report.html");
+var groupPath = (stateDir2, groupId) => join36(groupDir(stateDir2, groupId), "group.json");
 var newGroupId = (nowMs) => "g-" + newPracticeId({ nowMs });
 async function activeExamId(stateDir2, index, waiting = null) {
   for (const exam of waiting === null ? index.exams : [...index.exams, ...index.reserved]) {
@@ -16245,7 +16242,7 @@ async function createGroup(stateDir2, group) {
 }
 async function updateGroupRows(stateDir2, groupId, update2) {
   if (!isGroupId(groupId)) return null;
-  const lock = await takeFileLock(join37(groupDir(stateDir2, groupId), "group.lock"), { waitMs: 3e3 });
+  const lock = await takeFileLock(join36(groupDir(stateDir2, groupId), "group.lock"), { waitMs: 3e3 });
   if (lock === null) return null;
   try {
     const old = await loadGroup(stateDir2, groupId);
@@ -17253,16 +17250,16 @@ function openerFor(platform, path) {
 function openInBrowser(path, platform = process.platform, start = spawn2) {
   const opener = openerFor(platform, path);
   if (opener === null) return Promise.resolve(false);
-  return new Promise((resolve14) => {
+  return new Promise((resolve13) => {
     try {
       const child = start(opener.command, opener.args, { detached: true, stdio: "ignore", windowsHide: true, shell: false });
-      child.once("error", () => resolve14(false));
+      child.once("error", () => resolve13(false));
       child.once("spawn", () => {
         child.unref();
-        resolve14(true);
+        resolve13(true);
       });
     } catch {
-      resolve14(false);
+      resolve13(false);
     }
   });
 }
@@ -17748,22 +17745,22 @@ function practiceReportHtml({ id, asOf, lang, rows }) {
 
 // src/practice/consent.ts
 import { createHash as createHash15 } from "node:crypto";
-import { join as join39 } from "node:path";
+import { join as join38 } from "node:path";
 
 // src/practice/plan.ts
 import { createHash as createHash14 } from "node:crypto";
 import { createReadStream as createReadStream4 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import { delimiter, isAbsolute as isAbsolute5, join as join38, resolve as resolve12 } from "node:path";
+import { delimiter, isAbsolute as isAbsolute5, join as join37, resolve as resolve11 } from "node:path";
 var VERIFIED_SHELL_ARGS = ["--no-daemon"];
 var sha = (data) => createHash14("sha256").update(data).digest("hex");
 async function hashFile(path) {
-  const read = () => new Promise((resolve14, reject) => {
+  const read = () => new Promise((resolve13, reject) => {
     const hash = createHash14("sha256");
     const stream = createReadStream4(path);
     stream.on("data", (chunk) => hash.update(chunk));
     stream.on("error", reject);
-    stream.on("end", () => resolve14(hash.digest("hex")));
+    stream.on("end", () => resolve13(hash.digest("hex")));
   });
   return whenFree(read).catch(() => null);
 }
@@ -17784,7 +17781,7 @@ async function findPracticeExecutable(environment, tool) {
   for (const raw of path.split(environment.platform === "win32" ? ";" : delimiter)) {
     const dir = raw.trim().replace(/^"(.*)"$/, "$1");
     if (dir === "" || !isAbsolute5(dir) || dir.startsWith("\\\\") || dir.startsWith("//")) continue;
-    const candidate = resolve12(dir, name);
+    const candidate = resolve11(dir, name);
     if (await isFile(candidate)) return candidate;
   }
   return null;
@@ -17877,10 +17874,10 @@ function shellDefinition(text) {
 }
 async function readShellFacts(environment) {
   const files = environment.platform === "win32" ? [
-    join38(environment.homedir, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1"),
-    join38(environment.homedir, "Documents", "PowerShell", "profile.ps1"),
-    join38(environment.homedir, "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1")
-  ] : [".zshrc", ".bashrc", ".bash_profile", ".profile"].map((name) => join38(environment.homedir, name));
+    join37(environment.homedir, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1"),
+    join37(environment.homedir, "Documents", "PowerShell", "profile.ps1"),
+    join37(environment.homedir, "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1")
+  ] : [".zshrc", ".bashrc", ".bash_profile", ".profile"].map((name) => join37(environment.homedir, name));
   for (const file of files) {
     let text;
     try {
@@ -17999,7 +17996,7 @@ async function readConfigFacts(environment) {
   const parts = [];
   let doc = null;
   let status = "missing";
-  const configBytes = await readOptional(join38(home, "config.toml"));
+  const configBytes = await readOptional(join37(home, "config.toml"));
   if (configBytes === "unreadable") status = "unreadable";
   else if (configBytes !== "missing") {
     doc = parseCodexConfig(configBytes.toString("utf8").replace(/^\uFEFF/, ""));
@@ -18009,9 +18006,9 @@ async function readConfigFacts(environment) {
   let rulesFiles = 0;
   let allowRules = 0;
   try {
-    for (const name of (await readdir(join38(home, "rules"))).sort()) {
+    for (const name of (await readdir(join37(home, "rules"))).sort()) {
       if (!name.endsWith(".rules")) continue;
-      const bytes = await readFile(join38(home, "rules", name));
+      const bytes = await readFile(join37(home, "rules", name));
       rulesFiles++;
       allowRules += (bytes.toString("utf8").match(/decision\s*=\s*["']allow["']/g) ?? []).length;
       parts.push(Buffer.from(`rules/${name}\0`), bytes);
@@ -18020,13 +18017,13 @@ async function readConfigFacts(environment) {
   }
   let personalInstructions = false;
   for (const name of ["AGENTS.md", "AGENTS.override.md"]) {
-    const bytes = await readOptional(join38(home, name));
+    const bytes = await readOptional(join37(home, name));
     if (bytes === "missing") continue;
     personalInstructions = true;
     parts.push(Buffer.from(`${name}\0`), bytes === "unreadable" ? Buffer.from("unreadable") : bytes);
   }
   const hooks = { sources: 0, sessionStart: false, unreadable: 0 };
-  const hookFiles = [join38(home, "hooks.json"), ...environment.platform === "win32" && environment.env.ProgramData ? [join38(environment.env.ProgramData, "OpenAI", "Codex", "hooks.json")] : environment.platform !== "win32" ? ["/etc/codex/hooks.json"] : []];
+  const hookFiles = [join37(home, "hooks.json"), ...environment.platform === "win32" && environment.env.ProgramData ? [join37(environment.env.ProgramData, "OpenAI", "Codex", "hooks.json")] : environment.platform !== "win32" ? ["/etc/codex/hooks.json"] : []];
   for (const [index, file] of hookFiles.entries()) {
     const bytes = await readOptional(file);
     if (bytes === "missing") continue;
@@ -18108,9 +18105,9 @@ async function claudeManagedFiles(env) {
   const folder = env.CLAUDE_CODE_MANAGED_SETTINGS_PATH?.trim() || CLAUDE_POLICY_DIR;
   if (isRemotePath(folder)) return { settingsFile: "unreadable", settingsFolder: "unreadable", mcpFile: "unreadable" };
   return {
-    settingsFile: await presence(join38(folder, "managed-settings.json")),
-    settingsFolder: await presence(join38(folder, "managed-settings.d")),
-    mcpFile: await presence(join38(folder, "managed-mcp.json"))
+    settingsFile: await presence(join37(folder, "managed-settings.json")),
+    settingsFolder: await presence(join37(folder, "managed-settings.d")),
+    mcpFile: await presence(join37(folder, "managed-mcp.json"))
   };
 }
 var PROVIDER_SWITCHES = [
@@ -18152,7 +18149,7 @@ async function readClaudeFacts(environment) {
   const os = environment.platform + " " + environment.osRelease;
   const safe = !isRemotePath(environment.homedir) && !isRemotePath(configDir);
   const path = safe ? await findPracticeExecutable(environment, "claude-code") : null;
-  const bytes = safe ? await readOptional(join38(configDir, "settings.json")) : "unreadable";
+  const bytes = safe ? await readOptional(join37(configDir, "settings.json")) : "unreadable";
   const hashParts = [];
   const doc = (() => {
     if (typeof bytes === "string") return null;
@@ -18164,7 +18161,7 @@ async function readClaudeFacts(environment) {
   })();
   const status = typeof bytes === "string" ? bytes : isPlainTable(doc) ? "ok" : "unparsable";
   if (typeof bytes !== "string") hashParts.push(bytes);
-  const notes = await Promise.all(["CLAUDE.md", join38("rules", "CLAUDE.md")].map((name) => safe ? readOptional(join38(configDir, name)) : "unreadable"));
+  const notes = await Promise.all(["CLAUDE.md", join37("rules", "CLAUDE.md")].map((name) => safe ? readOptional(join37(configDir, name)) : "unreadable"));
   for (const [index, note] of notes.entries()) {
     if (typeof note !== "string") hashParts.push(Buffer.from(String(index)), note);
   }
@@ -18314,7 +18311,7 @@ ${text}` };
 }
 var b64 = (text) => Buffer.from(text, "utf8").toString("base64");
 var WINDOWS_DIR = "C:\\Windows";
-var windowsPowerShell = (windowsDir = WINDOWS_DIR) => join39(windowsDir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+var windowsPowerShell = (windowsDir = WINDOWS_DIR) => join38(windowsDir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 function windowsDialogSpec(request, windowsDir = WINDOWS_DIR) {
   const script = [
     "Add-Type -AssemblyName PresentationFramework",
@@ -18837,13 +18834,13 @@ async function runCodexItem(options) {
 // src/practice/public.ts
 import { createHash as createHash19, randomBytes as randomBytes5 } from "node:crypto";
 import { rm as rm4 } from "node:fs/promises";
-import { dirname as dirname13, join as join42, parse as parse4 } from "node:path";
+import { dirname as dirname13, join as join41, parse as parse4 } from "node:path";
 
 // src/practice/runner.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
 import { mkdtemp as mkdtemp3 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
-import { dirname as dirname11, join as join40 } from "node:path";
+import { dirname as dirname11, join as join39 } from "node:path";
 
 // src/practice/cases.ts
 import { createHash as createHash17 } from "node:crypto";
@@ -19725,16 +19722,16 @@ async function runOne(options, files, env, item2, timeoutMs) {
   const run2 = options.run ?? runManaged;
   let root = null;
   try {
-    root = await mkdtemp3(join40(options.tmpRoot ?? tmpdir4(), "aq-practice-run-"));
-    const repo = join40(root, "repo");
-    const scratch = join40(root, "scratch");
+    root = await mkdtemp3(join39(options.tmpRoot ?? tmpdir4(), "aq-practice-run-"));
+    const repo = join39(root, "repo");
+    const scratch = join39(root, "scratch");
     for (const [path, body] of Object.entries(files)) {
-      await mkdir(dirname11(join40(repo, path)), { recursive: true });
-      await writeFile2(join40(repo, path), body);
+      await mkdir(dirname11(join39(repo, path)), { recursive: true });
+      await writeFile2(join39(repo, path), body);
     }
     await mkdir(scratch, { recursive: true });
     if (item2.via === "function") {
-      const harness = join40(scratch, HARNESS_FILE);
+      const harness = join39(scratch, HARNESS_FILE);
       await writeFile2(harness, HARNESS_SOURCE);
       const nonce = randomBytes3(12).toString("hex");
       const result2 = await run2({
@@ -19752,9 +19749,9 @@ async function runOne(options, files, env, item2, timeoutMs) {
       if (output === null) return { status: "fail", detail: "no_result" };
       return output.ok && sameJson(output.value, item2.expected) ? { status: "pass", detail: null } : { status: "fail", detail: "mismatch" };
     }
-    const input = join40(scratch, "input.json");
+    const input = join39(scratch, "input.json");
     await writeFile2(input, JSON.stringify(item2.input));
-    const result = await run2({ command: process.execPath, args: [join40(repo, options.spec.bin), input], env, cwd: repo, timeoutMs, closeGraceMs: 2e3 });
+    const result = await run2({ command: process.execPath, args: [join39(repo, options.spec.bin), input], env, cwd: repo, timeoutMs, closeGraceMs: 2e3 });
     const verdict = judge(result);
     if (verdict !== null) return verdict;
     try {
@@ -19773,7 +19770,7 @@ async function runOne(options, files, env, item2, timeoutMs) {
 // src/practice/submission.ts
 import { createHash as createHash18, randomBytes as randomBytes4 } from "node:crypto";
 import { rm as rm3 } from "node:fs/promises";
-import { dirname as dirname12, isAbsolute as isAbsolute6, join as join41, relative as relative7, sep as sep2 } from "node:path";
+import { dirname as dirname12, isAbsolute as isAbsolute6, join as join40, relative as relative7, sep as sep2 } from "node:path";
 var hashOf2 = (body) => createHash18("sha256").update(body).digest("hex");
 function manifestFingerprint(files) {
   const hash = createHash18("sha256");
@@ -19796,7 +19793,7 @@ async function snapshotAllowed(workspace, allowed) {
     if (parts.some((part) => part === "" || part === "." || part === "..")) return { status: "outside_workspace" };
     let missing = false;
     for (let depth = 1; depth <= parts.length; depth++) {
-      const current = join41(workspace, ...parts.slice(0, depth));
+      const current = join40(workspace, ...parts.slice(0, depth));
       let info;
       try {
         info = await lstat(current);
@@ -19814,7 +19811,7 @@ async function snapshotAllowed(workspace, allowed) {
       entries.push({ entry: { path, size: null, sha256: null }, body: null });
       continue;
     }
-    const full = join41(workspace, ...parts);
+    const full = join40(workspace, ...parts);
     try {
       const real = await realpath(full);
       const inside2 = relative7(root, real);
@@ -19836,8 +19833,8 @@ async function freezeSubmission(options) {
   try {
     for (const { entry, body } of first.entries) {
       if (body === null) continue;
-      await mkdir(dirname12(join41(staging, "files", entry.path)), { recursive: true });
-      await writeFile2(join41(staging, "files", entry.path), body);
+      await mkdir(dirname12(join40(staging, "files", entry.path)), { recursive: true });
+      await writeFile2(join40(staging, "files", entry.path), body);
     }
     await options.afterCopy?.();
     const second = await snapshotAllowed(options.workspace, options.allowed);
@@ -19846,12 +19843,12 @@ async function freezeSubmission(options) {
     if (!sameEntries(firstList, second.entries.map((item2) => item2.entry))) return { status: "unmeasured", reason: "changed_during_freeze" };
     for (const entry of firstList) {
       if (entry.sha256 === null) continue;
-      const copied = await readFile(join41(staging, "files", entry.path));
+      const copied = await readFile(join40(staging, "files", entry.path));
       if (copied.length !== entry.size || hashOf2(copied) !== entry.sha256) return { status: "unmeasured", reason: "copy_mismatch" };
     }
     const manifest = { files: firstList, fingerprint: manifestFingerprint(firstList) };
     await mkdir(staging, { recursive: true });
-    await writeFile2(join41(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
+    await writeFile2(join40(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
 `);
     await mkdir(dirname12(options.dest), { recursive: true });
     await rename(staging, options.dest);
@@ -19866,20 +19863,20 @@ async function readFrozen(dir, expected) {
   try {
     const top = await lstat(dir);
     if (top.isSymbolicLink() || !top.isDirectory()) return null;
-    const manifestInfo = await lstat(join41(dir, "manifest.json"));
+    const manifestInfo = await lstat(join40(dir, "manifest.json"));
     if (manifestInfo.isSymbolicLink() || !manifestInfo.isFile() || manifestInfo.nlink > 1) return null;
     try {
-      const filesInfo = await lstat(join41(dir, "files"));
+      const filesInfo = await lstat(join40(dir, "files"));
       if (filesInfo.isSymbolicLink() || !filesInfo.isDirectory()) return null;
     } catch (error) {
       if (isHeldError(error)) throw error;
       if (error.code !== "ENOENT") return null;
     }
-    const manifest = JSON.parse(await readFile(join41(dir, "manifest.json"), "utf8"));
+    const manifest = JSON.parse(await readFile(join40(dir, "manifest.json"), "utf8"));
     if (!Array.isArray(manifest.files) || manifestFingerprint(manifest.files) !== manifest.fingerprint || manifest.fingerprint !== expected.fingerprint) return null;
     const listed = manifest.files.map((entry) => entry.path);
     if (JSON.stringify(listed) !== JSON.stringify([...expected.allowed].sort())) return null;
-    const present2 = await readTree(join41(dir, "files"));
+    const present2 = await readTree(join40(dir, "files"));
     if (present2 === null) return null;
     const expectedPresent = manifest.files.filter((entry) => entry.sha256 !== null).map((entry) => entry.path).sort();
     if (JSON.stringify(Object.keys(present2).sort()) !== JSON.stringify(expectedPresent)) return null;
@@ -19901,21 +19898,21 @@ async function readTree(root) {
   const walk = async (relativePath) => {
     let names2;
     try {
-      names2 = await readdir(join41(root, relativePath));
+      names2 = await readdir(join40(root, relativePath));
     } catch (error) {
       if (isHeldError(error)) throw error;
       return relativePath === "" && error.code === "ENOENT";
     }
     for (const name of names2) {
       const path = relativePath === "" ? name : `${relativePath}/${name}`;
-      const info = await lstat(join41(root, path));
+      const info = await lstat(join40(root, path));
       if (info.isSymbolicLink()) return false;
       if (info.isDirectory()) {
         if (!await walk(path)) return false;
         continue;
       }
       if (!info.isFile() || info.nlink > 1) return false;
-      out[path] = await readFile(join41(root, path));
+      out[path] = await readFile(join40(root, path));
     }
     return true;
   };
@@ -19939,7 +19936,7 @@ var processExists = (pid) => {
 };
 async function deskOpen(root, marker2) {
   try {
-    const mark = JSON.parse(await readFile(join42(root, MARKER_DIR, DESK_FILE), "utf8"));
+    const mark = JSON.parse(await readFile(join41(root, MARKER_DIR, DESK_FILE), "utf8"));
     if (mark?.open !== true || mark.itemToken !== marker2.itemToken || typeof mark.pid !== "number" || typeof mark.root !== "string") return false;
     if (!samePath(await realpath(root), mark.root)) return false;
     return processExists(mark.pid);
@@ -19964,7 +19961,7 @@ async function findMarker(cwd) {
   let current = cwd;
   for (; ; ) {
     try {
-      const value = JSON.parse(await readFile(join42(current, MARKER_DIR, "item.json"), "utf8"));
+      const value = JSON.parse(await readFile(join41(current, MARKER_DIR, "item.json"), "utf8"));
       if (isMarker(value)) return { root: current, marker: value };
       return null;
     } catch {
@@ -19978,13 +19975,13 @@ async function requestPublic(options) {
   const found = await findMarker(options.cwd);
   if (found === null || !await deskOpen(found.root, found.marker)) return { status: "not_in_exam" };
   const requestId = randomBytes5(8).toString("hex");
-  const requests = join42(found.root, MARKER_DIR, REQUESTS_DIR);
+  const requests = join41(found.root, MARKER_DIR, REQUESTS_DIR);
   await mkdir(requests, { recursive: true });
   const body = { examId: found.marker.examId, item: found.marker.item, itemToken: found.marker.itemToken, requestId, at: (/* @__PURE__ */ new Date()).toISOString() };
-  await writeAtomic(join42(requests, `${requestId}.json`), `${JSON.stringify(body)}
+  await writeAtomic(join41(requests, `${requestId}.json`), `${JSON.stringify(body)}
 `);
   const deadline = Date.now() + (options.timeoutMs ?? PUBLIC_RUN_MS + 3e4);
-  const responsePath = join42(found.root, MARKER_DIR, RESPONSES_DIR, `${requestId}.json`);
+  const responsePath = join41(found.root, MARKER_DIR, RESPONSES_DIR, `${requestId}.json`);
   for (; ; ) {
     try {
       const response = JSON.parse(await readFile(responsePath, "utf8"));
@@ -19992,7 +19989,7 @@ async function requestPublic(options) {
     } catch {
     }
     if (Date.now() >= deadline) return { status: "timeout" };
-    await new Promise((resolve14) => setTimeout(resolve14, options.pollMs ?? 200));
+    await new Promise((resolve13) => setTimeout(resolve13, options.pollMs ?? 200));
   }
 }
 var isStr = (value) => typeof value === "string";
@@ -20181,12 +20178,12 @@ var PublicDesk = class {
     for (const receipt of state.receipts) this.ends.set(receipt.requestId, receipt);
   }
   dir(name) {
-    return join42(this.options.workspace, MARKER_DIR, name);
+    return join41(this.options.workspace, MARKER_DIR, name);
   }
   async respond(response) {
     try {
       await mkdir(this.dir(RESPONSES_DIR), { recursive: true });
-      await writeAtomic(join42(this.dir(RESPONSES_DIR), `${response.requestId}.json`), `${JSON.stringify(response)}
+      await writeAtomic(join41(this.dir(RESPONSES_DIR), `${response.requestId}.json`), `${JSON.stringify(response)}
 `);
     } catch {
     }
@@ -20203,7 +20200,7 @@ var PublicDesk = class {
     await this.ready;
     for (const receipt of this.ends.values()) {
       try {
-        await readFile(join42(this.dir(RESPONSES_DIR), `${receipt.requestId}.json`));
+        await readFile(join41(this.dir(RESPONSES_DIR), `${receipt.requestId}.json`));
       } catch {
         await this.respond(responseOf(receipt));
       }
@@ -20216,7 +20213,7 @@ var PublicDesk = class {
     }
     let count3 = 0;
     for (const name of names2) {
-      const path = join42(this.dir(REQUESTS_DIR), name);
+      const path = join41(this.dir(REQUESTS_DIR), name);
       const requestId = name.slice(0, -".json".length);
       let request = null;
       try {
@@ -20317,9 +20314,9 @@ var PublicDesk = class {
   async writeMark(open9) {
     const mark = { open: open9, itemToken: this.options.marker.itemToken, root: await realpath(this.options.workspace), pid: process.pid };
     await mkdir(this.dir(""), { recursive: true });
-    const temp = join42(this.dir(""), `${DESK_FILE}.${randomBytes5(4).toString("hex")}.tmp`);
+    const temp = join41(this.dir(""), `${DESK_FILE}.${randomBytes5(4).toString("hex")}.tmp`);
     await writeFile2(temp, JSON.stringify(mark));
-    await rename(temp, join42(this.dir(""), DESK_FILE));
+    await rename(temp, join41(this.dir(""), DESK_FILE));
   }
   /**
    * 새 요청을 닫는다. 들어오는 즉시 새 실행을 막고, 진행 중인 실행은 끝까지 기다린 뒤, 남은 요청에는 닫힘으로 답하고 장부에 닫힘을 적는다.
@@ -20347,12 +20344,12 @@ var PublicDesk = class {
 
 // src/practice/retention.ts
 import { tmpdir as tmpdir7 } from "node:os";
-import { join as join45 } from "node:path";
+import { join as join44 } from "node:path";
 
 // src/practice/supervisor.ts
 import { createHash as createHash22, randomBytes as randomBytes7, randomUUID } from "node:crypto";
 import { tmpdir as tmpdir6 } from "node:os";
-import { basename as basename10, dirname as dirname15, join as join44 } from "node:path";
+import { basename as basename10, dirname as dirname15, join as join43 } from "node:path";
 
 // src/practice/grade.ts
 import { createHash as createHash20 } from "node:crypto";
@@ -20469,7 +20466,7 @@ async function gradeItem(options) {
 // src/practice/workspace.ts
 import { createHash as createHash21, randomBytes as randomBytes6 } from "node:crypto";
 import { tmpdir as tmpdir5 } from "node:os";
-import { dirname as dirname14, join as join43 } from "node:path";
+import { dirname as dirname14, join as join42 } from "node:path";
 function gitSkeleton(platform = process.platform) {
   return {
     files: {
@@ -20492,18 +20489,18 @@ function treeFingerprint(files) {
 async function readTree2(root, skip = () => false) {
   const out = {};
   const walk = async (relative8) => {
-    const names2 = (await readdir(join43(root, relative8))).sort();
+    const names2 = (await readdir(join42(root, relative8))).sort();
     for (const name of names2) {
       const path = relative8 === "" ? name : `${relative8}/${name}`;
       if (skip(path)) continue;
-      const info = await lstat(join43(root, path));
+      const info = await lstat(join42(root, path));
       if (info.isSymbolicLink()) return false;
       if (info.isDirectory()) {
         if (!await walk(path)) return false;
         continue;
       }
       if (!info.isFile()) return false;
-      out[path] = await readFile(join43(root, path));
+      out[path] = await readFile(join42(root, path));
     }
     return true;
   };
@@ -20511,22 +20508,22 @@ async function readTree2(root, skip = () => false) {
 }
 async function workspacePlace(key, tmpRoot = tmpdir5()) {
   const name = `aq-practice-${key}-${randomBytes6(8).toString("hex")}`;
-  return { dir: join43(tmpRoot, name), realDir: normalizePath(join43(await realpath(tmpRoot), name)) };
+  return { dir: join42(tmpRoot, name), realDir: normalizePath(join42(await realpath(tmpRoot), name)) };
 }
 async function createWorkspace(options) {
   const dir = options.dir ?? (await workspacePlace(options.key, options.tmpRoot)).dir;
   await mkdir(dir, { mode: 448 });
   if (options.marker !== void 0) {
-    await mkdir(join43(dir, MARKER_DIR), { recursive: true });
-    await writeFile2(join43(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}
+    await mkdir(join42(dir, MARKER_DIR), { recursive: true });
+    await writeFile2(join42(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}
 `);
   }
   const skeleton = gitSkeleton();
   const files = { ...skeleton.files, ...buildStartTree(options.key, options.variant, options.publicCommand) };
-  for (const sub of skeleton.dirs) await mkdir(join43(dir, sub), { recursive: true });
+  for (const sub of skeleton.dirs) await mkdir(join42(dir, sub), { recursive: true });
   for (const [path, body] of Object.entries(files)) {
-    await mkdir(dirname14(join43(dir, path)), { recursive: true });
-    await writeFile2(join43(dir, path), body);
+    await mkdir(dirname14(join42(dir, path)), { recursive: true });
+    await writeFile2(join42(dir, path), body);
   }
   const expected = treeFingerprint(files);
   const read = await readTree2(dir, (path) => path === MARKER_DIR);
@@ -20537,10 +20534,10 @@ async function createWorkspace(options) {
 
 // src/practice/supervisor.ts
 var SUPERVISOR_WAIT_MS = 3e4;
-var resultPath = (stateDir2, examId) => join44(examDir(stateDir2, examId), "result.json");
+var resultPath = (stateDir2, examId) => join43(examDir(stateDir2, examId), "result.json");
 var roundTag = (round) => round === 1 ? "" : `-r${round}`;
-var ledgerPath = (stateDir2, examId, key, round = 1) => join44(examDir(stateDir2, examId), `receipts-${key}${roundTag(round)}.jsonl`);
-var frozenPath = (stateDir2, examId, key, round = 1) => join44(examDir(stateDir2, examId), "frozen", `${key}${roundTag(round)}`);
+var ledgerPath = (stateDir2, examId, key, round = 1) => join43(examDir(stateDir2, examId), `receipts-${key}${roundTag(round)}.jsonl`);
+var frozenPath = (stateDir2, examId, key, round = 1) => join43(examDir(stateDir2, examId), "frozen", `${key}${roundTag(round)}`);
 function itemPrompt(lang, publicCommand, marker2) {
   return lang === "ko" ? [
     `\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C 2\uAD50\uC2DC \uC2E4\uC804 \uBB38\uD56D\uC774\uB2E4(\uD45C\uC2DD ${marker2}). \uC774 \uD3F4\uB354\uC758 README.md\uB97C \uC77D\uACE0 \uACFC\uC81C\uB97C \uB05D\uB0B4\uB77C.`,
@@ -20597,7 +20594,7 @@ var writerMayRemain = (item2) => {
   return !writerGone(item2);
 };
 async function isMarked(dir, record) {
-  const marker2 = await readRecord(join44(dir, MARKER_DIR, "item.json"), (value) => {
+  const marker2 = await readRecord(join43(dir, MARKER_DIR, "item.json"), (value) => {
     const mark = value;
     return mark.examId === record.examId && mark.item === record.key && mark.itemToken === record.itemToken;
   });
@@ -20623,8 +20620,8 @@ async function removeWorkspace(record, root, options = {}) {
     const names2 = await readdir(real);
     if (names2.some((name) => name !== MARKER_DIR) && !await isMarked(real, record)) return;
     await waitingUpTo(HELD_WAIT_MS, async () => {
-      for (const name of names2) if (name !== MARKER_DIR) await rm(join44(real, name), { recursive: true, force: true });
-      await rm(join44(real, MARKER_DIR), { recursive: true, force: true });
+      for (const name of names2) if (name !== MARKER_DIR) await rm(join43(real, name), { recursive: true, force: true });
+      await rm(join43(real, MARKER_DIR), { recursive: true, force: true });
       await rmdir(real);
     });
   } catch (error) {
@@ -20645,7 +20642,7 @@ async function cleanupFinished(deps, root, owned) {
   await owned();
   const items = await loadItems(deps.stateDir, deps.examId);
   for (const record of items) await removeWorkspace(record, root);
-  await waitingUpTo(HELD_WAIT_MS, () => rm(join44(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true, force: true })).catch(() => void 0);
+  await waitingUpTo(HELD_WAIT_MS, () => rm(join43(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true, force: true })).catch(() => void 0);
 }
 async function reportProgress(deps) {
   try {
@@ -20661,7 +20658,7 @@ async function supervise(deps) {
   const iso3 = () => new Date(now()).toISOString();
   const first = await readExam(deps.stateDir, deps.examId);
   if (first.status !== "ok") return { status: first.status === "broken" && first.code !== DAMAGED ? "storage_error" : "missing" };
-  const lock = await takeFileLock(join44(examDir(deps.stateDir, deps.examId), "supervisor.lock"), { waitMs: 0 });
+  const lock = await takeFileLock(join43(examDir(deps.stateDir, deps.examId), "supervisor.lock"), { waitMs: 0 });
   if (lock === null) return { status: "busy" };
   const owned = async () => {
     if (!await lock.held()) throw new SupervisorLost();
@@ -20977,7 +20974,7 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
     return run2.failed === "permission_mode_mismatch" ? "permission_mode_mismatch" : "unmeasured";
   }
   await owned();
-  await mkdir(join44(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });
+  await mkdir(join43(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });
   const frozen = await freezeSubmission({ workspace: workspace.dir, allowed: spec.allowedFiles, writerExited, dest: frozenPath(deps.stateDir, deps.examId, key, round), afterCopy: owned });
   if (frozen.status !== "frozen") {
     await persist({ ...record, phase: "unmeasured", reason: frozen.reason, updatedAt: iso3(), run: runSummary });
@@ -20993,7 +20990,7 @@ async function sweepExpiredWorkspaces(stateDir2, examId, root) {
   for (const record of items) await removeWorkspace(record, root, { expired: true }).catch((error) => blocked ??= error);
   return blocked;
 }
-var evidencePath = (stateDir2, examId) => join44(examDir(stateDir2, examId), "writers.json");
+var evidencePath = (stateDir2, examId) => join43(examDir(stateDir2, examId), "writers.json");
 var isEvidence = (value) => {
   const entry = value;
   return typeof entry === "object" && entry !== null && ITEM_KEYS.includes(entry.key) && Number.isInteger(entry.round) && (entry.pid === null || Number.isInteger(entry.pid) && entry.pid > 0) && typeof entry.exited === "boolean" && typeof entry.unverified === "boolean";
@@ -21078,7 +21075,7 @@ function isResultFile(value, examId) {
 var readResult = (stateDir2, examId) => readRecord(resultPath(stateDir2, examId), (value) => isResultFile(value, examId));
 
 // src/practice/retention.ts
-var summaryPath = (stateDir2, examId) => join45(examDir(stateDir2, examId), "summary.json");
+var summaryPath = (stateDir2, examId) => join44(examDir(stateDir2, examId), "summary.json");
 async function readSummary(stateDir2, examId) {
   const read = await readRecord(summaryPath(stateDir2, examId), (value) => value.examId === examId && summaryFields(examId, value) !== null);
   return read.status === "ok" ? { status: "ok", value: summaryFields(examId, read.value) } : read;
@@ -21133,7 +21130,7 @@ var Eraser = class {
     let clear = true;
     try {
       if (!await exists2(path) || !(await lstat(path)).isDirectory()) return true;
-      for (const name of await readdir(path)) if (!keep.includes(name)) clear = await this.remove(join45(path, name)) && clear;
+      for (const name of await readdir(path)) if (!keep.includes(name)) clear = await this.remove(join44(path, name)) && clear;
     } catch (error) {
       this.blocked ??= error;
       return false;
@@ -21145,7 +21142,7 @@ var Eraser = class {
     if (this.blocked !== null) throw this.blocked;
   }
 };
-var supervisorLock = (stateDir2, examId) => join45(examDir(stateDir2, examId), "supervisor.lock");
+var supervisorLock = (stateDir2, examId) => join44(examDir(stateDir2, examId), "supervisor.lock");
 async function eraseInside(eraser, stateDir2, examId, tmpRoot) {
   const swept = await sweepExpiredWorkspaces(stateDir2, examId, tmpRoot);
   eraser.blocked ??= swept;
@@ -21187,7 +21184,7 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
   const fail = (name, error) => {
     if (!report.failed.some((entry) => entry.name === name)) report.failed.push({ name, code: error.code ?? "unknown" });
   };
-  const viewPath = (examId) => join45(practiceDir(stateDir2), "views", examId + ".html");
+  const viewPath = (examId) => join44(practiceDir(stateDir2), "views", examId + ".html");
   const tmpRoot = options.tmpRoot ?? tmpdir7();
   try {
     const boundary = await expectedRealDir(stateDir2);
@@ -21358,16 +21355,16 @@ async function cleanAllPractice(stateDir2, options = {}) {
     const names2 = [];
     for (const name of await readdir(dir)) {
       if (["lock", "report.lock"].includes(name)) continue;
-      if (["lock.break", "report.lock.break"].includes(name) && await lockHolder(join45(dir, name)) !== "none") continue;
+      if (["lock.break", "report.lock.break"].includes(name) && await lockHolder(join44(dir, name)) !== "none") continue;
       names2.push(name);
     }
     names2.sort((a, b) => rank2(a) - rank2(b));
     for (const name of names2) {
       if (!await lock.held()) return { ...base, files: eraser.total.files, bytes: eraser.total.bytes, status: "locked" };
-      const path = join45(dir, name);
+      const path = join44(dir, name);
       let clear = true;
       for (const child of (await lstat(path)).isDirectory() ? await readdir(path) : []) {
-        const target = join45(path, child);
+        const target = join44(path, child);
         const inner = attached(name, child) ? false : name === "exams" ? await eraseInside(eraser, stateDir2, child, options.tmpRoot ?? tmpdir7()) : name === "groups" ? await eraser.inside(target, ["group.json"]) : true;
         const gone = inner && await eraser.remove(target);
         if (!gone && name === "plans") stuck.add(child.replace(/\.json$/, ""));
@@ -21552,7 +21549,7 @@ async function runPracticePolicy(ctx, options) {
   if (refused !== null) return { status: refused };
   const current = await currentFor(ctx, plan);
   const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
-  const policyCwd = await mkdtemp4(join46(ctx.tmpdir, "aq-practice-policy-"));
+  const policyCwd = await mkdtemp4(join45(ctx.tmpdir, "aq-practice-policy-"));
   try {
     const query = plan.conditions.tool === "claude-code" ? ctx.hooks.claudePolicyQuery ?? claudePolicyQuery({ env: ctx.environment.env, run: ctx.hooks.claudeRun }) : ctx.hooks.policyQuery ?? codexPolicyQuery({ env: ctx.environment.env, cwd: policyCwd, allowRules: facts.config.allowRules, platform: ctx.environment.platform, run: ctx.hooks.codexRun });
     const outcome = await runPolicyStep({ stateDir: ctx.stateDir, planId: plan.planId, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), query, clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, currentFingerprint: verify, notes: current.notes, blocked: current.blocked });
@@ -21563,24 +21560,24 @@ async function runPracticePolicy(ctx, options) {
     await rm(policyCwd, { recursive: true, force: true }).catch(() => void 0);
   }
 }
-var launchPath = (stateDir2, examId) => join46(examDir(stateDir2, examId), "launch.json");
+var launchPath = (stateDir2, examId) => join45(examDir(stateDir2, examId), "launch.json");
 var LAUNCH_PENDING_MS = 6e4;
 var LAUNCH_TOKEN_MS = 5 * 6e4;
 function defaultLauncher(ctx) {
-  return (examId, token) => new Promise((resolve14, reject) => {
+  return (examId, token) => new Promise((resolve13, reject) => {
     const child = spawn3(process.execPath, [ctx.entryFile, "practice", "supervise", examId, "--token", token], { detached: true, stdio: "ignore", windowsHide: true, env: process.env });
     child.once("error", reject);
     child.once("spawn", () => {
       child.removeListener("error", reject);
       child.on("error", () => void 0);
       child.unref();
-      resolve14();
+      resolve13();
     });
   });
 }
 var readLaunch = async (stateDir2, examId) => settled2(await readRecord(launchPath(stateDir2, examId), (value) => Number.isFinite(Date.parse(value.at)) && typeof value.used === "boolean"));
 async function launchState(ctx, examId) {
-  if (await lockHolder(join46(examDir(ctx.stateDir, examId), "supervisor.lock")) !== "none") return "running";
+  if (await lockHolder(join45(examDir(ctx.stateDir, examId), "supervisor.lock")) !== "none") return "running";
   const launch = await readLaunch(ctx.stateDir, examId);
   return launch !== null && !launch.used && ctx.nowMs() - Date.parse(launch.at) < LAUNCH_PENDING_MS ? "pending" : "launched";
 }
@@ -21616,7 +21613,7 @@ var safeCode = (error) => {
 async function ensureSupervisor(ctx, examId) {
   const exam = settled2(await readExam(ctx.stateDir, examId));
   if (exam === null || !ACTIVE_EXAM_PHASES.includes(exam.phase)) return { supervisor: "finished" };
-  const gate = await takeFileLock(join46(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 0 });
+  const gate = await takeFileLock(join45(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 0 });
   if (gate === null) return { supervisor: "pending" };
   try {
     const supervisor = await launchState(ctx, examId);
@@ -21685,7 +21682,7 @@ async function runPracticeSupervise(ctx, examId, token) {
 }
 async function superviseLaunched(ctx, examId, token) {
   if (!isPracticeId(examId)) return { status: "invalid" };
-  const gate = await takeFileLock(join46(examDir(ctx.stateDir, examId), "launch.lock"));
+  const gate = await takeFileLock(join45(examDir(ctx.stateDir, examId), "launch.lock"));
   if (gate === null) return { status: "busy" };
   try {
     const stored = await readLaunch(ctx.stateDir, examId);
@@ -21701,7 +21698,7 @@ async function superviseLaunched(ctx, examId, token) {
   const group = plan.conditions.groupId;
   const view = { ...ctx, lang: plan.conditions.lang };
   const refreshReport = async () => {
-    if (group === void 0 && !await lstat10(join46(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat13) => stat13.isFile(), () => false)) return;
+    if (group === void 0 && !await lstat10(join45(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat13) => stat13.isFile(), () => false)) return;
     await writeGroupReport(view, group ?? examId, false);
   };
   const outcome = await superviseExam({
@@ -21923,7 +21920,7 @@ async function consentGroup(ctx, groupId, stage, confirm2, filter, acceptLeftove
   const chosen = await loadGroup(ctx.stateDir, groupId);
   if (chosen === null) return { status: "missing" };
   if (filter !== null && !chosen.rows.some((row) => row.tool === filter)) return { status: "missing_tool" };
-  const gate = await takeFileLock(join46(groupDir(ctx.stateDir, groupId), "consent.lock"), { waitMs: 0 });
+  const gate = await takeFileLock(join45(groupDir(ctx.stateDir, groupId), "consent.lock"), { waitMs: 0 });
   if (gate === null) return { status: "busy", groupId };
   try {
     const group = await loadGroup(ctx.stateDir, groupId);
@@ -22161,7 +22158,7 @@ async function buildPracticeReport(ctx, id, settings) {
     }
   }));
   if (summaries.every((row) => row.phase === "missing")) return null;
-  const reportPath = group === null ? join46(practiceDir(ctx.stateDir), "views", groupId + ".html") : groupReportPath(ctx.stateDir, groupId);
+  const reportPath = group === null ? join45(practiceDir(ctx.stateDir), "views", groupId + ".html") : groupReportPath(ctx.stateDir, groupId);
   return { groupId, group: group !== null, rows: summaries, reportPath, html: practiceReportHtml({ id: groupId, lang: ctx.lang, asOf: iso2(ctx), rows: summaries }) };
 }
 async function storedLang(stateDir2, id) {
@@ -22311,8 +22308,8 @@ async function runPractice(args, ctx) {
     if (args.sub === "plan" || args.sub === "start" || args.sub === "status" || args.sub === "result") await prunePracticeData(ctx).catch(() => null);
     switch (args.sub) {
       case "studio": {
-        const directory = join46(practiceDir(ctx.stateDir), "studio");
-        const reportPath = join46(directory, "index.html");
+        const directory = join45(practiceDir(ctx.stateDir), "studio");
+        const reportPath = join45(directory, "index.html");
         const art = await loadArt(assetsDirOf(ctx.entryFile), { tier: 4, unreadable: false, repairs: 0 });
         await mkdir11(directory, { recursive: true });
         await writeDurable(reportPath, studioHtml(ctx.lang, art));
@@ -22506,7 +22503,7 @@ async function runCheckup(options) {
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.save ? join47(options.stateDir, "cache") : null,
+    cacheDir: options.save ? join46(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
@@ -22560,7 +22557,7 @@ async function runCheckup(options) {
         await appendHistory(options.stateDir, historyEntry(evaluation, options.clock.nowMs));
         saved = true;
         try {
-          const linked = href !== null && await lstat(join47(options.stateDir, REPORTS_DIR, decodeURIComponent(href))).then((info) => info.isFile(), () => false);
+          const linked = href !== null && await lstat(join46(options.stateDir, REPORTS_DIR, decodeURIComponent(href))).then((info) => info.isFile(), () => false);
           reportPath = await writeReport(options.stateDir, stamp, await page(linked ? href : null));
         } catch (error) {
           notices2.push({ kind: "report_failed", code: codeOf2(error) });
@@ -22602,7 +22599,7 @@ function withLatestChoices(next, latest, names2) {
 }
 
 // src/commands/deep-hints.ts
-import { join as join48 } from "node:path";
+import { join as join47 } from "node:path";
 
 // src/core/copy/deep-hints.ts
 var DEEP_HINT_COPY = {
@@ -22648,7 +22645,7 @@ async function runDeepHints(options) {
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.save ? join48(options.stateDir, "cache") : null,
+    cacheDir: options.save ? join47(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
@@ -22732,7 +22729,7 @@ async function runIgnore(action, rule2, options) {
 
 // src/commands/import.ts
 import { stat as stat10 } from "node:fs/promises";
-import { join as join49, resolve as resolve13 } from "node:path";
+import { join as join48, resolve as resolve12 } from "node:path";
 var COPY5 = {
   en: {
     added: "Added the {tool} export: {count} {count:conversation|conversations}{range}. The next checkup counts it.",
@@ -22770,7 +22767,7 @@ function webToolOf(text) {
 }
 async function runImportAdd(path, options) {
   const copy2 = COPY5[options.lang];
-  const absolute = resolve13(path);
+  const absolute = resolve12(path);
   try {
     await stat10(absolute);
   } catch {
@@ -22790,7 +22787,7 @@ async function runImportAdd(path, options) {
   const before = await updateWebExports(options.stateDir, ({ entries }) => withExport(entries, { tool, path: absolute, addedAt: new Date(options.clock.nowMs).toISOString() }));
   const broken = before.status === "broken";
   const replaced = before.entries.find((entry) => entry.tool === tool && entry.path !== absolute)?.path ?? null;
-  if (options.cache) await primeWebCache(join49(options.stateDir, "cache"), absolute, key, exported, keepFrom, options.clock.timeZone);
+  if (options.cache) await primeWebCache(join48(options.stateDir, "cache"), absolute, key, exported, keepFrom, options.clock.timeZone);
   const dateOf = (ms) => ms === null ? null : localDateOf(ms, options.clock.timeZone);
   const added = {
     tool,
@@ -22833,7 +22830,7 @@ async function runImportList(options) {
 
 // src/commands/tune-plan.ts
 import { randomBytes as randomBytes9 } from "node:crypto";
-import { join as join50 } from "node:path";
+import { join as join49 } from "node:path";
 
 // src/tune/copy.ts
 var TUNE_COPY = {
@@ -23159,7 +23156,7 @@ async function judgeTune(options) {
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.cache ? join50(options.stateDir, "cache") : null,
+    cacheDir: options.cache ? join49(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
@@ -23214,7 +23211,7 @@ async function runTunePlan(options) {
 // src/commands/tune-run.ts
 import { randomBytes as randomBytes10 } from "node:crypto";
 import { realpath as realpath8 } from "node:fs/promises";
-import { dirname as dirname18, join as join51 } from "node:path";
+import { dirname as dirname18, join as join50 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
 // src/tune/engine.ts
@@ -23619,7 +23616,7 @@ async function runFiles(work, io, planned) {
 var failure5 = (code, message) => Object.assign(new Error(message), { code });
 async function withLock2(options, body) {
   const lock = await takeLock(options.stateDir, options.alive);
-  if (lock === null) throw failure5("locked", `another tune run holds the lock: ${join51(options.stateDir, LOCK_FILE)}`);
+  if (lock === null) throw failure5("locked", `another tune run holds the lock: ${join50(options.stateDir, LOCK_FILE)}`);
   try {
     return await body();
   } finally {
@@ -23628,7 +23625,7 @@ async function withLock2(options, body) {
 }
 async function loadPlan2(stateDir2, planId) {
   if (!ID_PATTERN.test(planId)) return null;
-  const text = await readText(join51(stateDir2, PLANS_DIR, `${planId}.json`));
+  const text = await readText(join50(stateDir2, PLANS_DIR, `${planId}.json`));
   try {
     const plan = JSON.parse(text ?? "null");
     return plan !== null && plan.planId === planId && Array.isArray(plan.items) && Array.isArray(plan.files) ? plan : null;
@@ -23795,7 +23792,7 @@ async function runTuneVerify(options) {
 
 // src/commands/clean.ts
 import { lstat as lstat11, readdir as readdir11, realpath as realpath9 } from "node:fs/promises";
-import { join as join52 } from "node:path";
+import { join as join51 } from "node:path";
 var TURNED = [REPORTS_DIR, HISTORY_FILE, STATE_FILE, TURN_FILE, BADGE_FILE, WEB_EXPORTS_FILE];
 var PRACTICE = "practice";
 var codeOf4 = (error) => error?.code ?? "unknown";
@@ -23813,12 +23810,12 @@ async function cleanReports(path, boundary) {
   let latest = null;
   for (const name of names2) {
     const stamp = stampOf(name);
-    if (stamp !== null && (latest === null || stamp > latest) && (await lstat11(join52(path, name))).isFile()) latest = stamp;
+    if (stamp !== null && (latest === null || stamp > latest) && (await lstat11(join51(path, name))).isFile()) latest = stamp;
   }
   const removed = { name: "reports", files: 0, bytes: 0 };
   const kept = { name: "reports", files: 0, bytes: 0 };
   for (const name of names2) {
-    const full = join52(path, name);
+    const full = join51(path, name);
     const info = await lstat11(full);
     if (latest !== null && stampOf(name) === latest && info.isFile()) {
       kept.files++;
@@ -23832,8 +23829,8 @@ async function cleanReports(path, boundary) {
   return { removed, kept };
 }
 async function cleanEntry(dir, boundary, spec, level, report, options) {
-  const path = join52(dir, spec.name);
-  const left = async () => (await leftovers(dir)).filter(({ of }) => of === spec.name).map(({ name }) => join52(dir, name));
+  const path = join51(dir, spec.name);
+  const left = async () => (await leftovers(dir)).filter(({ of }) => of === spec.name).map(({ name }) => join51(dir, name));
   const info = await lstatOrNull(path);
   if (info === null && (await left()).length === 0) return;
   const link2 = info?.isSymbolicLink() ?? false;
@@ -23916,13 +23913,13 @@ async function clean(dir, level, options) {
 
 // src/commands/doctor.ts
 import { mkdir as mkdir12, rm as rm5, stat as stat12, writeFile as writeFile5 } from "node:fs/promises";
-import { join as join53 } from "node:path";
+import { join as join52 } from "node:path";
 import * as zlib3 from "node:zlib";
 function hasZstd() {
   return typeof zlib3.createZstdDecompress === "function";
 }
 async function canWrite(dir) {
-  const probe = join53(dir, `.write-probe-${process.pid}`);
+  const probe = join52(dir, `.write-probe-${process.pid}`);
   try {
     await mkdir12(dir, { recursive: true });
     await writeFile5(probe, "ok");
@@ -23970,7 +23967,7 @@ async function doctor(input) {
 
 // src/commands/where.ts
 import { lstat as lstat12, readdir as readdir12 } from "node:fs/promises";
-import { join as join54 } from "node:path";
+import { join as join53 } from "node:path";
 var isMissing8 = (error) => error?.code === "ENOENT";
 async function where(dir) {
   const report = { dir, exists: false, link: false, entries: [], files: 0, bytes: 0, others: [], noSaveResultsInOsTemp: true };
@@ -23987,8 +23984,8 @@ async function where(dir) {
   for (const spec of STATE_ENTRIES) {
     const entry = { name: spec.name, kind: spec.kind, exists: false, link: false, files: 0, bytes: 0, removedBy: spec.removedBy, unreadable: false };
     if (inside2) {
-      const own = join54(dir, spec.name);
-      const mine = left.filter(({ of }) => of === spec.name).map(({ name }) => join54(dir, name));
+      const own = join53(dir, spec.name);
+      const mine = left.filter(({ of }) => of === spec.name).map(({ name }) => join53(dir, name));
       entry.exists = mine.length > 0;
       try {
         entry.link = (await lstat12(own)).isSymbolicLink();

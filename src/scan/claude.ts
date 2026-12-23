@@ -1,7 +1,7 @@
 // Claude Code의 지금 셋팅을 읽어 셋팅 사실로 낸다. 설정 층·지침·스킬·플러그인·MCP 서버·권한과 훅의 겉모양을 프로젝트 목록과 함께 본다. 값과 글은 메모리에서 쓰고 버린다(설계 7.2, 10, 11.3, 19.1)
 import { basename, join, relative } from "node:path";
-import { claudeHome, normalizePath } from "../adapters/claude/locate.ts";
-import { claudeJsonPath, readClaudeJson, type ClaudeJsonProject, type UsageTimes } from "./claude-json.ts";
+import { claudeHome, claudeJsonPath, normalizePath } from "../adapters/claude/locate.ts";
+import { readClaudeJson, type ClaudeJsonProject, type UsageTimes } from "./claude-json.ts";
 import { entryInfo, readJson } from "./fs.ts";
 import { hookFingerprint } from "../adapters/common/hook-fingerprint.ts";
 import { hookCommandStrings, hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";

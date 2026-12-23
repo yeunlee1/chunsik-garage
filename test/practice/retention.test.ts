@@ -134,7 +134,7 @@ describe("재시험 성적표의 원시험 점수", () => {
     return { original, retest, view: join(practiceDir(dir), "views", `${retest}.html`) };
   }
 
-  it("원시험의 자세한 성적이 만료되면 접수 없는 재시험의 성적표도 원시험 점수를 뺀 화면으로 다시 쓰고, 재시험이 만료되면 지운다", async () => {
+  it("원시험의 자세한 성적이 만료되면 접수 없는 재시험의 성적표도 원시험 점수를 뺀 화면으로 다시 쓰고, 재시험이 만료되면 점수 없이 만료만 알리는 화면으로 다시 쓴다", async () => {
     const { retest, view } = await pair();
     expect(await readFile(view, "utf8")).toContain("세 번의 중앙값 · 최저 70 · 최고 90");
     await clean(dir, "clean", F + 30 * DAY - 1);
@@ -145,7 +145,41 @@ describe("재시험 성적표의 원시험 점수", () => {
     expect(after).toContain("원시험의 자세한 성적이 없어 중앙값을 내지 않습니다.");
     expect(after).toMatch(/90 \/ 100[\s\S]*80 \/ 100/);
     expect(existsSync(join(examDir(dir, retest), "result.json"))).toBe(true);
+    // 저장된 1교시 결과 화면이 이 파일로 잇는다. 요약이 남아 있는 동안(끝난 뒤 90일)은 파일도 남아야 링크가 끊기지 않는다
     await clean(dir, "clean", F + 40 * DAY);
+    const expired = await readFile(view, "utf8");
+    expect(expired).toContain("상세 성적 만료");
+    expect(expired).not.toMatch(/(?:90|80|70) \/ 100/);
+    await clean(dir, "clean", F + 100 * DAY - 1);
+    expect(existsSync(view)).toBe(true);
+    await clean(dir, "clean", F + 100 * DAY);
+    expect(existsSync(view)).toBe(false);
+  });
+
+  it("재시험이 아닌 단독 회차의 성적표도 30일 뒤 점수를 뺀 화면으로 다시 쓰고, 요약까지 지우는 90일 뒤에 지운다", async () => {
+    const { original } = await pair();
+    const own = join(practiceDir(dir), "views", `${original}.html`);
+    await writeGroupReport({ stateDir: dir, lang: "ko", nowMs: () => F + 11 * DAY }, original, false);
+    await clean(dir, "clean", F + 30 * DAY - 1);
+    expect(await readFile(own, "utf8")).toContain("70<small> / 100</small>");
+    await clean(dir, "clean", F + 30 * DAY);
+    const expired = await readFile(own, "utf8");
+    expect(expired).toContain("상세 성적 만료");
+    expect(expired).not.toContain("70<small> / 100</small>");
+    await clean(dir, "clean", F + 90 * DAY - 1);
+    expect(existsSync(own)).toBe(true);
+    await clean(dir, "clean", F + 90 * DAY);
+    expect(existsSync(own)).toBe(false);
+  });
+
+  it("만료된 회차의 성적표를 다시 쓰지 못하면 점수가 남지 않게 지우고, 연 적이 없는 회차의 성적표는 만들지 않는다", async () => {
+    const { original, view } = await pair();
+    expect(existsSync(join(practiceDir(dir), "views", `${original}.html`))).toBe(false);
+    await prunePractice(dir, F + 40 * DAY, { tmpRoot: tmp, prepareReport: async () => async () => false });
+    expect(existsSync(view)).toBe(false);
+    const asked: string[] = [];
+    await prunePractice(dir, F + 40 * DAY, { tmpRoot: tmp, prepareReport: async (id) => (asked.push(id), null) });
+    expect(asked).toEqual([]);
     expect(existsSync(view)).toBe(false);
   });
 

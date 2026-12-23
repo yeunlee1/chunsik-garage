@@ -17,22 +17,37 @@ const fixtureIds = JSON.parse(readFileSync(join(FIXTURE_DIR, "ids.json"), "utf8"
 /** 31일·91일 정리에서 상세 기록이 지워지며 작성자 종료 증거를 따로 남기는 회차(끝난 B와 취소한 C) */
 const KEPT_EXAMS = ["B.exam", "C.exam"] as const;
 
+/** 문항 기록을 지운 회차의 상태 글. 0.7.0은 몇 문항을 처리했는지 모르면서 0/3이라고 했다 */
+const EXPIRED_STATUS: Partial<Record<LegacyMode, readonly [string, string]>> = {
+  read: ["A.exam status ko", "Codex · 완료 · 상세 성적 만료"],
+  damaged: ["A.exam status ko", "Codex · 완료 · 상세 성적 만료"],
+  later31: ["status C ko", "Codex · 취소 · 상세 성적 만료"],
+};
+
+function withExpiredStatus(mode: LegacyMode): Record<string, unknown> {
+  const [key, text] = EXPIRED_STATUS[mode] ?? [null, null];
+  if (key === null) return expected[mode];
+  const answer = expected[mode][key] as { body: { text: string } };
+  expect(answer.body.text).toContain(" · 0/3 · ");
+  return { ...expected[mode], [key]: { ...answer, body: { ...answer.body, text } } };
+}
+
 /**
- * 0.7.0과 일부러 다르게 한 것만 기대값에 더한다. 상세 기록을 정리할 때 작성자 종료 증거(writers.json)를 회차 폴더에 따로 남긴다
+ * 0.7.0과 일부러 다르게 한 것만 기대값에 더한다. 문항 기록을 지운 회차의 상태 글(위)과, 상세 기록을 정리할 때 회차 폴더에 따로 남기는 작성자 종료 증거(writers.json)다
  * (접수의 다음 도구를 띄우기 전에, 상세 기록이 지워진 뒤에도 앞 작성자의 종료를 같은 근거로 판정하도록)
  */
 function withIntended(mode: LegacyMode): Record<string, unknown> {
-  const base = expected[mode];
+  const base = withExpiredStatus(mode);
   if (mode !== "later31" && mode !== "later91") return base;
   const kept = KEPT_EXAMS.map((name) => `added practice/exams/${name}/writers.json`);
   return { ...base, "files changed": [...(base["files changed"] as string[]), ...kept].sort(), "file count after": (base["file count after"] as number) + kept.length };
 }
 
 const CASES: [LegacyMode, string][] = [
-  ["read", "31일 뒤 조회(요약만 남은 원시험, 재시험의 원본, 취소, 예약)와 1교시 점검이 0.7.0과 같고 파일을 바꾸지 않는다"],
-  ["damaged", "깨진 회차와 다음 형식(examSchema 2)의 회차만 기록 없음이고, 나머지 회차는 0.7.0과 같게 읽는다"],
+  ["read", "31일 뒤 조회(요약만 남은 원시험, 재시험의 원본, 취소, 예약)와 1교시 점검이 0.7.0과 같고 파일을 바꾸지 않는다(지운 문항 수만 말하지 않는다)"],
+  ["damaged", "깨진 회차와 다음 형식(examSchema 2)의 회차만 기록 없음이고, 나머지 회차는 0.7.0과 같게 읽는다(지운 문항 수만 말하지 않는다)"],
   ["write", "승인 전 계획의 정책 확인, 재시험 계획, 예약 중 시작, 취소, 예약 회차의 재기동과 감독이 0.7.0과 같다"],
-  ["later31", "끝난 지 31일 뒤의 정리와 조회가 0.7.0과 같다(작성자 종료 증거를 따로 남기는 것만 다르다)"],
+  ["later31", "끝난 지 31일 뒤의 정리와 조회가 0.7.0과 같다(작성자 종료 증거를 따로 남기고 지운 문항 수를 말하지 않는 것만 다르다)"],
   ["later91", "원시험이 끝난 지 91일 뒤의 정리와 조회가 0.7.0과 같다(작성자 종료 증거를 따로 남기는 것만 다르다)"],
 ];
 

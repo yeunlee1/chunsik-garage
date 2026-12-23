@@ -134,23 +134,17 @@ export async function prunePractice(stateDir: string, nowMs: number, options: { 
       const ended = endedAt(exam);
       return ended !== null && nowMs >= ended + DETAIL_KEEP_MS;
     };
-    // 재시험의 성적표에는 원시험의 점수와 그 점수로 낸 중앙값도 있다. 원시험이 만료됐거나 기록이 없으면 그것을 뺀 화면으로 다시 쓴다
+    // 재시험의 성적표에는 원시험의 점수와 그 점수로 낸 중앙값도 있다. 원시험이 만료됐거나 기록이 없으면 그것도 뺀다
     const originalExpired = (exam: ExamRecord): boolean => {
       const retestOf = index.plans.find(plan => plan.planId === exam.planId)?.conditions.retestOf ?? null;
       if (retestOf === null) return false;
       const original = index.exams.find(other => other.examId === retestOf);
       return original === undefined || detailExpired(original);
     };
+    // 저장된 1교시 결과 화면이 접수 없는 회차의 성적표로 잇는다. 요약이 남은 동안은 만료된 성적을 뺀 화면으로 다시 쓰고, 회차를 지웠으면 그릴 것이 없어 아래에서 지운다
     for (const exam of index.exams) {
       const path = join(practiceDir(stateDir), "views", exam.examId + ".html");
-      if (!detailExpired(exam)) {
-        if (originalExpired(exam) && (await exists(path))) await rewrite(exam.examId, path);
-        continue;
-      }
-      if (!(await lock.held())) break;
-      await removeTree(path, boundary).catch(error => {
-        report.failed.push({ name: exam.examId, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
-      });
+      if ((detailExpired(exam) || originalExpired(exam)) && (await exists(path))) await rewrite(exam.examId, path);
     }
     for (const group of await listGroups(stateDir)) {
       const exams = index.exams.filter(exam => group.rows.some(row => row.planId === exam.planId));

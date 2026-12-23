@@ -23,7 +23,7 @@ export interface PracticeReportRow {
   /** 사용량을 잰 문항 수와 띄운 문항 수. 띄운 문항보다 적으면 사용량 합계는 일부다 */
   usageItems: { observed: number; launched: number } | null;
   items: ItemView[];
-  /** 처리한 문항과 예정 문항(회차 수 × 3). 회차가 없으면 null */
+  /** 처리한 문항과 예정 문항(회차 수 × 3). 회차가 없거나 문항 기록을 지운 뒤면 null */
   progress: { done: number; total: number } | null;
   /** 응시 프로그램의 종료를 확인하지 못한 문항 수 */
   exitUnconfirmed: number;

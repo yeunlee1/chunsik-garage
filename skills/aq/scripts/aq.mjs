@@ -20824,14 +20824,7 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
     };
     for (const exam of index.exams) {
       const path = join44(practiceDir(stateDir2), "views", exam.examId + ".html");
-      if (!detailExpired(exam)) {
-        if (originalExpired(exam) && await exists2(path)) await rewrite(exam.examId, path);
-        continue;
-      }
-      if (!await lock.held()) break;
-      await removeTree(path, boundary).catch((error) => {
-        report.failed.push({ name: exam.examId, code: error.code ?? "unknown" });
-      });
+      if ((detailExpired(exam) || originalExpired(exam)) && await exists2(path)) await rewrite(exam.examId, path);
     }
     for (const group of await listGroups(stateDir2)) {
       const exams = index.exams.filter((exam) => group.rows.some((row) => row.planId === exam.planId));
@@ -21175,6 +21168,7 @@ var ITEM_TEXT = {
   settle: { ko: "\uC7AC\uC815\uC0B0 \uAE30\uB2A5", en: "re-settlement" }
 };
 var codeText = (value) => value === null ? null : typeof value === "string" && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : "other";
+var itemsRemoved = async (stateDir2, examId, items) => items.length === 0 && await loadSummary(stateDir2, examId) !== null;
 async function runPracticeStatus(ctx, examId) {
   const exam = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
   if (exam === null) return { status: "missing" };
@@ -21187,7 +21181,7 @@ async function runPracticeStatus(ctx, examId) {
   const doneCount = items.filter((item2) => item2.phase !== "registered" && item2.phase !== "delivered" && item2.phase !== "pending").length;
   const position = Math.min(total, doneCount + (active === null ? 0 : 1));
   const working = active !== null && (active.phase === "delivered" || Boolean(active.deliveredAt));
-  const text = active === null ? `${label} \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `${label} \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `${label} \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
+  const text = await itemsRemoved(ctx.stateDir, examId, items) ? `${label} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]} \xB7 ${ctx.lang === "ko" ? "\uC0C1\uC138 \uC131\uC801 \uB9CC\uB8CC" : "detailed results expired"}` : active === null ? `${label} \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `${label} \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `${label} \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
   return { status: "ok", examId, ...examinee === "codex" ? {} : { examinee }, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item2) => ({ key: item2.key, round: item2.round ?? 1, phase: codeText(item2.phase), reason: codeText(item2.reason) })), text };
 }
 async function runPracticeCancel(ctx, examId) {
@@ -21464,7 +21458,7 @@ async function buildPracticeReport(ctx, id) {
         expiry: detail?.expiry ?? summaryExpiry,
         usage: detail?.usage ?? null,
         usageItems: stored === null ? null : { observed: observed2, launched: Math.max(launched, observed2) },
-        progress: { done: Math.min(done, 3 * runs), total: 3 * runs },
+        progress: await itemsRemoved(ctx.stateDir, examId, items) ? null : { done: Math.min(done, 3 * runs), total: 3 * runs },
         // 진행 중인 문항의 응시 프로그램은 아직 도는 것이 정상이라 끝난 회차만 센다
         exitUnconfirmed: active ? 0 : items.filter(writerMayRemain).length,
         // 진행 중인 회차는 감독자가 잇는다. 감독자를 띄우지 못한 행만 다시 시작 명령을 보인다

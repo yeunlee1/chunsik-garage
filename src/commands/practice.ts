@@ -379,6 +379,9 @@ const ITEM_TEXT: Record<string, Record<PracticeLang, string>> = {
 /** 조회에 싣는 문항 사유. 코드 모양(영문 소문자·숫자·밑줄)이 아니면(깨지거나 바뀐 기록의 원문) other로 바꾼다 */
 const codeText = (value: string | null): string | null => (value === null ? null : typeof value === "string" && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : "other");
 
+/** 문항 기록을 보관 기한 뒤에 지운 회차인가. 몇 문항을 처리했는지 더는 모르므로 0으로 적지 않는다 */
+const itemsRemoved = async (stateDir: string, examId: string, items: readonly unknown[]): Promise<boolean> => items.length === 0 && (await loadSummary(stateDir, examId)) !== null;
+
 export async function runPracticeStatus(ctx: ViewContext, examId: string) {
   const exam = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
   if (exam === null) return { status: "missing" };
@@ -392,8 +395,9 @@ export async function runPracticeStatus(ctx: ViewContext, examId: string) {
   const position = Math.min(total, doneCount + (active === null ? 0 : 1));
   // 인도 전(준비)과 인도 뒤(풀이)를 가른다
   const working = active !== null && (active.phase === "delivered" || Boolean(active.deliveredAt));
-  const text =
-    active === null
+  const text = (await itemsRemoved(ctx.stateDir, examId, items))
+    ? `${label} · ${PHASE_TEXT[exam.phase][ctx.lang]} · ${ctx.lang === "ko" ? "상세 성적 만료" : "detailed results expired"}`
+    : active === null
       ? `${label} · ${position}/${total} · ${PHASE_TEXT[exam.phase][ctx.lang]}`
       : ctx.lang === "ko"
         ? `${label} · ${position}/${total} · ${ITEM_TEXT[active.key]!.ko} ${working ? "수정 중" : "준비 중"}`
@@ -731,7 +735,7 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
         expiry: detail?.expiry ?? summaryExpiry,
         usage: detail?.usage ?? null,
         usageItems: stored === null ? null : { observed, launched: Math.max(launched, observed) },
-        progress: { done: Math.min(done, 3 * runs), total: 3 * runs },
+        progress: (await itemsRemoved(ctx.stateDir, examId, items)) ? null : { done: Math.min(done, 3 * runs), total: 3 * runs },
         // 진행 중인 문항의 응시 프로그램은 아직 도는 것이 정상이라 끝난 회차만 센다
         exitUnconfirmed: active ? 0 : items.filter(writerMayRemain).length,
         // 진행 중인 회차는 감독자가 잇는다. 감독자를 띄우지 못한 행만 다시 시작 명령을 보인다

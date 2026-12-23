@@ -268,7 +268,19 @@ describe("aq practice 명령", () => {
     const expired = await run(["practice", "result", examId], later);
     expect(expired.body.status).toBe("expired");
     expect(expired.text).not.toContain('"total"');
-    expect((await run(["practice", "result", examId], { ...context, clock: { nowMs: NOW + 91 * 86_400_000, timeZone: "Asia/Seoul" } })).body.status).toBe("missing");
+    // 문항 기록을 지운 뒤에는 처리한 문항 수를 모른다. 끝난 시험을 0/3이라고 하지 않는다
+    expect((await run(["practice", "status", examId, "--lang", "ko"], later)).body).toMatchObject({ status: "ok", phase: "done", items: [], text: "Codex · 완료 · 상세 성적 만료" });
+    expect((await run(["practice", "status", examId, "--lang", "en"], later)).body.text).toBe("Codex · done · detailed results expired");
+    // 앞서 저장한 1교시 화면이 잇는 성적표는 정리한 뒤에도 요약의 기한까지 남는다
+    const linked = join(dirname(savedCheckup.body.run.reportPath), "..", "practice", "views", `${examId}.html`);
+    await run(["clean"], later);
+    expect(existsSync(savedCheckup.body.run.reportPath)).toBe(true);
+    const shown = await readFile(linked, "utf8");
+    expect(shown).toContain("상세 성적 만료");
+    expect(shown).not.toContain("90<small> / 100</small>");
+    const gone = { ...context, clock: { nowMs: NOW + 91 * 86_400_000, timeZone: "Asia/Seoul" } };
+    expect((await run(["practice", "result", examId], gone)).body.status).toBe("missing");
+    expect(existsSync(linked)).toBe(false);
     expect((await run(["checkup", "--no-save", "--no-open"], later)).body.run.practice).toBeUndefined();
   }, 120_000);
 
@@ -1092,7 +1104,7 @@ describe("두 도구 접수", () => {
     expect(html).toContain("상세 성적 만료");
     const status = await run(["practice", "status", group], at31);
     expect(status.body.rows).toEqual([
-      expect.objectContaining({ tool: "claude-code", phase: "expired", total: null, expiry: { detailUntil: expect.any(String), summaryUntil: expect.any(String) } }),
+      expect.objectContaining({ tool: "claude-code", phase: "expired", total: null, progress: null, expiry: { detailUntil: expect.any(String), summaryUntil: expect.any(String) } }),
       expect.objectContaining({ tool: "codex", phase: "done", total: expect.any(Number) }),
     ]);
   }, 30_000);

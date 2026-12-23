@@ -12,7 +12,7 @@ import { studioHtml } from "../studio/html.ts";
 import { assetsDirOf, loadArt } from "../report/assets.ts";
 import { openInBrowser } from "./open.ts";
 import { practiceReportHtml, reportCode, reportReason, type PracticeReportRow } from "../report/practice.ts";
-import { CLAUDE_PERMISSION_MODE, claudePolicyQuery } from "../practice/claude.ts";
+import { CLAUDE_PERMISSION_MODE, claudePolicyQuery, VERIFIED_CLAUDE_VERSIONS } from "../practice/claude.ts";
 import { codexPolicyQuery, type Runner } from "../practice/codex.ts";
 import { defaultDialog, dialogRequest, runPolicyStep, runStartStep, START_CONSENT, policyConsent, type Dialog, type PolicyQuery } from "../practice/consent.ts";
 import { conditionsFrom, costCapEnforcement, expectedLoad, makeLocalPlan, parseCostCap, readLocalFacts, unsupportedReason, type LocalFacts, type PlanEnvironment } from "../practice/plan.ts";
@@ -90,8 +90,13 @@ async function currentFor(ctx: PracticeContext, plan: PlanRecord): Promise<{ fin
   const base = conditionsFrom(facts, { tool, groupId, lang: plan.conditions.lang, runs: plan.conditions.runs, costCap: plan.conditions.costCap, retestOf: plan.conditions.retestOf });
   // 기존 계획이 요구한 채점기만 그대로 선택한다. 나머지 조건은 현재 값으로 다시 확인한다.
   if (plan.conditions.examRulesVersion === LEGACY_EXAM_RULES_VERSION) base.examRulesVersion = LEGACY_EXAM_RULES_VERSION;
-  const conditions = plan.conditions.policy.status === "checked" ? { ...base, executable: { ...base.executable, version: plan.conditions.executable.version }, policy: plan.conditions.policy } : base;
-  return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform, tool), notes: notesFrom(facts, ctx.lang, tool) };
+  const checked = plan.conditions.policy.status === "checked";
+  const conditions = checked ? { ...base, executable: { ...base.executable, version: plan.conditions.executable.version }, policy: plan.conditions.policy } : base;
+  const notes = notesFrom(facts, ctx.lang, tool);
+  // Claude Code는 최소 버전만 넘으면 응시를 연다. 시험을 확인하지 않은 버전이면 버전을 아는 정책 확인 뒤의 시작 확인창에서 알린다
+  const version = checked ? plan.conditions.executable.version : null;
+  if (tool === "claude-code" && version !== null && !VERIFIED_CLAUDE_VERSIONS.includes(version)) notes.unshift(ctx.lang === "ko" ? `Claude Code ${version}: 이 버전으로는 시험을 확인하지 못함` : `Claude Code ${version}: the exam is not verified on this version`);
+  return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform, tool), notes };
 }
 
 /** 계획에 보이는 설정 값: 알려진 값이면 그대로, 아니면 other로 바꿔 원문(경로 같은 것)이 섞이지 않게 한다 */

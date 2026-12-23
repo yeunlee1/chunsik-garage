@@ -647,6 +647,29 @@ describe("두 도구 접수", () => {
     expect(JSON.stringify(blocked.body)).not.toContain("proxy.example");
     expect(asked).toHaveLength(3);
   });
+  it("시험을 확인하지 않은 Claude Code 버전이면 막지 않고 시작 확인창에서 버전과 함께 알리고, 확인한 버전이면 알리지 않는다", async () => {
+    await writeFile(join(bin, "claude.exe"), "fake Claude binary");
+    const shownFor = async (version: string, lang: "ko" | "en"): Promise<{ stage: string; body: string }[]> => {
+      const shown: { stage: string; body: string }[] = [];
+      const { context } = setup("yes", {
+        dialog: async (request) => {
+          shown.push({ stage: request.stage, body: request.body });
+          return request.stage === "policy" ? "yes" : "no";
+        },
+        claudePolicyQuery: async () => ({ status: "ok", version, summary: { version } }),
+      });
+      const plan = await run(["practice", "plan", "--tools", "claude-code", "--lang", lang], context);
+      await run(["practice", "policy", "--group", plan.body.groupId, "--confirm", "--lang", lang], context);
+      await run(["practice", "start", "--group", plan.body.groupId, "--confirm", "--lang", lang], context);
+      expect(shown.map((one) => one.stage)).toEqual(["policy", "start"]);
+      return shown;
+    };
+    const ko = await shownFor("2.1.400", "ko");
+    expect(ko[0]!.body).not.toContain("2.1.400");
+    expect(ko[1]!.body).toContain("Claude Code 2.1.400: 이 버전으로는 시험을 확인하지 못함");
+    expect((await shownFor("2.1.400", "en"))[1]!.body).toContain("Claude Code 2.1.400: the exam is not verified on this version");
+    expect((await shownFor("2.1.336", "ko"))[1]!.body).not.toContain("2.1.336");
+  });
 
   it.each([
     ["다른 모드가 먼저 온 한 출력 조각", "first"],

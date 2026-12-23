@@ -224,6 +224,56 @@ describe("scanClaudeSetup", () => {
     expect(find(facts.skills, "ps")).toMatchObject({ scope: "project", projectRoot: normalizePath(join(root, "work", "proj")), enabled: true });
   });
 
+  it("켜져 있어도 사용자 설정에 끄는 값을 적어서는 꺼지는 곳이 없는 스킬과 플러그인을 모은다. 프로젝트 밖에서는 이미 꺼져 있거나, 다른 이름으로 켜 둔 스킬이다", async () => {
+    const proj = join(root, "work", "proj");
+    const own = join(input.homedir, ".claude", "skills");
+    const see = async (user: object, project: object) => {
+      await put(join(input.homedir, ".claude", "settings.json"), json(user));
+      await put(join(proj, ".claude", "settings.json"), json(project));
+      return scanClaudeSetup(input);
+    };
+    // 플러그인: 기본값, 사용자 설정의 값, 프로젝트 설정의 값, 켜져 있는가, 꺼도 꺼지는 곳이 없는가
+    const plugins: [boolean, boolean | null, boolean | null, boolean, boolean][] = [
+      [true, null, null, true, false],
+      [true, null, true, true, false],
+      [true, false, null, false, false],
+      [true, false, true, true, true],
+      [false, null, null, false, false],
+      [false, null, true, true, true],
+      [false, false, true, true, true],
+      [false, true, null, true, false],
+      [false, true, true, true, false],
+      [false, true, false, true, false],
+    ];
+    const layer = (value: boolean | null) => (value === null ? {} : { enabledPlugins: { "tool@skills-dir": value } });
+    for (const [byDefault, user, project, enabled, elsewhere] of plugins) {
+      await put(join(own, "tool", ".claude-plugin", "plugin.json"), json({ name: "tool", defaultEnabled: byDefault }));
+      const scanned = await see(layer(user), layer(project));
+      expect([find(scanned.plugins, "tool").enabled, scanned.onElsewhere.plugins], JSON.stringify([byDefault, user, project])).toEqual([enabled, elsewhere ? ["tool@skills-dir"] : []]);
+    }
+    // 스킬: 머리말의 이름, 사용자 설정, 프로젝트 설정. 같은 층에서는 글자 차례로 뒤인 이름의 값이 이긴다
+    const skills: [string, object, object, boolean, boolean][] = [
+      ["mid", {}, {}, true, false],
+      ["mid", {}, { mid: "on" }, true, false],
+      ["mid", { mid: "off" }, {}, false, false],
+      ["mid", { mid: "off" }, { mid: "on" }, true, true],
+      ["zzz", { zzz: "off" }, { mid: "on" }, true, true],
+      ["zzz", { zzz: "on" }, {}, true, true],
+      ["zzz", { zzz: "name-only" }, {}, true, true],
+      ["zzz", { mid: "on" }, {}, true, false],
+      ["aaa", { aaa: "on" }, {}, true, false],
+    ];
+    for (const [declared, user, project, enabled, elsewhere] of skills) {
+      await put(join(own, "mid", "SKILL.md"), skill(declared));
+      const scanned = await see({ skillOverrides: user }, { skillOverrides: project });
+      expect([find(scanned.skills, "mid").enabled, scanned.onElsewhere.skills], JSON.stringify([declared, user, project])).toEqual([enabled, elsewhere ? ["mid"] : []]);
+    }
+    // 프로젝트에 든 것은 사용자 설정으로 끄는 것이 아니라 넣지 않는다
+    await put(join(proj, ".claude", "skills", "mine", ".claude-plugin", "plugin.json"), json({ name: "mine", defaultEnabled: false }));
+    const scanned = await see({ skillOverrides: { ps: "off" } }, { skillOverrides: { ps: "on" }, enabledPlugins: { "mine@skills-dir": true } });
+    expect([find(scanned.skills, "ps").enabled, find(scanned.plugins, "mine").enabled, scanned.onElsewhere]).toEqual([true, true, { skills: [], plugins: [] }]);
+  });
+
   it("스킬: 훅 명령에 경로가 나오는 스킬과 훅을 가진 플러그인의 스킬은 훅이 내용을 넣어 주는 스킬이다", () => {
     expect(find(facts.skills, "hooked").hookProvided).toBe(true);
     expect(find(facts.skills, "pa:s1")).toMatchObject({ scope: "plugin", pluginId: "pa@m", enabled: true, hookProvided: true, recordNames: ["pa:s1"], usageLastUsedMs: 1_760_000_500_000 });

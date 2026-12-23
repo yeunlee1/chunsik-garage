@@ -125,7 +125,7 @@ export async function judgeTune(options: JudgeOptions): Promise<Judged> {
     const home = input.setup.home;
     const path = targetPath(candidate, home);
     if (!reads.has(path)) reads.set(path, await readTarget(path));
-    const context = { home, bundles: judged.skills, servers: judged.servers, versionOk: versionVerified(candidate.tool, highestMainVersion(input.summaries)) };
+    const context = { home, bundles: judged.skills, servers: judged.servers, onElsewhere: gathered.facts.claude.onElsewhere, versionOk: versionVerified(candidate.tool, highestMainVersion(input.summaries)) };
     items.push(tuneItem(candidate, context, reads.get(path)!));
   }
   const { input, facts, folders, unplaced, stateBroken } = gathered;

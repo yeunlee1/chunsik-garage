@@ -280,7 +280,7 @@ describe("네 단위의 후보가 모두 있는 홈", () => {
     });
   });
 
-  it("사용자 설정에는 이미 꺼 두었고 다른 설정이 다시 켠 것은 자동으로 고치지 않는다. 같은 값을 또 써도 꺼지지 않는다", async () => {
+  it("사용자 설정에서 꺼도 꺼지는 곳이 없는 것은 자동으로 고치지 않는다. 다른 설정이 켠 것이다", async () => {
     const blocks = ({ items }: TunePlan) => items.map(({ id, current, blocked }) => [id, current, blocked]);
     const [B3, B4] = [[A3, undefined, null], [A4, undefined, null]];
     const off = '{"skillOverrides":{"idle":"off"},"enabledPlugins":{"pack@skills-dir":false}}';
@@ -290,13 +290,26 @@ describe("네 단위의 후보가 모두 있는 홈", () => {
     const { plan: planned, run } = await plan();
     expect(blocks(planned)).toEqual([[A1, "off", "on-elsewhere"], [A2, false, "on-elsewhere"], B3, B4]);
     const byHand = "Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.";
-    expect(run.text.items[A1]).toMatchObject({ blocked: `Your user settings already have this value, but another setting turns it back on, so it is not changed automatically. ${byHand}`, undo: null });
+    expect(run.text.items[A1]).toMatchObject({ blocked: `Another setting turns this on, so it stays on even when your user settings turn it off, and it is not changed automatically. ${byHand}`, undo: null });
+    // 기본이 꺼짐인 플러그인을 프로젝트의 설정만 켰다. 사용자 설정에는 아무 값도 없다
+    await put(settings, "{}");
+    const pack = join(skills(), "pack", ".claude-plugin", "plugin.json");
+    await put(pack, '{"name":"pack","defaultEnabled":false}');
+    expect(blocks((await plan()).plan)).toEqual([[A1, undefined, null], [A2, undefined, "on-elsewhere"], B3, B4]);
+    // 사용자 설정에서도 켜 두었으면 프로젝트 밖에서는 꺼진다
+    await put(settings, '{"enabledPlugins":{"pack@skills-dir":true}}');
+    expect(blocks((await plan()).plan)).toEqual([[A1, undefined, null], [A2, true, null], B3, B4]);
     // 같은 사용자 설정에서 머리말의 이름으로 켠 것도 같다. 스킬은 폴더의 이름과 머리말의 이름 어느 쪽으로도 듣는다
+    await put(pack, '{"name":"pack"}');
     await rm(join(proj, ".claude", "settings.json"));
     await put(join(skills(), "idle", "SKILL.md"), skillMd("lazy"));
-    await put(settings, '{"skillOverrides":{"idle":"off","lazy":"on"}}');
     await checkup(LATER - 20 * DAY);
-    expect(blocks((await plan()).plan)).toEqual([[A1, "off", "on-elsewhere"], [A2, undefined, null], B3, B4]);
+    for (const [overrides, current] of [[{ idle: "off", lazy: "on" }, "off"], [{ lazy: "on" }, undefined], [{ idle: "on", lazy: "on" }, "on"]] as const) {
+      await put(settings, JSON.stringify({ skillOverrides: overrides }));
+      expect(blocks((await plan()).plan)).toEqual([[A1, current, "on-elsewhere"], [A2, undefined, null], B3, B4]);
+    }
+    await put(settings, '{"skillOverrides":{"idle":"on"}}');
+    expect(blocks((await plan()).plan)).toEqual([[A1, "on", null], [A2, undefined, null], B3, B4]);
   });
 
   it("막는 것이 없으면 네 단위가 모두 나오고 알림이 없다", async () => {

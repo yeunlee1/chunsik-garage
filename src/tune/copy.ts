@@ -12,8 +12,12 @@ type Unit = TuneItem["unit"];
 interface TuneCopy {
   title: Record<Unit, string>;
   change: Record<Unit, string>;
+  /** 이미 끄는 값이 적힌 항목의 바꾸는 것. 다른 설정이 켜 둔 스킬과 플러그인만 이렇게 실린다(on-elsewhere) */
+  already: Record<"A1" | "A2", string>;
   current: { none: string; value: string; unexpected: string; unknown: string };
   impact: Record<Unit, string>;
+  /** 사용자 설정에서 꺼도 꺼지는 곳이 없는 스킬의 영향 범위(on-elsewhere). 플러그인의 영향 범위는 든 것을 적은 말이라 그대로 맞다 */
+  noSkillOff: string;
   undo: string;
   /** 자동으로 고칠 수 없는 까닭. 그 뒤에 byHand를 잇는다 */
   blocked: Record<TuneBlock, string>;
@@ -33,6 +37,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       A3: 'In {file}, add { "serverName": {key} } to the deniedMcpServers list.',
       A4: "In {file}, set enabled = false where mcp_servers.{key} is already written ({current}).",
     },
+    already: { A1: 'In {file}, {key} under skillOverrides is already "off".', A2: "In {file}, {key} under enabledPlugins is already false." },
     current: { none: "now not set", value: "now {value}", unexpected: "now an unexpected value", unknown: "its current value could not be read" },
     impact: {
       A1: "This name also turns off {user} {user:skill|skills} in user folders, {project} in projects and {plugin} in plugins. It applies to every project on this PC.",
@@ -40,9 +45,10 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       A3: "Servers with the same name are blocked too: {local} local, {project} project and {claudeAi} claude.ai. It applies to every server with this name on this PC.",
       A4: "It applies to all of Codex. {projects} trusted {projects:project|projects} that {projects:redefines|redefine} this server {projects:is|are} turned off too unless {projects:it sets|they set} enabled.",
     },
+    noSkillOff: "Turning it off in your user settings turns nothing off.",
     undo: "After applying, you can undo this with aq tune undo.",
     blocked: {
-      "on-elsewhere": "Your user settings already have this value, but another setting turns it back on, so it is not changed automatically.",
+      "on-elsewhere": "Another setting turns this on, so it stays on even when your user settings turn it off, and it is not changed automatically.",
       "tied-elsewhere": "Turning this off can also turn off or break a plugin in another project (one with the same install ID, or one that depends on this plugin), so it is not changed automatically.",
       "unverified-version": "This {tool} version is outside the range this tool has verified, so it is not changed automatically.",
       "file-missing": "The settings file does not exist, so it is not changed automatically.",
@@ -84,6 +90,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       A3: '{file}의 deniedMcpServers 목록에 { "serverName": {key} } 항목을 더합니다.',
       A4: "{file}에 이미 적힌 mcp_servers.{key}에서 enabled를 false로 바꿉니다({current}).",
     },
+    already: { A1: '{file}의 skillOverrides에서 이름 {key}의 값은 이미 "off"입니다.', A2: "{file}의 enabledPlugins에서 설치 ID {key}의 값은 이미 false입니다." },
     current: { none: "지금은 정하지 않음", value: "지금은 {value}", unexpected: "지금은 예상하지 못한 값", unknown: "지금 값은 확인하지 못함" },
     impact: {
       A1: "이 이름으로 사용자 폴더의 스킬 {user}개, 프로젝트의 스킬 {project}개, 플러그인의 스킬 {plugin}개가 함께 꺼집니다. 이 PC의 모든 프로젝트에 듣습니다.",
@@ -91,9 +98,10 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       A3: "같은 이름의 로컬 범위 서버 {local}개, 프로젝트 범위 서버 {project}개, claude.ai 연결 {claudeAi}개도 함께 막힙니다. 이 PC에서 이 이름으로 정의된 서버 모두에 듣습니다.",
       A4: "Codex 전체에 듣습니다. 이 서버를 다시 적은 신뢰한 프로젝트 {projects}곳도 그 프로젝트가 enabled를 적지 않았으면 함께 꺼집니다.",
     },
+    noSkillOff: "사용자 설정에서 꺼도 꺼지는 곳이 없습니다.",
     undo: "적용한 뒤 aq tune undo로 되돌릴 수 있습니다.",
     blocked: {
-      "on-elsewhere": "사용자 설정에는 이미 이 값이 있는데 다른 설정이 다시 켜고 있어 자동으로 고치지 않습니다.",
+      "on-elsewhere": "다른 설정이 켜고 있어서 사용자 설정에서 꺼도 그대로 켜져 있으므로 자동으로 고치지 않습니다.",
       "tied-elsewhere": "이 플러그인을 끄면 다른 프로젝트의 플러그인(설치 ID가 같은 것이나 이 플러그인에 기대는 것)도 꺼지거나 돌지 않을 수 있어 자동으로 고치지 않습니다.",
       "unverified-version": "{tool}의 버전이 이 도구가 확인한 범위 밖이라 자동으로 고치지 않습니다.",
       "file-missing": "설정 파일이 없어 자동으로 고치지 않습니다.",
@@ -109,7 +117,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
     byHand: {
       apply: "위에 적은 대로 직접 바꾸세요.",
       unreadable: "잠시 뒤 다시 계획하거나, 위에 적은 대로 직접 바꾸세요.",
-      elsewhere: "다시 켠 곳에서 직접 끄세요. 대개 프로젝트의 .claude/settings.json이나 .claude/settings.local.json입니다.",
+      elsewhere: "켠 곳에서 직접 끄세요. 대개 프로젝트의 .claude/settings.json이나 .claude/settings.local.json입니다.",
       tied: "그래도 끄려면 위에 적은 대로 직접 바꾸세요.",
       undo: "적용하기 전 값으로 직접 되돌리세요.",
     },
@@ -190,10 +198,11 @@ export function tuneItemText(item: TuneItem, lang: Lang): TuneItemText {
   // 예상한 꼴이 아니거나 보지 못한 지금 값은 적지 않는다(계획에도 없다)
   const current = item.currentIs !== undefined ? copy.current[item.currentIs] : "current" in item ? fill(copy.current.value, { value: JSON.stringify(item.current) }) : copy.current.none;
   const key = keyText(item.key);
+  const already = "current" in item && item.current === item.next && (item.unit === "A1" || item.unit === "A2");
   return {
     title: fill(copy.title[item.unit], { name: item.target }),
-    change: fill(copy.change[item.unit], { file: item.file, key, current }),
-    impact: fill(copy.impact[item.unit], impactValues(item)),
+    change: already ? fill(copy.already[item.unit as "A1" | "A2"], { file: item.file, key }) : fill(copy.change[item.unit], { file: item.file, key, current }),
+    impact: item.unit === "A1" && item.blocked === "on-elsewhere" ? copy.noSkillOff : fill(copy.impact[item.unit], impactValues(item)),
     blocked: item.blocked === null ? null : blockedText(item.blocked, item.key, item.tool, "apply", lang),
     undo: item.blocked === null ? copy.undo : null,
   };

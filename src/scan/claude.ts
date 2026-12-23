@@ -307,6 +307,10 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   // 스킬
   // 정체 열쇠는 사실을 다 만든 뒤 마지막에 붙인다
   const skills: Omit<SkillFact, "installKey">[] = [];
+  // 사용자 설정은 층의 맨 아래라, 거기에 적은 끄는 값이 듣는 곳이 있는지는 프로젝트 밖(전역 맥락)에서 정해진다
+  const onElsewhere: ClaudeSetupFacts["onElsewhere"] = { skills: [], plugins: [] };
+  const userOffWorks = (dirName: string, recordNames: readonly string[]): boolean =>
+    overrideIn(global, recordNames) !== "off" && overrideIn({ ...global, ordered: [{ ...userView, skillOverrides: { ...userView.skillOverrides, [dirName]: "off" } }] }, recordNames) === "off";
   const unreadableDirs: string[] = [];
   const unreadableSkillPlaces: ClaudeSetupFacts["unreadableSkillPlaces"] = { user: false, projects: [], plugins: [] };
   const addSkill = (folder: SkillFolder, fields: Pick<SkillFact, "scope" | "name" | "recordNames" | "projectRoot" | "pluginId" | "enabledPlaces" | "listed" | "managedFixed" | "hookProvided">): void => {
@@ -334,6 +338,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     for (const folder of scan.skills) {
       const recordNames = skillRecordNames(folder.dirName, folder.declaredName, null);
       const enabledPlaces = enabledPlacesIn(scopeContexts, (context) => overrideIn(context, recordNames) !== "off");
+      if (enabledAnywhere(enabledPlaces) && scope === "user" && !userOffWorks(folder.dirName, recordNames)) onElsewhere.skills.push(folder.dirName);
       if (folder.readable && !folder.hasFrontmatter) problems.push({ kind: "noFrontmatter", owner: "user", path: folder.path, place: placeOf(folder.path) });
       addSkill(folder, {
         scope,
@@ -357,6 +362,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     if (plugin.manifest === "unparsable") problems.push({ kind: "unparsable", owner: "plugin", path: join(plugin.installPath, ".claude-plugin", "plugin.json"), place: null });
     const enabledIn = pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
     const enabledPlaces = enabledPlacesIn(everyContext, (context) => enabledIn.includes(context));
+    if (userScoped(plugin) && enabledIn.length > 0 && !enabledIn.includes(global)) onElsewhere.plugins.push(plugin.id);
     // 훅이 든 플러그인: 구성에 훅이 있다. 돌지 않는 꼴(경로로 적은 마켓 항목의 훅)도 든다(설계 10 「마켓 항목」, 11.3 E5 ⑤)
     const hasHooks = plugin.components.includes("hooks");
     // 기록에 남는 꼴은 구성 요소의 이름으로 만들고, 마켓 항목의 이름이 다르면 그 꼴도 넣는다(설계 10 「설치와 기록의 이름을 잇는 법」)
@@ -590,6 +596,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     pluginsFile: pluginsScan.file,
     plugins,
     pluginsWithoutInstall,
+    onElsewhere,
     skills: skills.map((skill) => ({ ...skill, installKey: skillInstallKey(skill) })),
     mcpServers: mcpServers.map((server) => ({ ...server, installKey: mcpInstallKey(server) })),
     projects,

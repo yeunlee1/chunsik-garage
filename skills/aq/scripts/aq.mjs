@@ -10535,8 +10535,8 @@ function currentOf(read, key) {
 function tuneItem(candidate, context, read) {
   const key = keyOf(candidate);
   const next = nextOf(candidate);
-  const current = currentOf(read, key);
-  const already = key.kind === "json-entry" && current.current === next;
+  const { skills, plugins } = context.onElsewhere;
+  const onElsewhere = candidate.unit === "A1" && skills.includes(candidate.target) || candidate.unit === "A2" && plugins.includes(candidate.target);
   return {
     id: candidate.id,
     unit: candidate.unit,
@@ -10546,10 +10546,10 @@ function tuneItem(candidate, context, read) {
     file: targetPath(candidate, context.home),
     layer: "user",
     key,
-    ...current,
+    ...currentOf(read, key),
     next,
     impact: impactOf(candidate, context),
-    blocked: already ? "on-elsewhere" : context.versionOk ? blockOf(read, key) : "unverified-version"
+    blocked: onElsewhere ? "on-elsewhere" : context.versionOk ? blockOf(read, key) : "unverified-version"
   };
 }
 
@@ -14845,6 +14845,8 @@ async function scanClaudeSetup(input) {
     return commandTexts.some((text) => fragments.some((fragment) => text.includes(fragment)));
   };
   const skills = [];
+  const onElsewhere = { skills: [], plugins: [] };
+  const userOffWorks = (dirName, recordNames) => overrideIn(global, recordNames) !== "off" && overrideIn({ ...global, ordered: [{ ...userView, skillOverrides: { ...userView.skillOverrides, [dirName]: "off" } }] }, recordNames) === "off";
   const unreadableDirs = [];
   const unreadableSkillPlaces = { user: false, projects: [], plugins: [] };
   const addSkill = (folder, fields) => {
@@ -14872,6 +14874,7 @@ async function scanClaudeSetup(input) {
     for (const folder of scan.skills) {
       const recordNames = skillRecordNames(folder.dirName, folder.declaredName, null);
       const enabledPlaces = enabledPlacesIn(scopeContexts, (context) => overrideIn(context, recordNames) !== "off");
+      if (enabledAnywhere(enabledPlaces) && scope === "user" && !userOffWorks(folder.dirName, recordNames)) onElsewhere.skills.push(folder.dirName);
       if (folder.readable && !folder.hasFrontmatter) problems.push({ kind: "noFrontmatter", owner: "user", path: folder.path, place: placeOf(folder.path) });
       addSkill(folder, {
         scope,
@@ -14894,6 +14897,7 @@ async function scanClaudeSetup(input) {
     if (plugin.manifest === "unparsable") problems.push({ kind: "unparsable", owner: "plugin", path: join30(plugin.installPath, ".claude-plugin", "plugin.json"), place: null });
     const enabledIn = pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
     const enabledPlaces = enabledPlacesIn(everyContext, (context) => enabledIn.includes(context));
+    if (userScoped(plugin) && enabledIn.length > 0 && !enabledIn.includes(global)) onElsewhere.plugins.push(plugin.id);
     const hasHooks = plugin.components.includes("hooks");
     const pluginNames = [.../* @__PURE__ */ new Set([plugin.name, plugin.entryName])];
     const skillNames = [];
@@ -15097,6 +15101,7 @@ async function scanClaudeSetup(input) {
     pluginsFile: pluginsScan.file,
     plugins,
     pluginsWithoutInstall,
+    onElsewhere,
     skills: skills.map((skill) => ({ ...skill, installKey: skillInstallKey(skill) })),
     mcpServers: mcpServers.map((server) => ({ ...server, installKey: mcpInstallKey(server) })),
     projects,
@@ -23032,6 +23037,7 @@ var TUNE_COPY = {
       A3: 'In {file}, add { "serverName": {key} } to the deniedMcpServers list.',
       A4: "In {file}, set enabled = false where mcp_servers.{key} is already written ({current})."
     },
+    already: { A1: 'In {file}, {key} under skillOverrides is already "off".', A2: "In {file}, {key} under enabledPlugins is already false." },
     current: { none: "now not set", value: "now {value}", unexpected: "now an unexpected value", unknown: "its current value could not be read" },
     impact: {
       A1: "This name also turns off {user} {user:skill|skills} in user folders, {project} in projects and {plugin} in plugins. It applies to every project on this PC.",
@@ -23039,9 +23045,10 @@ var TUNE_COPY = {
       A3: "Servers with the same name are blocked too: {local} local, {project} project and {claudeAi} claude.ai. It applies to every server with this name on this PC.",
       A4: "It applies to all of Codex. {projects} trusted {projects:project|projects} that {projects:redefines|redefine} this server {projects:is|are} turned off too unless {projects:it sets|they set} enabled."
     },
+    noSkillOff: "Turning it off in your user settings turns nothing off.",
     undo: "After applying, you can undo this with aq tune undo.",
     blocked: {
-      "on-elsewhere": "Your user settings already have this value, but another setting turns it back on, so it is not changed automatically.",
+      "on-elsewhere": "Another setting turns this on, so it stays on even when your user settings turn it off, and it is not changed automatically.",
       "tied-elsewhere": "Turning this off can also turn off or break a plugin in another project (one with the same install ID, or one that depends on this plugin), so it is not changed automatically.",
       "unverified-version": "This {tool} version is outside the range this tool has verified, so it is not changed automatically.",
       "file-missing": "The settings file does not exist, so it is not changed automatically.",
@@ -23083,6 +23090,7 @@ var TUNE_COPY = {
       A3: '{file}\uC758 deniedMcpServers \uBAA9\uB85D\uC5D0 { "serverName": {key} } \uD56D\uBAA9\uC744 \uB354\uD569\uB2C8\uB2E4.',
       A4: "{file}\uC5D0 \uC774\uBBF8 \uC801\uD78C mcp_servers.{key}\uC5D0\uC11C enabled\uB97C false\uB85C \uBC14\uAFC9\uB2C8\uB2E4({current})."
     },
+    already: { A1: '{file}\uC758 skillOverrides\uC5D0\uC11C \uC774\uB984 {key}\uC758 \uAC12\uC740 \uC774\uBBF8 "off"\uC785\uB2C8\uB2E4.', A2: "{file}\uC758 enabledPlugins\uC5D0\uC11C \uC124\uCE58 ID {key}\uC758 \uAC12\uC740 \uC774\uBBF8 false\uC785\uB2C8\uB2E4." },
     current: { none: "\uC9C0\uAE08\uC740 \uC815\uD558\uC9C0 \uC54A\uC74C", value: "\uC9C0\uAE08\uC740 {value}", unexpected: "\uC9C0\uAE08\uC740 \uC608\uC0C1\uD558\uC9C0 \uBABB\uD55C \uAC12", unknown: "\uC9C0\uAE08 \uAC12\uC740 \uD655\uC778\uD558\uC9C0 \uBABB\uD568" },
     impact: {
       A1: "\uC774 \uC774\uB984\uC73C\uB85C \uC0AC\uC6A9\uC790 \uD3F4\uB354\uC758 \uC2A4\uD0AC {user}\uAC1C, \uD504\uB85C\uC81D\uD2B8\uC758 \uC2A4\uD0AC {project}\uAC1C, \uD50C\uB7EC\uADF8\uC778\uC758 \uC2A4\uD0AC {plugin}\uAC1C\uAC00 \uD568\uAED8 \uAEBC\uC9D1\uB2C8\uB2E4. \uC774 PC\uC758 \uBAA8\uB4E0 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uB4E3\uC2B5\uB2C8\uB2E4.",
@@ -23090,9 +23098,10 @@ var TUNE_COPY = {
       A3: "\uAC19\uC740 \uC774\uB984\uC758 \uB85C\uCEEC \uBC94\uC704 \uC11C\uBC84 {local}\uAC1C, \uD504\uB85C\uC81D\uD2B8 \uBC94\uC704 \uC11C\uBC84 {project}\uAC1C, claude.ai \uC5F0\uACB0 {claudeAi}\uAC1C\uB3C4 \uD568\uAED8 \uB9C9\uD799\uB2C8\uB2E4. \uC774 PC\uC5D0\uC11C \uC774 \uC774\uB984\uC73C\uB85C \uC815\uC758\uB41C \uC11C\uBC84 \uBAA8\uB450\uC5D0 \uB4E3\uC2B5\uB2C8\uB2E4.",
       A4: "Codex \uC804\uCCB4\uC5D0 \uB4E3\uC2B5\uB2C8\uB2E4. \uC774 \uC11C\uBC84\uB97C \uB2E4\uC2DC \uC801\uC740 \uC2E0\uB8B0\uD55C \uD504\uB85C\uC81D\uD2B8 {projects}\uACF3\uB3C4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uAC00 enabled\uB97C \uC801\uC9C0 \uC54A\uC558\uC73C\uBA74 \uD568\uAED8 \uAEBC\uC9D1\uB2C8\uB2E4."
     },
+    noSkillOff: "\uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0\uC11C \uAEBC\uB3C4 \uAEBC\uC9C0\uB294 \uACF3\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.",
     undo: "\uC801\uC6A9\uD55C \uB4A4 aq tune undo\uB85C \uB418\uB3CC\uB9B4 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
     blocked: {
-      "on-elsewhere": "\uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0\uB294 \uC774\uBBF8 \uC774 \uAC12\uC774 \uC788\uB294\uB370 \uB2E4\uB978 \uC124\uC815\uC774 \uB2E4\uC2DC \uCF1C\uACE0 \uC788\uC5B4 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      "on-elsewhere": "\uB2E4\uB978 \uC124\uC815\uC774 \uCF1C\uACE0 \uC788\uC5B4\uC11C \uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0\uC11C \uAEBC\uB3C4 \uADF8\uB300\uB85C \uCF1C\uC838 \uC788\uC73C\uBBC0\uB85C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       "tied-elsewhere": "\uC774 \uD50C\uB7EC\uADF8\uC778\uC744 \uB044\uBA74 \uB2E4\uB978 \uD504\uB85C\uC81D\uD2B8\uC758 \uD50C\uB7EC\uADF8\uC778(\uC124\uCE58 ID\uAC00 \uAC19\uC740 \uAC83\uC774\uB098 \uC774 \uD50C\uB7EC\uADF8\uC778\uC5D0 \uAE30\uB300\uB294 \uAC83)\uB3C4 \uAEBC\uC9C0\uAC70\uB098 \uB3CC\uC9C0 \uC54A\uC744 \uC218 \uC788\uC5B4 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       "unverified-version": "{tool}\uC758 \uBC84\uC804\uC774 \uC774 \uB3C4\uAD6C\uAC00 \uD655\uC778\uD55C \uBC94\uC704 \uBC16\uC774\uB77C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       "file-missing": "\uC124\uC815 \uD30C\uC77C\uC774 \uC5C6\uC5B4 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
@@ -23108,7 +23117,7 @@ var TUNE_COPY = {
     byHand: {
       apply: "\uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
       unreadable: "\uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uACC4\uD68D\uD558\uAC70\uB098, \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
-      elsewhere: "\uB2E4\uC2DC \uCF20 \uACF3\uC5D0\uC11C \uC9C1\uC811 \uB044\uC138\uC694. \uB300\uAC1C \uD504\uB85C\uC81D\uD2B8\uC758 .claude/settings.json\uC774\uB098 .claude/settings.local.json\uC785\uB2C8\uB2E4.",
+      elsewhere: "\uCF20 \uACF3\uC5D0\uC11C \uC9C1\uC811 \uB044\uC138\uC694. \uB300\uAC1C \uD504\uB85C\uC81D\uD2B8\uC758 .claude/settings.json\uC774\uB098 .claude/settings.local.json\uC785\uB2C8\uB2E4.",
       tied: "\uADF8\uB798\uB3C4 \uB044\uB824\uBA74 \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
       undo: "\uC801\uC6A9\uD558\uAE30 \uC804 \uAC12\uC73C\uB85C \uC9C1\uC811 \uB418\uB3CC\uB9AC\uC138\uC694."
     },
@@ -23165,10 +23174,11 @@ function tuneItemText(item2, lang) {
   const copy2 = TUNE_COPY[lang];
   const current = item2.currentIs !== void 0 ? copy2.current[item2.currentIs] : "current" in item2 ? fill(copy2.current.value, { value: JSON.stringify(item2.current) }) : copy2.current.none;
   const key = keyText(item2.key);
+  const already = "current" in item2 && item2.current === item2.next && (item2.unit === "A1" || item2.unit === "A2");
   return {
     title: fill(copy2.title[item2.unit], { name: item2.target }),
-    change: fill(copy2.change[item2.unit], { file: item2.file, key, current }),
-    impact: fill(copy2.impact[item2.unit], impactValues(item2)),
+    change: already ? fill(copy2.already[item2.unit], { file: item2.file, key }) : fill(copy2.change[item2.unit], { file: item2.file, key, current }),
+    impact: item2.unit === "A1" && item2.blocked === "on-elsewhere" ? copy2.noSkillOff : fill(copy2.impact[item2.unit], impactValues(item2)),
     blocked: item2.blocked === null ? null : blockedText(item2.blocked, item2.key, item2.tool, "apply", lang),
     undo: item2.blocked === null ? copy2.undo : null
   };
@@ -23402,7 +23412,7 @@ async function judgeTune(options) {
     const home = input2.setup.home;
     const path = targetPath(candidate, home);
     if (!reads.has(path)) reads.set(path, await readTarget(path));
-    const context = { home, bundles: judged.skills, servers: judged.servers, versionOk: versionVerified(candidate.tool, highestMainVersion(input2.summaries)) };
+    const context = { home, bundles: judged.skills, servers: judged.servers, onElsewhere: gathered.facts.claude.onElsewhere, versionOk: versionVerified(candidate.tool, highestMainVersion(input2.summaries)) };
     items.push(tuneItem(candidate, context, reads.get(path)));
   }
   const { input, facts, folders, unplaced, stateBroken } = gathered;

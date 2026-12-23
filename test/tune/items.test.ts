@@ -7,7 +7,7 @@ import { CODEX_HOME, HOME, mcpServer, skill } from "../helpers/facts.ts";
 import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 const candidate = (unit: Candidate["unit"], target: string): Candidate => ({ id: `${unit}:${unit === "A4" ? "codex" : "claude-code"}:${target}`, unit, rule: unit === "A1" || unit === "A2" ? "E5" : "E6", tool: unit === "A4" ? "codex" : "claude-code", target });
-const context = (input: Partial<ItemContext> = {}): ItemContext => ({ home: HOME, bundles: [], servers: [], versionOk: true, ...input });
+const context = (input: Partial<ItemContext> = {}): ItemContext => ({ home: HOME, bundles: [], servers: [], onElsewhere: { skills: [], plugins: [] }, versionOk: true, ...input });
 const ok = (text: string | Buffer): TargetRead => ({ status: "ok", bytes: Buffer.isBuffer(text) ? text : Buffer.from(text, "utf8"), regular: true });
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
@@ -87,13 +87,16 @@ describe("자동으로 고칠 수 없는 까닭", () => {
     expect(blockedOf("A4", { status: "missing", folder: true }, false)).toBe("unverified-version");
   });
 
-  it("사용자 설정에 이미 그 값이 있으면 버전이나 파일의 모양보다 먼저 그 까닭으로 막는다. 다른 설정이 다시 켠 것이다. Codex의 서버는 사용자 설정만으로 고르므로 상관없다", () => {
-    const off = json({ skillOverrides: { db: "off" }, enabledPlugins: { "p@m": false }, deniedMcpServers: [{ serverName: "db" }] });
-    for (const read of [ok(off), ok(`\uFEFF${off}`), { ...ok(off), regular: false } as TargetRead])
-      for (const versionOk of [true, false]) expect([blockedOf("A1", read, versionOk), blockedOf("A2", read, versionOk)]).toEqual(["on-elsewhere", "on-elsewhere"]);
-    expect(blockedOf("A3", ok(off))).toBeNull();
-    expect(blockedOf("A4", ok('[mcp_servers.db]\ncommand = "x"\nenabled = false\n'))).toBeNull();
-    expect(blockedOf("A1", ok(json({ skillOverrides: { db: "name-only" } })))).toBeNull();
+  it("사용자 설정에 끄는 값을 적어도 꺼지는 곳이 없으면 버전이나 파일의 모양보다 먼저 그 까닭으로 막는다. 서버는 사용자 설정만으로 고르므로 상관없다", () => {
+    const onElsewhere = { skills: ["db"], plugins: ["p@m"] };
+    const blocks = (read: TargetRead, input: Partial<ItemContext> = {}) =>
+      [candidate("A1", "db"), candidate("A2", "p@m"), candidate("A1", "p@m"), candidate("A2", "db"), candidate("A3", "db")].map((item) => tuneItem(item, context({ onElsewhere, ...input }), read).blocked);
+    const text = json({ skillOverrides: { db: "off" } });
+    expect(blocks(ok(text))).toEqual(["on-elsewhere", "on-elsewhere", null, null, null]);
+    expect(blocks(ok(text), { versionOk: false })).toEqual(["on-elsewhere", "on-elsewhere", "unverified-version", "unverified-version", "unverified-version"]);
+    expect(blocks(ok(`\uFEFF${text}`))).toEqual(["on-elsewhere", "on-elsewhere", "byte-order-mark", "byte-order-mark", "byte-order-mark"]);
+    expect(blocks({ status: "missing", folder: false })).toEqual(["on-elsewhere", "on-elsewhere", "file-missing", "file-missing", "file-missing"]);
+    expect(tuneItem(candidate("A4", "db"), context({ home: CODEX_HOME, onElsewhere }), ok('[mcp_servers.db]\ncommand = "x"\nenabled = false\n')).blocked).toBeNull();
   });
 
   it("막힌 항목도 지금 값을 보인다. 그 단위가 받는 꼴이 아니면 싣지 않고, 보지 못했으면 정하지 않은 것과 가른다", () => {

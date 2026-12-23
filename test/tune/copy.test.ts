@@ -56,12 +56,23 @@ describe("항목의 문장", () => {
     expect(tuneItemText(item({ blocked: "parent-shape" }), "en").blocked).toBe("skillOverrides in the settings file is not in the expected shape, so it is not changed automatically. Change it yourself as described above.");
   });
 
-  it("이미 꺼 둔 것은 같은 값을 다시 쓰라고 하지 않고 다시 켠 곳을, 다른 플러그인까지 영향을 받는 것은 그 영향을 말한다", () => {
+  it("사용자 설정에서 꺼도 꺼지지 않는 것은 켠 곳을, 다른 플러그인까지 영향을 받는 것은 그 영향을 말한다", () => {
     const blocked = (block: TuneBlock) => [tuneItemText(item({ blocked: block }), "ko").blocked, tuneItemText(item({ blocked: block }), "en").blocked];
     expect(blocked("on-elsewhere")).toEqual([
-      "사용자 설정에는 이미 이 값이 있는데 다른 설정이 다시 켜고 있어 자동으로 고치지 않습니다. 다시 켠 곳에서 직접 끄세요. 대개 프로젝트의 .claude/settings.json이나 .claude/settings.local.json입니다.",
-      "Your user settings already have this value, but another setting turns it back on, so it is not changed automatically. Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.",
+      "다른 설정이 켜고 있어서 사용자 설정에서 꺼도 그대로 켜져 있으므로 자동으로 고치지 않습니다. 켠 곳에서 직접 끄세요. 대개 프로젝트의 .claude/settings.json이나 .claude/settings.local.json입니다.",
+      "Another setting turns this on, so it stays on even when your user settings turn it off, and it is not changed automatically. Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.",
     ]);
+    // 꺼지는 곳이 없으므로 함께 꺼진다고 하지 않는다. 이미 그 값이면 바꾼다고 하지 않는다(짝 12차)
+    const plugin: Partial<TuneItem> = { unit: "A2", target: "p@m", key: { kind: "json-entry", parent: "enabledPlugins", name: "p@m" }, next: false, impact: { unit: "A2", skills: 3 } };
+    const shown = (input: Partial<TuneItem>, lang: "ko" | "en") => { const { change, impact } = tuneItemText(item({ blocked: "on-elsewhere", ...input }), lang); return [change, impact]; };
+    expect(shown({ current: "off" }, "ko")).toEqual([`${FILE}의 skillOverrides에서 이름 "idle"의 값은 이미 "off"입니다.`, "사용자 설정에서 꺼도 꺼지는 곳이 없습니다."]);
+    expect(shown({ current: "off" }, "en")).toEqual([`In ${FILE}, "idle" under skillOverrides is already "off".`, "Turning it off in your user settings turns nothing off."]);
+    expect(shown({}, "ko")).toEqual([tuneItemText(item(), "ko").change, "사용자 설정에서 꺼도 꺼지는 곳이 없습니다."]);
+    // 다른 까닭으로 막힌 것은 직접 바꾸면 꺼진다. 영향 범위는 고칠 수 있는 항목과 같다
+    for (const block of BLOCKS) if (block !== "on-elsewhere") expect(shown({ blocked: block }, "ko")[1], block).toBe(tuneItemText(item(), "ko").impact);
+    expect(shown({ ...plugin, current: false }, "ko")).toEqual([`${FILE}의 enabledPlugins에서 설치 ID "p@m"의 값은 이미 false입니다.`, "이 플러그인에는 스킬 3개만 들어 있습니다."]);
+    expect(shown({ ...plugin, current: false }, "en")[0]).toBe(`In ${FILE}, "p@m" under enabledPlugins is already false.`);
+    expect(shown({ ...plugin, current: true }, "ko")[0]).toBe(`${FILE}의 enabledPlugins에서 설치 ID "p@m"의 값을 false로 바꿉니다(지금은 true).`);
     expect(blocked("tied-elsewhere")).toEqual([
       "이 플러그인을 끄면 다른 프로젝트의 플러그인(설치 ID가 같은 것이나 이 플러그인에 기대는 것)도 꺼지거나 돌지 않을 수 있어 자동으로 고치지 않습니다. 그래도 끄려면 위에 적은 대로 직접 바꾸세요.",
       "Turning this off can also turn off or break a plugin in another project (one with the same install ID, or one that depends on this plugin), so it is not changed automatically. If you still want it off, change it yourself as described above.",
@@ -75,7 +86,7 @@ describe("항목의 문장", () => {
         const text = tuneItemText(item({ blocked: block }), lang).blocked!;
         expect(text, `${lang} ${block}`).toMatch(/[.!?]$/);
         expect(slots(text)).toEqual([]);
-        // 계획의 문장은 앞에 적은 바꾸는 법을 가리킨다. 이미 그 값인 것은 바꿀 곳이 거기가 아니다. 되돌리기에서 그 말을 하면 다시 끄라는 뜻이 된다
+        // 계획의 문장은 앞에 적은 바꾸는 법을 가리킨다. 다른 설정이 켠 것은 바꿀 곳이 거기가 아니다. 되돌리기에서 그 말을 하면 다시 끄라는 뜻이 된다
         expect(text.includes(lang === "ko" ? "위에 적은 대로" : "as described above"), `${lang} ${block}`).toBe(block !== "on-elsewhere");
         const did = (kind: TuneWork["kind"]) => workItemText({ ...item(), state: "rejected", reason: block, before: { present: false }, after: { present: true, value: "off" } }, kind, lang);
         const undo = did("undo");

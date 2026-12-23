@@ -232,6 +232,11 @@ export interface ClaudeSetupFacts {
   plugins: PluginFact[];
   /** 어느 맥락에서 켜져 있는데 설치 기록이 없는 플러그인("<이름>@<마켓>", 구성을 모르는 플러그인) */
   pluginsWithoutInstall: string[];
+  /**
+   * 켜져 있는데 사용자 설정에 끄는 값을 적어도 꺼지는 곳이 없는 사용자 범위의 스킬(폴더 이름)과 플러그인(ID). 프로젝트 밖에서는 이미 꺼져 있고 프로젝트의 설정이 켰거나,
+   * 사용자 설정이 폴더 이름보다 앞서는 다른 이름으로 켜 둔 스킬이다. 정비가 자동으로 고치지 않는다(설계 16.3)
+   */
+  onElsewhere: { skills: string[]; plugins: string[] };
   skills: SkillFact[];
   mcpServers: McpFact[];
   projects: ProjectFact[];

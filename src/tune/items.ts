@@ -8,6 +8,7 @@ import type { SkillBundle } from "../core/installs/skills.ts";
 import { isTable, parseCodexConfig } from "../scan/codex-config.ts";
 import { isObject } from "../scan/json.ts";
 import { SKILL_OVERRIDE_MODES } from "../scan/settings.ts";
+import type { ClaudeSetupFacts } from "../scan/types.ts";
 import { lstat, readFile } from "../state/held.ts";
 
 /** 바꾸는 자리. JSON 묶음 안의 열쇠, JSON 목록에 더하는 항목, Codex 서버 표(mcp_servers.<table>) 안의 열쇠다 */
@@ -25,7 +26,7 @@ export type TuneImpact =
 
 /**
  * 자동으로 고칠 수 없는 까닭(16.3 검사표의 앞 두 줄과 16.2 끝의 버전). value-shape는 지금 값이 그 단위가 받는 꼴이 아닌 것이고, 그 값은 계획에 싣지 않는다.
- * on-elsewhere는 사용자 설정에 이미 그 값이 있는데 다른 설정이 다시 켠 것이고, tied-elsewhere는 끄면 다른 프로젝트의 플러그인까지 꺼지거나 기댈 곳을 잃는 것이다(impact.ts가 정한다)
+ * on-elsewhere는 다른 설정이 켜고 있어 사용자 설정에 끄는 값을 적어도 꺼지는 곳이 없는 것이고, tied-elsewhere는 끄면 다른 프로젝트의 플러그인까지 꺼지거나 기댈 곳을 잃는 것이다(impact.ts가 정한다)
  */
 export type TuneBlock = "on-elsewhere" | "tied-elsewhere" | "unverified-version" | "file-missing" | "file-unreadable" | "not-regular" | "byte-order-mark" | "not-json-object" | "parent-shape" | "value-shape" | "not-toml" | "table-shape";
 
@@ -54,6 +55,7 @@ export interface ItemContext {
   home: string;
   bundles: readonly Pick<SkillBundle, "positions">[];
   servers: readonly Pick<JudgedServer, "server">[];
+  onElsewhere: ClaudeSetupFacts["onElsewhere"];
   /** 그 도구의 버전이 정비가 바꾸는 열쇠의 뜻을 확인한 범위 안이다(7번) */
   versionOk: boolean;
 }
@@ -366,15 +368,12 @@ function currentOf(read: TargetRead, key: TuneKey): Pick<TuneItem, "current" | "
   return expected(key, slot.value) ? { current: slot.value } : { currentIs: "unexpected" };
 }
 
-/**
- * 후보 하나를 계획 항목 하나로 바꾼다. 고칠 수 없는 까닭은 이미 끈 것, 버전, 파일의 상태, 모양의 차례로 본다.
- * 사용자 설정에 이미 그 값이 있는데 후보면 프로젝트의 설정 같은 것이 다시 켠 것이다. 같은 값을 또 써도 꺼지지 않는다. Codex의 서버(A4)는 사용자 설정만으로 고르므로 그럴 수 없다
- */
+/** 후보 하나를 계획 항목 하나로 바꾼다. 고칠 수 없는 까닭은 꺼도 꺼지는 곳이 없는 것, 버전, 파일의 상태, 모양의 차례로 본다. 서버(A3, A4)는 사용자 설정만으로 고르므로 첫째가 없다 */
 export function tuneItem(candidate: Candidate, context: ItemContext, read: TargetRead): TuneItem {
   const key = keyOf(candidate);
   const next = nextOf(candidate);
-  const current = currentOf(read, key);
-  const already = key.kind === "json-entry" && current.current === next;
+  const { skills, plugins } = context.onElsewhere;
+  const onElsewhere = (candidate.unit === "A1" && skills.includes(candidate.target)) || (candidate.unit === "A2" && plugins.includes(candidate.target));
   return {
     id: candidate.id,
     unit: candidate.unit,
@@ -384,9 +383,9 @@ export function tuneItem(candidate: Candidate, context: ItemContext, read: Targe
     file: targetPath(candidate, context.home),
     layer: "user",
     key,
-    ...current,
+    ...currentOf(read, key),
     next,
     impact: impactOf(candidate, context),
-    blocked: already ? "on-elsewhere" : context.versionOk ? blockOf(read, key) : "unverified-version",
+    blocked: onElsewhere ? "on-elsewhere" : context.versionOk ? blockOf(read, key) : "unverified-version",
   };
 }

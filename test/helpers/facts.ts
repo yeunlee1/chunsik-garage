@@ -132,6 +132,7 @@ export function facts(input: Partial<ClaudeSetupFacts> = {}): ClaudeSetupFacts {
     pluginsFile: "ok",
     plugins: [],
     pluginsWithoutInstall: [],
+    onElsewhere: { skills: [], plugins: [] },
     skills: [],
     mcpServers: [],
     projects: [],

@@ -21475,9 +21475,10 @@ async function buildPracticeReport(ctx, id) {
   return { groupId, group: group !== null, rows: summaries, reportPath, html: practiceReportHtml({ id: groupId, lang: ctx.lang, asOf: iso2(ctx), rows: summaries }) };
 }
 async function prepareStoredReport(stateDir2, nowMs, id) {
-  const planId = isGroupId(id) ? (await loadGroup(stateDir2, id))?.rows[0]?.planId : isPracticeId(id) ? (await loadExam(stateDir2, id))?.planId : void 0;
-  const plan = planId === void 0 ? null : await loadPlan(stateDir2, planId);
-  return prepareReport({ stateDir: stateDir2, lang: plan?.conditions.lang ?? "en", nowMs: () => nowMs }, id);
+  const group = isGroupId(id) ? await loadGroup(stateDir2, id) : null;
+  const exam = isPracticeId(id) ? await loadExam(stateDir2, id) : null;
+  const plan = exam === null ? null : await loadPlan(stateDir2, exam.planId);
+  return prepareReport({ stateDir: stateDir2, lang: group?.lang ?? plan?.conditions.lang ?? "en", nowMs: () => nowMs }, id);
 }
 async function prepareReport(ctx, id) {
   const built = await buildPracticeReport(ctx, id);
@@ -21504,11 +21505,11 @@ async function practiceLink(ctx, save) {
   const now = ctx.nowMs();
   const fresh = (createdAt) => now < Date.parse(createdAt) + SUMMARY_KEEP_MS;
   const groupOf = (planId) => index.plans.find((plan) => plan.planId === planId)?.conditions.groupId;
-  const liveExam = (groupId) => index.exams.some((exam) => groupOf(exam.planId) === groupId && fresh(exam.finishedAt ?? exam.createdAt));
+  const live = (exam) => fresh(exam.finishedAt ?? exam.createdAt);
   const candidates = [
     // 접수는 만든 지 90일 안이거나, 그 회차 가운데 요약 보관 기한(끝난 뒤 90일) 안의 것이 남았으면 후보다
-    ...(await listGroups(ctx.stateDir)).filter((group) => fresh(group.createdAt) || liveExam(group.groupId)).map((group) => ({ id: group.groupId, at: group.createdAt })),
-    ...index.exams.filter((exam) => groupOf(exam.planId) === void 0 && fresh(exam.createdAt)).map((exam) => ({ id: exam.examId, at: exam.createdAt }))
+    ...(await listGroups(ctx.stateDir)).filter((group) => fresh(group.createdAt) || index.exams.some((exam) => groupOf(exam.planId) === group.groupId && live(exam))).map((group) => ({ id: group.groupId, at: group.createdAt })),
+    ...index.exams.filter((exam) => groupOf(exam.planId) === void 0 && live(exam)).map((exam) => ({ id: exam.examId, at: exam.createdAt }))
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : -1));
   if (candidates.length === 0) return null;
   const first = async () => {

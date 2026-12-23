@@ -253,6 +253,16 @@ describe("aq practice 명령", () => {
     const savedCheckup = await run(["checkup", "--no-open"], context);
     expect(await readFile(savedCheckup.body.run.reportPath, "utf8")).toContain(`href="../practice/views/${examId}.html"`);
     expect(existsSync(join(stateOf(), "practice", "views", `${examId}.html`))).toBe(true);
+    // 1교시에서 가는 링크도 만든 때가 아니라 끝난 때부터 90일이다(요약이 남아 있는 동안 링크도 남는다)
+    const finished = NOW + 20 * 60_000;
+    for (const name of ["exam.json", "result.json"]) {
+      const file = join(stateOf(), "practice", "exams", examId, name);
+      await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), finishedAt: new Date(finished).toISOString() }));
+    }
+    const linkAt = (nowMs: number) => practiceLink({ stateDir: stateOf(), lang: "ko", nowMs: () => nowMs }, false);
+    expect((await linkAt(NOW + 90 * 86_400_000))?.html).toContain("상세 성적 만료");
+    expect((await linkAt(finished + 90 * 86_400_000 - 1))?.html).toContain("상세 성적 만료");
+    expect(await linkAt(finished + 90 * 86_400_000)).toBeNull();
     // 30일이 지나면 숫자 성적 없이 요약만, 90일이 지나면 없다
     const later = { ...context, clock: { nowMs: NOW + 31 * 86_400_000, timeZone: "Asia/Seoul" } };
     const expired = await run(["practice", "result", examId], later);
@@ -260,7 +270,6 @@ describe("aq practice 명령", () => {
     expect(expired.text).not.toContain('"total"');
     expect((await run(["practice", "result", examId], { ...context, clock: { nowMs: NOW + 91 * 86_400_000, timeZone: "Asia/Seoul" } })).body.status).toBe("missing");
     expect((await run(["checkup", "--no-save", "--no-open"], later)).body.run.practice).toBeUndefined();
-
   }, 120_000);
 
   it("접수 없는 회차의 성적표는 연 적이 있을 때만 감독자가 진행과 끝을 다시 그리고, 열지 않은 회차에는 파일을 만들지 않는다", async () => {
@@ -1233,6 +1242,11 @@ describe("두 도구 접수", () => {
     expect(await readFile(reportPath, "utf8")).toContain("상세 성적 만료");
     // 첫 도구의 요약까지 지워지면 그 행은 기록 없음이고 다시 시작 명령도 없다. 둘째 도구의 요약 기한 안에는 1교시 링크가 남는다
     await run(["clean"], at(95));
+    // 첫 도구의 계획이 지워진 뒤 다시 정리해도 성적표는 접수의 언어 그대로다
+    await run(["clean"], at(96));
+    const kept = await readFile(reportPath, "utf8");
+    expect(kept).toContain('<html lang="ko">');
+    expect(kept).toContain("상세 성적 만료");
     const status = await run(["practice", "status", group], at(95));
     expect(status.body.rows[0]).toMatchObject({ tool: "claude-code", phase: "missing", next: null });
     expect(status.body.rows[1]).toMatchObject({ tool: "codex", phase: "expired" });

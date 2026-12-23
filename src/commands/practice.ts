@@ -746,11 +746,13 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
   return { groupId, group: group !== null, rows: summaries, reportPath, html: practiceReportHtml({ id: groupId, lang: ctx.lang, asOf: iso(ctx), rows: summaries }) };
 }
 
-/** 정리(clean)가 만료된 성적을 뺀 성적표를 만든다(접수 번호나 접수 없는 회차 번호). 정리 명령에는 언어가 없어 그 계획의 언어로 그린다. 쓰는 때는 prepareReport와 같다 */
+/** 정리(clean)가 만료된 성적을 뺀 성적표를 만든다(접수 번호나 접수 없는 회차 번호). 정리 명령에는 언어가 없어 접수나 그 계획의 언어로 그린다. 쓰는 때는 prepareReport와 같다 */
 export async function prepareStoredReport(stateDir: string, nowMs: number, id: string): Promise<(() => Promise<boolean>) | null> {
-  const planId = isGroupId(id) ? (await loadGroup(stateDir, id))?.rows[0]?.planId : isPracticeId(id) ? (await loadExam(stateDir, id))?.planId : undefined;
-  const plan = planId === undefined ? null : await loadPlan(stateDir, planId);
-  return prepareReport({ stateDir, lang: plan?.conditions.lang ?? "en", nowMs: () => nowMs }, id);
+  // 접수의 언어는 접수에 있다. 행의 계획은 회차와 함께 먼저 지워질 수 있어 거기서 읽지 않는다
+  const group = isGroupId(id) ? await loadGroup(stateDir, id) : null;
+  const exam = isPracticeId(id) ? await loadExam(stateDir, id) : null;
+  const plan = exam === null ? null : await loadPlan(stateDir, exam.planId);
+  return prepareReport({ stateDir, lang: group?.lang ?? plan?.conditions.lang ?? "en", nowMs: () => nowMs }, id);
 }
 
 /**
@@ -789,11 +791,12 @@ export async function practiceLink(ctx: ViewContext, save: boolean): Promise<{ h
   const now = ctx.nowMs();
   const fresh = (createdAt: string): boolean => now < Date.parse(createdAt) + SUMMARY_KEEP_MS;
   const groupOf = (planId: string): string | undefined => index.plans.find(plan => plan.planId === planId)?.conditions.groupId;
-  const liveExam = (groupId: string): boolean => index.exams.some(exam => groupOf(exam.planId) === groupId && fresh(exam.finishedAt ?? exam.createdAt));
+  // 회차의 요약은 끝난 뒤(끝나지 않았으면 만든 뒤) 90일까지 있다
+  const live = (exam: ExamRecord): boolean => fresh(exam.finishedAt ?? exam.createdAt);
   const candidates = [
     // 접수는 만든 지 90일 안이거나, 그 회차 가운데 요약 보관 기한(끝난 뒤 90일) 안의 것이 남았으면 후보다
-    ...(await listGroups(ctx.stateDir)).filter(group => fresh(group.createdAt) || liveExam(group.groupId)).map(group => ({ id: group.groupId, at: group.createdAt })),
-    ...index.exams.filter(exam => groupOf(exam.planId) === undefined && fresh(exam.createdAt)).map(exam => ({ id: exam.examId, at: exam.createdAt })),
+    ...(await listGroups(ctx.stateDir)).filter(group => fresh(group.createdAt) || index.exams.some(exam => groupOf(exam.planId) === group.groupId && live(exam))).map(group => ({ id: group.groupId, at: group.createdAt })),
+    ...index.exams.filter(exam => groupOf(exam.planId) === undefined && live(exam)).map(exam => ({ id: exam.examId, at: exam.createdAt })),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : -1));
   if (candidates.length === 0) return null;
   const first = async () => {

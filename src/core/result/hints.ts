@@ -12,6 +12,8 @@ export const REPEATED_LINES_HINT_MIN = 3;
 export const LARGE_GLOBAL_TOKENS = ruleSpec("E4").fullAt;
 
 export type DeepHint =
+  /** 있는데 읽지 못한 지침 파일과 폴더. 단서와 파일 목록에서 빠진 것이다 */
+  | { kind: "instructions_unread"; paths: string[] }
   | { kind: "global_mentions_project"; tool: ToolId; projects: { root: string; mentions: number }[] }
   | { kind: "repeated_project_lines"; tool: ToolId; lines: number; projects: string[] }
   | { kind: "large_global_instructions"; tool: ToolId; tokens: number }
@@ -93,7 +95,10 @@ function toolsDiffer(claude: InstructionSet, codex: InstructionSet): DeepHint | 
 export function deepHints(input: EvaluationInput): DeepHint[] {
   // 웹 채팅에는 지침 파일이 없다
   const tools = setupTools(input.tools).sort((a, b) => byText(a.tool, b.tool));
-  const hints = tools.flatMap((tool) => toolHints(tool.tool, hintSetup(tool, input)));
+  const setups = tools.map((tool) => hintSetup(tool, input));
+  const unread = setups.flatMap((setup) => [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)]).flatMap((set) => [...set.unreadable, ...set.unreadableDirs]);
+  const hints: DeepHint[] = unread.length > 0 ? [{ kind: "instructions_unread", paths: [...new Set(unread)].sort(byText) }] : [];
+  hints.push(...tools.flatMap((tool, index) => toolHints(tool.tool, setups[index]!)));
   const claude = tools.find((tool) => tool.tool === "claude-code");
   const codex = tools.find((tool) => tool.tool === "codex");
   const differ = claude === undefined || codex === undefined ? null : toolsDiffer(claude.setup.globalInstructions, codex.setup.globalInstructions);

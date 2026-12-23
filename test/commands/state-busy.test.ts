@@ -54,9 +54,9 @@ async function whileUnread(name: string, commands: string[][]): Promise<void> {
 }
 
 describe("지금 읽지 못하는 상태 폴더의 기록", () => {
-  it("상태 파일: 알림과 그대로 두기의 조회·변경", async () => {
+  it("상태 파일: 알림과 그대로 두기의 조회·변경, 정비 계획", async () => {
     await saveState(stateDir, { ...newState(), lastCheckupAt: "2026-11-11T03:00:00.000Z", notify: { on: true, lang: "ko", names: [] }, ignoredRules: ["F1"] });
-    await whileUnread("state.json", [["notify", "status"], ["notify", "on"], ["notify", "off"], ["ignore", "list"], ["ignore", "add", "S2"], ["ignore", "remove", "F1"]]);
+    await whileUnread("state.json", [["notify", "status"], ["notify", "on"], ["notify", "off"], ["ignore", "list"], ["ignore", "add", "S2"], ["ignore", "remove", "F1"], ["tune", "plan"]]);
     expect((await cli(["notify", "status"])).body).toMatchObject({ notify: { on: true }, lastCheckupAt: "2026-11-11T03:00:00.000Z" });
     expect((await cli(["ignore", "list"])).body).toMatchObject({ ignored: ["F1"] });
   });
@@ -77,4 +77,38 @@ describe("지금 읽지 못하는 상태 폴더의 기록", () => {
     expect((await cli(["badge"])).body).toMatchObject({ badge: { aq: 70 } });
   });
 
+  it("정비 계획과 작업 기록: 다시 계획하라거나 그런 작업이 없다고 하지 않는다", async () => {
+    await put(join(stateDir, "tune", "plans", `${PLAN}.json`), JSON.stringify({ planId: PLAN, items: [], files: [] }));
+    await whileUnread(`tune/plans/${PLAN}.json`, [["tune", "apply", PLAN, "A1:claude-code:x"]]);
+    await put(join(stateDir, "tune", `${PLAN}.json`), JSON.stringify({ workId: PLAN, kind: "apply", planId: PLAN, of: null, items: [], files: [] }));
+    await whileUnread(`tune/${PLAN}.json`, [["tune", "undo", PLAN], ["tune", "undo"], ["tune", "verify", PLAN]]);
+  });
+
+  it("정비의 잠금이나 첫 작업 기록을 쓰지 못하면 설정을 바꾸지 않고 끝낸다", async () => {
+    const settings = join(home, ".claude", "settings.json");
+    const written = '{\n  "deniedMcpServers": [\n    { "serverName": "db" }\n  ]\n}\n';
+    await put(settings, written);
+    const item = { id: "A3:claude-code:db", unit: "A3", tool: "claude-code", target: "db", file: settings, key: { kind: "json-list-add", parent: "deniedMcpServers", entry: { serverName: "db" } }, before: { present: false }, after: { present: true }, state: "written", reason: null };
+    await put(join(stateDir, "tune", `${PLAN}.json`), JSON.stringify({ workId: PLAN, kind: "apply", planId: PLAN, of: null, items: [item], files: [] }));
+    for (const blocked of ["lock", ".tmp"]) {
+      vi.mocked(fsp.open).mockImplementation(async (path, ...rest) => {
+        if (String(path).startsWith(join(stateDir, "tune")) && String(path).endsWith(blocked)) throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+        return actual.open(path, ...rest);
+      });
+      const { code, body } = await waitingUpTo(0, () => cli(["tune", "undo", PLAN]));
+      expect([blocked, code, body.error?.code]).toEqual([blocked, 1, "state-busy"]);
+      expect(body.error?.message).toContain("EPERM");
+      expect(await readFile(settings, "utf8")).toBe(written);
+    }
+    vi.mocked(fsp.open).mockImplementation(actual.open);
+    // 바꿀 설정 파일이 잠깐 막혔다 풀리면 이어서 바꾼다
+    let held = 2;
+    vi.mocked(fsp.readFile).mockImplementation((async (path: string, ...rest: []) => {
+      if (path === settings && held-- > 0) throw Object.assign(new Error("resource busy"), { code: "EBUSY" });
+      return actual.readFile(path, ...rest);
+    }) as typeof actual.readFile);
+    expect((await cli(["tune", "undo", PLAN])).body).toMatchObject({ work: { items: [{ state: "written" }] } });
+    expect(held).toBeLessThan(0);
+    expect(await readFile(settings, "utf8")).toBe('{\n  "deniedMcpServers": []\n}\n');
+  });
 });

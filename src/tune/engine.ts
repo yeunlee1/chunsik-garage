@@ -27,8 +27,18 @@ export async function replaceSetting(path: string, data: string): Promise<void> 
   await writeDurable(path, data, mode);
 }
 
-/** 갈아 끼운 뒤 다시 읽으니 후보와 다른 파일. 누군가 갈아 끼운 뒤에 다시 쓴 것이다(16.5의 3.9) */
-export type EngineNotice = { kind: "overwritten"; path: string };
+/** overwritten은 갈아 끼운 뒤 다시 읽으니 후보와 다른 파일이다. 누군가 그 뒤에 다시 썼다(16.5의 3.9). record-unsaved는 설정을 바꾼 뒤 작업 기록을 쓰지 못한 것이다 */
+export type EngineNotice = { kind: "overwritten"; path: string } | { kind: "record-unsaved"; code: string };
+
+/** 작업 기록을 쓴다. 쓰지 못하면 그 오류 코드다. 설정을 바꾼 뒤에 못 쓴 것은 오류로 끝내지 않고 알린다. 다음 정비 명령이 실제 파일로 맞춘다(reconcileWorks) */
+export async function trySave(io: Pick<EngineIo, "save">, work: TuneWork): Promise<string | null> {
+  try {
+    await io.save(work);
+    return null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code ?? "unknown";
+  }
+}
 
 const fingerprintRead = (read: TargetRead): string | null | undefined => (read.status === "ok" ? fingerprintOf(read.bytes) : read.status === "missing" ? null : undefined);
 
@@ -59,10 +69,13 @@ function candidateOf(original: string | null, items: readonly WorkItem[]): strin
 
 /**
  * 작업의 예정 항목을 파일마다 적용한다. 파일은 정규화한 경로의 차례이고, 한 파일에서 걸려도 다른 파일은 계속한다.
+ * 바꾸기 전에 작업 기록을 쓰지 못한 파일은 바꾸지 않는다(끊겼을 때 맞출 수 없다).
  * planned를 주면(적용) 파일의 지문이 계획 때와 같아야 하고, 바꾸기 전 값을 그 바이트로 적는다. null이면(되돌리기) 항목마다 지금 값이 before(그 적용이 쓴 값)와 같아야 한다
  */
 export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMap<string, string | null> | null): Promise<EngineNotice[]> {
   const notices: EngineNotice[] = [];
+  /** 마지막으로 기록을 쓰지 못한 오류 코드. 그 뒤에 썼으면 null이다 */
+  let unsaved: string | null = null;
   const files = [...work.files].sort((a, b) => (normalizePath(a.path) < normalizePath(b.path) ? -1 : 1));
   for (const file of files) {
     const items = work.items.filter((item) => item.file === file.path && item.state === "planned");
@@ -72,7 +85,7 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
         item.state = state;
         item.reason = reason;
       }
-      await io.save(work);
+      unsaved = await trySave(io, work);
     };
     const read = await io.read(file.path);
     const fingerprint = fingerprintRead(read);
@@ -107,7 +120,7 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
       }
     }
     if (ready.length === 0) {
-      await io.save(work);
+      unsaved = await trySave(io, work);
       continue;
     }
     const candidate = candidateOf(read.status === "ok" ? read.bytes.toString("utf8") : null, ready);
@@ -117,6 +130,10 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
     }
     file.candidate = fingerprintOf(Buffer.from(candidate, "utf8"));
     await mark(ready, "writing", null);
+    if (unsaved !== null) {
+      await mark(ready, "not_applied", "record-unsaved");
+      continue;
+    }
     // 바꾸기 바로 앞에서 원본의 지문을 한 번 더 본다(16.5의 3.7)
     await io.beforeRecheck?.(file.path);
     if (fingerprintRead(await io.read(file.path)) !== fingerprint) {
@@ -133,5 +150,6 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
     await io.afterReplace?.(file.path);
     if (fingerprintRead(await io.read(file.path)) !== file.candidate) notices.push({ kind: "overwritten", path: file.path });
   }
+  if (unsaved !== null && work.items.some((item) => item.state === "written")) notices.push({ kind: "record-unsaved", code: unsaved });
   return notices;
 }

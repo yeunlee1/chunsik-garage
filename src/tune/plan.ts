@@ -44,8 +44,13 @@ export interface TunePlan {
   files: TunePlanFile[];
 }
 
-/** 계획의 실행 알림. 저장하지 않은 계획과 저장하지 못한 계획은 적용할 수 없다 */
-export type TuneRunNotice = { kind: "not_saved" } | { kind: "plan_unsaved"; code: string } | { kind: "unfinished_work"; count: number };
+/** 계획의 실행 알림. 저장하지 않은 계획과 저장하지 못한 계획은 적용할 수 없다. unjudged와 practice_unknown은 안 쓰는 것을 다 판정하지 못한 것이라, 항목이 없어도 끌 것이 없는 것이 아니다 */
+export type TuneRunNotice =
+  | { kind: "not_saved" }
+  | { kind: "plan_unsaved"; code: string }
+  | { kind: "unfinished_work"; count: number }
+  | { kind: "unjudged"; tool: ToolId }
+  | { kind: "practice_unknown" };
 
 /** 계획 ID. 결과 파일과 같은 시각 꼴에 무작위 여섯 글자를 붙인다 */
 export function planIdOf(nowMs: number, random: string): string {

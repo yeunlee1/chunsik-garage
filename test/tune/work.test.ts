@@ -1,7 +1,7 @@
 // 정비 작업 기록과 잠금, 끊긴 작업 맞추기를 임시 상태 폴더로 시험한다(설계 16.4, 16.5의 3.1, 「6단계 2부 계획 전 결정」 6·7·9번)
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { fingerprintOf } from "../../src/tune/items.ts";
+import { fingerprintOf, readTarget } from "../../src/tune/items.ts";
 import { listWorks, loadWork, reconcileWorks, saveWork, takeLock, type TuneWork, type WorkItem } from "../../src/tune/work.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
@@ -88,5 +88,43 @@ describe("끊긴 작업 맞추기(16.4)", () => {
       ["6", "written", null],
     ]);
     expect(await reconcileWorks(stateDir)).toEqual([]);
+  });
+
+  it("지금 읽지 못한 설정 파일의 항목은 모름으로 굳히지 않고 그대로 둔다. 같은 작업의 다른 파일은 맞추고, 풀리면 마저 맞춘다", async () => {
+    const [a, b] = [join(root, "a.json"), join(root, "b.json")];
+    await put(a, "after");
+    await put(b, "after");
+    const files = [a, b].map((path, index) => ({ path, items: [String(index + 1)], before: fp("before"), candidate: fp("after") }));
+    const both = work({ items: [item("1", a, "writing"), item("2", b, "writing")], files });
+    await saveWork(stateDir, both);
+    const states = async () => (await loadWork(stateDir, both.workId))!.items.map((x) => x.state);
+    expect(await reconcileWorks(stateDir, async () => ({ status: "unreadable" }))).toEqual([]);
+    expect(await states()).toEqual(["writing", "writing"]);
+    expect(await reconcileWorks(stateDir, async (path) => (path === a ? { status: "unreadable" } : readTarget(path)))).toEqual([both.workId]);
+    expect(await states()).toEqual(["writing", "written"]);
+    expect(await reconcileWorks(stateDir)).toEqual([both.workId]);
+    expect(await states()).toEqual(["written", "written"]);
+  });
+
+  it("되돌리기를 끝냈는데 그 적용의 기록에 적지 못한 것도 되돌림으로 적는다. 되돌리지 못한 항목과 다른 적용은 그대로 둔다", async () => {
+    const a = join(root, "a.json");
+    const apply = work({ items: [item("1", a, "written"), item("2", a, "verified"), item("3", a, "written")] });
+    const other = work({ workId: "2026-11-16T00-00-00-000Z-0000aa", items: [item("1", a, "written")] });
+    const undo = work({ workId: "2026-11-16T01-00-00-000Z-0000bb", kind: "undo", planId: null, of: apply.workId, items: [item("1", a, "written"), { ...item("2", a, "not_applied"), reason: "already-set" }, { ...item("3", a, "not_applied"), reason: "changed-since-apply" }] });
+    for (const one of [apply, other, undo]) await saveWork(stateDir, one);
+    expect(await reconcileWorks(stateDir)).toEqual([apply.workId]);
+    expect((await loadWork(stateDir, apply.workId))!.items.map((x) => x.state)).toEqual(["undone", "undone", "written"]);
+    expect((await loadWork(stateDir, other.workId))!.items.map((x) => x.state)).toEqual(["written"]);
+    expect(await reconcileWorks(stateDir)).toEqual([]);
+  });
+
+  it("끊긴 되돌리기를 맞추면서 그 적용에도 되돌림을 적으면 한 작업으로 센다", async () => {
+    const a = join(root, "a.json");
+    await put(a, "before");
+    const apply = work({ items: [item("1", a, "written")] });
+    const undo = work({ workId: "2026-11-16T01-00-00-000Z-0000bb", kind: "undo", planId: null, of: apply.workId, items: [item("1", a, "writing")], files: [{ path: a, items: ["1"], before: fp("after"), candidate: fp("before") }] });
+    for (const one of [apply, undo]) await saveWork(stateDir, one);
+    expect(await reconcileWorks(stateDir)).toEqual([undo.workId]);
+    expect((await loadWork(stateDir, apply.workId))!.items.map((x) => x.state)).toEqual(["undone"]);
   });
 });

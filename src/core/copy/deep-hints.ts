@@ -6,12 +6,14 @@ import type { Lang, Texts } from "./lang.ts";
 
 export const DEEP_HINT_COPY: Texts<Record<DeepHint["kind"], string>> = {
   en: {
+    instructions_unread: "Some instruction files or folders could not be read, so they are missing from the list and the hints below ({paths}).",
     global_mentions_project: "The global instructions of {tool} mention project paths or names several times ({projects}). Project-only content may have slipped into the global file.",
     repeated_project_lines: "{lines} lines repeat across the project instructions of {tool} ({projects}). They may belong in the global instructions.",
     large_global_instructions: "The global instructions of {tool} are about {tokens} tokens. Some of it may move into skills or project documents.",
     tools_instructions_differ: "The global instructions of Claude Code and Codex are not the same file and share only {shared} lines (Claude Code {claude}, Codex {codex}). The two tools may get different directions.",
   },
   ko: {
+    instructions_unread: "읽지 못한 지침 파일이나 폴더가 있어 아래 목록과 단서에서 빠졌습니다({paths}).",
     global_mentions_project: "{tool}의 전역 지침에 프로젝트 경로나 이름이 여러 번 나옵니다({projects}). 그 프로젝트 전용 내용이 전역에 섞였을 수 있습니다.",
     repeated_project_lines: "{tool}의 프로젝트 지침 여러 곳({projects})에 같은 줄이 {lines}개 되풀이됩니다. 전역으로 올릴 내용일 수 있습니다.",
     large_global_instructions: "{tool}의 전역 지침이 어림잡아 {tokens} 토큰입니다. 스킬이나 프로젝트 문서로 내릴 내용이 있을 수 있습니다.",
@@ -22,6 +24,8 @@ export const DEEP_HINT_COPY: Texts<Record<DeepHint["kind"], string>> = {
 export function deepHintText(hint: DeepHint, lang: Lang): string {
   const text = DEEP_HINT_COPY[lang][hint.kind];
   switch (hint.kind) {
+    case "instructions_unread":
+      return fill(text, { paths: hint.paths.join(", ") });
     case "global_mentions_project":
       return fill(text, { tool: TOOL_NAMES[hint.tool][lang], projects: hint.projects.map((project) => `${project.root} ${project.mentions}`).join(", ") });
     case "repeated_project_lines":

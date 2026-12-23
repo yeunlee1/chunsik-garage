@@ -1,9 +1,15 @@
 // 제미나이 CLI 기록 폴더의 자리와 세션 파일 목록(주 세션, 옛 꼴, 하위 에이전트, 프로젝트 폴더)을 시험한다. 폴더 모양은 공개 소스 v0.68.0을 따른 합성 폴더다(설계 「0.4.0에서 정한 것」)
+import * as fsp from "node:fs/promises";
 import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { geminiHome, geminiRecordHomes, listGeminiFiles, listGeminiRecordFiles } from "../../../src/adapters/gemini/locate.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...real, readFile: vi.fn(real.readFile) };
+});
 
 let root: string;
 
@@ -84,10 +90,25 @@ describe("listGeminiFiles", () => {
     expect(list.files.map((file) => file.sessionId)).toEqual(["session-1"]);
   });
 
+  it(".project_root를 지금 읽지 못하면 프로젝트 폴더를 모르는 채로 세고, 그 파일을 읽지 못했다고 알린다. 볼 기록이 없는 폴더의 것은 알리지 않는다", async () => {
+    const home = join(root, ".gemini");
+    const session = join(home, "tmp", "app", "chats", "session-2026-11-10T01-00-aaaa1111.jsonl");
+    await put(join(home, "tmp", "app", ".project_root"), "c:\\work\\app\n");
+    await put(session);
+    vi.mocked(fsp.readFile).mockRejectedValueOnce(Object.assign(new Error("EBUSY"), { code: "EBUSY" }));
+    const list = await listGeminiFiles(home, null);
+    expect(list.files.map((file) => file.cwd)).toEqual([null]);
+    expect(list.unreadableFiles).toEqual([join(home, "tmp", "app", ".project_root")]);
+    vi.mocked(fsp.readFile).mockRejectedValueOnce(Object.assign(new Error("EBUSY"), { code: "EBUSY" }));
+    expect(await listGeminiFiles(home, Date.now() + 60_000)).toMatchObject({ files: [], olderThanWindow: 1, unreadableFiles: [] });
+    expect((await listGeminiFiles(home, null)).files[0]!.cwd).toBe("c:\\work\\app");
+  });
+
   it(".project_root가 없는 옛 해시 폴더의 세션은 프로젝트 폴더를 모른다", async () => {
     const home = join(root, ".gemini");
     await put(join(home, "tmp", "0123abcd", "chats", "session-x.jsonl"));
     const list = await listGeminiFiles(home, null);
     expect(list.files.map((file) => file.cwd)).toEqual([null]);
+    expect(list.unreadableFiles).toEqual([]);
   });
 });

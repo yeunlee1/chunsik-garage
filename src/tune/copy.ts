@@ -3,6 +3,7 @@ import { TOOL_NAMES } from "../core/copy/common.ts";
 import { fill } from "../core/copy/format.ts";
 import type { Lang, Texts } from "../core/copy/lang.ts";
 import type { TuneBlock, TuneItem, TuneKey } from "./items.ts";
+import type { ToolId } from "../adapters/types.ts";
 import type { TuneRunNotice } from "./plan.ts";
 import type { TuneWork, WorkItem } from "./work.ts";
 
@@ -15,7 +16,7 @@ interface TuneCopy {
   impact: Record<Unit, string>;
   undo: string;
   blocked: Record<TuneBlock, string>;
-  notices: { not_saved: string; plan_unsaved: string; unfinished_work: string };
+  notices: Record<TuneRunNotice["kind"], string>;
 }
 
 export const TUNE_COPY: Texts<TuneCopy> = {
@@ -51,6 +52,8 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       not_saved: "This plan was not saved, so it cannot be applied. To apply it, run aq tune plan again without --no-save.",
       plan_unsaved: "The plan could not be written to the state folder ({code}), so it cannot be applied.",
       unfinished_work: "There {count:is|are} {count} unfinished tune {count:run|runs}. The next apply reconciles {count:it|them} with the files first.",
+      unjudged: "{tool}: some records or setup could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.",
+      practice_unknown: "Practical exam records could not be told apart from your usual use, so nothing was picked to turn off. Plan again after the exam records are sorted out.",
     },
   },
   ko: {
@@ -85,6 +88,8 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       not_saved: "저장하지 않은 계획이라 적용할 수 없습니다. 적용하려면 --no-save 없이 다시 계획하세요.",
       plan_unsaved: "상태 폴더에 계획을 쓰지 못해({code}) 적용할 수 없습니다.",
       unfinished_work: "끝나지 않은 정비 작업이 {count}개 있습니다. 다음 적용 때 먼저 실제 파일로 맞춥니다.",
+      unjudged: "{tool}의 기록이나 셋팅 가운데 다 읽지 못한 것이 있어 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 무엇인지는 점검 결과에 나옵니다.",
+      practice_unknown: "실전 시험 기록과 평소 사용을 가르지 못해 끌 것을 고르지 않았습니다. 시험 기록이 정리된 뒤 다시 계획하세요.",
     },
   },
 };
@@ -158,7 +163,10 @@ export function tuneNoticeText(notice: TuneRunNotice, lang: Lang): string {
   const lines = TUNE_COPY[lang].notices;
   switch (notice.kind) {
     case "not_saved":
-      return lines.not_saved;
+    case "practice_unknown":
+      return lines[notice.kind];
+    case "unjudged":
+      return fill(lines.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
     case "plan_unsaved":
       return fill(lines.plan_unsaved, { code: notice.code });
     case "unfinished_work":
@@ -166,11 +174,19 @@ export function tuneNoticeText(notice: TuneRunNotice, lang: Lang): string {
   }
 }
 
-/** 적용·되돌리기·확인의 알림(16.5의 3.9, 16.7의 「적용되는 때」, 「6단계 2부 계획 전 결정」 9·10번) */
-export type WorkNotice = { kind: "reconciled"; count: number } | { kind: "overwritten"; path: string } | { kind: "replan" } | { kind: "new-session" } | { kind: "restart-codex" } | { kind: "practice-unknown" };
+/** 적용·되돌리기·확인의 알림(16.5의 3.9, 16.7의 「적용되는 때」, 「6단계 2부 계획 전 결정」 9·10번). record-unsaved는 설정을 바꾼 뒤 작업 기록을 저장하지 못한 것이다 */
+export type WorkNotice =
+  | { kind: "reconciled"; count: number }
+  | { kind: "overwritten"; path: string }
+  | { kind: "record-unsaved"; code: string }
+  | { kind: "replan" }
+  | { kind: "new-session" }
+  | { kind: "restart-codex" }
+  | { kind: "practice-unknown" }
+  | { kind: "unjudged"; tool: ToolId };
 
 /** 적용 안 됨의 까닭 가운데 문장이 따로 있는 것. 그 밖의 까닭은 쓰기의 오류 코드다 */
-type NotAppliedReason = "no-longer-candidate" | "plan-differs" | "changed-since-plan" | "changed-before-write" | "already-set" | "changed-since-apply" | "not-written" | "interrupted";
+type NotAppliedReason = "no-longer-candidate" | "not-judged" | "record-unsaved" | "plan-differs" | "changed-since-plan" | "changed-before-write" | "already-set" | "changed-since-apply" | "not-written" | "interrupted";
 
 interface WorkCopy {
   written: { apply: string; undo: string };
@@ -179,10 +195,11 @@ interface WorkCopy {
   writtenOnResume: string;
   unknown: string;
   checkFailed: string;
+  practiceUnknown: string;
   notApplied: Record<NotAppliedReason, string>;
   writeFailed: string;
   notices: Record<WorkNotice["kind"], string>;
-  verify: { ok: string; changed: string; still: string; unknown: string };
+  verify: { ok: string; changed: string; still: string; unknown: string; unread: string };
 }
 
 export const WORK_COPY: Texts<WorkCopy> = {
@@ -193,8 +210,11 @@ export const WORK_COPY: Texts<WorkCopy> = {
     writtenOnResume: "The run was interrupted, but the file shows the change was written.",
     unknown: "The run was interrupted and the result is unknown. Check the file yourself.",
     checkFailed: "Not written because the check before the change failed. This may be a fault in this tool.",
+    practiceUnknown: "Not changed because practical exam records could not be told apart from your usual use. Apply it again after the exam records are sorted out.",
     notApplied: {
       "no-longer-candidate": "Not changed because it is no longer a candidate when judged again. Plan again.",
+      "not-judged": "Not changed because some records or setup could not be read now, so whether it is still unused was not checked. Apply it again in a moment.",
+      "record-unsaved": "Not changed because the tune-up record could not be saved first. Try again in a moment.",
       "plan-differs": "Not changed because the place or value differs from the plan now. Plan again.",
       "changed-since-plan": "Not changed because the file changed after the plan. Plan again.",
       "changed-before-write": "Not changed because the file changed just before the write. Plan again.",
@@ -207,16 +227,19 @@ export const WORK_COPY: Texts<WorkCopy> = {
     notices: {
       reconciled: "Reconciled {count} unfinished tune {count:run|runs} with the files.",
       overwritten: "Another program wrote {path} again after the change. Check it with aq tune verify.",
+      "record-unsaved": "The tune-up record could not be saved ({code}). The settings files are as described above, and the next tune command brings the record up to date.",
       replan: "Some items were not changed. Plan again with aq tune plan.",
       "new-session": "Claude Code sessions that are already open may not pick this up. Check in a new session.",
       "restart-codex": "Codex needs a restart to apply this.",
       "practice-unknown": "Practical exam records could not be told apart from your usual use, so whether it is still off is not checked yet. Check again after the exam records are sorted out.",
+      unjudged: "{tool}: some records or setup could not be read, so whether another settings layer turns it back on was not checked. The checkup report shows what was not read.",
     },
     verify: {
       ok: "Still off.",
       changed: "The value changed after the apply. Check the current settings.",
       still: "The file still has the value, but it is still on when judged again. Another settings layer, such as a project's settings, may turn it back on.",
       unknown: "The file still has the value, but whether it is off could not be checked this time.",
+      unread: "The settings file could not be read now, so it was not checked. Check again in a moment.",
     },
   },
   ko: {
@@ -226,8 +249,11 @@ export const WORK_COPY: Texts<WorkCopy> = {
     writtenOnResume: "끊긴 작업이지만 파일에 쓴 것을 확인했습니다.",
     unknown: "끊긴 작업이라 결과를 모릅니다. 파일을 직접 확인하세요.",
     checkFailed: "바꾸기 전 검사에서 걸려 쓰지 않았습니다. 이 도구의 잘못일 수 있습니다.",
+    practiceUnknown: "실전 시험 기록과 평소 사용을 가르지 못해 바꾸지 않았습니다. 시험 기록이 정리된 뒤 다시 적용하세요.",
     notApplied: {
       "no-longer-candidate": "다시 판정하니 더는 후보가 아니어서 바꾸지 않았습니다. 다시 계획하세요.",
+      "not-judged": "지금 읽지 못한 기록이나 셋팅이 있어 여전히 안 쓰는지 확인하지 못해 바꾸지 않았습니다. 잠시 뒤 다시 적용하세요.",
+      "record-unsaved": "작업 기록을 먼저 저장하지 못해 바꾸지 않았습니다. 잠시 뒤 다시 하세요.",
       "plan-differs": "계획한 뒤 바꿀 자리나 값이 달라져 바꾸지 않았습니다. 다시 계획하세요.",
       "changed-since-plan": "계획한 뒤 파일이 바뀌어 바꾸지 않았습니다. 다시 계획하세요.",
       "changed-before-write": "바꾸기 바로 앞에서 파일이 바뀌어 바꾸지 않았습니다. 다시 계획하세요.",
@@ -240,16 +266,19 @@ export const WORK_COPY: Texts<WorkCopy> = {
     notices: {
       reconciled: "끝나지 않은 정비 작업 {count}개를 실제 파일로 맞췄습니다.",
       overwritten: "{path}를 바꾼 뒤 다른 프로그램이 다시 썼습니다. aq tune verify로 확인하세요.",
+      "record-unsaved": "작업 기록을 저장하지 못했습니다({code}). 설정 파일은 위에 적은 대로이고, 기록은 다음 정비 명령이 맞춥니다.",
       replan: "바꾸지 않은 항목이 있습니다. aq tune plan으로 다시 계획하세요.",
       "new-session": "Claude Code는 지금 떠 있는 세션에는 바로 적용되지 않을 수 있습니다. 새 세션에서 확인하세요.",
       "restart-codex": "Codex는 다시 시작해야 적용됩니다.",
       "practice-unknown": "실전 시험 기록과 평소 사용을 가르지 못해 꺼진 채인지 아직 확인하지 못했습니다. 시험 기록이 정리된 뒤 다시 확인하세요.",
+      unjudged: "{tool}의 기록이나 셋팅 가운데 읽지 못한 것이 있어 다른 설정 층에서도 꺼져 있는지 보지 못했습니다. 무엇인지는 점검 결과에 나옵니다.",
     },
     verify: {
       ok: "그대로 꺼져 있습니다.",
       changed: "바꾼 값이 그 뒤에 달라졌습니다. 지금 설정을 확인하세요.",
       still: "파일에는 그대로지만 다시 판정해도 켜져 있습니다. 다른 설정 층(프로젝트 설정 같은 것)이 다시 켜고 있을 수 있습니다.",
       unknown: "파일에는 그대로지만 이번에는 꺼졌는지 확인하지 못했습니다.",
+      unread: "설정 파일을 지금 읽지 못해 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.",
     },
   },
 };
@@ -270,6 +299,7 @@ export function workItemText(item: WorkItem, kind: TuneWork["kind"], lang: Lang)
     case "unknown":
       return copy.unknown;
     case "rejected":
+      if (item.reason === "practice-attribution-unknown") return copy.practiceUnknown;
       return isBlock(item.reason) ? blockedText(item.reason, item.key, item.tool, lang) : copy.checkFailed;
     case "not_applied":
       return isNotAppliedReason(item.reason) ? copy.notApplied[item.reason] : fill(copy.writeFailed, { code: item.reason ?? "unknown" });
@@ -283,12 +313,15 @@ export function workNoticeText(notice: WorkNotice, lang: Lang): string {
   const lines = WORK_COPY[lang].notices;
   if (notice.kind === "reconciled") return fill(lines.reconciled, { count: notice.count });
   if (notice.kind === "overwritten") return fill(lines.overwritten, { path: notice.path });
+  if (notice.kind === "record-unsaved") return fill(lines["record-unsaved"], { code: notice.code });
+  if (notice.kind === "unjudged") return fill(lines.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
   return lines[notice.kind];
 }
 
-/** 확인의 결과 하나. 값이 그대로이고 다시 판정해도 어느 층에서도 켜져 있지 않으면 꺼진 것이다 */
-export function verifyText(result: { kept: boolean; stillOn: boolean | null }, lang: Lang): string {
+/** 확인의 결과 하나. 값이 그대로이고 다시 판정해도 어느 층에서도 켜져 있지 않으면 꺼진 것이다. kept가 null이면 그 파일을 읽지 못한 것이다 */
+export function verifyText(result: { kept: boolean | null; stillOn: boolean | null }, lang: Lang): string {
   const copy = WORK_COPY[lang].verify;
+  if (result.kept === null) return copy.unread;
   if (!result.kept) return copy.changed;
   if (result.stillOn === null) return copy.unknown;
   return result.stillOn ? copy.still : copy.ok;

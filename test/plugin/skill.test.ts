@@ -465,6 +465,11 @@ describe("정비의 되돌리기(0.1.1)", () => {
     expect(tune).toMatch(/no work ID[^\n]*run the same command without the work ID/);
     expect(tune).toMatch(/`nothing-to-undo` means/);
   });
+
+  it("항목이 없어도 읽지 못했다는 알림이 있으면 끌 것이 없다고 하지 않는다", () => {
+    const tune = section("## 5. Tune-up: turning off what is not used");
+    expect(tune).toMatch(/If there are no items, stop\.[^\n]*when a notice says something could not be read or told apart, say only what that notice says/);
+  });
 });
 
 describe("고칠 것의 값과 기준을 견주는 법", () => {

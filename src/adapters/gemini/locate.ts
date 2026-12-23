@@ -29,7 +29,7 @@ export interface GeminiFileList {
   olderThanWindow: number;
   /** 목록을 읽지 못해 안을 모르는 폴더(설계 9.8) */
   unreadableDirs: string[];
-  /** 목록에는 있지만 크기와 수정 시각을 보지 못한 파일 */
+  /** 목록에는 있지만 크기와 수정 시각을 보지 못한 파일과, 읽지 못해 그 폴더의 기록이 어느 프로젝트의 것인지 모르는 .project_root */
   unreadableFiles: string[];
 }
 
@@ -55,14 +55,15 @@ const PROJECT_ROOT_FILE = ".project_root";
 /** .project_root는 경로 하나다. 터무니없이 크면 읽지 않는다 */
 const PROJECT_ROOT_MAX = 4096;
 
-async function projectRootOf(dir: string): Promise<string | null> {
+/** 기록 폴더에 적힌 프로젝트 폴더. 적힌 것이 없으면 cwd가 null이고, 파일이 있는데 읽지 못했으면 unread다 */
+async function projectRootOf(path: string): Promise<{ cwd: string | null; unread: boolean }> {
   try {
-    const info = await stat(join(dir, PROJECT_ROOT_FILE));
-    if (!info.isFile() || info.size > PROJECT_ROOT_MAX) return null;
-    const text = (await readFile(join(dir, PROJECT_ROOT_FILE), "utf8")).trim();
-    return text === "" ? null : text;
-  } catch {
-    return null;
+    const info = await stat(path);
+    if (!info.isFile() || info.size > PROJECT_ROOT_MAX) return { cwd: null, unread: false };
+    const text = (await readFile(path, "utf8")).trim();
+    return { cwd: text === "" ? null : text, unread: false };
+  } catch (error) {
+    return { cwd: null, unread: !isMissing(error) };
   }
 }
 
@@ -113,7 +114,9 @@ export async function listGeminiFiles(home: string, minMtimeMs: number | null): 
       if (!isMissing(error)) unreadableDirs.push(chats);
       continue;
     }
-    const cwd = await projectRootOf(projectDir);
+    const rootFile = join(projectDir, PROJECT_ROOT_FILE);
+    const { cwd, unread } = await projectRootOf(rootFile);
+    const listed = files.length;
     const names = new Set(entries.map((entry) => entry.name));
     for (const entry of entries) {
       if (entry.isFile() && MAIN_FILE.test(entry.name)) {
@@ -138,6 +141,7 @@ export async function listGeminiFiles(home: string, minMtimeMs: number | null): 
         }
       }
     }
+    if (unread && files.length > listed) unreadableFiles.push(rootFile);
   }
 
   files.sort((a, b) => (a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0));

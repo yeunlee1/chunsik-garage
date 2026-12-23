@@ -3338,7 +3338,10 @@ function toolsDiffer(claude, codex) {
 }
 function deepHints(input) {
   const tools2 = setupTools(input.tools).sort((a, b) => byText9(a.tool, b.tool));
-  const hints = tools2.flatMap((tool) => toolHints(tool.tool, hintSetup(tool, input)));
+  const setups = tools2.map((tool) => hintSetup(tool, input));
+  const unread4 = setups.flatMap((setup) => [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)]).flatMap((set) => [...set.unreadable, ...set.unreadableDirs]);
+  const hints = unread4.length > 0 ? [{ kind: "instructions_unread", paths: [...new Set(unread4)].sort(byText9) }] : [];
+  hints.push(...tools2.flatMap((tool, index) => toolHints(tool.tool, setups[index])));
   const claude = tools2.find((tool) => tool.tool === "claude-code");
   const codex = tools2.find((tool) => tool.tool === "codex");
   const differ = claude === void 0 || codex === void 0 ? null : toolsDiffer(claude.setup.globalInstructions, codex.setup.globalInstructions);
@@ -8421,7 +8424,7 @@ var GeminiSessionParser = class {
 
 // src/collect/claude.ts
 import { basename as basename5, dirname as dirname5, join as join22 } from "node:path";
-import { open as open4, readFile as readFile7 } from "node:fs/promises";
+import { open as open4, readFile as readFile6 } from "node:fs/promises";
 import { createHash as createHash8 } from "node:crypto";
 
 // src/practice/origin.ts
@@ -8996,7 +8999,6 @@ import { join as join18 } from "node:path";
 
 // src/tune/items.ts
 import { createHash as createHash6 } from "node:crypto";
-import { lstat as lstat7, readFile as readFile6 } from "node:fs/promises";
 import { dirname as dirname3, join as join17 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -10246,19 +10248,19 @@ function targetPath(candidate, home) {
   return join17(home, candidate.unit === "A4" ? "config.toml" : "settings.json");
 }
 async function readTarget(path) {
-  const folder = await lstat7(dirname3(path)).then(
+  const folder = await lstat(dirname3(path)).then(
     (info) => info.isDirectory(),
     () => false
   );
   let file;
   try {
-    file = await lstat7(path);
+    file = await lstat(path);
   } catch (error) {
     const code = error?.code;
     return code === "ENOENT" || code === "ENOTDIR" ? { status: "missing", folder } : { status: "unreadable" };
   }
   try {
-    return { status: "ok", bytes: await readFile6(path), regular: file.isFile() && folder };
+    return { status: "ok", bytes: await readFile(path), regular: file.isFile() && folder };
   } catch {
     return { status: "unreadable" };
   }
@@ -10521,40 +10523,47 @@ async function writeDurable(path, data, mode) {
   }
 }
 var workPath = (stateDir2, workId) => join18(stateDir2, TUNE_DIR, `${workId}.json`);
-async function saveWork(stateDir2, work) {
+var saveWork = (stateDir2, work) => orBusy(async () => {
   await mkdir9(join18(stateDir2, TUNE_DIR), { recursive: true });
   await writeDurable(workPath(stateDir2, work.workId), `${JSON.stringify(work, null, 2)}
 `);
-}
+});
 var isWork = (value) => {
   const work = value;
   return typeof work === "object" && work !== null && typeof work.workId === "string" && Array.isArray(work.items) && Array.isArray(work.files);
 };
 async function loadWork(stateDir2, workId) {
   if (!ID_PATTERN.test(workId)) return null;
+  const text = await readText(workPath(stateDir2, workId));
   try {
-    const value = JSON.parse(await readFile(workPath(stateDir2, workId), "utf8"));
+    const value = JSON.parse(text ?? "null");
     return isWork(value) && value.workId === workId ? value : null;
   } catch {
     return null;
   }
 }
-async function listWorks(stateDir2) {
-  let names2;
+async function workIds(stateDir2) {
   try {
-    names2 = await readdir(join18(stateDir2, TUNE_DIR));
-  } catch {
-    return [];
+    const names2 = await readdir(join18(stateDir2, TUNE_DIR));
+    return names2.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length)).filter((id) => ID_PATTERN.test(id)).sort();
+  } catch (error) {
+    const code = error.code ?? "unknown";
+    if (code === "ENOENT" || code === "ENOTDIR") return [];
+    throw new StateBusy(code);
   }
+}
+async function listWorks(stateDir2) {
   const works = [];
-  for (const name of names2.sort()) {
-    if (!name.endsWith(".json")) continue;
-    const work = await loadWork(stateDir2, name.slice(0, -".json".length));
+  for (const workId of await workIds(stateDir2).catch(() => [])) {
+    const work = await loadWork(stateDir2, workId).catch(() => null);
     if (work !== null) works.push(work);
   }
   return works;
 }
-var unfinished = (work) => work.items.some((item2) => item2.state === "planned" || item2.state === "writing");
+var isPending = (item2) => item2.state === "planned" || item2.state === "writing";
+var unfinished = (work) => work.items.some(isPending);
+var isUndoable = (item2) => item2.state === "written" || item2.state === "verified";
+var isReverted = (item2) => item2.state === "written" || item2.reason === "already-set";
 function isAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -10565,15 +10574,17 @@ function isAlive(pid) {
 }
 async function takeLock(stateDir2, alive = isAlive) {
   const path = join18(stateDir2, LOCK_FILE);
-  await mkdir9(join18(stateDir2, TUNE_DIR), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const handle = await open(path, "wx");
-      try {
-        await handle.writeFile(JSON.stringify({ pid: process.pid, at: (/* @__PURE__ */ new Date()).toISOString() }));
-      } finally {
-        await handle.close();
-      }
+      await orBusy(async () => {
+        await mkdir9(join18(stateDir2, TUNE_DIR), { recursive: true });
+        const handle = await open(path, "wx");
+        try {
+          await handle.writeFile(JSON.stringify({ pid: process.pid, at: (/* @__PURE__ */ new Date()).toISOString() }));
+        } finally {
+          await handle.close();
+        }
+      });
       return { release: () => unlink(path).catch(() => void 0) };
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
@@ -10591,15 +10602,22 @@ async function takeLock(stateDir2, alive = isAlive) {
 }
 async function reconcileWorks(stateDir2, read = readTarget) {
   const done = [];
-  for (const work of await listWorks(stateDir2)) {
+  const works = await listWorks(stateDir2);
+  for (const work of works) {
     if (!unfinished(work)) continue;
+    const before = work.items.filter(isPending).length;
+    const left = /* @__PURE__ */ new Set();
     for (const file of work.files) {
-      const pending = work.items.filter((item2) => item2.file === file.path && (item2.state === "planned" || item2.state === "writing"));
+      const pending = work.items.filter((item2) => item2.file === file.path && isPending(item2));
       if (pending.length === 0) continue;
       let state = "not_applied";
       if (file.candidate !== null) {
         const now = await read(file.path);
-        const fingerprint = now.status === "ok" ? fingerprintOf(now.bytes) : now.status === "missing" ? null : void 0;
+        if (now.status === "unreadable") {
+          for (const item2 of pending) left.add(item2);
+          continue;
+        }
+        const fingerprint = now.status === "ok" ? fingerprintOf(now.bytes) : null;
         state = fingerprint === file.candidate ? "written" : fingerprint === file.before ? "not_applied" : "unknown";
       }
       for (const item2 of pending) {
@@ -10607,13 +10625,22 @@ async function reconcileWorks(stateDir2, read = readTarget) {
         item2.reason = "interrupted";
       }
     }
+    if (left.size === before) continue;
     for (const item2 of work.items) {
-      if (item2.state !== "planned" && item2.state !== "writing") continue;
+      if (!isPending(item2) || left.has(item2)) continue;
       item2.state = "not_applied";
       item2.reason = "interrupted";
     }
     await saveWork(stateDir2, work);
     done.push(work.workId);
+  }
+  for (const undo of works) {
+    const target = undo.kind === "undo" ? works.find((work) => work.workId === undo.of) : void 0;
+    const left = target?.items.filter((item2) => isUndoable(item2) && undo.items.some((own) => own.id === item2.id && isReverted(own))) ?? [];
+    if (target === void 0 || left.length === 0) continue;
+    for (const item2 of left) item2.state = "undone";
+    await saveWork(stateDir2, target);
+    if (!done.includes(undo.workId) && !done.includes(target.workId)) done.push(target.workId);
   }
   return done;
 }
@@ -11650,7 +11677,7 @@ async function collectClaude(options) {
     if (!Number.isFinite(ended)) return false;
     if (file.kind === "main" && typeof entry.endBytes === "number" && typeof entry.endDigest === "string") {
       if (file.size !== entry.endBytes) return true;
-      const bytes = await readFile7(file.path).catch(() => null);
+      const bytes = await readFile6(file.path).catch(() => null);
       return bytes === null || createHash8("sha256").update(bytes).digest("hex") !== entry.endDigest;
     }
     return file.mtimeMs > ended + MIXED_MARGIN_MS;
@@ -12657,7 +12684,7 @@ function runManaged(spec) {
   };
   if (spec.signal?.aborted) return Promise.resolve({ ...state, outcome: "cancelled" });
   return new Promise((resolve14) => {
-    let settled3 = false;
+    let settled4 = false;
     let reason = null;
     let used = 0;
     let cleanupDeadline = null;
@@ -12670,8 +12697,8 @@ function runManaged(spec) {
     let onClose = () => void 0;
     let solveTimer = null;
     const finish = () => {
-      if (settled3) return;
-      settled3 = true;
+      if (settled4) return;
+      settled4 = true;
       for (const timer of timers) clearTimeout(timer);
       if (cleanupDeadline !== null) clearTimeout(cleanupDeadline);
       spec.signal?.removeEventListener("abort", onAbort);
@@ -12693,9 +12720,9 @@ function runManaged(spec) {
       resolve14({ ...state, exit: state.exit === null ? null : { ...state.exit } });
     };
     const armDeadline = () => {
-      if (cleanupDeadline !== null || settled3) return;
+      if (cleanupDeadline !== null || settled4) return;
       cleanupDeadline = setTimeout(() => {
-        if (settled3) return;
+        if (settled4) return;
         if (state.exit === null && state.spawnError === null && state.pid !== null) {
           state.unreaped = true;
           state.externalChildren = "unverified";
@@ -12709,7 +12736,7 @@ function runManaged(spec) {
       }, closeGraceMs);
     };
     const stop = (why) => {
-      if (settled3 || reason !== null) return;
+      if (settled4 || reason !== null) return;
       if (state.exit !== null && why !== "output_limit") {
         if (why === "cancelled" && !state.closed) {
           state.outputIncomplete = true;
@@ -12729,7 +12756,7 @@ function runManaged(spec) {
       timers.push(
         setTimeout(
           () => {
-            if (settled3 || state.exit !== null || child === null) return;
+            if (settled4 || state.exit !== null || child === null) return;
             if (terminate(child, true)) {
               state.signals++;
               state.killed = true;
@@ -12766,14 +12793,14 @@ function runManaged(spec) {
       }
     });
     onExit = (code, signal) => {
-      if (settled3) return;
+      if (settled4) return;
       state.exit = { code, signal, atMs: Date.now() };
       if (solveTimer !== null) clearTimeout(solveTimer);
       armDeadline();
     };
     proc.once("exit", onExit);
     onClose = () => {
-      if (settled3) return;
+      if (settled4) return;
       state.closed = true;
       state.closeAtMs = Date.now();
       if (state.exit === null && state.spawnError === null) state.exit = { code: proc.exitCode, signal: proc.signalCode, atMs: Date.now() };
@@ -12784,7 +12811,7 @@ function runManaged(spec) {
       state.stdinError ??= error.code ?? errorName(error);
     });
     const collect = (which) => (chunk) => {
-      if (settled3) return;
+      if (settled4) return;
       const room = maxOutput - used;
       const kept = chunk.length > room ? chunk.subarray(0, Math.max(room, 0)) : chunk;
       used += kept.length;
@@ -12910,11 +12937,11 @@ function usageUnattributed(facts, unattributed) {
 }
 
 // src/collect/gemini.ts
-import { readFile as readFile9 } from "node:fs/promises";
+import { readFile as readFile8 } from "node:fs/promises";
 import { join as join26 } from "node:path";
 
 // src/adapters/gemini/locate.ts
-import { readdir as readdir9, readFile as readFile8, stat as stat7 } from "node:fs/promises";
+import { readdir as readdir9, readFile as readFile7, stat as stat7 } from "node:fs/promises";
 import { join as join25, resolve as resolve5 } from "node:path";
 function geminiHome(env, homedir2) {
   const fromEnv = env.GEMINI_CLI_HOME?.trim();
@@ -12929,14 +12956,14 @@ var isMissing6 = (error) => error?.code === "ENOENT";
 var MAIN_FILE = /^session-.*\.(jsonl|json)$/;
 var PROJECT_ROOT_FILE = ".project_root";
 var PROJECT_ROOT_MAX = 4096;
-async function projectRootOf(dir) {
+async function projectRootOf(path) {
   try {
-    const info = await stat7(join25(dir, PROJECT_ROOT_FILE));
-    if (!info.isFile() || info.size > PROJECT_ROOT_MAX) return null;
-    const text = (await readFile8(join25(dir, PROJECT_ROOT_FILE), "utf8")).trim();
-    return text === "" ? null : text;
-  } catch {
-    return null;
+    const info = await stat7(path);
+    if (!info.isFile() || info.size > PROJECT_ROOT_MAX) return { cwd: null, unread: false };
+    const text = (await readFile7(path, "utf8")).trim();
+    return { cwd: text === "" ? null : text, unread: false };
+  } catch (error) {
+    return { cwd: null, unread: !isMissing6(error) };
   }
 }
 async function listGeminiFiles(home, minMtimeMs) {
@@ -12977,7 +13004,9 @@ async function listGeminiFiles(home, minMtimeMs) {
       if (!isMissing6(error)) unreadableDirs.push(chats);
       continue;
     }
-    const cwd = await projectRootOf(projectDir);
+    const rootFile = join25(projectDir, PROJECT_ROOT_FILE);
+    const { cwd, unread: unread4 } = await projectRootOf(rootFile);
+    const listed = files.length;
     const names2 = new Set(entries.map((entry) => entry.name));
     for (const entry of entries) {
       if (entry.isFile() && MAIN_FILE.test(entry.name)) {
@@ -13001,6 +13030,7 @@ async function listGeminiFiles(home, minMtimeMs) {
         }
       }
     }
+    if (unread4 && files.length > listed) unreadableFiles.push(rootFile);
   }
   files.sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
   unreadableDirs.sort();
@@ -13041,7 +13071,7 @@ async function parseLegacy(file, parser) {
     parser.tooLong();
     return { bytesRead: 0 };
   }
-  const text = await readFile9(file.path, "utf8");
+  const text = await readFile8(file.path, "utf8");
   parser.legacy(text);
   return { bytesRead: Buffer.byteLength(text) };
 }
@@ -13128,7 +13158,7 @@ async function collectGeminiFromList(home, list, options) {
 
 // src/collect/web.ts
 import { createHash as createHash11 } from "node:crypto";
-import { mkdir as mkdir11, open as open8, readFile as readFile10, rename as rename3, stat as stat9, writeFile as writeFile7 } from "node:fs/promises";
+import { mkdir as mkdir11, open as open8, readFile as readFile9, rename as rename3, stat as stat9, writeFile as writeFile7 } from "node:fs/promises";
 import { join as join28 } from "node:path";
 
 // src/adapters/web/source.ts
@@ -13823,7 +13853,7 @@ var emptyRead = () => ({ files: 0, listedBytes: 0, bytes: 0, fromCache: 0, inPro
 var DATE3 = /^\d{4}-\d{2}-\d{2}$/;
 async function loadWebCached(dir, key, keepFrom, tool) {
   try {
-    const entry = JSON.parse(await readFile10(entryPath(dir, key.normPath), "utf8"));
+    const entry = JSON.parse(await readFile9(entryPath(dir, key.normPath), "utf8"));
     if (entry.key === void 0 || !sameKey(entry.key, key) || typeof entry.keptFrom !== "string" || !DATE3.test(entry.keptFrom) || entry.keptFrom > keepFrom) return null;
     if (!Array.isArray(entry.summaries) || typeof entry.skipped !== "number" || !Number.isSafeInteger(entry.skipped) || entry.skipped < 0 || typeof entry.complete !== "boolean") return null;
     if (entry.lastMs !== null && (typeof entry.lastMs !== "number" || !Number.isFinite(entry.lastMs))) return null;
@@ -13974,7 +14004,7 @@ import { basename as basename8, join as join31, relative as relative3 } from "no
 
 // src/scan/instructions.ts
 import { createHash as createHash12 } from "node:crypto";
-import { lstat as lstat8, readlink } from "node:fs/promises";
+import { lstat as lstat7, readlink } from "node:fs/promises";
 import { basename as basename7, dirname as dirname6, isAbsolute, join as join29, parse as parse2, resolve as resolve6 } from "node:path";
 var MIN_LINE_CHARS = 20;
 var RULES_MAX_DEPTH = 8;
@@ -14016,7 +14046,7 @@ async function markdownFilesUnder(dir) {
       const path = join29(current, name);
       let info;
       try {
-        info = await lstat8(path);
+        info = await lstat7(path);
       } catch {
         continue;
       }
@@ -14104,7 +14134,7 @@ function geminiImportTarget(token, from) {
   return NETWORK_PATH.test(target) ? null : target;
 }
 var MAX_LINK_HOPS = 40;
-async function reachesNetwork(path, ops = { lstat: lstat8, readlink }) {
+async function reachesNetwork(path, ops = { lstat: lstat7, readlink }) {
   let pending = resolve6(path);
   for (let hops = 0; hops <= MAX_LINK_HOPS; hops++) {
     if (NETWORK_PATH.test(pending)) return true;
@@ -15024,10 +15054,10 @@ function codexMcpFacts(input) {
 
 // src/scan/codex-plugins.ts
 import { join as join34, relative as relative4, resolve as resolve8, sep } from "node:path";
-import { lstat as lstat9 } from "node:fs/promises";
+import { lstat as lstat8 } from "node:fs/promises";
 
 // src/scan/codex-skills.ts
-import { readFile as readFile11 } from "node:fs/promises";
+import { readFile as readFile10 } from "node:fs/promises";
 import { basename as basename9, dirname as dirname8, join as join33 } from "node:path";
 var MAX_DEPTH = 6;
 var LIMITS = { maxDirectories: 2e3, maxEntries: 2e4 };
@@ -15121,7 +15151,7 @@ async function scanCodexSkillRoot(root, limits = LIMITS, namespace = null) {
     const skillFile = join33(dir, "SKILL.md");
     let bytes = null;
     try {
-      bytes = await readFile11(skillFile);
+      bytes = await readFile10(skillFile);
     } catch {
       bytes = null;
     }
@@ -15226,7 +15256,7 @@ async function installRoot(base) {
 async function findManifest(root) {
   const own = async (path) => {
     try {
-      const info = await lstat9(path);
+      const info = await lstat8(path);
       return { kind: info.isSymbolicLink() ? "other" : info.isFile() ? "file" : info.isDirectory() ? "dir" : "other" };
     } catch (error) {
       return error.code === "ENOENT" ? { kind: "none" } : null;
@@ -15620,7 +15650,7 @@ async function scanCodexSetup(input) {
 }
 
 // src/scan/gemini.ts
-import { lstat as lstat10 } from "node:fs/promises";
+import { lstat as lstat9 } from "node:fs/promises";
 import { dirname as dirname10, isAbsolute as isAbsolute4, join as join36, relative as relative6, resolve as resolve11 } from "node:path";
 
 // src/scan/gemini-settings.ts
@@ -15811,7 +15841,7 @@ var LOCAL_BOUNDARY_OPS = {
   reachesNetwork: (path) => reachesNetwork(path),
   exists: async (path) => {
     try {
-      await lstat10(path);
+      await lstat9(path);
       return true;
     } catch {
       return false;
@@ -16111,7 +16141,7 @@ async function gatherCheckupInput(options) {
 // src/commands/practice.ts
 import { spawn as spawn3 } from "node:child_process";
 import { randomBytes as randomBytes8 } from "node:crypto";
-import { lstat as lstat11, mkdir as mkdir12, mkdtemp as mkdtemp4 } from "node:fs/promises";
+import { lstat as lstat10, mkdir as mkdir12, mkdtemp as mkdtemp4 } from "node:fs/promises";
 import { dirname as dirname16, join as join46 } from "node:path";
 
 // src/practice/group.ts
@@ -19322,16 +19352,16 @@ function oracle3(input) {
     return usable.reduce((a, b) => b.from > a.from ? b : a).rate;
   };
   const seen = /* @__PURE__ */ new Set();
-  const settled3 = [];
+  const settled4 = [];
   const held = [];
   for (const item2 of batch.items) {
     if (seen.has(item2.id)) continue;
     seen.add(item2.id);
     const rate = pick(item2);
     if (rate === void 0) held.push({ id: item2.id, reason: MISSING_RATE });
-    else settled3.push({ id: item2.id, amount: exactConvert(item2.amount, rate) });
+    else settled4.push({ id: item2.id, amount: exactConvert(item2.amount, rate) });
   }
-  return { total: settled3.reduce((sum2, entry) => sum2 + entry.amount, 0), settled: settled3, held };
+  return { total: settled4.reduce((sum2, entry) => sum2 + entry.amount, 0), settled: settled4, held };
 }
 var DATE5 = /^\d{4}-\d{2}-\d{2}$/;
 var AMOUNT_LIMIT = 1e6;
@@ -21557,7 +21587,7 @@ async function runPracticeSupervise(ctx, examId, token) {
   const group = plan.conditions.groupId;
   const view = { ...ctx, lang: plan.conditions.lang };
   const refreshReport = async () => {
-    if (group === void 0 && !await lstat11(join46(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat13) => stat13.isFile(), () => false)) return;
+    if (group === void 0 && !await lstat10(join46(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat13) => stat13.isFile(), () => false)) return;
     await writeGroupReport(view, group ?? examId, false);
   };
   const outcome = await superviseExam({
@@ -22044,7 +22074,7 @@ async function practiceLink(ctx, save) {
       await ctx.hooks?.beforeReportPublish?.();
       await writeDurable(built.reportPath, built.html);
     } catch {
-      const kept = await lstat11(built.reportPath).then((info) => info.isFile(), () => false);
+      const kept = await lstat10(built.reportPath).then((info) => info.isFile(), () => false);
       return kept ? { href, html: built.html } : null;
     }
     return { href, html: built.html };
@@ -22406,12 +22436,14 @@ import { join as join48 } from "node:path";
 // src/core/copy/deep-hints.ts
 var DEEP_HINT_COPY = {
   en: {
+    instructions_unread: "Some instruction files or folders could not be read, so they are missing from the list and the hints below ({paths}).",
     global_mentions_project: "The global instructions of {tool} mention project paths or names several times ({projects}). Project-only content may have slipped into the global file.",
     repeated_project_lines: "{lines} lines repeat across the project instructions of {tool} ({projects}). They may belong in the global instructions.",
     large_global_instructions: "The global instructions of {tool} are about {tokens} tokens. Some of it may move into skills or project documents.",
     tools_instructions_differ: "The global instructions of Claude Code and Codex are not the same file and share only {shared} lines (Claude Code {claude}, Codex {codex}). The two tools may get different directions."
   },
   ko: {
+    instructions_unread: "\uC77D\uC9C0 \uBABB\uD55C \uC9C0\uCE68 \uD30C\uC77C\uC774\uB098 \uD3F4\uB354\uAC00 \uC788\uC5B4 \uC544\uB798 \uBAA9\uB85D\uACFC \uB2E8\uC11C\uC5D0\uC11C \uBE60\uC84C\uC2B5\uB2C8\uB2E4({paths}).",
     global_mentions_project: "{tool}\uC758 \uC804\uC5ED \uC9C0\uCE68\uC5D0 \uD504\uB85C\uC81D\uD2B8 \uACBD\uB85C\uB098 \uC774\uB984\uC774 \uC5EC\uB7EC \uBC88 \uB098\uC635\uB2C8\uB2E4({projects}). \uADF8 \uD504\uB85C\uC81D\uD2B8 \uC804\uC6A9 \uB0B4\uC6A9\uC774 \uC804\uC5ED\uC5D0 \uC11E\uC600\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
     repeated_project_lines: "{tool}\uC758 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uC5EC\uB7EC \uACF3({projects})\uC5D0 \uAC19\uC740 \uC904\uC774 {lines}\uAC1C \uB418\uD480\uC774\uB429\uB2C8\uB2E4. \uC804\uC5ED\uC73C\uB85C \uC62C\uB9B4 \uB0B4\uC6A9\uC77C \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
     large_global_instructions: "{tool}\uC758 \uC804\uC5ED \uC9C0\uCE68\uC774 \uC5B4\uB9BC\uC7A1\uC544 {tokens} \uD1A0\uD070\uC785\uB2C8\uB2E4. \uC2A4\uD0AC\uC774\uB098 \uD504\uB85C\uC81D\uD2B8 \uBB38\uC11C\uB85C \uB0B4\uB9B4 \uB0B4\uC6A9\uC774 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
@@ -22421,6 +22453,8 @@ var DEEP_HINT_COPY = {
 function deepHintText(hint, lang) {
   const text = DEEP_HINT_COPY[lang][hint.kind];
   switch (hint.kind) {
+    case "instructions_unread":
+      return fill(text, { paths: hint.paths.join(", ") });
     case "global_mentions_project":
       return fill(text, { tool: TOOL_NAMES[hint.tool][lang], projects: hint.projects.map((project) => `${project.root} ${project.mentions}`).join(", ") });
     case "repeated_project_lines":
@@ -22663,7 +22697,9 @@ var TUNE_COPY = {
     notices: {
       not_saved: "This plan was not saved, so it cannot be applied. To apply it, run aq tune plan again without --no-save.",
       plan_unsaved: "The plan could not be written to the state folder ({code}), so it cannot be applied.",
-      unfinished_work: "There {count:is|are} {count} unfinished tune {count:run|runs}. The next apply reconciles {count:it|them} with the files first."
+      unfinished_work: "There {count:is|are} {count} unfinished tune {count:run|runs}. The next apply reconciles {count:it|them} with the files first.",
+      unjudged: "{tool}: some records or setup could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.",
+      practice_unknown: "Practical exam records could not be told apart from your usual use, so nothing was picked to turn off. Plan again after the exam records are sorted out."
     }
   },
   ko: {
@@ -22697,7 +22733,9 @@ var TUNE_COPY = {
     notices: {
       not_saved: "\uC800\uC7A5\uD558\uC9C0 \uC54A\uC740 \uACC4\uD68D\uC774\uB77C \uC801\uC6A9\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. \uC801\uC6A9\uD558\uB824\uBA74 --no-save \uC5C6\uC774 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       plan_unsaved: "\uC0C1\uD0DC \uD3F4\uB354\uC5D0 \uACC4\uD68D\uC744 \uC4F0\uC9C0 \uBABB\uD574({code}) \uC801\uC6A9\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.",
-      unfinished_work: "\uB05D\uB098\uC9C0 \uC54A\uC740 \uC815\uBE44 \uC791\uC5C5\uC774 {count}\uAC1C \uC788\uC2B5\uB2C8\uB2E4. \uB2E4\uC74C \uC801\uC6A9 \uB54C \uBA3C\uC800 \uC2E4\uC81C \uD30C\uC77C\uB85C \uB9DE\uCDA5\uB2C8\uB2E4."
+      unfinished_work: "\uB05D\uB098\uC9C0 \uC54A\uC740 \uC815\uBE44 \uC791\uC5C5\uC774 {count}\uAC1C \uC788\uC2B5\uB2C8\uB2E4. \uB2E4\uC74C \uC801\uC6A9 \uB54C \uBA3C\uC800 \uC2E4\uC81C \uD30C\uC77C\uB85C \uB9DE\uCDA5\uB2C8\uB2E4.",
+      unjudged: "{tool}\uC758 \uAE30\uB85D\uC774\uB098 \uC14B\uD305 \uAC00\uC6B4\uB370 \uB2E4 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uC548 \uC4F0\uB294 \uAC83\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uBB34\uC5C7\uC778\uC9C0\uB294 \uC810\uAC80 \uACB0\uACFC\uC5D0 \uB098\uC635\uB2C8\uB2E4.",
+      practice_unknown: "\uC2E4\uC804 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uD3C9\uC18C \uC0AC\uC6A9\uC744 \uAC00\uB974\uC9C0 \uBABB\uD574 \uB04C \uAC83\uC744 \uACE0\uB974\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC2DC\uD5D8 \uAE30\uB85D\uC774 \uC815\uB9AC\uB41C \uB4A4 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694."
     }
   }
 };
@@ -22748,7 +22786,10 @@ function tuneNoticeText(notice, lang) {
   const lines2 = TUNE_COPY[lang].notices;
   switch (notice.kind) {
     case "not_saved":
-      return lines2.not_saved;
+    case "practice_unknown":
+      return lines2[notice.kind];
+    case "unjudged":
+      return fill(lines2.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
     case "plan_unsaved":
       return fill(lines2.plan_unsaved, { code: notice.code });
     case "unfinished_work":
@@ -22763,8 +22804,11 @@ var WORK_COPY = {
     writtenOnResume: "The run was interrupted, but the file shows the change was written.",
     unknown: "The run was interrupted and the result is unknown. Check the file yourself.",
     checkFailed: "Not written because the check before the change failed. This may be a fault in this tool.",
+    practiceUnknown: "Not changed because practical exam records could not be told apart from your usual use. Apply it again after the exam records are sorted out.",
     notApplied: {
       "no-longer-candidate": "Not changed because it is no longer a candidate when judged again. Plan again.",
+      "not-judged": "Not changed because some records or setup could not be read now, so whether it is still unused was not checked. Apply it again in a moment.",
+      "record-unsaved": "Not changed because the tune-up record could not be saved first. Try again in a moment.",
       "plan-differs": "Not changed because the place or value differs from the plan now. Plan again.",
       "changed-since-plan": "Not changed because the file changed after the plan. Plan again.",
       "changed-before-write": "Not changed because the file changed just before the write. Plan again.",
@@ -22777,16 +22821,19 @@ var WORK_COPY = {
     notices: {
       reconciled: "Reconciled {count} unfinished tune {count:run|runs} with the files.",
       overwritten: "Another program wrote {path} again after the change. Check it with aq tune verify.",
+      "record-unsaved": "The tune-up record could not be saved ({code}). The settings files are as described above, and the next tune command brings the record up to date.",
       replan: "Some items were not changed. Plan again with aq tune plan.",
       "new-session": "Claude Code sessions that are already open may not pick this up. Check in a new session.",
       "restart-codex": "Codex needs a restart to apply this.",
-      "practice-unknown": "Practical exam records could not be told apart from your usual use, so whether it is still off is not checked yet. Check again after the exam records are sorted out."
+      "practice-unknown": "Practical exam records could not be told apart from your usual use, so whether it is still off is not checked yet. Check again after the exam records are sorted out.",
+      unjudged: "{tool}: some records or setup could not be read, so whether another settings layer turns it back on was not checked. The checkup report shows what was not read."
     },
     verify: {
       ok: "Still off.",
       changed: "The value changed after the apply. Check the current settings.",
       still: "The file still has the value, but it is still on when judged again. Another settings layer, such as a project's settings, may turn it back on.",
-      unknown: "The file still has the value, but whether it is off could not be checked this time."
+      unknown: "The file still has the value, but whether it is off could not be checked this time.",
+      unread: "The settings file could not be read now, so it was not checked. Check again in a moment."
     }
   },
   ko: {
@@ -22796,8 +22843,11 @@ var WORK_COPY = {
     writtenOnResume: "\uB04A\uAE34 \uC791\uC5C5\uC774\uC9C0\uB9CC \uD30C\uC77C\uC5D0 \uC4F4 \uAC83\uC744 \uD655\uC778\uD588\uC2B5\uB2C8\uB2E4.",
     unknown: "\uB04A\uAE34 \uC791\uC5C5\uC774\uB77C \uACB0\uACFC\uB97C \uBAA8\uB985\uB2C8\uB2E4. \uD30C\uC77C\uC744 \uC9C1\uC811 \uD655\uC778\uD558\uC138\uC694.",
     checkFailed: "\uBC14\uAFB8\uAE30 \uC804 \uAC80\uC0AC\uC5D0\uC11C \uAC78\uB824 \uC4F0\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC774 \uB3C4\uAD6C\uC758 \uC798\uBABB\uC77C \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+    practiceUnknown: "\uC2E4\uC804 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uD3C9\uC18C \uC0AC\uC6A9\uC744 \uAC00\uB974\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC2DC\uD5D8 \uAE30\uB85D\uC774 \uC815\uB9AC\uB41C \uB4A4 \uB2E4\uC2DC \uC801\uC6A9\uD558\uC138\uC694.",
     notApplied: {
       "no-longer-candidate": "\uB2E4\uC2DC \uD310\uC815\uD558\uB2C8 \uB354\uB294 \uD6C4\uBCF4\uAC00 \uC544\uB2C8\uC5B4\uC11C \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
+      "not-judged": "\uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD55C \uAE30\uB85D\uC774\uB098 \uC14B\uD305\uC774 \uC788\uC5B4 \uC5EC\uC804\uD788 \uC548 \uC4F0\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uC801\uC6A9\uD558\uC138\uC694.",
+      "record-unsaved": "\uC791\uC5C5 \uAE30\uB85D\uC744 \uBA3C\uC800 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD558\uC138\uC694.",
       "plan-differs": "\uACC4\uD68D\uD55C \uB4A4 \uBC14\uAFC0 \uC790\uB9AC\uB098 \uAC12\uC774 \uB2EC\uB77C\uC838 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       "changed-since-plan": "\uACC4\uD68D\uD55C \uB4A4 \uD30C\uC77C\uC774 \uBC14\uB00C\uC5B4 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       "changed-before-write": "\uBC14\uAFB8\uAE30 \uBC14\uB85C \uC55E\uC5D0\uC11C \uD30C\uC77C\uC774 \uBC14\uB00C\uC5B4 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
@@ -22810,16 +22860,19 @@ var WORK_COPY = {
     notices: {
       reconciled: "\uB05D\uB098\uC9C0 \uC54A\uC740 \uC815\uBE44 \uC791\uC5C5 {count}\uAC1C\uB97C \uC2E4\uC81C \uD30C\uC77C\uB85C \uB9DE\uCDC4\uC2B5\uB2C8\uB2E4.",
       overwritten: "{path}\uB97C \uBC14\uAFBC \uB4A4 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC774 \uB2E4\uC2DC \uC37C\uC2B5\uB2C8\uB2E4. aq tune verify\uB85C \uD655\uC778\uD558\uC138\uC694.",
+      "record-unsaved": "\uC791\uC5C5 \uAE30\uB85D\uC744 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4({code}). \uC124\uC815 \uD30C\uC77C\uC740 \uC704\uC5D0 \uC801\uC740 \uB300\uB85C\uC774\uACE0, \uAE30\uB85D\uC740 \uB2E4\uC74C \uC815\uBE44 \uBA85\uB839\uC774 \uB9DE\uCDA5\uB2C8\uB2E4.",
       replan: "\uBC14\uAFB8\uC9C0 \uC54A\uC740 \uD56D\uBAA9\uC774 \uC788\uC2B5\uB2C8\uB2E4. aq tune plan\uC73C\uB85C \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       "new-session": "Claude Code\uB294 \uC9C0\uAE08 \uB5A0 \uC788\uB294 \uC138\uC158\uC5D0\uB294 \uBC14\uB85C \uC801\uC6A9\uB418\uC9C0 \uC54A\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC0C8 \uC138\uC158\uC5D0\uC11C \uD655\uC778\uD558\uC138\uC694.",
       "restart-codex": "Codex\uB294 \uB2E4\uC2DC \uC2DC\uC791\uD574\uC57C \uC801\uC6A9\uB429\uB2C8\uB2E4.",
-      "practice-unknown": "\uC2E4\uC804 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uD3C9\uC18C \uC0AC\uC6A9\uC744 \uAC00\uB974\uC9C0 \uBABB\uD574 \uAEBC\uC9C4 \uCC44\uC778\uC9C0 \uC544\uC9C1 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC2DC\uD5D8 \uAE30\uB85D\uC774 \uC815\uB9AC\uB41C \uB4A4 \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694."
+      "practice-unknown": "\uC2E4\uC804 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uD3C9\uC18C \uC0AC\uC6A9\uC744 \uAC00\uB974\uC9C0 \uBABB\uD574 \uAEBC\uC9C4 \uCC44\uC778\uC9C0 \uC544\uC9C1 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC2DC\uD5D8 \uAE30\uB85D\uC774 \uC815\uB9AC\uB41C \uB4A4 \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694.",
+      unjudged: "{tool}\uC758 \uAE30\uB85D\uC774\uB098 \uC14B\uD305 \uAC00\uC6B4\uB370 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uB2E4\uB978 \uC124\uC815 \uCE35\uC5D0\uC11C\uB3C4 \uAEBC\uC838 \uC788\uB294\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uBB34\uC5C7\uC778\uC9C0\uB294 \uC810\uAC80 \uACB0\uACFC\uC5D0 \uB098\uC635\uB2C8\uB2E4."
     },
     verify: {
       ok: "\uADF8\uB300\uB85C \uAEBC\uC838 \uC788\uC2B5\uB2C8\uB2E4.",
       changed: "\uBC14\uAFBC \uAC12\uC774 \uADF8 \uB4A4\uC5D0 \uB2EC\uB77C\uC84C\uC2B5\uB2C8\uB2E4. \uC9C0\uAE08 \uC124\uC815\uC744 \uD655\uC778\uD558\uC138\uC694.",
       still: "\uD30C\uC77C\uC5D0\uB294 \uADF8\uB300\uB85C\uC9C0\uB9CC \uB2E4\uC2DC \uD310\uC815\uD574\uB3C4 \uCF1C\uC838 \uC788\uC2B5\uB2C8\uB2E4. \uB2E4\uB978 \uC124\uC815 \uCE35(\uD504\uB85C\uC81D\uD2B8 \uC124\uC815 \uAC19\uC740 \uAC83)\uC774 \uB2E4\uC2DC \uCF1C\uACE0 \uC788\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
-      unknown: "\uD30C\uC77C\uC5D0\uB294 \uADF8\uB300\uB85C\uC9C0\uB9CC \uC774\uBC88\uC5D0\uB294 \uAEBC\uC84C\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4."
+      unknown: "\uD30C\uC77C\uC5D0\uB294 \uADF8\uB300\uB85C\uC9C0\uB9CC \uC774\uBC88\uC5D0\uB294 \uAEBC\uC84C\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.",
+      unread: "\uC124\uC815 \uD30C\uC77C\uC744 \uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD574 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694."
     }
   }
 };
@@ -22837,6 +22890,7 @@ function workItemText(item2, kind, lang) {
     case "unknown":
       return copy2.unknown;
     case "rejected":
+      if (item2.reason === "practice-attribution-unknown") return copy2.practiceUnknown;
       return isBlock(item2.reason) ? blockedText(item2.reason, item2.key, item2.tool, lang) : copy2.checkFailed;
     case "not_applied":
       return isNotAppliedReason(item2.reason) ? copy2.notApplied[item2.reason] : fill(copy2.writeFailed, { code: item2.reason ?? "unknown" });
@@ -22849,10 +22903,13 @@ function workNoticeText(notice, lang) {
   const lines2 = WORK_COPY[lang].notices;
   if (notice.kind === "reconciled") return fill(lines2.reconciled, { count: notice.count });
   if (notice.kind === "overwritten") return fill(lines2.overwritten, { path: notice.path });
+  if (notice.kind === "record-unsaved") return fill(lines2["record-unsaved"], { code: notice.code });
+  if (notice.kind === "unjudged") return fill(lines2.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
   return lines2[notice.kind];
 }
 function verifyText(result, lang) {
   const copy2 = WORK_COPY[lang].verify;
+  if (result.kept === null) return copy2.unread;
   if (!result.kept) return copy2.changed;
   if (result.stillOn === null) return copy2.unknown;
   return result.stillOn ? copy2.still : copy2.ok;
@@ -22860,8 +22917,15 @@ function verifyText(result, lang) {
 
 // src/commands/tune-plan.ts
 var codeOf3 = (error) => error?.code ?? "unknown";
+var RULE_OF = { A1: "E5", A2: "E5", A3: "E6", A4: "E6" };
+function unjudged(judged, tool, rule2) {
+  const value = judged.evaluation.findings.find((finding) => finding.ruleId === rule2)?.tools.find((item2) => item2.tool === tool);
+  if (value !== void 0) return value.reason === "unreadable" ? "setup" : value.reason === "incomplete" ? "records" : null;
+  const complete = judged.input.tools.find((item2) => item2.tool === tool)?.complete;
+  return complete === void 0 || complete[rule2 === "E5" ? "skills" : "mcp"] ? null : "records";
+}
 async function judgeTune(options) {
-  const opened = await openState(options.stateDir);
+  const opened = await openReadable(options.stateDir);
   const gathered = await gatherCheckupInput({
     env: options.env,
     homedir: options.homedir,
@@ -22892,10 +22956,16 @@ async function judgeTune(options) {
 async function runTunePlan(options) {
   const now = options.now ?? Date.now;
   const started = now();
-  const { items, reads } = await judgeTune({ ...options, cache: options.save });
+  const judged = await judgeTune({ ...options, cache: options.save });
+  const { items, reads } = judged;
   const files = [...reads].map(([path, read]) => ({ path, status: read.status, fingerprint: read.status === "ok" ? fingerprintOf(read.bytes) : null, items: items.filter((item2) => item2.file === path).map((item2) => item2.id) }));
   const base = { createdAt: new Date(options.clock.nowMs).toISOString(), appVersion: PROGRAM_VERSION, items, files };
   const notices2 = [];
+  if (judged.attributionUnknown) notices2.push({ kind: "practice_unknown" });
+  else
+    for (const [tool, rules] of [["claude-code", ["E5", "E6"]], ["codex", ["E6"]]]) {
+      if (rules.some((rule2) => unjudged(judged, tool, rule2) !== null)) notices2.push({ kind: "unjudged", tool });
+    }
   const pending = (await listWorks(options.stateDir)).filter(unfinished).length;
   if (pending > 0) notices2.push({ kind: "unfinished_work", count: pending });
   let plan = { planId: null, ...base };
@@ -22916,7 +22986,6 @@ async function runTunePlan(options) {
 
 // src/commands/tune-run.ts
 import { randomBytes as randomBytes10 } from "node:crypto";
-import { readFile as readFile12 } from "node:fs/promises";
 import { join as join51 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
@@ -23215,6 +23284,14 @@ async function replaceSetting(path, data) {
   );
   await writeDurable(path, data, mode);
 }
+async function trySave(io, work) {
+  try {
+    await io.save(work);
+    return null;
+  } catch (error) {
+    return error.code ?? "unknown";
+  }
+}
 var fingerprintRead = (read) => read.status === "ok" ? fingerprintOf(read.bytes) : read.status === "missing" ? null : void 0;
 function jsonOpOf(item2) {
   const { key, after } = item2;
@@ -23239,6 +23316,7 @@ function candidateOf(original, items) {
 }
 async function runFiles(work, io, planned) {
   const notices2 = [];
+  let unsaved = null;
   const files = [...work.files].sort((a, b) => normalizePath(a.path) < normalizePath(b.path) ? -1 : 1);
   for (const file of files) {
     const items = work.items.filter((item2) => item2.file === file.path && item2.state === "planned");
@@ -23248,7 +23326,7 @@ async function runFiles(work, io, planned) {
         item2.state = state;
         item2.reason = reason;
       }
-      await io.save(work);
+      unsaved = await trySave(io, work);
     };
     const read = await io.read(file.path);
     const fingerprint = fingerprintRead(read);
@@ -23280,7 +23358,7 @@ async function runFiles(work, io, planned) {
       }
     }
     if (ready.length === 0) {
-      await io.save(work);
+      unsaved = await trySave(io, work);
       continue;
     }
     const candidate = candidateOf(read.status === "ok" ? read.bytes.toString("utf8") : null, ready);
@@ -23290,6 +23368,10 @@ async function runFiles(work, io, planned) {
     }
     file.candidate = fingerprintOf(Buffer.from(candidate, "utf8"));
     await mark(ready, "writing", null);
+    if (unsaved !== null) {
+      await mark(ready, "not_applied", "record-unsaved");
+      continue;
+    }
     await io.beforeRecheck?.(file.path);
     if (fingerprintRead(await io.read(file.path)) !== fingerprint) {
       await mark(ready, "not_applied", "changed-before-write");
@@ -23305,6 +23387,7 @@ async function runFiles(work, io, planned) {
     await io.afterReplace?.(file.path);
     if (fingerprintRead(await io.read(file.path)) !== file.candidate) notices2.push({ kind: "overwritten", path: file.path });
   }
+  if (unsaved !== null && work.items.some((item2) => item2.state === "written")) notices2.push({ kind: "record-unsaved", code: unsaved });
   return notices2;
 }
 
@@ -23321,8 +23404,9 @@ async function withLock2(options, body) {
 }
 async function loadPlan2(stateDir2, planId) {
   if (!ID_PATTERN.test(planId)) return null;
+  const text = await readText(join51(stateDir2, PLANS_DIR, `${planId}.json`));
   try {
-    const plan = JSON.parse(await readFile12(join51(stateDir2, PLANS_DIR, `${planId}.json`), "utf8"));
+    const plan = JSON.parse(text ?? "null");
     return plan !== null && plan.planId === planId && Array.isArray(plan.items) && Array.isArray(plan.files) ? plan : null;
   } catch {
     return null;
@@ -23341,7 +23425,6 @@ var newWork = (options, kind, planId, of) => ({
   files: []
 });
 var engineIo = (options) => ({ read: readTarget, replace: replaceSetting, save: (work) => saveWork(options.stateDir, work), ...options.io });
-var isUndoable = (item2) => item2.state === "written" || item2.state === "verified";
 var REPLAN = /* @__PURE__ */ new Set(["no-longer-candidate", "plan-differs", "changed-since-plan", "changed-before-write"]);
 function noticesOf(work, engine, reconciled) {
   const notices2 = [];
@@ -23366,7 +23449,8 @@ async function runTuneApply(options) {
     if (plan === null) throw failure5("plan-not-found", `no saved plan: ${options.planId}`);
     const unknown = options.itemIds.filter((id) => !plan.items.some((item2) => item2.id === id));
     if (unknown.length > 0) throw failure5("item-not-in-plan", `not in the plan: ${unknown.join(", ")}`);
-    const { items: fresh, attributionUnknown } = await judgeTune({ ...options, cache: true });
+    const judged = await judgeTune({ ...options, cache: true });
+    const { items: fresh, attributionUnknown } = judged;
     const work = newWork(options, "apply", plan.planId, null);
     for (const id of options.itemIds) {
       const planned = plan.items.find((item2) => item2.id === id);
@@ -23375,7 +23459,7 @@ async function runTuneApply(options) {
       let state = "planned";
       let reason = null;
       if (attributionUnknown) [state, reason] = ["rejected", "practice-attribution-unknown"];
-      else if (now === void 0) [state, reason] = ["not_applied", "no-longer-candidate"];
+      else if (now === void 0) [state, reason] = ["not_applied", unjudged(judged, planned.tool, RULE_OF[planned.unit]) === null ? "no-longer-candidate" : "not-judged"];
       else if (now.blocked !== null) [state, reason] = ["rejected", now.blocked];
       else if (now.file !== planned.file || !isDeepStrictEqual4(now.key, planned.key) || !isDeepStrictEqual4(now.next, planned.next)) [state, reason] = ["not_applied", "plan-differs"];
       work.items.push({ id, unit: base.unit, tool: base.tool, target: base.target, file: base.file, key: base.key, before: "current" in base ? { present: true, value: base.current } : { present: false }, after: afterOf(base), state, reason });
@@ -23386,8 +23470,16 @@ async function runTuneApply(options) {
     return outcomeOf(options, started, work, noticesOf(work, engine, reconciled));
   });
 }
+function settled3(work) {
+  if (unfinished(work)) throw failure5("state-busy", "the settings file of an interrupted tune run could not be read now; nothing was changed");
+  return work;
+}
 async function latestUndoable(stateDir2) {
-  return (await listWorks(stateDir2)).filter((work) => work.kind === "apply" && work.items.some(isUndoable)).at(-1) ?? null;
+  for (const workId of (await workIds(stateDir2)).reverse()) {
+    const work = await loadWork(stateDir2, workId);
+    if (work?.kind === "apply" && settled3(work).items.some(isUndoable)) return work;
+  }
+  return null;
 }
 async function runTuneUndo(options) {
   const started = (options.now ?? Date.now)();
@@ -23396,6 +23488,7 @@ async function runTuneUndo(options) {
     const target = options.workId === null ? await latestUndoable(options.stateDir) : await loadWork(options.stateDir, options.workId);
     if (target === null && options.workId === null) throw failure5("nothing-to-undo", "no apply run has changes left to undo");
     if (target === null || target.kind !== "apply") throw failure5("work-not-found", `no apply run: ${options.workId}`);
+    settled3(target);
     const unknown = options.itemIds.filter((id) => !target.items.some((item2) => item2.id === id));
     if (unknown.length > 0) throw failure5("item-not-in-work", `not in the run: ${unknown.join(", ")}`);
     const chosen = options.itemIds.length > 0 ? target.items.filter((item2) => options.itemIds.includes(item2.id)) : target.items.filter(isUndoable);
@@ -23403,19 +23496,22 @@ async function runTuneUndo(options) {
     work.items = chosen.map((item2) => ({ ...item2, before: item2.after, after: item2.before, state: isUndoable(item2) ? "planned" : "not_applied", reason: isUndoable(item2) ? null : "not-written" }));
     work.files = filesOf(work.items);
     await saveWork(options.stateDir, work);
-    const engine = await runFiles(work, engineIo(options), null);
+    const io = engineIo(options);
+    const engine = await runFiles(work, io, null);
     for (const item2 of work.items) {
-      if (item2.state !== "written" && item2.reason !== "already-set") continue;
+      if (!isReverted(item2)) continue;
       const original = target.items.find((x) => x.id === item2.id);
       original.state = "undone";
     }
-    await saveWork(options.stateDir, target);
+    const unsaved = await trySave(io, target);
+    if (unsaved !== null && !engine.some((notice) => notice.kind === "record-unsaved")) engine.push({ kind: "record-unsaved", code: unsaved });
     return outcomeOf(options, started, work, noticesOf(work, engine, reconciled));
   });
 }
 function stillOn(item2, judged) {
   const tool = judged.evaluation.tools.find((x) => x.tool === item2.tool);
   if (tool === void 0) return false;
+  if (unjudged(judged, item2.tool, RULE_OF[item2.unit]) === "setup" || !tool.scored && item2.unit !== "A2") return null;
   switch (item2.unit) {
     case "A1":
       return tool.skills.some((bundle) => bundle.enabled && bundle.positions.some((position) => position.recordNames.includes(item2.target)));
@@ -23435,30 +23531,37 @@ async function runTuneVerify(options) {
     const reconciled = await reconcileWorks(options.stateDir);
     const target = await loadWork(options.stateDir, options.workId);
     if (target === null || target.kind !== "apply") throw failure5("work-not-found", `no apply run: ${options.workId}`);
+    settled3(target);
     const judged = await judgeTune({ ...options, cache: true });
     const results = [];
     for (const item2 of target.items) {
       if (!isUndoable(item2)) continue;
-      const slot = slotOf(await readTarget(item2.file), item2.key);
-      const result = { id: item2.id, kept: slot !== null && sameSlot(slot, item2.after), stillOn: judged.attributionUnknown ? null : stillOn(item2, judged) };
+      const read = await readTarget(item2.file);
+      const slot = slotOf(read, item2.key);
+      const result = { id: item2.id, kept: read.status === "unreadable" ? null : slot !== null && sameSlot(slot, item2.after), stillOn: judged.attributionUnknown ? null : stillOn(item2, judged) };
       if (result.kept && result.stillOn === false) item2.state = "verified";
       results.push(result);
     }
-    await saveWork(options.stateDir, target);
+    const unsaved = await trySave(engineIo(options), target);
     const notices2 = reconciled.length > 0 ? [{ kind: "reconciled", count: reconciled.length }] : [];
+    if (unsaved !== null) notices2.push({ kind: "record-unsaved", code: unsaved });
     if (judged.attributionUnknown) notices2.push({ kind: "practice-unknown" });
+    else {
+      const unseen = target.items.filter((item2) => results.some((result) => result.id === item2.id && result.kept === true && result.stillOn === null) && unjudged(judged, item2.tool, RULE_OF[item2.unit]) !== null);
+      for (const tool of new Set(unseen.map((item2) => item2.tool))) notices2.push({ kind: "unjudged", tool });
+    }
     const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, options.lang)) };
     return { work: target, run: { durationMs: now() - started, results, notices: notices2, text } };
   });
 }
 
 // src/commands/clean.ts
-import { lstat as lstat12, readdir as readdir11, realpath as realpath8 } from "node:fs/promises";
+import { lstat as lstat11, readdir as readdir11, realpath as realpath8 } from "node:fs/promises";
 import { join as join52 } from "node:path";
 var isMissing7 = (error) => error?.code === "ENOENT";
 async function lstatOrNull(path) {
   try {
-    return await lstat12(path);
+    return await lstat11(path);
   } catch (error) {
     if (isMissing7(error)) return null;
     throw error;
@@ -23469,14 +23572,14 @@ async function cleanReports(path, boundary) {
   const base = (name) => name.replace(/\.[^.]*$/, "");
   let latest = null;
   for (const name of names2) {
-    const info = await lstat12(join52(path, name));
+    const info = await lstat11(join52(path, name));
     if (info.isFile() && (latest === null || base(name) > latest)) latest = base(name);
   }
   const removed = { name: "reports", files: 0, bytes: 0 };
   const kept = { name: "reports", files: 0, bytes: 0 };
   for (const name of names2) {
     const full = join52(path, name);
-    const info = await lstat12(full);
+    const info = await lstat11(full);
     if (info.isFile() && base(name) === latest) {
       kept.files++;
       kept.bytes += info.size;
@@ -23600,14 +23703,14 @@ async function doctor(input) {
 }
 
 // src/commands/where.ts
-import { lstat as lstat13, readdir as readdir12 } from "node:fs/promises";
+import { lstat as lstat12, readdir as readdir12 } from "node:fs/promises";
 import { join as join54 } from "node:path";
 var isMissing8 = (error) => error?.code === "ENOENT";
 async function where(dir) {
   const report = { dir, exists: false, link: false, entries: [], files: 0, bytes: 0, others: [], noSaveResultsInOsTemp: true };
   let dirInfo;
   try {
-    dirInfo = await lstat13(dir);
+    dirInfo = await lstat12(dir);
   } catch (error) {
     if (!isMissing8(error)) throw error;
   }
@@ -23618,7 +23721,7 @@ async function where(dir) {
     const entry = { name: spec.name, kind: spec.kind, exists: false, link: false, files: 0, bytes: 0, removedBy: spec.removedBy, unreadable: false };
     if (inside2) {
       try {
-        const info = await lstat13(join54(dir, spec.name));
+        const info = await lstat12(join54(dir, spec.name));
         entry.exists = true;
         entry.link = info.isSymbolicLink();
         if (!entry.link) {

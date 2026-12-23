@@ -1,6 +1,5 @@
 // 정비 후보를 계획 항목(바꿀 파일, 자리, 지금 값, 바꿀 값, 영향 범위, 자동으로 고칠 수 없는 까닭)으로 바꾸고, 바꿀 파일을 읽기만 한다(설계 16.1, 16.3, 16.5의 1번, 「6단계 1부 계획 전 결정」 4·7번)
 import { createHash } from "node:crypto";
-import { lstat, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Candidate } from "../core/installs/candidates.ts";
@@ -9,6 +8,7 @@ import type { SkillBundle } from "../core/installs/skills.ts";
 import { isTable, parseCodexConfig } from "../scan/codex-config.ts";
 import { isObject } from "../scan/json.ts";
 import { SKILL_OVERRIDE_MODES } from "../scan/settings.ts";
+import { lstat, readFile } from "../state/held.ts";
 
 /** 바꾸는 자리. JSON 묶음 안의 열쇠, JSON 목록에 더하는 항목, Codex 서버 표(mcp_servers.<table>) 안의 열쇠다 */
 export type TuneKey =

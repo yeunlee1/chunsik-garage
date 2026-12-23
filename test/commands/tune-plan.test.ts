@@ -7,7 +7,7 @@ import { runCheckup, type CheckupOptions } from "../../src/commands/checkup.ts";
 import { runTunePlan, type TunePlanOptions } from "../../src/commands/tune-plan.ts";
 import { resultStamp } from "../../src/state/reports.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
-import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
+import { makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 const NOW = Date.parse("2026-11-12T03:00:00Z");
 const DAY = 86_400_000;
@@ -73,6 +73,33 @@ describe("저장하는 계획", () => {
     expect(outcome.plan.items).toEqual([]);
     expect(outcome.plan.files).toEqual([]);
     expect(await readdir(join(stateDir, "tune", "plans"))).toEqual([`${outcome.plan.planId}.json`]);
+  });
+});
+
+describe("판정하지 못했을 때의 계획", () => {
+  const UNJUDGED = "Claude Code: some records or setup could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.";
+
+  it("셋팅을 읽지 못해 항목이 없으면 그 까닭을 도구의 알림으로 말한다. 풀리면 알림 없이 항목이 다시 나온다", async () => {
+    await checkup(NOW - 20 * DAY);
+    const local = join(proj, ".claude", "settings.local.json");
+    await put(local, "{}\n");
+    const open = await seal(local);
+    const blocked = await runTunePlan(options());
+    expect(blocked.plan.items).toEqual([]);
+    expect(blocked.run.notices).toEqual([{ kind: "unjudged", tool: "claude-code" }]);
+    expect(blocked.run.text.notices).toEqual([UNJUDGED]);
+    await open();
+    const plan = await runTunePlan(options());
+    expect(plan.plan.items).toHaveLength(1);
+    expect(plan.run.notices).toEqual([]);
+  });
+
+  it("기록 폴더를 통째로 읽지 못해 점수에 넣지 못한 도구도 알린다", async () => {
+    await checkup(NOW - 20 * DAY);
+    await seal(join(home, ".claude", "projects"), "dir");
+    const plan = await runTunePlan(options());
+    expect(plan.plan.items).toEqual([]);
+    expect(plan.run.text.notices).toEqual([UNJUDGED]);
   });
 });
 

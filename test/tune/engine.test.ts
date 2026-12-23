@@ -118,6 +118,39 @@ describe("적용", () => {
     expect(await readFile(settings, "utf8")).toBe('{\n  "skillOverrides": {\n    "idle": 3,\n    "done": "off"\n  },\n  "deniedMcpServers": [\n    { "serverName": "db" }\n  ]\n}\n');
   });
 
+  it("작업 기록을 쓰지 못한 파일은 바꾸지 않고, 다른 파일에서 바꾼 것은 그대로 알린다. 뒤에 기록을 썼으면 못 썼다고 하지 않는다", async () => {
+    await put(settings, SETTINGS);
+    await put(config, CONFIG);
+    const failOn = (state: string, unit: string, times: number) => {
+      let left = times;
+      return async (work: TuneWork): Promise<void> => {
+        if (left > 0 && work.items.some((item) => item.unit === unit && item.state === state)) {
+          left--;
+          throw Object.assign(new Error("busy"), { code: "EPERM" });
+        }
+      };
+    };
+    // 뒤 파일의 「쓰는 중」을 적지 못했다. 앞 파일은 이미 바꿨다
+    const work = workOf([skillItem(settings), serverItem(config)]);
+    expect(await runFiles(work, io({ save: failOn("writing", "A4", 1) }), await plannedOf(settings, config))).toEqual([]);
+    expect(work.items.map((item) => [item.state, item.reason])).toEqual([["written", null], ["not_applied", "record-unsaved"]]);
+    expect(await readFile(settings, "utf8")).toContain('"idle": "off"');
+    expect(await readFile(config, "utf8")).toBe(CONFIG);
+
+    // 마지막까지 적지 못했다
+    await put(settings, SETTINGS);
+    const last = workOf([skillItem(settings)]);
+    expect(await runFiles(last, io({ save: failOn("written", "A1", 9) }), await plannedOf(settings))).toEqual([{ kind: "record-unsaved", code: "EPERM" }]);
+    expect(last.items[0]!.state).toBe("written");
+
+    // 한 번도 적지 못했으면 바꾼 것이 없어 따로 알리지 않는다. 까닭은 항목에 있다
+    await put(settings, SETTINGS);
+    const none = workOf([skillItem(settings)]);
+    expect(await runFiles(none, io({ save: async () => Promise.reject(Object.assign(new Error("busy"), { code: "EPERM" })) }), await plannedOf(settings))).toEqual([]);
+    expect(none.items.map((item) => [item.state, item.reason])).toEqual([["not_applied", "record-unsaved"]]);
+    expect(await readFile(settings, "utf8")).toBe(SETTINGS);
+  });
+
   it("사용자 설정이 없고 그 폴더가 보통 폴더면 새로 만든다", async () => {
     await mkdir(join(root, "claude"), { recursive: true });
     const work = workOf([skillItem(settings)]);

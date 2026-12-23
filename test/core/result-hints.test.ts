@@ -68,6 +68,17 @@ describe("정밀 점검 단서", () => {
     expect(hintsOf({ setup: { globalInstructions: instructions({ chars: { ascii: 4, other: 4000 } }) } })).toEqual([{ kind: "large_global_instructions", tool: "claude-code", tokens: 4001 }]);
   });
 
+  it("읽지 못한 지침이 있으면 그 경로를 맨 앞에 낸다. 전역과 프로젝트의 것을 모으고 같은 것은 한 번만 적는다", () => {
+    const setup = {
+      globalInstructions: instructions({ unreadable: ["/h/.claude/CLAUDE.md"], chars: { ascii: 0, other: 5000 } }),
+      projects: [project("/work/a", { instructions: instructions({ unreadableDirs: ["/work/a/.claude/rules"], unreadable: ["/h/.claude/CLAUDE.md"] }) })],
+    };
+    expect(hintsOf({ setup })).toEqual([
+      { kind: "instructions_unread", paths: ["/h/.claude/CLAUDE.md", "/work/a/.claude/rules"] },
+      { kind: "large_global_instructions", tool: "claude-code", tokens: 5000 },
+    ]);
+  });
+
   it("단서는 종류의 차례로 나온다", () => {
     const hints = hintsOf({
       setup: {

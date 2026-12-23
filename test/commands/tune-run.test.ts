@@ -9,7 +9,7 @@ import { fingerprintOf } from "../../src/tune/items.ts";
 import { practiceDir } from "../../src/practice/state.ts";
 import { loadWork, saveWork, takeLock } from "../../src/tune/work.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
-import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
+import { makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 const NOW = Date.parse("2026-11-12T03:00:00Z");
 const DAY = 86_400_000;
@@ -79,9 +79,9 @@ describe("계획부터 되돌리기까지", () => {
   it("작업 ID 없이 되돌리면 아직 되돌릴 것이 남은 가장 최근 적용을 되돌리고, 남은 것이 없으면 오류로 끝낸다(0.1.1)", async () => {
     const planId = await planned();
     const applied = await runTuneApply({ ...run(), planId, itemIds: [ITEM] });
-    // 같은 항목을 바꾼 더 이른 적용과, 더 늦은 되돌림 기록을 둔다. 되돌림 기록은 고르지 않는다
+    // 같은 항목을 바꾼 더 이른 적용과, 다른 적용을 되돌린 더 늦은 기록을 둔다. 되돌림 기록은 고르지 않는다
     const older = { ...structuredClone(applied.work), workId: "2026-11-12T02-00-00-000Z-aaaaaa", createdAt: "2026-11-12T02:00:00.000Z" };
-    const later = { ...structuredClone(applied.work), workId: "2026-11-12T04-00-00-000Z-bbbbbb", createdAt: "2026-11-12T04:00:00.000Z", kind: "undo" as const, planId: null, of: older.workId };
+    const later = { ...structuredClone(applied.work), workId: "2026-11-12T04-00-00-000Z-bbbbbb", createdAt: "2026-11-12T04:00:00.000Z", kind: "undo" as const, planId: null, of: "2026-11-12T01-00-00-000Z-cccccc" };
     await saveWork(stateDir, older);
     await saveWork(stateDir, later);
     expect((await loadWork(stateDir, older.workId))?.kind).toBe("apply");
@@ -102,6 +102,20 @@ describe("계획부터 되돌리기까지", () => {
     expect((await loadWork(stateDir, older.workId))!.items[0]!.state).toBe("undone");
 
     await expect(runTuneUndo({ ...run({ random: () => "000004" }), workId: null, itemIds: [] })).rejects.toMatchObject({ code: "nothing-to-undo" });
+  });
+
+  it("가장 최근 작업의 기록을 지금 읽지 못하면 그 앞의 정비를 대신 되돌리지 않는다. 더 오래된 기록을 못 읽는 것은 상관없다", async () => {
+    const planId = await planned();
+    const applied = await runTuneApply({ ...run(), planId, itemIds: [ITEM] });
+    const older = { ...structuredClone(applied.work), workId: "2026-11-12T02-00-00-000Z-aaaaaa", createdAt: "2026-11-12T02:00:00.000Z" };
+    await saveWork(stateDir, older);
+    const written = await readFile(settings, "utf8");
+    const latest = await seal(join(stateDir, "tune", `${applied.work.workId}.json`));
+    await expect(runTuneUndo({ ...run({ random: () => "000002" }), workId: null, itemIds: [] })).rejects.toMatchObject({ code: "EISDIR" });
+    expect(await readFile(settings, "utf8")).toBe(written);
+    await latest();
+    await seal(join(stateDir, "tune", `${older.workId}.json`));
+    expect((await runTuneUndo({ ...run({ random: () => "000003" }), workId: null, itemIds: [] })).work.of).toBe(applied.work.workId);
   });
 
   it("최근 정비를 사용자가 직접 되돌려 놓았으면 그 정비를 되돌림으로 적고, 다음 번호 없는 되돌리기는 그 앞 정비를 되돌린다(0.1.1 짝 검토)", async () => {
@@ -138,6 +152,108 @@ describe("계획부터 되돌리기까지", () => {
   });
 });
 
+describe("셋팅을 지금 읽지 못할 때", () => {
+  const local = (): string => join(root, "work", "proj", ".claude", "settings.local.json");
+  const sealed = async (): Promise<() => Promise<void>> => {
+    await put(local(), "{}\n");
+    return seal(local());
+  };
+
+  it("적용은 더는 후보가 아니라고 하지 않고 확인하지 못했다고 한다. 풀리면 같은 계획으로 적용된다", async () => {
+    const planId = await planned();
+    const open = await sealed();
+    const refused = await runTuneApply({ ...run(), planId, itemIds: [ITEM] });
+    expect(refused.work.items.map((item) => [item.state, item.reason])).toEqual([["not_applied", "not-judged"]]);
+    expect(refused.run.text).toEqual({ items: { [ITEM]: "지금 읽지 못한 기록이나 셋팅이 있어 여전히 안 쓰는지 확인하지 못해 바꾸지 않았습니다. 잠시 뒤 다시 적용하세요." }, notices: [] });
+    expect(await readFile(settings, "utf8")).toBe(ORIGINAL);
+    await open();
+    expect((await runTuneApply({ ...run({ random: () => "000002" }), planId, itemIds: [ITEM] })).work.items[0]!.state).toBe("written");
+  });
+
+  it("확인은 꺼져 있다고 적지 않고 못 본 까닭을 알린다. 바꾼 파일을 읽지 못한 것은 값이 달라진 것이 아니다", async () => {
+    const applied = await runTuneApply({ ...run(), planId: await planned(), itemIds: [ITEM] });
+    const { workId } = applied.work;
+    const open = await sealed();
+    const unseen = await runTuneVerify({ ...run(), workId });
+    expect(unseen.run.results).toEqual([{ id: ITEM, kept: true, stillOn: null }]);
+    expect(unseen.run.notices).toEqual([{ kind: "unjudged", tool: "claude-code" }]);
+    expect(unseen.run.text.notices).toEqual(["Claude Code의 기록이나 셋팅 가운데 읽지 못한 것이 있어 다른 설정 층에서도 꺼져 있는지 보지 못했습니다. 무엇인지는 점검 결과에 나옵니다."]);
+    expect((await loadWork(stateDir, workId))!.items[0]!.state).toBe("written");
+    await open();
+
+    // 기록 폴더를 읽지 못하면 그 도구가 점수에서 빠져 서버 목록이 비어 있다. 이때도 못 본 까닭을 알린다
+    const openRecords = await seal(join(home, ".claude", "projects"), "dir");
+    const gone = await runTuneVerify({ ...run(), workId });
+    expect(gone.run.results).toEqual([{ id: ITEM, kept: true, stillOn: null }]);
+    expect(gone.run.notices).toEqual([{ kind: "unjudged", tool: "claude-code" }]);
+    await openRecords();
+
+    const openSettings = await seal(settings);
+    const unread = await runTuneVerify({ ...run(), workId });
+    expect(unread.run.results).toEqual([{ id: ITEM, kept: null, stillOn: null }]);
+    expect(unread.run.text.items[ITEM]).toBe("설정 파일을 지금 읽지 못해 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.");
+    await openSettings();
+    expect((await runTuneVerify({ ...run(), workId })).run.results).toEqual([{ id: ITEM, kept: true, stillOn: false }]);
+  });
+});
+
+describe("작업 기록을 저장하지 못할 때", () => {
+  const busy = async (): Promise<void> => {
+    throw Object.assign(new Error("busy"), { code: "EBUSY" });
+  };
+  const UNSAVED = "작업 기록을 저장하지 못했습니다(EBUSY). 설정 파일은 위에 적은 대로이고, 기록은 다음 정비 명령이 맞춥니다.";
+
+  it("설정을 바꾼 뒤에 못 적었으면 오류로 끝내지 않고 바꾼 것과 못 적은 것을 알린다. 다음 명령이 실제 파일로 맞춘다", async () => {
+    const planId = await planned();
+    let saves = 0;
+    const applied = await runTuneApply({ ...run({ io: { save: (work) => (++saves > 1 ? busy() : saveWork(stateDir, work)) } }), planId, itemIds: [ITEM] });
+    expect(applied.work.items[0]!.state).toBe("written");
+    expect(applied.run.notices).toEqual([{ kind: "record-unsaved", code: "EBUSY" }, { kind: "new-session" }]);
+    expect(applied.run.text.notices[0]).toBe(UNSAVED);
+    const { workId } = applied.work;
+    const unsaved = await runTuneVerify({ ...run({ io: { save: busy } }), workId });
+    expect(unsaved.run.results).toEqual([{ id: ITEM, kept: true, stillOn: false }]);
+    expect(unsaved.run.notices).toEqual([{ kind: "reconciled", count: 1 }, { kind: "record-unsaved", code: "EBUSY" }]);
+    expect((await loadWork(stateDir, workId))!.items[0]!.state).toBe("written");
+    const verified = await runTuneVerify({ ...run(), workId });
+    expect(verified.run.results).toEqual([{ id: ITEM, kept: true, stillOn: false }]);
+    expect(verified.run.notices).toEqual([]);
+
+    // 되돌린 뒤 적용의 기록에 못 적은 것. 되돌리기의 기록은 적혔다
+    const undone = await runTuneUndo({ ...run({ random: () => "000003", io: { save: (work) => (work.kind === "apply" ? busy() : saveWork(stateDir, work)) } }), workId, itemIds: [] });
+    expect(undone.work.items[0]!.state).toBe("written");
+    expect(undone.run.text.notices[0]).toBe(UNSAVED);
+    expect(await readFile(settings, "utf8")).not.toContain("idle-db");
+    expect((await loadWork(stateDir, workId))!.items[0]!.state).toBe("verified");
+    await expect(runTuneUndo({ ...run(), workId: null, itemIds: [] })).rejects.toMatchObject({ code: "nothing-to-undo" });
+    expect((await loadWork(stateDir, workId))!.items[0]!.state).toBe("undone");
+  });
+
+  it("끊긴 정비의 설정 파일을 지금 읽지 못하면 되돌리기와 확인은 아무것도 바꾸지 않고 그만둔다. 그 앞의 정비를 대신 되돌리지 않는다", async () => {
+    const planId = await planned();
+    let saves = 0;
+    const { workId } = (await runTuneApply({ ...run({ io: { save: (work) => (++saves > 1 ? busy() : saveWork(stateDir, work)) } }), planId, itemIds: [ITEM] })).work;
+    // 기록에는 「쓰는 중」까지만 남았다
+    const stuck = (await loadWork(stateDir, workId))!;
+    expect(stuck.items[0]!.state).toBe("writing");
+    await saveWork(stateDir, { ...stuck, workId: "2026-11-12T02-00-00-000Z-aaaaaa", createdAt: "2026-11-12T02:00:00.000Z", items: stuck.items.map((item) => ({ ...item, state: "written" as const })) });
+    const open = await seal(settings);
+    for (const id of [null, workId]) await expect(runTuneUndo({ ...run(), workId: id, itemIds: [] })).rejects.toMatchObject({ code: "state-busy" });
+    await expect(runTuneVerify({ ...run(), workId })).rejects.toMatchObject({ code: "state-busy" });
+    expect((await loadWork(stateDir, workId))!.items[0]!.state).toBe("writing");
+    await open();
+    expect((await runTuneUndo({ ...run({ random: () => "000005" }), workId: null, itemIds: [] })).work.of).toBe(workId);
+  });
+
+  it("바꾸기 전에 못 적었으면 설정을 바꾸지 않고 그 까닭을 적는다", async () => {
+    const planId = await planned();
+    const applied = await runTuneApply({ ...run({ io: { save: busy } }), planId, itemIds: [ITEM] });
+    expect(applied.work.items.map((item) => [item.state, item.reason])).toEqual([["not_applied", "record-unsaved"]]);
+    expect(applied.run.text.items[ITEM]).toBe("작업 기록을 먼저 저장하지 못해 바꾸지 않았습니다. 잠시 뒤 다시 하세요.");
+    expect(await readFile(settings, "utf8")).toBe(ORIGINAL);
+  });
+});
+
 describe("2교시 시험 기록의 귀속 불명", () => {
   const breakOrigins = async () => put(join(practiceDir(stateDir), "origins", "2026-12-01T09-00-00-000Z-0a0a0a.json"), "{ broken");
 
@@ -159,7 +275,17 @@ describe("2교시 시험 기록의 귀속 불명", () => {
     await breakOrigins();
     const applied = await runTuneApply({ ...run(), planId, itemIds: [ITEM] });
     expect(applied.work.items.map((item) => [item.state, item.reason])).toEqual([["rejected", "practice-attribution-unknown"]]);
+    expect(applied.run.text.items[ITEM]).toBe("실전 시험 기록과 평소 사용을 가르지 못해 바꾸지 않았습니다. 시험 기록이 정리된 뒤 다시 적용하세요.");
     expect(await readFile(settings, "utf8")).toBe(ORIGINAL);
+  });
+
+  it("계획은 끌 것이 없다고 하지 않고 고르지 않은 까닭을 알린다", async () => {
+    await planned();
+    await breakOrigins();
+    const plan = await runTunePlan({ ...common(), clock: { nowMs: NOW, timeZone: "Asia/Seoul" }, save: false });
+    expect(plan.plan.items).toEqual([]);
+    expect(plan.run.notices).toEqual([{ kind: "practice_unknown" }, { kind: "not_saved" }]);
+    expect(plan.run.text.notices[0]).toBe("실전 시험 기록과 평소 사용을 가르지 못해 끌 것을 고르지 않았습니다. 시험 기록이 정리된 뒤 다시 계획하세요.");
   });
 });
 

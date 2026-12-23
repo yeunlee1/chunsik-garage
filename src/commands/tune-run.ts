@@ -1,15 +1,15 @@
 // aq tune apply, aq tune undo, aq tune verify. 잠금을 잡고 끊긴 작업을 맞춘 뒤, 계획이나 작업 기록대로 파일마다 바꾸거나 되돌리거나 확인한다(설계 7.4, 16.4~16.7, 「6단계 2부 계획 전 결정」 6~10번)
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { readText } from "../state/held.ts";
 import { verifyText, workItemText, workNoticeText, type WorkNotice } from "../tune/copy.ts";
-import { replaceSetting, runFiles, type EngineIo, type EngineNotice } from "../tune/engine.ts";
+import { replaceSetting, runFiles, trySave, type EngineIo, type EngineNotice } from "../tune/engine.ts";
 import { readTarget, sameSlot, slotOf, type Slot, type TuneItem } from "../tune/items.ts";
 import { PLANS_DIR, planIdOf, type TunePlan } from "../tune/plan.ts";
-import { ID_PATTERN, LOCK_FILE, listWorks, loadWork, reconcileWorks, saveWork, takeLock, type TuneWork, type WorkFile, type WorkItem } from "../tune/work.ts";
+import { ID_PATTERN, isReverted, isUndoable, LOCK_FILE, loadWork, reconcileWorks, saveWork, takeLock, unfinished, workIds, type TuneWork, type WorkFile, type WorkItem } from "../tune/work.ts";
 import { PROGRAM_VERSION } from "../version.ts";
-import { judgeTune, type Judged, type TunePlanOptions } from "./tune-plan.ts";
+import { judgeTune, RULE_OF, unjudged, type Judged, type TunePlanOptions } from "./tune-plan.ts";
 
 export type TuneRunOptions = Omit<TunePlanOptions, "save"> & {
   /** 시험이 파일 읽기·쓰기와 끼어듦 자리를 바꿔 끼운다 */
@@ -26,8 +26,8 @@ export interface TuneWorkOutcome {
 
 export interface VerifyResult {
   id: string;
-  /** 그 자리의 지금 값이 이 작업이 쓴 값과 같다 */
-  kept: boolean;
+  /** 그 자리의 지금 값이 이 작업이 쓴 값과 같다. 그 파일을 지금 읽지 못했으면 null이다 */
+  kept: boolean | null;
   /** 다시 한 판정에서 그 대상이 아직 켜져 있다. 사용자 층을 바꿔도 다른 층(프로젝트 설정 같은 것)이 다시 켜면 켜진 것이다(16.7). 2교시 귀속 불명으로 판정하지 못했으면 null이다 */
   stillOn: boolean | null;
 }
@@ -50,11 +50,12 @@ async function withLock<T>(options: TuneRunOptions, body: () => Promise<T>): Pro
   }
 }
 
-/** 저장한 계획. 계획 ID 꼴이 아니거나, 없거나, 풀리지 않으면 null이다 */
+/** 저장한 계획. 계획 ID 꼴이 아니거나, 없거나, 풀리지 않으면 null이다. 지금 읽지 못한 것이면 StateBusy를 낸다 */
 async function loadPlan(stateDir: string, planId: string): Promise<TunePlan | null> {
   if (!ID_PATTERN.test(planId)) return null;
+  const text = await readText(join(stateDir, PLANS_DIR, `${planId}.json`));
   try {
-    const plan = JSON.parse(await readFile(join(stateDir, PLANS_DIR, `${planId}.json`), "utf8")) as TunePlan;
+    const plan = JSON.parse(text ?? "null") as TunePlan | null;
     return plan !== null && plan.planId === planId && Array.isArray(plan.items) && Array.isArray(plan.files) ? plan : null;
   } catch {
     return null;
@@ -74,7 +75,6 @@ const newWork = (options: TuneRunOptions, kind: TuneWork["kind"], planId: string
   files: [],
 });
 const engineIo = (options: TuneRunOptions): EngineIo => ({ read: readTarget, replace: replaceSetting, save: (work) => saveWork(options.stateDir, work), ...options.io });
-const isUndoable = (item: WorkItem): boolean => item.state === "written" || item.state === "verified";
 
 /** 다시 계획하라는 까닭(계획과 지금이 다른 것) */
 const REPLAN = new Set(["no-longer-candidate", "plan-differs", "changed-since-plan", "changed-before-write"]);
@@ -105,7 +105,8 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
     if (plan === null) throw failure("plan-not-found", `no saved plan: ${options.planId}`);
     const unknown = options.itemIds.filter((id) => !plan.items.some((item) => item.id === id));
     if (unknown.length > 0) throw failure("item-not-in-plan", `not in the plan: ${unknown.join(", ")}`);
-    const { items: fresh, attributionUnknown } = await judgeTune({ ...options, cache: true });
+    const judged = await judgeTune({ ...options, cache: true });
+    const { items: fresh, attributionUnknown } = judged;
     const work = newWork(options, "apply", plan.planId, null);
     for (const id of options.itemIds) {
       const planned = plan.items.find((item) => item.id === id)!;
@@ -115,7 +116,7 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
       let state: WorkItem["state"] = "planned";
       let reason: string | null = null;
       if (attributionUnknown) [state, reason] = ["rejected", "practice-attribution-unknown"];
-      else if (now === undefined) [state, reason] = ["not_applied", "no-longer-candidate"];
+      else if (now === undefined) [state, reason] = ["not_applied", unjudged(judged, planned.tool, RULE_OF[planned.unit]) === null ? "no-longer-candidate" : "not-judged"];
       else if (now.blocked !== null) [state, reason] = ["rejected", now.blocked];
       else if (now.file !== planned.file || !isDeepStrictEqual(now.key, planned.key) || !isDeepStrictEqual(now.next, planned.next)) [state, reason] = ["not_applied", "plan-differs"];
       work.items.push({ id, unit: base.unit, tool: base.tool, target: base.target, file: base.file, key: base.key, before: "current" in base ? { present: true, value: base.current } : { present: false }, after: afterOf(base), state, reason });
@@ -128,9 +129,22 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
   });
 }
 
-/** 아직 되돌릴 것이 남은 가장 최근 적용. 작업 ID가 시각으로 시작하므로 ID 차례의 마지막이 가장 최근이다. 다 되돌린 적용은 건너뛰어, 되풀이해 부르면 한 단계씩 앞의 정비로 간다 */
+/** 끊긴 채 맞추지 못한 작업이면(그 설정 파일을 지금 읽지 못했다) 그만둔다. 무엇이 쓰였는지 몰라 되돌리거나 확인할 수 없다 */
+function settled(work: TuneWork): TuneWork {
+  if (unfinished(work)) throw failure("state-busy", "the settings file of an interrupted tune run could not be read now; nothing was changed");
+  return work;
+}
+
+/**
+ * 아직 되돌릴 것이 남은 가장 최근 적용. 작업 ID가 시각으로 시작하므로 ID 차례의 마지막이 가장 최근이다. 다 되돌린 적용은 건너뛰어, 되풀이해 부르면 한 단계씩 앞의 정비로 간다.
+ * 지금 읽지 못하는 기록을 만나면 StateBusy를 낸다. 그것이 가장 최근 적용일 수 있어, 건너뛰면 사용자가 말하지 않은 앞의 정비를 되돌린다
+ */
 async function latestUndoable(stateDir: string): Promise<TuneWork | null> {
-  return (await listWorks(stateDir)).filter((work) => work.kind === "apply" && work.items.some(isUndoable)).at(-1) ?? null;
+  for (const workId of (await workIds(stateDir)).reverse()) {
+    const work = await loadWork(stateDir, workId);
+    if (work?.kind === "apply" && settled(work).items.some(isUndoable)) return work;
+  }
+  return null;
 }
 
 /**
@@ -144,6 +158,7 @@ export async function runTuneUndo(options: TuneRunOptions & { workId: string | n
     const target = options.workId === null ? await latestUndoable(options.stateDir) : await loadWork(options.stateDir, options.workId);
     if (target === null && options.workId === null) throw failure("nothing-to-undo", "no apply run has changes left to undo");
     if (target === null || target.kind !== "apply") throw failure("work-not-found", `no apply run: ${options.workId}`);
+    settled(target);
     const unknown = options.itemIds.filter((id) => !target.items.some((item) => item.id === id));
     if (unknown.length > 0) throw failure("item-not-in-work", `not in the run: ${unknown.join(", ")}`);
     const chosen = options.itemIds.length > 0 ? target.items.filter((item) => options.itemIds.includes(item.id)) : target.items.filter(isUndoable);
@@ -151,22 +166,28 @@ export async function runTuneUndo(options: TuneRunOptions & { workId: string | n
     work.items = chosen.map((item) => ({ ...item, before: item.after, after: item.before, state: isUndoable(item) ? "planned" : "not_applied", reason: isUndoable(item) ? null : "not-written" }));
     work.files = filesOf(work.items);
     await saveWork(options.stateDir, work);
-    const engine = await runFiles(work, engineIo(options), null);
+    const io = engineIo(options);
+    const engine = await runFiles(work, io, null);
     // 되돌린 항목은 적용의 기록에도 되돌림으로 적는다. 이미 원래 값이던 항목도 그 적용은 더 남아 있지 않으므로 같게 적어, 번호 없는 되돌리기가 그 앞 정비로 가게 한다(0.1.1)
     for (const item of work.items) {
-      if (item.state !== "written" && item.reason !== "already-set") continue;
+      if (!isReverted(item)) continue;
       const original = target.items.find((x) => x.id === item.id)!;
       original.state = "undone";
     }
-    await saveWork(options.stateDir, target);
+    const unsaved = await trySave(io, target);
+    if (unsaved !== null && !engine.some((notice) => notice.kind === "record-unsaved")) engine.push({ kind: "record-unsaved", code: unsaved });
     return outcomeOf(options, started, work, noticesOf(work, engine, reconciled));
   });
 }
 
-/** 다시 한 판정에서 그 대상이 아직 켜져 있는지. 후보로 다시 나오는지가 아니라 실제 켜짐을 본다(프로젝트 층이 다시 켠 Codex 서버는 후보가 아니어도 켜져 있다, 6단계 나머지 구현 검증) */
-export function stillOn(item: Pick<WorkItem, "unit" | "tool" | "target">, judged: Pick<Judged, "evaluation" | "input">): boolean {
+/**
+ * 다시 한 판정에서 그 대상이 아직 켜져 있는지. 후보로 다시 나오는지가 아니라 실제 켜짐을 본다(프로젝트 층이 다시 켠 Codex 서버는 후보가 아니어도 켜져 있다, 6단계 나머지 구현 검증).
+ * 셋팅을 읽지 못했거나 점수에 넣지 않은 도구는 스킬과 서버의 목록이 비어 있다. 꺼진 것이 아니라 못 본 것이라 null이다
+ */
+export function stillOn(item: Pick<WorkItem, "unit" | "tool" | "target">, judged: Pick<Judged, "evaluation" | "input">): boolean | null {
   const tool = judged.evaluation.tools.find((x) => x.tool === item.tool);
   if (tool === undefined) return false;
+  if (unjudged(judged, item.tool, RULE_OF[item.unit]) === "setup" || (!tool.scored && item.unit !== "A2")) return null;
   switch (item.unit) {
     case "A1":
       return tool.skills.some((bundle) => bundle.enabled && bundle.positions.some((position) => position.recordNames.includes(item.target)));
@@ -188,19 +209,27 @@ export async function runTuneVerify(options: TuneRunOptions & { workId: string }
     const reconciled = await reconcileWorks(options.stateDir);
     const target = await loadWork(options.stateDir, options.workId);
     if (target === null || target.kind !== "apply") throw failure("work-not-found", `no apply run: ${options.workId}`);
+    settled(target);
     const judged = await judgeTune({ ...options, cache: true });
     const results: VerifyResult[] = [];
     for (const item of target.items) {
       if (!isUndoable(item)) continue;
-      const slot = slotOf(await readTarget(item.file), item.key);
+      const read = await readTarget(item.file);
+      const slot = slotOf(read, item.key);
       // 2교시 시험 기록의 귀속이 불명이면 동작을 판정하지 않고(null) 확인을 끝내지 않는다
-      const result: VerifyResult = { id: item.id, kept: slot !== null && sameSlot(slot, item.after), stillOn: judged.attributionUnknown ? null : stillOn(item, judged) };
+      const result: VerifyResult = { id: item.id, kept: read.status === "unreadable" ? null : slot !== null && sameSlot(slot, item.after), stillOn: judged.attributionUnknown ? null : stillOn(item, judged) };
       if (result.kept && result.stillOn === false) item.state = "verified";
       results.push(result);
     }
-    await saveWork(options.stateDir, target);
+    const unsaved = await trySave(engineIo(options), target);
     const notices: WorkNotice[] = reconciled.length > 0 ? [{ kind: "reconciled", count: reconciled.length }] : [];
+    if (unsaved !== null) notices.push({ kind: "record-unsaved", code: unsaved });
     if (judged.attributionUnknown) notices.push({ kind: "practice-unknown" });
+    else {
+      // 셋팅이나 기록을 읽지 못해 켜짐을 못 본 도구마다 한 번 알린다
+      const unseen = target.items.filter((item) => results.some((result) => result.id === item.id && result.kept === true && result.stillOn === null) && unjudged(judged, item.tool, RULE_OF[item.unit]) !== null);
+      for (const tool of new Set(unseen.map((item) => item.tool))) notices.push({ kind: "unjudged", tool });
+    }
     const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, options.lang)) };
     return { work: target, run: { durationMs: now() - started, results, notices, text } };
   });

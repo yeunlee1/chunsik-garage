@@ -1,10 +1,11 @@
 // aq clean [--all]. 캐시와 오래된 결과를 지우고, --all이면 이력·상태·알림 표식·정비 작업 기록까지 지운다. 상태 폴더 밖과 링크의 대상은 건드리지 않는다(설계 7.4, 19.2)
-import { prepareStoredReport } from "./practice.ts";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
-import { cleanAllPractice, prunePractice } from "../practice/retention.ts";
+import type { PlanEnvironment } from "../practice/plan.ts";
+import { cleanAllPractice } from "../practice/retention.ts";
 import { expectedRealDir, removeTree, STATE_ENTRIES, treeSize, type CleanLevel, type StateEntrySpec } from "../state/folder.ts";
+import { prunePracticeData } from "./practice.ts";
 
 export interface CleanItem {
   name: string;
@@ -67,8 +68,14 @@ async function cleanReports(path: string, boundary: string): Promise<{ removed: 
   return { removed, kept };
 }
 
+export interface CleanOptions {
+  /** 만료된 성적을 뺀 성적표를 다시 쓸 때, 거기에 둘 명령을 지금 설정으로 정한다 */
+  environment: PlanEnvironment;
+  nowMs?: number;
+}
+
 /** 상태 폴더에 두는 것 하나를 수준에 따라 지우거나 남긴다. */
-async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, level: CleanLevel, report: CleanReport, nowMs: number): Promise<void> {
+async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, level: CleanLevel, report: CleanReport, options: CleanOptions): Promise<void> {
   const path = join(dir, spec.name);
   const info = await lstatOrNull(path);
   if (info === null) return;
@@ -76,7 +83,7 @@ async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, l
     if (level === "clean") {
       // 보관 기한이 지난 것만 지운다
       // 만료된 성적이 있는 성적표는 지우지 않고 그것을 뺀 화면으로 다시 쓴다(다른 도구의 성적과 재시험의 성적은 살아 있다)
-      const pruned = await prunePractice(dir, nowMs, { prepareReport: (id) => prepareStoredReport(dir, nowMs, id) });
+      const pruned = await prunePracticeData({ stateDir: dir, nowMs: () => options.nowMs ?? Date.now(), environment: options.environment });
       report.practice = { status: pruned.status };
       // 다른 프로그램이 쥐고 있어 지우지 못한 시험 자료도 알린다. 번호와 오류 코드만 싣는다
       report.failed.push(...pruned.failed.map(({ name, code }) => ({ name: `practice/${name}`, code })));
@@ -112,7 +119,7 @@ async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, l
   report.kept.push({ name: spec.name, files: size.files, bytes: size.bytes });
 }
 
-export async function clean(dir: string, level: CleanLevel, nowMs: number = Date.now()): Promise<CleanReport> {
+export async function clean(dir: string, level: CleanLevel, options: CleanOptions): Promise<CleanReport> {
   const report: CleanReport = { dir, level, link: false, removed: [], kept: [], unlinked: [], skipped: [], failed: [] };
   const dirInfo = await lstatOrNull(dir);
   if (dirInfo === null) return report;
@@ -124,7 +131,7 @@ export async function clean(dir: string, level: CleanLevel, nowMs: number = Date
   }
   for (const spec of STATE_ENTRIES) {
     try {
-      await cleanEntry(dir, boundary, spec, level, report, nowMs);
+      await cleanEntry(dir, boundary, spec, level, report, options);
     } catch (error) {
       report.failed.push({ name: spec.name, code: (error as NodeJS.ErrnoException).code ?? "unknown" });
     }

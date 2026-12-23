@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main } from "../../src/cli.ts";
 import { clean } from "../../src/commands/clean.ts";
 import { where } from "../../src/commands/where.ts";
+import { emptyPc } from "../helpers/empty-pc.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -35,7 +36,7 @@ describe("지우다가 오류가 날 때", () => {
       if (String(path).endsWith("locked.json")) throw busy("EBUSY: resource busy or locked");
       return actual.unlink(path);
     });
-    const report = await clean(dir, "all");
+    const report = await clean(dir, "all", { environment: emptyPc(root) });
     expect(report.failed).toEqual([{ name: "cache", code: "EBUSY" }]);
     expect(report.removed.map((r) => r.name)).toEqual(["tune"]);
     await expect(actual.access(join(dir, "tune"))).rejects.toThrow();
@@ -79,7 +80,7 @@ describe("지우는 도중의 바꿔치기", () => {
       await actual.symlink(outside, dir, linkType);
       return stats;
     });
-    const report = await clean(dir, "all");
+    const report = await clean(dir, "all", { environment: emptyPc(root) });
     expect(report.link).toBe(true);
     expect(await exists(join(outside, "cache", "protected.txt"))).toBe(true);
   });
@@ -97,7 +98,7 @@ describe("지우는 도중의 바꿔치기", () => {
       }
       return actual.lstat(path);
     });
-    const report = await clean(dir, "all");
+    const report = await clean(dir, "all", { environment: emptyPc(root) });
     expect(report.failed).toContainEqual({ name: "cache", code: "EOUTSIDE" });
     expect(await exists(join(outside, "cache", "protected.txt"))).toBe(true);
   });
@@ -115,7 +116,7 @@ describe("지우는 도중의 바꿔치기", () => {
       }
       return actual.unlink(path);
     });
-    await clean(dir, "all");
+    await clean(dir, "all", { environment: emptyPc(root) });
     expect(swapped).toBe(true);
     expect(await exists(join(outside, "cache", "victim.txt"))).toBe(false);
   });

@@ -6,7 +6,7 @@ import { lstat, readdir } from "../state/held.ts";
 import { writeDurable } from "../tune/work.ts";
 import { activeExamId, groupDir, groupReportPath, readGroups } from "./group.ts";
 import { DETAIL_KEEP_MS, SUMMARY_KEEP_MS, summaryFields } from "./result.ts";
-import { DAMAGED, examDir, examUnread, idTime, lockHolder, planPath, practiceDir, readPlan, readPracticeIndex, readRecord, RecordUnread, saveExam, settled, startLinkPath, takePracticeLock, takeReportLock, type PracticeLock, type RecordRead } from "./state.ts";
+import { DAMAGED, examDir, examUnread, idTime, lockHolder, planPath, practiceDir, readPlan, readPracticeIndex, readRecord, RecordUnread, saveExam, settled, startLinkPath, takePracticeLock, takeReportLock, type PracticeLock, type RecordRead, type PracticeIndex } from "./state.ts";
 import { keepWriterEvidence, readResult, sweepExpiredWorkspaces } from "./supervisor.ts";
 import { ACTIVE_EXAM_PHASES, type ExamRecord, type PracticeTool } from "./types.ts";
 
@@ -145,6 +145,21 @@ async function takeLocks(stateDir: string): Promise<{ order: PracticeLock; lock:
 }
 
 /**
+ * 성적표에 만료된 성적이 있을 수 있는 회차인가: 자세한 성적이 만료됐거나, 재시험인데 원시험이 만료됐거나 기록이 없는 것(재시험의 성적표에는 원시험의 점수와 그 점수로 낸 중앙값도 있다).
+ * 지금 읽지 못한 원시험은 만료됐는지 모르므로 다음에 본다
+ */
+export function scoresExpired(index: PracticeIndex, nowMs: number): (exam: ExamRecord) => boolean {
+  const expired = (exam: ExamRecord): boolean => retentionOf(exam, nowMs) !== "full";
+  return (exam) => {
+    if (expired(exam)) return true;
+    const retestOf = index.plans.find((plan) => plan.planId === exam.planId)?.conditions.retestOf ?? null;
+    if (retestOf === null || index.unread.exams.has(retestOf)) return false;
+    const original = index.exams.find((other) => other.examId === retestOf);
+    return original === undefined || expired(original);
+  };
+}
+
+/**
  * 만료된 2교시 자료를 지운다. 2교시 잠금 안에서 하고, 진행 중 회차와 읽지 못한 회차는 건드리지 않는다.
  * 지우기는 상태 폴더 밖과 링크의 대상을 건드리지 않는 removeTree를 쓴다. 출처 색인(origins)은 1교시 제외에 쓰므로 여기서 지우지 않는다.
  *
@@ -263,23 +278,16 @@ export async function prunePractice(stateDir: string, nowMs: number, options: { 
       }
     }
     // 파생 성적표에도 상세 점수가 들어 있으므로 해당 회차와 같은 기한을 적용한다
-    const detailExpired = (exam: ExamRecord): boolean => retentionOf(exam, nowMs) !== "full";
-    // 재시험의 성적표에는 원시험의 점수와 그 점수로 낸 중앙값도 있다. 원시험이 만료됐거나 기록이 없으면 그것도 뺀다(지금 읽지 못한 원시험은 만료됐는지 모르므로 다음에 본다)
-    const originalExpired = (exam: ExamRecord): boolean => {
-      const retestOf = plans.get(exam.planId)?.conditions.retestOf ?? null;
-      if (retestOf === null || index.unread.exams.has(retestOf)) return false;
-      const original = index.exams.find(other => other.examId === retestOf);
-      return original === undefined || detailExpired(original);
-    };
+    const outdated = scoresExpired(index, nowMs);
     // 저장된 1교시 결과 화면이 접수 없는 회차의 성적표로 잇는다. 요약이 남은 동안은 만료된 성적을 뺀 화면으로 다시 쓰고, 회차를 지웠으면 그릴 것이 없어 아래에서 지운다
     for (const exam of index.exams) {
       const path = viewPath(exam.examId);
-      if ((detailExpired(exam) || originalExpired(exam)) && (await exists(path))) await rewrite(exam.examId, path);
+      if (outdated(exam) && (await exists(path))) await rewrite(exam.examId, path);
     }
     const { groups, lost, unread: unreadGroups } = await readGroups(stateDir);
     for (const group of groups) {
       const exams = index.exams.filter(exam => group.rows.some(row => row.planId === exam.planId));
-      const expired = exams.some(exam => detailExpired(exam) || originalExpired(exam));
+      const expired = exams.some(outdated);
       // 계획이 하나도 없는 접수는 앞선 정리가 계획까지 지우고 막힌 것이다
       const old = nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS || !group.rows.some(row => hasPlan(row.planId) || hasPlan(row.initialPlanId));
       const stale = old && exams.every(exam => report.examsRemoved.includes(exam.examId)) && group.rows.every(row => examUnread(index, row.planId, row.examId) === null);

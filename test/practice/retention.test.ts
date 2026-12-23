@@ -3,13 +3,14 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { clean } from "../../src/commands/clean.ts";
+import { clean as cleanState } from "../../src/commands/clean.ts";
 import { writeGroupReport } from "../../src/commands/practice.ts";
 import { registerOrigin } from "../../src/practice/origin.ts";
 import { cleanAllPractice, loadSummary, prunePractice } from "../../src/practice/retention.ts";
 import { approvePlan, createPlan, examDir, loadExam, practiceDir, startExam, takeFileLock, takePracticeLock, updateExam } from "../../src/practice/state.ts";
 import { EXAM_RULES_VERSION, SUITE_VERSION, type PlanConditions } from "../../src/practice/types.ts";
-import { stateDir as stateDirOf } from "../../src/state/folder.ts";
+import { stateDir as stateDirOf, type CleanLevel } from "../../src/state/folder.ts";
+import { emptyPc } from "../helpers/empty-pc.ts";
 import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
 
 let root: string;
@@ -22,6 +23,9 @@ beforeEach(async () => {
   await mkdir(tmp, { recursive: true });
 });
 afterEach(async () => removeTemp(root));
+
+/** 정리 명령. 이 시험의 임시 폴더를 이 PC로 본다 */
+const clean = (where: string, level: CleanLevel, nowMs?: number) => cleanState(where, level, { environment: emptyPc(root), nowMs });
 
 const DAY = 86_400_000;
 const T = Date.parse("2026-12-01T09:00:00.000Z");
@@ -130,7 +134,7 @@ describe("재시험 성적표의 원시험 점수", () => {
     const original = await exam("done", { result: { setting: SETTING, tool: rounds(70)[0]!.tool, rounds: rounds(70) } });
     const finishedAt = new Date(F + 10 * DAY).toISOString();
     const retest = await exam("done", { conditions: { runs: 2, retestOf: original }, finishedAt, result: { setting: SETTING, retestOf: original, rounds: rounds(90, 80) } });
-    await writeGroupReport({ stateDir: dir, lang: "ko", nowMs: () => F + 11 * DAY }, retest, false);
+    await writeGroupReport({ stateDir: dir, lang: "ko", nowMs: () => F + 11 * DAY, environment: emptyPc(root) }, retest, false);
     return { original, retest, view: join(practiceDir(dir), "views", `${retest}.html`) };
   }
 
@@ -160,7 +164,7 @@ describe("재시험 성적표의 원시험 점수", () => {
   it("재시험이 아닌 단독 회차의 성적표도 30일 뒤 점수를 뺀 화면으로 다시 쓰고, 요약까지 지우는 90일 뒤에 지운다", async () => {
     const { original } = await pair();
     const own = join(practiceDir(dir), "views", `${original}.html`);
-    await writeGroupReport({ stateDir: dir, lang: "ko", nowMs: () => F + 11 * DAY }, original, false);
+    await writeGroupReport({ stateDir: dir, lang: "ko", nowMs: () => F + 11 * DAY, environment: emptyPc(root) }, original, false);
     await clean(dir, "clean", F + 30 * DAY - 1);
     expect(await readFile(own, "utf8")).toContain("70<small> / 100</small>");
     await clean(dir, "clean", F + 30 * DAY);

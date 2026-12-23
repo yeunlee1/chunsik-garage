@@ -122,6 +122,11 @@ function setup(answer: "yes" | "no" = "yes", over: Partial<NonNullable<CliContex
   return { calls, context };
 }
 
+/** 명령을 거치지 않고 부르는 조회(점검이 성적표를 이을 때와 같다). 지금 설정을 보는 환경은 setup의 명령과 같다 */
+const viewAt = (nowMs: number) => ({
+  stateDir: stateOf(), lang: "ko" as const, nowMs: () => nowMs, environment: { env: { PATH: bin }, homedir: home, platform: "win32" as const, osRelease: "10.0.26300", tmpRoot: tmp },
+});
+
 /** main()을 부르고 표준 출력의 JSON을 읽는다 */
 async function run(argv: string[], context: CliContext): Promise<{ code: number; body: any; text: string }> {
   let text = "";
@@ -315,7 +320,7 @@ describe("aq practice 명령", () => {
       const file = join(stateOf(), "practice", "exams", examId, name);
       await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), finishedAt: new Date(finished).toISOString() }));
     }
-    const linkAt = (nowMs: number) => practiceLink({ stateDir: stateOf(), lang: "ko", nowMs: () => nowMs }, false);
+    const linkAt = (nowMs: number) => practiceLink(viewAt(nowMs), false);
     expect((await linkAt(NOW + 90 * 86_400_000))?.html).toContain("상세 성적 만료");
     expect((await linkAt(finished + 90 * 86_400_000 - 1))?.html).toContain("상세 성적 만료");
     expect(await linkAt(finished + 90 * 86_400_000)).toBeNull();
@@ -613,6 +618,23 @@ describe("aq practice 명령", () => {
     await refused({ status: "retest_already_used" });
     await seal(join(examDir(stateOf(), examId), "result.json"));
     await refused({ status: "broken", reason: "record_unreadable" });
+  }, 60_000);
+
+  it("번호만 붙은 재시험은 원시험이 만료되면 이어 갈 수 없으므로 그 명령을 권하지 않고, 취소하면 다른 시험을 시작할 수 있다", async () => {
+    const { calls, at, command, ready } = await plannedRetest();
+    const { examId } = await command(["start", "--plan", ready, "--confirm"], at(29));
+    await rm(examDir(stateOf(), examId), { recursive: true });
+    const [resume, cancel] = [`practice start --plan ${ready} --confirm`, `practice cancel ${examId}`];
+    expect((await command(["status", examId], at(30, -1))).next).toEqual({ resume, cancel });
+    expect(await command(["start", "--plan", ready, "--confirm"], at(30))).toEqual({ status: "retest_source_expired" });
+    for (const args of [["status", examId], ["result", examId]]) {
+      const body = await command(args, at(30));
+      expect([body.reason, body.next]).toEqual(["retest_source_expired", { cancel }]);
+    }
+    expect(await command(["cancel", examId], at(30))).toEqual({ status: "requested" });
+    const plan = (await command(["policy", "--plan", (await command(["plan", "--tools", "codex"], at(30))).planId, "--confirm"], at(30))).planId;
+    expect(await command(["start", "--plan", plan, "--confirm"], at(30))).toMatchObject({ status: "started" });
+    expect(calls.launches).toHaveLength(3);
   }, 60_000);
 
   it("원시험이 만료되기 직전에 시작한 재시험은 만료된 뒤에도 끊긴 감독자를 이어 간다", async () => {
@@ -1357,7 +1379,7 @@ describe("두 도구 접수", () => {
   }, 30_000);
 
   it("접수의 명령은 볼 때마다 지금 설정으로 정한다. 설정이 다른 동안에는 시작을 권하지 않고, 되돌리면 앞서 거절됐어도 다시 권한다", async () => {
-    const { group, command, calls, launched, context } = await twoTools();
+    const { group, command, calls, launched } = await twoTools();
     const config = join(home, ".codex", "config.toml");
     const original = await readFile(config, "utf8");
     const start = `practice start --group ${group} --tool codex --confirm`;
@@ -1367,7 +1389,7 @@ describe("두 도구 접수", () => {
     await writeFile(config, `model = "gpt-other"\n${original}`);
     // 아직 시작을 부르지 않았어도 지금은 되지 않는 명령이다
     expect(await codex()).toMatchObject({ phase: "stale", next: null });
-    const saved = async () => (await practiceLink({ stateDir: stateOf(), lang: "ko", nowMs: () => NOW, environment: { env: context.env, homedir: home, platform: "win32", osRelease: "10.0.26300", tmpRoot: tmp } }, true))!.html.replace(/<[^>]+>/g, "");
+    const saved = async () => (await practiceLink(viewAt(NOW), true))!.html.replace(/<[^>]+>/g, "");
     expect(await saved()).toContain("되돌리면 이어 갈 수 있고, 아니면 새 계획이 필요합니다.");
     calls.dialogs.length = 0;
     expect((await command(start.split(" ").slice(1))).body.rows[1]).toMatchObject({ phase: "stale", next: null });
@@ -1492,6 +1514,28 @@ describe("두 도구 접수", () => {
     expect(launched).toHaveLength(1);
   }, 60_000);
 
+  it("접수한 재시험이 번호만 붙은 채 끊긴 뒤 원시험이 만료되면, 그 예약이 다른 시험을 막으므로 그 행에 까닭과 취소 명령을 보인다", async () => {
+    const { group, command, supervise, launched, context } = await twoTools();
+    await command(["policy", "--group", group, "--tool", "claude-code", "--confirm"]);
+    await command(["start", "--group", group, "--tool", "claude-code", "--confirm"]);
+    await supervise(0);
+    const on = (days: number) => async (args: string[]) => (await run(["practice", ...args], { ...context, clock: { nowMs: NOW + days * 86_400_000, timeZone: "Asia/Seoul" } })).body;
+    const retest = (await on(29)(["plan", "--retest-of", launched[0]!.examId])).groupId as string;
+    await on(29)(["policy", "--group", retest, "--confirm"]);
+    await on(29)(["start", "--group", retest, "--confirm"]);
+    expect(launched).toHaveLength(2);
+    await rm(examDir(stateOf(), launched[1]!.examId), { recursive: true });
+    await updateGroupRows(stateOf(), retest, (rows) => rows.map((row) => ({ ...row, status: "queued", examId: null })));
+    const later = on(30);
+    const cancel = `cancel ${retest} --tool claude-code`;
+    expect((await later(["status", retest])).rows).toEqual([expect.objectContaining({ phase: "retest_source_expired", next: `practice ${cancel}` })]);
+    const other = (await later(["policy", "--plan", (await later(["plan", "--tools", "codex"])).planId, "--confirm"])).planId as string;
+    expect((await later(["start", "--plan", other, "--confirm"])).status).toBe("busy");
+    await later(cancel.split(" "));
+    expect((await later(["status", retest])).rows[0]).toMatchObject({ phase: "cancelled", next: null });
+    expect((await later(["start", "--plan", other, "--confirm"])).status).toBe("started");
+  }, 60_000);
+
   it("시작하지 않은 도구의 계획이 보관 기한(90일)으로 지워진 뒤에는 그 행에 되지 않는 명령을 권하지 않고, 취소한 행은 취소로 둔다", async () => {
     const { group, command, launched, context } = await twoTools();
     await command(["policy", "--group", group, "--confirm"]);
@@ -1579,6 +1623,137 @@ describe("두 도구 접수", () => {
       await run(["practice", "supervise", launched[1]!.examId, "--token", launched[1]!.token], at(60_003));
     }
   }, 60_000);
+
+  const textOf = (html: string): string => html.replace(/<[^>]+>/g, "");
+
+  /** 감독자가 뜨지 않은 채 2분이 지난 회차 하나. setting은 그 도구의 설정을 바꾸고, 글을 주지 않으면 되돌린다 */
+  async function stoppedExam(kind: "단독" | "접수" | "번호만 붙은 접수") {
+    const { group, launched, calls, context } = await twoTools();
+    const solo = kind === "단독";
+    // 점검은 가장 최근 것을 이으므로 단독 회차는 접수보다 나중에 만든다
+    const first: CliContext = { ...context, clock: { nowMs: NOW + (solo ? 1000 : 0), timeZone: "Asia/Seoul" } };
+    const command = (args: string[]) => run(["practice", ...args], first);
+    const file = solo ? join(home, ".codex", "config.toml") : join(home, ".claude", "settings.json");
+    const original = solo ? await readFile(file, "utf8") : null;
+    await mkdir(dirname(file), { recursive: true });
+    const setting = async (text: string | null): Promise<void> => {
+      if (text !== null) await writeFile(file, text);
+      else if (original !== null) await writeFile(file, original);
+      else await rm(file);
+    };
+    let resume = `practice start --group ${group} --tool claude-code --confirm`;
+    if (solo) {
+      const plan = await command(["plan", "--tools", "codex"]);
+      resume = `practice start --plan ${(await command(["policy", "--plan", plan.body.planId, "--confirm"])).body.planId} --confirm`;
+    } else await command(["policy", "--group", group, "--tool", "claude-code", "--confirm"]);
+    await run(resume.split(" "), first);
+    const { examId } = launched[0]!;
+    if (kind === "번호만 붙은 접수") {
+      await rm(examDir(stateOf(), examId), { recursive: true });
+      await updateGroupRows(stateOf(), group, (rows) => rows.map((row) => (row.tool === "claude-code" ? { ...row, status: "queued", examId: null } : row)));
+    }
+    const later: CliContext = { ...context, clock: { nowMs: NOW + 120_000, timeZone: "Asia/Seoul" } };
+    return {
+      group, examId, launched, calls, later, setting, resume, cancel: solo ? `practice cancel ${examId}` : `practice cancel ${group} --tool claude-code`,
+      changed: solo ? `model = "gpt-other"\n${original}` : JSON.stringify({ model: "claude-other" }), broken: solo ? "model = " : "{",
+    };
+  }
+
+  it.each(["단독", "접수", "번호만 붙은 접수"] as const)("멈춘 회차(%s)를 회차 번호로 보아도 설정이 다르거나 깨진 동안에는 취소만 권하며 까닭을 알리고, 되돌리면 이어 가는 명령을 다시 권한다", async (kind) => {
+    const { examId, launched, calls, later, setting, resume, cancel, changed, broken } = await stoppedExam(kind);
+    const look = async (args: string[]) => (await run(["practice", ...args, "--lang", "ko"], later)).body;
+    const dialogs = calls.dialogs.length;
+    for (const [text, reason, phrase] of [[changed, "stale", "되돌리면 이어 갈 수 있고, 아니면 새 계획이 필요합니다."], [broken, "config_unparsable", "설정 파일을 해석할 수 없습니다."]] as const) {
+      await setting(text);
+      const status = await look(["status", examId]);
+      expect([status.text.endsWith("감독 프로그램 멈춤"), status.reason, status.next]).toEqual([true, reason, { cancel }]);
+      const result = await look(["result", examId, "--open"]);
+      expect([result.status, result.reason, result.next]).toEqual(["in_progress", reason, { cancel }]);
+      // 같은 응답이 여는 성적표와 점검 결과가 잇는 성적표도 같은 말을 한다
+      for (const page of [await pageOf(result.reportPath), (await practiceLink(viewAt(NOW + 120_000), false))!.html].map(textOf)) {
+        expect(page).toContain(phrase);
+        expect(page).toContain(`취소하기 ${cancel}`);
+        expect(page).not.toContain(resume);
+      }
+      // 권하지 않은 그 명령은 실제로 이어지지 않는다
+      await run(resume.split(" "), later);
+      expect([launched.length, calls.dialogs.length]).toEqual([1, dialogs]);
+    }
+    await setting(null);
+    const status = await look(["status", examId]);
+    expect([status.next, "reason" in status]).toEqual([{ resume, cancel }, false]);
+    await run(resume.split(" "), later);
+    expect([launched.map((launch) => launch.examId), calls.dialogs.length]).toEqual([[examId, examId], dialogs]);
+  }, 60_000);
+
+  it("취소를 적은 회차는 설정이 달라져 있어도, 되돌리면 이어 갈 수 있다고 하지 않는다", async () => {
+    const { group, examId, later, setting, cancel, changed } = await stoppedExam("접수");
+    await requestCancel(stateOf(), examId, new Date(NOW).toISOString());
+    await setting(changed);
+    const body = (await run(["practice", "status", group, "--lang", "ko"], later)).body;
+    expect(body.rows[0]).toMatchObject({ phase: "cancelling", reason: "supervisor_stopped", next: cancel });
+    expect(textOf(await pageOf(body.reportPath))).not.toContain("되돌리면");
+    const single = (await run(["practice", "status", examId], later)).body;
+    expect([single.next, "reason" in single]).toEqual([{ cancel }, false]);
+  }, 30_000);
+
+  it.each(["접수", "번호만 붙은 접수"] as const)("행을 취소하고 회차에 적기 전에 끊긴 회차(%s)는 회차 번호로 보아도 접수로 보아도 취소를 끝내는 명령만 권한다", async (kind) => {
+    const { group, examId, later, launched, resume, cancel } = await stoppedExam(kind);
+    await updateGroupRows(stateOf(), group, (rows) => rows.map((row) => (row.tool === "claude-code" ? { ...row, status: "cancelled", reason: "user_cancelled" } : row)));
+    expect((await run(["practice", "status", examId], later)).body.next).toEqual({ cancel });
+    expect((await run(["practice", "status", group], later)).body.rows[0]).toMatchObject({ next: cancel });
+    await run(resume.split(" "), later);
+    expect(launched).toHaveLength(1);
+    // 그 명령을 부르면 끝나고, 끝난 뒤에는 권할 것이 없다
+    await run(cancel.split(" "), later);
+    for (const { examId: id, token } of launched.slice(1)) await run(["practice", "supervise", id, "--token", token], later);
+    expect((await run(["practice", "status", group], later)).body.rows[0]).toMatchObject({ phase: "cancelled", next: null });
+    expect("next" in (await run(["practice", "status", examId], later)).body).toBe(false);
+  }, 30_000);
+
+  it("앞 도구의 성적이 만료돼 정리가 성적표를 다시 쓸 때도 지금 설정으로 되지 않는 시작은 권하지 않고, 되돌리면 다시 권한다", async () => {
+    const { group, command, supervise, context } = await twoTools();
+    await command(["policy", "--group", group, "--confirm"]);
+    await command(["start", "--group", group, "--tool", "claude-code", "--confirm"]);
+    await supervise(0);
+    const { reportPath } = (await command(["result", group, "--open", "--lang", "ko"])).body;
+    const config = join(home, ".codex", "config.toml");
+    const original = await readFile(config, "utf8");
+    const later: CliContext = { ...context, clock: { nowMs: NOW + 31 * 86_400_000, timeZone: "Asia/Seoul" } };
+    // 정리 명령과, 다른 시험을 보며 함께 도는 정리
+    for (const args of [["clean"], ["practice", "status", "2026-11-30T00-00-00-000Z-abcdef", "--lang", "ko"]]) {
+      for (const [text, phrase] of [[`model = "gpt-other"\n${original}`, "되돌리면 이어 갈 수 있고"], ["model = ", "설정 파일을 해석할 수 없습니다."]] as const) {
+        await writeFile(config, text);
+        await run(args, later);
+        const page = textOf(await pageOf(reportPath));
+        expect(page, args[0]).toContain("상세 성적 만료");
+        expect(page, args[0]).toContain(phrase);
+        expect(page, args[0]).not.toContain("이어 가기");
+      }
+      await writeFile(config, original);
+      await run(args, later);
+      expect(textOf(await pageOf(reportPath)), args[0]).toContain(`이어 가기 practice start --group ${group} --tool codex --confirm`);
+    }
+  }, 60_000);
+
+  it("가장 최근 시험의 화면을 만들 수 없어 그 앞의 접수를 이을 때도, 그 접수의 명령을 지금 설정으로 정한다", async () => {
+    const { group, command, launched, context } = await twoTools();
+    await command(["policy", "--group", group, "--confirm"]);
+    const at = (ms: number): CliContext => ({ ...context, clock: { nowMs: NOW + ms, timeZone: "Asia/Seoul" } });
+    const plan = (await run(["practice", "plan", "--tools", "codex"], at(1000))).body;
+    const { planId } = (await run(["practice", "policy", "--plan", plan.planId, "--confirm"], at(1000))).body;
+    await run(["practice", "start", "--plan", planId, "--confirm"], at(1000));
+    // 진행 중이던 단독 시험의 계획을 잃으면 어느 도구의 것인지 몰라 화면이 없다
+    await rm(planPath(stateOf(), planId));
+    expect(launched).toHaveLength(1);
+    const settings = join(home, ".claude", "settings.json");
+    await mkdir(dirname(settings), { recursive: true });
+    const page = async () => textOf((await practiceLink(viewAt(NOW + 120_000), true))!.html);
+    expect(await page()).toContain(`이어 가기 practice start --group ${group} --tool claude-code --confirm`);
+    await writeFile(settings, JSON.stringify({ model: "claude-other" }));
+    expect(await page()).not.toContain("--tool claude-code");
+    expect(await page()).toContain("되돌리면 이어 갈 수 있고");
+  }, 30_000);
 
   it("접수나 다른 회차의 기록을 지금 읽지 못하면 없는 접수나 끝난 행이라고 하지 않고, 읽을 수 있게 되면 같은 명령으로 잇는다", async () => {
     const { group, command, launched, calls, context } = await twoTools();
@@ -1816,7 +1991,7 @@ describe("두 도구 접수", () => {
     await command(["policy", "--group", group, "--tool", "claude-code", "--confirm"]);
     await command(["start", "--group", group, "--tool", "claude-code", "--confirm"]);
     await supervise(0);
-    const ctx = { stateDir: stateOf(), lang: "ko" as const, nowMs: () => NOW };
+    const ctx = viewAt(NOW);
     expect((await practiceLink(ctx, true))?.href).toBe(`../practice/groups/${group}/report.html`);
     await writeFile(join(stateOf(), "practice", "groups", group, "group.json"), "{");
     expect((await practiceLink(ctx, true))?.href).toBe(`../practice/views/${launched[0]!.examId}.html`);
@@ -1923,7 +2098,7 @@ describe("두 도구 접수", () => {
         await lock?.release();
       },
     };
-    const link = await practiceLink({ stateDir: stateOf(), lang: "ko", nowMs: () => NOW, hooks }, true);
+    const link = await practiceLink({ ...viewAt(NOW), hooks }, true);
     expect(link?.href).toContain(group);
     expect(free).toBe(true);
   }, 30_000);
@@ -1935,7 +2110,7 @@ describe("두 도구 접수", () => {
     const order = await takeReportLock(stateOf(), { waitMs: 0 });
     expect(order).not.toBeNull();
     try {
-      const ctx = { stateDir: stateOf(), lang: "ko" as const, nowMs: () => NOW };
+      const ctx = viewAt(NOW);
       expect((await practiceLink(ctx, true))?.href).toBe(`../practice/groups/${encodeURIComponent(group)}/report.html`);
       expect(await readFile(written.body.reportPath)).toEqual(before);
       // 앞서 쓴 성적표가 없으면 갈 곳이 없어 링크를 두지 않는다
@@ -2276,7 +2451,7 @@ describe("두 도구 접수", () => {
     expect(status.body.rows[0]).toMatchObject({ tool: "claude-code", phase: "missing", next: null });
     expect(status.body.rows[1]).toMatchObject({ tool: "codex", phase: "expired" });
     expect(status.body.next).toBeUndefined();
-    const view = (days: number) => practiceLink({ stateDir: stateOf(), lang: "ko", nowMs: () => NOW + days * 86_400_000 }, false);
+    const view = (days: number) => practiceLink(viewAt(NOW + days * 86_400_000), false);
     expect((await view(95))?.html).toContain("상세 성적 만료");
     await run(["clean"], at(101));
     expect(await view(101)).toBeNull();
@@ -2324,7 +2499,7 @@ describe("두 도구 접수", () => {
     expect(status.text).not.toContain("secret-path");
     expect(status.body.items[0]).toMatchObject({ key: "ledger", phase: "other", reason: "other" });
     // 상세 기한이 지났는데 아직 정리하지 않은 성적의 요약
-    const before = await runPracticeResult({ stateDir: stateOf(), lang: "ko", nowMs: () => NOW + 31 * 86_400_000 }, examId);
+    const before = await runPracticeResult(viewAt(NOW + 31 * 86_400_000), examId);
     expect(JSON.stringify(before)).not.toContain("secret-path");
     expect(before).toMatchObject({ status: "expired", summary: { examRulesVersion: "other", suiteVersion: "other", outcome: "done" } });
     // 정리가 남긴 요약 파일과 그 뒤의 조회

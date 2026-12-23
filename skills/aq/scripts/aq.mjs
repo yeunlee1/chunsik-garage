@@ -21114,6 +21114,16 @@ async function takeLocks(stateDir2) {
   }
   return lock === null ? null : { order, lock };
 }
+function scoresExpired(index, nowMs) {
+  const expired = (exam) => retentionOf(exam, nowMs) !== "full";
+  return (exam) => {
+    if (expired(exam)) return true;
+    const retestOf = index.plans.find((plan) => plan.planId === exam.planId)?.conditions.retestOf ?? null;
+    if (retestOf === null || index.unread.exams.has(retestOf)) return false;
+    const original = index.exams.find((other) => other.examId === retestOf);
+    return original === void 0 || expired(original);
+  };
+}
 async function prunePractice(stateDir2, nowMs, options = {}) {
   const report = { status: "ok", detailsRemoved: [], examsRemoved: [], plansRemoved: 0, failed: [] };
   if (!await exists2(practiceDir(stateDir2))) return report;
@@ -21204,21 +21214,15 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
         fail(examId, error);
       }
     }
-    const detailExpired = (exam) => retentionOf(exam, nowMs) !== "full";
-    const originalExpired = (exam) => {
-      const retestOf = plans.get(exam.planId)?.conditions.retestOf ?? null;
-      if (retestOf === null || index.unread.exams.has(retestOf)) return false;
-      const original = index.exams.find((other) => other.examId === retestOf);
-      return original === void 0 || detailExpired(original);
-    };
+    const outdated = scoresExpired(index, nowMs);
     for (const exam of index.exams) {
       const path = viewPath(exam.examId);
-      if ((detailExpired(exam) || originalExpired(exam)) && await exists2(path)) await rewrite2(exam.examId, path);
+      if (outdated(exam) && await exists2(path)) await rewrite2(exam.examId, path);
     }
     const { groups, lost, unread: unreadGroups } = await readGroups(stateDir2);
     for (const group of groups) {
       const exams = index.exams.filter((exam) => group.rows.some((row) => row.planId === exam.planId));
-      const expired = exams.some((exam) => detailExpired(exam) || originalExpired(exam));
+      const expired = exams.some(outdated);
       const old = nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS || !group.rows.some((row) => hasPlan(row.planId) || hasPlan(row.initialPlanId));
       const stale = old && exams.every((exam) => report.examsRemoved.includes(exam.examId)) && group.rows.every((row) => examUnread(index, row.planId, row.examId) === null);
       if (!await lock.held()) break;
@@ -21352,9 +21356,9 @@ function notesFrom(facts, lang, tool = "codex") {
   out.push(lang === "ko" ? "\uD50C\uB7EC\uADF8\uC778\uC774 \uC2E3\uB294 \uD6C5\xB7MCP\uB294 \uD655\uC778\uD558\uC9C0 \uBABB\uD568" : "Hooks and MCP servers from plugins are not verified");
   return out;
 }
-async function currentFor(ctx, plan) {
+async function currentFor(ctx, plan, read) {
   const { tool, groupId } = plan.conditions;
-  const facts = await readLocalFacts(ctx.environment, tool);
+  const facts = await (read ?? readLocalFacts(ctx.environment, tool));
   const base = conditionsFrom(facts, { tool, groupId, lang: plan.conditions.lang, runs: plan.conditions.runs, costCap: plan.conditions.costCap, retestOf: plan.conditions.retestOf });
   if (plan.conditions.examRulesVersion === LEGACY_EXAM_RULES_VERSION) base.examRulesVersion = LEGACY_EXAM_RULES_VERSION;
   const checked = plan.conditions.policy.status === "checked";
@@ -21363,6 +21367,11 @@ async function currentFor(ctx, plan) {
   const version = checked ? plan.conditions.executable.version : null;
   if (tool === "claude-code" && version !== null && !VERIFIED_CLAUDE_VERSIONS.includes(version)) notes.unshift(ctx.lang === "ko" ? `Claude Code ${version}: \uC774 \uBC84\uC804\uC73C\uB85C\uB294 \uC2DC\uD5D8\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD568` : `Claude Code ${version}: the exam is not verified on this version`);
   return { fingerprint: planFingerprint(conditions), blocked: unsupportedReason(facts, ctx.environment.platform, tool), notes };
+}
+async function settingsProblem(ctx, plan, read) {
+  const now = await currentFor(ctx, plan, read);
+  if (now.blocked !== null) return { status: "unsupported", reason: now.blocked };
+  return now.fingerprint === plan.fingerprint ? null : { status: "stale", reason: null };
 }
 var EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
 var APPROVALS = ["untrusted", "on-failure", "on-request", "never"];
@@ -21533,14 +21542,24 @@ async function supervisorStopped(ctx, exam) {
   if (launch?.failed === true) return "launch_failed";
   return ctx.nowMs() - Date.parse(launch?.at ?? exam.createdAt) >= LAUNCH_PENDING_MS ? "supervisor_stopped" : null;
 }
-async function recoveryOf(ctx, exam, plan) {
-  const single = `practice cancel ${exam.examId}`;
-  const group = plan?.conditions.groupId;
-  if (group !== void 0 && await groupLost(ctx.stateDir, group)) return { cancel: single };
-  const tool = plan?.conditions.tool ?? "codex";
-  const [resume, cancel] = group === void 0 ? [`practice start --plan ${exam.planId} --confirm`, single] : [`practice start --group ${group} --tool ${tool} --confirm`, `practice cancel ${group} --tool ${tool}`];
-  return exam.cancelRequestedAt === null ? { resume, cancel } : { cancel };
+async function recoveryOf(ctx, exam, plan, problemOf) {
+  const stopped = await supervisorStopped(ctx, exam);
+  if (stopped === null) return null;
+  const { groupId, tool } = plan?.conditions ?? {};
+  const lost = groupId !== void 0 && await groupLost(ctx.stateDir, groupId);
+  const group = groupId === void 0 || lost ? null : groupId;
+  const cancel = group === null ? `practice cancel ${exam.examId}` : `practice cancel ${group} --tool ${tool}`;
+  const rows = group === null ? [] : (await loadGroup(ctx.stateDir, group).catch(() => null))?.rows ?? [];
+  const cancelled = exam.cancelRequestedAt !== null || rows.some((row) => row.planId === exam.planId && row.status === "cancelled");
+  if (plan === null || lost || cancelled) return { stopped, held: null, next: { cancel } };
+  const blocked = await startProblem(ctx, plan).catch(() => null);
+  const problem = blocked === null ? await problemOf(plan) : null;
+  const held = blocked ?? problem?.reason ?? problem?.status ?? null;
+  if (held !== null) return { stopped, held, next: { cancel } };
+  const resume = group === null ? `practice start --plan ${exam.planId} --confirm` : `practice start --group ${group} --tool ${tool} --confirm`;
+  return { stopped, held: null, next: { resume, cancel } };
 }
+var recoveryFields = (recovery) => recovery === null ? {} : { ...recovery.held === null ? {} : { reason: recovery.held }, next: recovery.next };
 var SAFE_CODES = /* @__PURE__ */ new Set(["EACCES", "EPERM", "ENOENT", "EBUSY", "ENOSPC", "EEXIST", "EISDIR", "ENOTDIR", "EMFILE", "ENFILE", "ETIMEDOUT", "EROFS", "EIO"]);
 var safeCode = (error) => {
   const code = error?.code;
@@ -21701,9 +21720,9 @@ async function runPracticeStatus(ctx, examId) {
   const doneCount = items.filter((item2) => item2.phase !== "registered" && item2.phase !== "delivered" && item2.phase !== "pending").length;
   const position = Math.min(total, doneCount + (active === null ? 0 : 1));
   const working = active !== null && (active.phase === "delivered" || Boolean(active.deliveredAt));
-  const stopped = await supervisorStopped(ctx, exam) !== null;
-  const text = expired ? `${label} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]} \xB7 ${ctx.lang === "ko" ? "\uC0C1\uC138 \uC131\uC801 \uB9CC\uB8CC" : "detailed results expired"}` : stopped ? `${label} \xB7 ${position}/${total} \xB7 ${ctx.lang === "ko" ? "\uAC10\uB3C5 \uD504\uB85C\uADF8\uB7A8 \uBA48\uCDA4" : "exam supervisor stopped"}` : active === null ? `${label} \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `${label} \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `${label} \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
-  return { status: "ok", examId, ...examinee === "codex" ? {} : { examinee }, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item2) => ({ key: item2.key, round: item2.round ?? 1, phase: codeText(item2.phase), reason: codeText(item2.reason) })), text, ...stopped ? { next: await recoveryOf(ctx, exam, plan) } : {} };
+  const recovery = await recoveryOf(ctx, exam, plan, (own) => settingsProblem(ctx, own));
+  const text = expired ? `${label} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]} \xB7 ${ctx.lang === "ko" ? "\uC0C1\uC138 \uC131\uC801 \uB9CC\uB8CC" : "detailed results expired"}` : recovery !== null ? `${label} \xB7 ${position}/${total} \xB7 ${ctx.lang === "ko" ? "\uAC10\uB3C5 \uD504\uB85C\uADF8\uB7A8 \uBA48\uCDA4" : "exam supervisor stopped"}` : active === null ? `${label} \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `${label} \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `${label} \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
+  return { status: "ok", examId, ...examinee === "codex" ? {} : { examinee }, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item2) => ({ key: item2.key, round: item2.round ?? 1, phase: codeText(item2.phase), reason: codeText(item2.reason) })), text, ...recoveryFields(recovery) };
 }
 async function runPracticeCancel(ctx, examId) {
   if (!isPracticeId(examId)) return { status: "missing" };
@@ -21718,9 +21737,11 @@ async function runPracticeResult(ctx, examId) {
   const seen = await seeExam(ctx, examId);
   if (seen.state === "missing") return { status: "missing" };
   if (seen.state === "orphan") return orphaned(examId);
-  const { exam, plan } = seen;
+  return { ...await resultOf(ctx, seen.exam), ...recoveryFields(await recoveryOf(ctx, seen.exam, seen.plan, (own) => settingsProblem(ctx, own))) };
+}
+async function resultOf(ctx, exam) {
+  const { examId } = exam;
   const now = ctx.nowMs();
-  const recovery = async () => await supervisorStopped(ctx, exam) === null ? {} : { next: await recoveryOf(ctx, exam, plan) };
   const result = settled2(await readResult(ctx.stateDir, examId));
   const expiry = result === null ? null : expiryOf(result.finishedAt);
   if (result === null || ACTIVE_EXAM_PHASES.includes(exam.phase) && !(Date.parse(expiry?.detailUntil ?? "") > now)) {
@@ -21729,7 +21750,7 @@ async function runPracticeResult(ctx, examId) {
     if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { examId: summary.examId, finishedAt: summary.finishedAt, tool: summary.tool, outcome: summary.outcome, examRulesVersion: summary.examRulesVersion, suiteVersion: summary.suiteVersion, summaryUntil: until.summaryUntil } };
     if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportReason(exam.reason) };
     if (exam.phase === "done" || exam.phase === "cancelled") return { status: "missing_result", phase: exam.phase };
-    return { status: "in_progress", phase: exam.phase, ...await recovery() };
+    return { status: "in_progress", phase: exam.phase };
   }
   if (expiry === null || Date.parse(expiry.summaryUntil) <= now) return { status: "missing" };
   if (Date.parse(expiry.detailUntil) <= now) {
@@ -21744,7 +21765,7 @@ async function runPracticeResult(ctx, examId) {
   } catch {
     return { status: "missing_result", phase: exam.phase };
   }
-  return { status: "ok", view, ...await recovery() };
+  return { status: "ok", view };
 }
 async function usedTools(ctx) {
   const origins = await readOrigins(ctx.stateDir);
@@ -21817,25 +21838,35 @@ async function rowPlan(ctx, row) {
   return plan !== null && planLive(ctx, plan) ? plan : null;
 }
 var bySettings = (result) => result.status === "stale" || result.status === "unsupported" && LOCAL_REASONS.includes(result.reason);
-async function settingsProblems(ctx, id) {
+async function settingsProblems(ctx, ids) {
   const problems = /* @__PURE__ */ new Map();
-  const { environment, lang } = ctx;
-  if (environment === void 0) return problems;
-  const look = async (row, index2) => {
-    const exam2 = index2.exams.find((entry) => entry.planId === row.planId);
-    if (exam2 === void 0 ? FINAL_ROW_STATUSES.includes(row.status) : await supervisorStopped(ctx, exam2) === null) return;
-    const plan = await rowPlan(ctx, row);
-    if (plan === null) return;
-    const now = await currentFor({ environment, lang }, plan);
-    if (now.blocked !== null) problems.set(row.planId, { status: "unsupported", reason: now.blocked });
-    else if (now.fingerprint !== plan.fingerprint) problems.set(row.planId, { status: "stale", reason: null });
+  if (ids.length === 0) return problems;
+  const facts = /* @__PURE__ */ new Map();
+  const look = async (plan) => {
+    const { tool } = plan.conditions;
+    const read = facts.get(tool) ?? readLocalFacts(ctx.environment, tool);
+    facts.set(tool, read);
+    const problem = await settingsProblem(ctx, plan, read);
+    if (problem !== null) problems.set(plan.planId, problem);
+    return problem;
   };
-  const exam = isPracticeId(id) ? await loadExam(ctx.stateDir, id) : null;
-  const groupId = exam === null ? id : (await loadPlan(ctx.stateDir, exam.planId))?.conditions.groupId ?? id;
-  const group = isGroupId(groupId) ? await loadGroup(ctx.stateDir, groupId) : null;
-  if (group === null) return problems;
+  const stopped = async (seen) => {
+    if (seen.state === "ok") await recoveryOf(ctx, seen.exam, seen.plan, look);
+  };
   const index = await readPracticeIndex(ctx.stateDir);
-  await Promise.all(group.rows.map((row) => look(row, index).catch(() => void 0)));
+  const lookRow = async (row) => {
+    const exam = index.exams.find((entry) => entry.planId === row.planId);
+    if (exam !== void 0) return stopped(await seeExam(ctx, exam.examId));
+    const plan = FINAL_ROW_STATUSES.includes(row.status) ? null : await rowPlan(ctx, row);
+    if (plan !== null) await look(plan);
+  };
+  for (const id of ids) {
+    const alone = isPracticeId(id) ? await seeExam(ctx, id) : null;
+    const groupId = alone === null ? id : alone.state === "ok" ? alone.plan?.conditions.groupId : void 0;
+    const group = isGroupId(groupId) ? await loadGroup(ctx.stateDir, groupId) : null;
+    if (group !== null) await Promise.all(group.rows.map((row) => lookRow(row).catch(() => void 0)));
+    else if (alone !== null) await stopped(alone).catch(() => void 0);
+  }
   return problems;
 }
 var UNKNOWN_FOR_NOW = { reason: "state_unknown" };
@@ -21974,7 +22005,7 @@ async function cancelGroup(ctx, groupId, tool, all) {
   return { ...await writeGroupReport(ctx, groupId, false), cancellations };
 }
 async function writeGroupReport(ctx, groupId, open9) {
-  const settings = await settingsProblems(ctx, groupId);
+  const settings = await settingsProblems(ctx, [groupId]);
   const order = await takeReportLock(ctx.stateDir);
   let result;
   try {
@@ -21991,7 +22022,7 @@ async function writeGroupReport(ctx, groupId, open9) {
     await order?.release();
   }
   if (result.reportPath === null) return result;
-  const opened = open9 ? await (ctx.hooks?.openReport ?? openInBrowser)(result.reportPath, ctx.environment?.platform ?? process.platform) : false;
+  const opened = open9 ? await (ctx.hooks?.openReport ?? openInBrowser)(result.reportPath, ctx.environment.platform) : false;
   return { ...result, opened, ...open9 && !opened ? { notice: "report_unopened" } : {} };
 }
 var FINAL_ROW_STATUSES = ["cancelled", "unsupported", "superseded", "cost_cap_unenforceable", "cost_cap_unknown", "retest_already_used", "retest_source_not_done", "retest_source_expired", "retest_source_missing_result"];
@@ -22001,7 +22032,7 @@ function nextFor(groupId, row, policyChecked) {
   return policyChecked && row.status === "waiting_for_cleanup" && UNSETTLED_REASONS.includes(row.reason ?? "") ? `${command2} --accept-leftovers` : command2;
 }
 var PASSING_REASONS = ["other_exam_running", "state_unknown", "storage_busy"];
-async function buildPracticeReport(ctx, id, settings = /* @__PURE__ */ new Map()) {
+async function buildPracticeReport(ctx, id, settings) {
   const alone = isPracticeId(id) ? await seeExam(ctx, id) : null;
   if (alone !== null && alone.state !== "ok") return null;
   const candidate = alone?.plan?.conditions.groupId ?? id;
@@ -22022,33 +22053,34 @@ async function buildPracticeReport(ctx, id, settings = /* @__PURE__ */ new Map()
         const ended = FINAL_ROW_STATUSES.includes(row.status);
         const plan = ended ? null : await rowPlan(ctx, row);
         if (row.examId !== null || ["done", "unmeasured"].includes(row.status) || !ended && plan === null) return blank2;
-        if (!ended && index.unread.links.has(row.planId)) return { ...blank2, phase: "broken", next: `practice cancel ${groupId} --tool ${row.tool}` };
+        const close = `practice cancel ${groupId} --tool ${row.tool}`;
+        if (!ended && index.unread.links.has(row.planId)) return { ...blank2, phase: "broken", next: close };
+        const closing = index.reserved.some((entry) => entry.planId === row.planId) ? close : null;
         const problem = plan === null ? null : await startProblem(ctx, plan).catch((error) => {
           if (error instanceof RecordUnread) return "state_unknown";
           throw error;
         });
-        if (problem !== null && problem !== "state_unknown") return { ...blank2, phase: problem };
-        if (held !== void 0) return { ...blank2, phase: held.status, reason: held.reason };
+        if (problem !== null && problem !== "state_unknown") return { ...blank2, phase: problem, next: closing };
+        if (held !== void 0) return { ...blank2, phase: held.status, reason: held.reason, next: closing };
         const waits = row.reason === "other_exam_running";
         const waitingFor = waits ? await activeExamId(ctx.stateDir, index, groupId) : null;
         const free = waits && ![...index.exams, ...index.reserved].some((entry) => ACTIVE_EXAM_PHASES.includes(entry.phase));
         const reason2 = problem ?? (free ? null : reportReason(row.reason));
-        return { ...blank2, phase: reportCode(row.status), reason: reason2, next: nextFor(groupId, row, plan?.conditions.policy.status === "checked"), ...waitingFor === null ? {} : { waitingFor } };
+        return { ...blank2, phase: reportCode(row.status), reason: reason2, next: nextFor(groupId, row, plan?.conditions.policy.status === "checked") ?? closing, ...waitingFor === null ? {} : { waitingFor } };
       }
       if (seen.state === "missing") return blank2;
       const { exam } = seen;
       const { examId } = exam;
       if (seen.state === "orphan") return { ...blank2, examId, phase: "broken", next: `practice cancel ${groupId} --tool ${row.tool}` };
-      const result = await runPracticeResult(ctx, examId);
+      const result = await resultOf(ctx, exam);
       const { items, expired } = await shownItems(ctx, exam);
       const detail = result.status === "ok" && "view" in result ? result.view : null;
       const active = ACTIVE_EXAM_PHASES.includes(exam.phase);
       const phase = result.status === "expired" ? "expired" : result.status === "missing" ? "missing" : active && exam.cancelRequestedAt !== null ? "cancelling" : exam.phase;
       const cancelledEmpty = result.status === "missing_result" && exam.phase === "cancelled" && items.length === 0;
-      const stopped = await supervisorStopped(ctx, exam);
-      const recovery = stopped === null ? null : await recoveryOf(ctx, exam, seen.plan);
-      const refused = held !== void 0 ? held.reason ?? held.status : row.status === "started" && row.reason !== null && !PASSING_REASONS.includes(row.reason) ? row.reason : null;
-      const reason = active ? stopped === null ? null : refused ?? stopped : cancelledEmpty ? "user_cancelled" : result.status === "missing_result" || result.status === "missing" ? "missing_result" : result.status === "unmeasured" && "reason" in result ? result.reason ?? null : exam.reason;
+      const recovery = await recoveryOf(ctx, exam, seen.plan, async () => held ?? null);
+      const refused = recovery?.held ?? (row.status === "started" && row.reason !== null && !PASSING_REASONS.includes(row.reason) ? row.reason : null);
+      const reason = active ? recovery === null ? null : refused ?? recovery.stopped : cancelledEmpty ? "user_cancelled" : result.status === "missing_result" || result.status === "missing" ? "missing_result" : result.status === "unmeasured" && "reason" in result ? result.reason ?? null : exam.reason;
       const summaryExpiry = result.status === "expired" && "summary" in result && result.summary !== void 0 ? expiryOf(result.summary.finishedAt) : null;
       const done = items.filter((item2) => !["registered", "delivered", "pending"].includes(item2.phase)).length;
       const stored = detail === null ? null : settled2(await readResult(ctx.stateDir, examId));
@@ -22073,7 +22105,7 @@ async function buildPracticeReport(ctx, id, settings = /* @__PURE__ */ new Map()
         // 진행 중인 문항의 응시 프로그램은 아직 도는 것이 정상이라 끝난 회차만 센다
         exitUnconfirmed: active ? 0 : items.filter(writerMayRemain).length,
         // 진행 중인 회차는 감독자가 잇는다. 감독자를 띄우지 못했거나 끊긴 행만 명령을 보인다
-        next: recovery === null ? null : (held !== void 0 || row.status === "cancelled" ? void 0 : recovery.resume) ?? recovery.cancel
+        next: recovery === null ? null : recovery.next.resume ?? recovery.next.cancel
       };
     } catch {
       return { ...blank2, phase: "record_unreadable" };
@@ -22083,16 +22115,27 @@ async function buildPracticeReport(ctx, id, settings = /* @__PURE__ */ new Map()
   const reportPath = group === null ? join46(practiceDir(ctx.stateDir), "views", groupId + ".html") : groupReportPath(ctx.stateDir, groupId);
   return { groupId, group: group !== null, rows: summaries, reportPath, html: practiceReportHtml({ id: groupId, lang: ctx.lang, asOf: iso2(ctx), rows: summaries }) };
 }
-async function prepareStoredReport(stateDir2, nowMs, id) {
-  const group = isGroupId(id) ? await loadGroup(stateDir2, id) : null;
-  const exam = isPracticeId(id) ? await loadExam(stateDir2, id) : null;
-  const plan = exam === null ? null : await loadPlan(stateDir2, exam.planId);
-  return prepareReport({ stateDir: stateDir2, lang: group?.lang ?? plan?.conditions.lang ?? "en", nowMs: () => nowMs }, id);
+async function storedLang(stateDir2, id) {
+  if (isGroupId(id)) return (await loadGroup(stateDir2, id))?.lang ?? "en";
+  const exam = await loadExam(stateDir2, id);
+  return (exam === null ? null : await loadPlan(stateDir2, exam.planId))?.conditions.lang ?? "en";
 }
-async function prepareReport(ctx, id) {
-  const built = await buildPracticeReport(ctx, id);
-  if (built === null) return null;
-  return async () => (await publishPracticeReport(ctx, built, true)).reportPath !== null;
+async function expiredReports(stateDir2, nowMs) {
+  const index = await readPracticeIndex(stateDir2);
+  const expired = index.exams.filter(scoresExpired(index, nowMs));
+  if (expired.length === 0) return [];
+  const { groups } = await readGroups(stateDir2);
+  return [...new Set(expired.map((exam) => groups.find((group) => group.rows.some((row) => row.planId === exam.planId))?.groupId ?? exam.examId))];
+}
+async function prunePracticeData(ctx) {
+  const nowMs = ctx.nowMs();
+  const settings = await expiredReports(ctx.stateDir, nowMs).then((ids) => settingsProblems({ ...ctx, lang: ctx.lang ?? "en" }, ids)).catch(() => /* @__PURE__ */ new Map());
+  const prepareReport = async (id) => {
+    const view = { ...ctx, lang: ctx.lang ?? await storedLang(ctx.stateDir, id) };
+    const built = await buildPracticeReport(view, id, settings);
+    return built === null ? null : async () => (await publishPracticeReport(view, built, true)).reportPath !== null;
+  };
+  return prunePractice(ctx.stateDir, nowMs, { tmpRoot: ctx.environment.tmpRoot, prepareReport });
 }
 async function publishPracticeReport(ctx, built, write) {
   if (built === null) return { status: "missing", reportPath: null };
@@ -22123,44 +22166,37 @@ async function practiceLink(ctx, save) {
     ...groups.filter((group) => fresh(group.createdAt) || index.exams.some((exam) => groupOf(exam.planId) === group.groupId && live(exam))).map((group) => ({ id: group.groupId, at: group.createdAt })),
     ...index.exams.filter((exam) => groupOf(exam.planId) === void 0 && live(exam)).map((exam) => ({ id: exam.examId, at: exam.createdAt }))
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : -1));
-  if (candidates.length === 0) return null;
-  const settings = await settingsProblems(ctx, candidates[0].id);
-  const first = async () => {
-    for (const candidate of candidates) {
-      const built = await buildPracticeReport(ctx, candidate.id, settings);
-      if (built !== null) return laterUnread(index, candidate.at) ? null : built;
-    }
-    return null;
-  };
-  if (!save) {
-    const built = await first();
-    return built === null ? null : { href: null, html: built.html };
-  }
-  const order = await takeReportLock(ctx.stateDir);
-  try {
-    const lock = await takePracticeLock(ctx.stateDir);
-    if (lock === null) return null;
-    let built;
+  for (const candidate of candidates) {
+    const settings = await settingsProblems(ctx, [candidate.id]);
+    const order = save ? await takeReportLock(ctx.stateDir) : null;
     try {
-      built = await first();
+      const lock = save ? await takePracticeLock(ctx.stateDir) : null;
+      if (save && lock === null) return null;
+      let built;
+      try {
+        built = await buildPracticeReport(ctx, candidate.id, settings);
+      } finally {
+        await lock?.release();
+      }
+      if (built === null) continue;
+      if (laterUnread(index, candidate.at)) return null;
+      if (!save) return { href: null, html: built.html };
+      const href = built.group ? `../practice/groups/${encodeURIComponent(built.groupId)}/report.html` : `../practice/views/${encodeURIComponent(built.groupId)}.html`;
+      try {
+        if (order === null || !await order.held()) throw new Error("report_unwritten");
+        await mkdir12(dirname16(built.reportPath), { recursive: true });
+        await ctx.hooks?.beforeReportPublish?.();
+        await writeDurable(built.reportPath, built.html);
+      } catch {
+        const kept = await lstat10(built.reportPath).then((info) => info.isFile(), () => false);
+        return kept ? { href, html: built.html } : null;
+      }
+      return { href, html: built.html };
     } finally {
-      await lock.release();
+      await order?.release();
     }
-    if (built === null) return null;
-    const href = built.group ? `../practice/groups/${encodeURIComponent(built.groupId)}/report.html` : `../practice/views/${encodeURIComponent(built.groupId)}.html`;
-    try {
-      if (order === null || !await order.held()) throw new Error("report_unwritten");
-      await mkdir12(dirname16(built.reportPath), { recursive: true });
-      await ctx.hooks?.beforeReportPublish?.();
-      await writeDurable(built.reportPath, built.html);
-    } catch {
-      const kept = await lstat10(built.reportPath).then((info) => info.isFile(), () => false);
-      return kept ? { href, html: built.html } : null;
-    }
-    return { href, html: built.html };
-  } finally {
-    await order?.release();
   }
+  return null;
 }
 function readFlags(rest, valued, switches, positional) {
   const values = /* @__PURE__ */ new Map();
@@ -22223,7 +22259,7 @@ function practiceArgs(rest) {
 }
 async function runPractice(args, ctx) {
   try {
-    if (args.sub === "plan" || args.sub === "start" || args.sub === "status" || args.sub === "result") await prunePractice(ctx.stateDir, ctx.nowMs(), { tmpRoot: ctx.tmpdir, prepareReport: (id) => prepareReport(ctx, id) }).catch(() => null);
+    if (args.sub === "plan" || args.sub === "start" || args.sub === "status" || args.sub === "result") await prunePracticeData(ctx).catch(() => null);
     switch (args.sub) {
       case "studio": {
         const directory = join46(practiceDir(ctx.stateDir), "studio");
@@ -23722,13 +23758,13 @@ async function cleanReports(path, boundary) {
   }
   return { removed, kept };
 }
-async function cleanEntry(dir, boundary, spec, level, report, nowMs) {
+async function cleanEntry(dir, boundary, spec, level, report, options) {
   const path = join52(dir, spec.name);
   const info = await lstatOrNull(path);
   if (info === null) return;
   if (spec.name === "practice" && !info.isSymbolicLink()) {
     if (level === "clean") {
-      const pruned = await prunePractice(dir, nowMs, { prepareReport: (id) => prepareStoredReport(dir, nowMs, id) });
+      const pruned = await prunePracticeData({ stateDir: dir, nowMs: () => options.nowMs ?? Date.now(), environment: options.environment });
       report.practice = { status: pruned.status };
       report.failed.push(...pruned.failed.map(({ name, code }) => ({ name: `practice/${name}`, code })));
       const size2 = await treeSize(path);
@@ -23760,7 +23796,7 @@ async function cleanEntry(dir, boundary, spec, level, report, nowMs) {
   const size = await treeSize(path);
   report.kept.push({ name: spec.name, files: size.files, bytes: size.bytes });
 }
-async function clean(dir, level, nowMs = Date.now()) {
+async function clean(dir, level, options) {
   const report = { dir, level, link: false, removed: [], kept: [], unlinked: [], skipped: [], failed: [] };
   const dirInfo = await lstatOrNull(dir);
   if (dirInfo === null) return report;
@@ -23771,7 +23807,7 @@ async function clean(dir, level, nowMs = Date.now()) {
   }
   for (const spec of STATE_ENTRIES) {
     try {
-      await cleanEntry(dir, boundary, spec, level, report, nowMs);
+      await cleanEntry(dir, boundary, spec, level, report, options);
     } catch (error) {
       report.failed.push({ name: spec.name, code: error.code ?? "unknown" });
     }
@@ -23925,6 +23961,13 @@ function tuneRunArgs(command2, rest) {
   if (command2 === "apply" && items.length === 0 || command2 === "verify" && items.length > 0) return null;
   return { lang, rescan, id, items };
 }
+var practiceEnvironment = (context) => ({
+  env: context.env,
+  homedir: context.homedir,
+  platform: context.platform ?? process.platform,
+  osRelease: context.practice?.osRelease ?? release2(),
+  tmpRoot: context.tmpdir ?? tmpdir8()
+});
 async function run(command2, rest, context) {
   if (command2 === "doctor") {
     printJson(
@@ -23943,7 +23986,7 @@ async function run(command2, rest, context) {
     return 0;
   }
   if (command2 === "clean" && (rest.length === 0 || rest.length === 1 && rest[0] === "--all")) {
-    printJson(await clean(stateDir(context.homedir), rest[0] === "--all" ? "all" : "clean", context.clock?.nowMs ?? Date.now()));
+    printJson(await clean(stateDir(context.homedir), rest[0] === "--all" ? "all" : "clean", { environment: practiceEnvironment(context), nowMs: context.clock?.nowMs }));
     return 0;
   }
   if (command2 === "badge") {
@@ -24055,12 +24098,10 @@ async function run(command2, rest, context) {
       process.stderr.write("Unknown or invalid practice command.\n");
       return 64;
     }
-    const platform = context.platform ?? process.platform;
     const lang = "lang" in args2 ? pickLang(args2.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale) : "en";
-    const { cwd, osRelease, ...hooks } = context.practice ?? {};
+    const { cwd, osRelease: _, ...hooks } = context.practice ?? {};
     const outcome = await runPractice(args2, {
-      // 설정 지문이 응시·정책 조회 폴더와 같은 임시 폴더를 보게 한다
-      environment: { env: context.env, homedir: context.homedir, platform, osRelease: osRelease ?? release2(), tmpRoot: context.tmpdir ?? tmpdir8() },
+      environment: practiceEnvironment(context),
       stateDir: stateDir(context.homedir),
       tmpdir: context.tmpdir ?? tmpdir8(),
       nowMs: () => context.clock?.nowMs ?? Date.now(),

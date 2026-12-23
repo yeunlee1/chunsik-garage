@@ -8,7 +8,7 @@ import { main } from "../../src/cli.ts";
 import { requestPublic } from "../../src/practice/public.ts";
 import { MARKER_DIR, REPORT_FILE, SUITE } from "../../src/practice/suite.ts";
 import { variantOf, writerEvidence } from "../../src/practice/supervisor.ts";
-import { FIXTURE_DIR, LEGACY_MODES, loadLegacyFixture, runLegacyMode, type LegacyMode, type LegacyModules } from "../helpers/practice-legacy.ts";
+import { FIXTURE_DIR, LEGACY_MODES, legacyHarness, loadLegacyFixture, runLegacyMode, T1, type LegacyMode, type LegacyModules } from "../helpers/practice-legacy.ts";
 import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
 
 const current = { main, requestPublic, MARKER_DIR, REPORT_FILE, SUITE, variantOf } as unknown as LegacyModules;
@@ -32,15 +32,15 @@ function withExpiredStatus(mode: LegacyMode): Record<string, unknown> {
   return { ...expected[mode], [key]: { ...answer, body: { ...answer.body, text } } };
 }
 
-/** 감독자가 없이 멈춘 예약(L)의 조회. 0.7.0은 예약이라고만 했고, 지금은 멈췄다고 알리고 이어 가는 명령과 취소 명령을 더한다 */
+/** 감독자가 없이 멈춘 예약(L)의 조회. 0.7.0은 예약이라고만 했고, 지금은 멈췄다고 알리고 취소 명령을 더한다. 다른 홈의 경로로 계획한 시료라 지금 설정과 달라서(stale) 이어 가는 명령은 없다 */
 function withStopped(mode: LegacyMode, base: Record<string, unknown>): Record<string, unknown> {
   if (mode !== "read" && mode !== "damaged") return base;
-  const next = { resume: "practice start --plan L.plan --confirm", cancel: "practice cancel L.exam" };
+  const stopped = { reason: "stale", next: { cancel: "practice cancel L.exam" } };
   const answers = ["L.exam status ko", "L.exam result ko", "L.exam result en"].map((key) => {
     const answer = base[key] as { body: { text?: string; phase: string } };
     expect(answer.body.phase).toBe("reserved");
     const text = answer.body.text?.replace(/예약$/, "감독 프로그램 멈춤");
-    return [key, { ...answer, body: { ...answer.body, ...(text === undefined ? {} : { text }), next } }];
+    return [key, { ...answer, body: { ...answer.body, ...(text === undefined ? {} : { text }), ...stopped } }];
   });
   return { ...base, ...Object.fromEntries(answers) };
 }
@@ -85,6 +85,21 @@ describe("0.7.0 실전 시험 기록 호환", () => {
       }
     }, 60_000);
   }
+
+  it("멈춘 예약을 이어 가는 명령은 부르면 이어질 때만 보인다. 이 홈의 설정으로 계획한 것이면 이어지고, 다른 홈의 것이면 시작이 되지 않는다", async () => {
+    for (const [rewrite, next, start] of [[true, ["resume", "cancel"], "started"], [false, ["cancel"], "consent_required"]] as const) {
+      const home = await makeTemp("aq-practice-legacy-");
+      try {
+        const ids = await loadLegacyFixture(home, { rewrite });
+        const { context, run } = legacyHarness(current, home);
+        const ask = async (...args: string[]) => (await run(["practice", ...args], context(T1 + 60_000))).body as { status: string; next: object };
+        const seen = await ask("status", ids["L.exam"]!);
+        expect([Object.keys(seen.next), (await ask("start", "--plan", ids["L.plan"]!, "--confirm")).status]).toEqual([next, start]);
+      } finally {
+        await removeTemp(home);
+      }
+    }
+  }, 60_000);
 
   it("31일·91일 정리가 따로 남긴 작성자 종료 증거는 같은 회차의 정리 전 문항 기록에서 모은 것과 같다", async () => {
     // 정리 전(시료 그대로)의 증거를 지금 코드로 모은다. 이 시료의 B·C는 작성자가 모두 끝나 증거가 빈 목록이라, 여기서는 파일이 그 회차의 것으로 읽히는지를 본다

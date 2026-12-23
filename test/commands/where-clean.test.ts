@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main } from "../../src/cli.ts";
 import { clean } from "../../src/commands/clean.ts";
 import { where } from "../../src/commands/where.ts";
+import { emptyPc } from "../helpers/empty-pc.ts";
 import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 let root: string;
@@ -68,7 +69,7 @@ describe("aq where", () => {
 describe("aq clean", () => {
   it("clean은 캐시를 지우고 결과 폴더에서 가장 최근 점검의 결과만 남긴다. 이력과 상태는 남긴다", async () => {
     await fill();
-    const report = await clean(dir, "clean");
+    const report = await clean(dir, "clean", { environment: emptyPc(root) });
     expect(await exists(join(dir, "cache"))).toBe(false);
     expect((await readdir(join(dir, "reports"))).sort()).toEqual(["20261113-010203.html", "20261113-010203.json"]);
     expect(await exists(join(dir, "state.json"))).toBe(true);
@@ -84,7 +85,7 @@ describe("aq clean", () => {
 
   it("--all은 이 도구가 두는 것을 모두 지우고 다른 이름은 남긴다", async () => {
     await fill();
-    const report = await clean(dir, "all");
+    const report = await clean(dir, "all", { environment: emptyPc(root) });
     expect((await readdir(dir)).sort()).toEqual(["someone-else.txt"]);
     expect(report.removed.map((r) => r.name)).toEqual(["cache", "reports", "history.jsonl", "state.json", "notified", "tune", "badge.svg"]);
   });
@@ -94,7 +95,7 @@ describe("aq clean", () => {
     await put(join(outside, "precious.txt"), "do not delete");
     await put(join(dir, "cache", "real.json"), "1");
     await linkDir(outside, join(dir, "cache", "linked"));
-    await clean(dir, "clean");
+    await clean(dir, "clean", { environment: emptyPc(root) });
     expect(await exists(join(dir, "cache"))).toBe(false);
     expect(await exists(join(outside, "precious.txt"))).toBe(true);
   });
@@ -104,7 +105,7 @@ describe("aq clean", () => {
     await put(join(outside, "job.json"), "{}");
     await put(join(dir, "state.json"), "{}");
     await linkDir(outside, join(dir, "tune"));
-    const report = await clean(dir, "all");
+    const report = await clean(dir, "all", { environment: emptyPc(root) });
     expect(report.unlinked).toEqual(["tune"]);
     expect(await exists(join(outside, "job.json"))).toBe(true);
     expect(await exists(join(dir, "tune"))).toBe(false);
@@ -114,7 +115,7 @@ describe("aq clean", () => {
     const outside = join(root, "outside-reports");
     await put(join(outside, "20261101-090000.json"), "old");
     await linkDir(outside, join(dir, "reports"));
-    const report = await clean(dir, "clean");
+    const report = await clean(dir, "clean", { environment: emptyPc(root) });
     expect(report.skipped).toEqual(["reports"]);
     expect(await exists(join(outside, "20261101-090000.json"))).toBe(true);
   });
@@ -124,7 +125,7 @@ describe("aq clean", () => {
     await put(join(outside, "keep.txt"), "keep");
     await put(join(dir, "reports", "20261113-010203.json"), "x");
     await linkDir(outside, join(dir, "reports", "shared"));
-    await clean(dir, "all");
+    await clean(dir, "all", { environment: emptyPc(root) });
     expect(await exists(join(dir, "reports"))).toBe(false);
     expect(await exists(join(outside, "keep.txt"))).toBe(true);
   });
@@ -133,14 +134,14 @@ describe("aq clean", () => {
     const outside = join(root, "elsewhere");
     await put(join(outside, "cache", "a.json"), "1");
     await linkDir(outside, dir);
-    const report = await clean(dir, "all");
+    const report = await clean(dir, "all", { environment: emptyPc(root) });
     expect(report.link).toBe(true);
     expect(report.removed).toEqual([]);
     expect(await exists(join(outside, "cache", "a.json"))).toBe(true);
   });
 
   it("상태 폴더가 없으면 지운 것이 없다", async () => {
-    expect(await clean(dir, "all")).toEqual({ dir, level: "all", link: false, removed: [], kept: [], unlinked: [], skipped: [], failed: [] });
+    expect(await clean(dir, "all", { environment: emptyPc(root) })).toEqual({ dir, level: "all", link: false, removed: [], kept: [], unlinked: [], skipped: [], failed: [] });
   });
 });
 

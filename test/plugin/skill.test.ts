@@ -377,6 +377,9 @@ describe("알림 표", () => {
     expect(cleaning).toMatch(/`practice\.status` is `active`, and `practice\.id` is that exam\..*Without `practice\.id`, an exam record could not be read/);
     const practice = section("## 13. Practical exam (pilot)");
     expect(practice).toMatch(/If a status or result has `next`, the exam stopped before it ended, .*only when the user chooses, run `next\.resume` .*`next\.cancel` to end the exam\./);
+    // 이어 가는 명령이 없는 것은 되돌리면 다시 나오는 것(설정)과 끝내는 것뿐인 것을 가른다
+    expect(practice).toMatch(/Without `next\.resume`, the exam cannot go on now\. The reason `stale` means the settings changed since the plan, .*After the user changes them back, look again: `next\.resume` is listed again\. .*With any other `reason`, .*or with none, .*ending it is the only choice\. If going on returns `consent_required` or `unsupported`, .*so look again\./);
+    expect(practice).toMatch(/A cancel command on a tool that has not started frees the place it holds/);
     expect(practice).toMatch(/`waitingFor` is the other exam a tool waits for; look at that one with the status command too/);
     expect(practice).toMatch(/`busy` means another exam on this PC has not ended, .*look at that exam \(`examId`\) with the status command/);
   });

@@ -3,15 +3,16 @@ import { existsSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { clean } from "../../src/commands/clean.ts";
+import { clean as cleanState } from "../../src/commands/clean.ts";
 import { runPracticeResult, runPracticeStatus, writeGroupReport } from "../../src/commands/practice.ts";
 import { createGroup, groupDir, groupReportPath, loadGroup, newGroupId } from "../../src/practice/group.ts";
 import { cleanAllPractice, prunePractice } from "../../src/practice/retention.ts";
 import { approvePlan, createPlan, examDir, loadExam, loadPlan, planPath, practiceDir, RecordUnread, saveItem, startExam, startLinkPath, updateExam } from "../../src/practice/state.ts";
 import { MARKER_DIR } from "../../src/practice/suite.ts";
 import { EXAM_RULES_VERSION, SUITE_VERSION, type ExamRecord, type PlanConditions, type PracticeItemKey } from "../../src/practice/types.ts";
-import { stateDir as stateDirOf } from "../../src/state/folder.ts";
+import { stateDir as stateDirOf, type CleanLevel } from "../../src/state/folder.ts";
 import { waitingUpTo } from "../../src/state/held.ts";
+import { emptyPc } from "../helpers/empty-pc.ts";
 import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -56,6 +57,9 @@ afterEach(async () => {
   vi.mocked(fsp.readdir).mockImplementation(actual.readdir);
   await removeTemp(root);
 });
+
+/** 정리 명령. 이 시험의 임시 폴더를 이 PC로 본다 */
+const clean = (where: string, level: CleanLevel, nowMs?: number) => cleanState(where, level, { environment: emptyPc(root), nowMs });
 
 const DAY = 86_400_000;
 const T = Date.parse("2026-12-01T09:00:00.000Z");
@@ -117,7 +121,7 @@ async function leftover(examId: string, writerPid = 999_999_996): Promise<{ tmpR
   return { tmpRoot, folder };
 }
 
-const at = (nowMs: number) => ({ stateDir: dir, lang: "ko" as const, nowMs: () => nowMs });
+const at = (nowMs: number) => ({ stateDir: dir, lang: "ko" as const, nowMs: () => nowMs, environment: emptyPc(root) });
 const rowOf = async (groupId: string, nowMs: number) => (await writeGroupReport(at(nowMs), groupId, false) as { rows?: { phase: string; total: number | null; progress: unknown }[] }).rows?.[0];
 
 describe("지우지 못한 만료 자료", () => {
@@ -398,7 +402,8 @@ describe("지금 읽지 못한 기록", () => {
     await expect(runPracticeStatus(at(T + 91 * DAY), examId)).rejects.toBeInstanceOf(RecordUnread);
     sealed = [];
     expect((await clean(dir, "clean", T + 91 * DAY)).failed).toEqual([]);
-    expect(await rowOf(groupId, T + 91 * DAY)).toMatchObject({ phase: "reserved", reason: "supervisor_stopped" });
+    // 이 시험의 PC에는 응시할 프로그램이 없다
+    expect(await rowOf(groupId, T + 91 * DAY)).toMatchObject({ phase: "reserved", reason: "claude_not_found" });
     // 시작 연결까지 잃었으면 접수의 행에 적힌 번호로 안다
     sealed = [join(examId, "exam.json")];
     await fsp.rm(startLinkPath(dir, planId));

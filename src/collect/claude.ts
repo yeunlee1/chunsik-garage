@@ -54,6 +54,10 @@ export interface ClaudeCollectResult {
   read: ClaudeReadStats;
   visibleFrom: LocalDate | null;
   overlappingSessions: number;
+  /** 기록에서 안 작업 폴더 모두. 응답이 없는 세션과 하위 세션의 것도 든다(정비의 확인이 본다, 설계 16.7) */
+  folders: string[];
+  /** 읽지 못해 작업 폴더를 모르는 주 세션의 기록 파일과, 목록을 읽지 못해 그런 기록이 있을 수 있는 폴더. 그 프로젝트의 설정은 보지 못했다 */
+  unplaced: string[];
   /** 2교시 시험 기록을 가른 결과. examSkills는 문항(originEntryKey)마다 그 시험 세션에서 사용 신호가 있었던 스킬 이름이다(전역 집계의 바뀐 시각을 그 문항의 몫으로 가를 근거) */
   practice?: { excluded: number; uncertain: boolean; examSkills?: Record<string, string[]> };
 }
@@ -64,6 +68,13 @@ export const CLAUDE_PARSER_ID = `claude-code@${CLAUDE_PARSER_VERSION}`;
 export function unreadableCount(read: ClaudeReadStats): number {
   return read.unreadableFiles.length + read.unreadableDirs.length;
 }
+
+/** 다 읽지 못한(partial) 기록이나 풀지 못한 줄이 있는 기록에서 작업 폴더가 나오지 않았다. 읽지 못한 곳에 적혀 있었을 수 있다. 하위 세션의 작업 폴더는 사람이 고른 것이 아니라 보지 않는다 */
+export const hidesFolder = ({ kind, cwd, missing }: SessionSummary, partial: boolean): boolean =>
+  kind === "main" && cwd === null && (partial || missing.brokenLines + missing.tooLongLines + missing.tailFragments > 0);
+
+const foldersOf = (summaries: readonly SessionSummary[]): string[] => summaries.flatMap(({ cwd }) => (cwd === null ? [] : [cwd]));
+const inSubagents = (path: string): boolean => basename(path) === "subagents" || basename(dirname(path)) === "subagents";
 
 /** 끝난 시험 기록이 이만큼보다 늦게 바뀌었으면 끝난 뒤 이어 쓴 것으로 본다(Codex 수집과 같다) */
 const MIXED_MARGIN_MS = 10_000;
@@ -296,6 +307,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
     summaries.push(summary);
   };
   const unreadableFiles = [...list.unreadableFiles];
+  const unplaced = [...list.unreadableDirs, ...list.unreadableFiles].filter((path) => !inSubagents(path));
   let unreadableFileBytes = 0;
   let bytes = 0;
   let fromCache = 0;
@@ -326,6 +338,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
             bytes += hit.bytesRead;
             fromCache++;
             if (mostlyBroken(hit.summary)) markUnreadable(file.path, file.size);
+            if (hidesFolder(hit.summary, false)) unplaced.push(file.path);
             continue;
           }
         }
@@ -355,6 +368,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
         bytes += outcome.bytesRead;
         // 읽는 동안 줄어 연 크기까지 읽지 못했으면 앞부분만 읽은 것이라 읽지 못한 파일로도 센다(관측이 빠짐없다고 하지 않게)
         if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
+        if (hidesFolder(summary, outcome.endedEarly)) unplaced.push(file.path);
       }
       if (outcome.inProgress) {
         if (!examRecord) inProgress++;
@@ -370,6 +384,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
       }
     } catch {
       markUnreadable(file.path, file.size);
+      if (file.kind === "main") unplaced.push(file.path);
     }
   }
 
@@ -393,6 +408,8 @@ export async function collectFromList(home: string, list: FileList, options: Col
     },
     visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]!),
     overlappingSessions: overlappingSessions(summaries),
+    folders: foldersOf(summaries),
+    unplaced,
     ...(exam === undefined ? {} : { practice: { excluded: examFiles, uncertain: false } }),
   };
 }

@@ -505,8 +505,8 @@ async function claim(path) {
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
-  const at = await stat(path).then(({ mtimeMs }) => mtimeMs, () => Date.now());
-  if (Math.abs(Date.now() - at) > STALE_MS) await unlink(path).catch(() => void 0);
+  const at2 = await stat(path).then(({ mtimeMs }) => mtimeMs, () => Date.now());
+  if (Math.abs(Date.now() - at2) > STALE_MS) await unlink(path).catch(() => void 0);
   return false;
 }
 var inTurn = (stateDir2, act) => orBusy(async () => {
@@ -1033,9 +1033,9 @@ function uniqueContentBytes(files, known6 = /* @__PURE__ */ new Set()) {
     const runs = wordRuns(words2);
     const copied = /* @__PURE__ */ new Set();
     for (const [start, run2] of runs.entries()) {
-      if (known6.has(run2) || before.has(run2)) for (let at = start; at < start + COPIED_WORDS; at++) copied.add(at);
+      if (known6.has(run2) || before.has(run2)) for (let at2 = start; at2 < start + COPIED_WORDS; at2++) copied.add(at2);
     }
-    for (const [at, word] of words2.entries()) if (!copied.has(at)) sum2 += word.bytes;
+    for (const [at2, word] of words2.entries()) if (!copied.has(at2)) sum2 += word.bytes;
     for (const run2 of runs) before.add(run2);
   }
   return sum2;
@@ -1122,9 +1122,9 @@ function countedProblems(tools2) {
   for (const tool of tools2) {
     for (const problem of tool.setup.problems) {
       if (problem.owner !== "user") continue;
-      const at = problem.realPath ?? problem.path;
-      if (seen.has(at)) continue;
-      seen.add(at);
+      const at2 = problem.realPath ?? problem.path;
+      if (seen.has(at2)) continue;
+      seen.add(at2);
       counted.push({ tool: tool.tool, kind: problem.kind, place: problem.place });
     }
   }
@@ -2798,15 +2798,15 @@ function reasonOf(copy2, reason, lang) {
   return { word: own?.word ?? common.word, text: own?.text ?? common.text };
 }
 function measured(kind, value, copy2, places) {
-  const shown2 = formatValue(kind, value, places);
-  return { value: shown2, unit: fill(copy2.unit, { value: shown2 === "1" ? 1 : 0 }) };
+  const shown3 = formatValue(kind, value, places);
+  return { value: shown3, unit: fill(copy2.unit, { value: shown3 === "1" ? 1 : 0 }) };
 }
 function toolLine(kind, places, value, copy2, lang) {
   const tool = TOOL_NAMES[value.tool][lang];
   const evidence = fillEvidence(copy2.evidence, value.evidence);
   if (value.status === "scored") {
-    const shown2 = measured(kind, value.value, copy2, places);
-    return fill(TOOL_LINE[lang].measured, { tool, value: joinValue(shown2.value, shown2.unit, lang), evidence });
+    const shown3 = measured(kind, value.value, copy2, places);
+    return fill(TOOL_LINE[lang].measured, { tool, value: joinValue(shown3.value, shown3.unit, lang), evidence });
   }
   return fill(TOOL_LINE[lang].unmeasured, { tool, reason: reasonOf(copy2, value.reason, lang).word, evidence });
 }
@@ -2815,7 +2815,7 @@ function reasonEvidence(finding) {
   return finding.tools.find((value) => value.reason === finding.reason)?.evidence ?? {};
 }
 var candidateSources = (finding) => finding.tools.filter((value) => value.status === "unmeasured" && value.candidates.length > 0 && (value.reason === "too_little" || value.reason === "watching"));
-function description(finding, copy2, details, lang, shown2) {
+function description(finding, copy2, details, lang, shown3) {
   if (finding.category === "strength" || finding.category === "average") return copy2.why;
   if (finding.category === "unmeasured") return fillEvidence(reasonOf(copy2, finding.reason, lang).text, reasonEvidence(finding));
   const sources = candidateSources(finding);
@@ -2829,7 +2829,7 @@ function description(finding, copy2, details, lang, shown2) {
   const others = sources.map((value) => fillEvidence(OTHER_TOOL_COPY[value.reason][lang], value.evidence, { tool: TOOL_NAMES[value.tool][lang], candidates: value.candidates.length }));
   const named2 = finding.ruleId === "S2" ? unguardedTools(details.safeguards).map((tool) => TOOL_NAMES[tool][lang]).join(SUMMARY_COPY[lang].toolJoin) : "";
   const problem = named2 !== "" && copy2.problemNamed !== void 0 ? copy2.problemNamed : copy2.problem;
-  return [fill(problem, { value: joinValue(shown2.value, shown2.unit, lang), tools: named2 }), ...others].join(" ");
+  return [fill(problem, { value: joinValue(shown3.value, shown3.unit, lang), tools: named2 }), ...others].join(" ");
 }
 function safeguardCondition(safeguard, copy2) {
   const { guardHook, permissionChecks } = safeguard;
@@ -2889,13 +2889,13 @@ function unjudgedNotes(servers, lang) {
 }
 function ruleValueText(ruleId, value, lang) {
   const spec = ruleSpec(ruleId);
-  const shown2 = measured(spec.kind, value, RULE_COPY[ruleId][lang], rulePlaces(spec));
-  return joinValue(shown2.value, shown2.unit, lang);
+  const shown3 = measured(spec.kind, value, RULE_COPY[ruleId][lang], rulePlaces(spec));
+  return joinValue(shown3.value, shown3.unit, lang);
 }
 function findingText(finding, details, lang) {
   const copy2 = RULE_COPY[finding.ruleId][lang];
   const places = rulePlaces(ruleSpec(finding.ruleId));
-  const shown2 = finding.status === "scored" ? measured(finding.kind, finding.value, copy2, places) : null;
+  const shown3 = finding.status === "scored" ? measured(finding.kind, finding.value, copy2, places) : null;
   const method = [copy2.method];
   if (ruleSpec(finding.ruleId).unit === "merged") method.push(fillEvidence(copy2.evidence, finding.evidence));
   for (const value of finding.tools) method.push(toolLine(finding.kind, places, value, copy2, lang));
@@ -2904,10 +2904,10 @@ function findingText(finding, details, lang) {
   return {
     name: copy2.name,
     title: finding.category === "strength" ? copy2.good : finding.category === "repair" ? copy2.fix : copy2.name,
-    value: shown2?.value ?? null,
-    unit: shown2?.unit ?? null,
+    value: shown3?.value ?? null,
+    unit: shown3?.unit ?? null,
     reason: finding.status === "unmeasured" ? reasonOf(copy2, finding.reason, lang).word : null,
-    description: description(finding, copy2, details, lang, shown2),
+    description: description(finding, copy2, details, lang, shown3),
     prescription: finding.category === "average" || finding.category === "repair" ? prescriptionOf(finding, copy2, details) : null,
     method,
     notes: finding.ruleId === "E6" ? unjudgedNotes(details.unjudgedServers, lang) : []
@@ -3350,13 +3350,13 @@ function hintSetup(tool, input) {
       rootOf: new Map(setup2.projects.map((project) => [project.normRoot, project.root]))
     };
   }
-  const rootOf = new Map(input.projects.map((project) => [project.normRoot, project.root]));
+  const rootOf2 = new Map(input.projects.map((project) => [project.normRoot, project.root]));
   const { setup } = tool;
   return {
     globalInstructions: setup.globalInstructions,
     globalMentions: setup.globalMentions,
-    projects: setup.projects.filter((project) => project.scanned).map((project) => ({ root: rootOf.get(project.normRoot) ?? project.normRoot, instructions: project.instructions })),
-    rootOf
+    projects: setup.projects.filter((project) => project.scanned).map((project) => ({ root: rootOf2.get(project.normRoot) ?? project.normRoot, instructions: project.instructions })),
+    rootOf: rootOf2
   };
 }
 function toolHints(tool, setup) {
@@ -3470,10 +3470,10 @@ function unscoredProblems(tool, problems) {
 }
 function codexSetupNotices(setup, projects) {
   const notices2 = [];
-  const rootOf = new Map(projects.map((project) => [project.normRoot, project.root]));
+  const rootOf2 = new Map(projects.map((project) => [project.normRoot, project.root]));
   const unreadable = [
     ["codex_config", unread2(setup.config), []],
-    ["codex_project_config", false, setup.projects.filter((project) => project.trust === "trusted" && unread2(project.configStatus)).map((project) => rootOf.get(project.normRoot) ?? project.normRoot)],
+    ["codex_project_config", false, setup.projects.filter((project) => project.trust === "trusted" && unread2(project.configStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
     ["skill_dirs", false, setup.unreadableDirs],
     ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
     ["skill_files", false, setup.skills.filter((skill) => !skill.readable).map((skill) => skill.path)]
@@ -3496,11 +3496,11 @@ function codexSetupNotices(setup, projects) {
 }
 function geminiSetupNotices(setup, projects) {
   const notices2 = [];
-  const rootOf = new Map(projects.map((project) => [project.normRoot, project.root]));
+  const rootOf2 = new Map(projects.map((project) => [project.normRoot, project.root]));
   const unreadable = [
     ["user_settings", unread2(setup.settings), []],
     ["managed_settings", false, setup.managedParts.filter((part) => unread2(part.status)).map((part) => part.path)],
-    ["project_settings", false, setup.projects.filter((project) => project.trusted && unread2(project.settingsStatus)).map((project) => rootOf.get(project.normRoot) ?? project.normRoot)],
+    ["project_settings", false, setup.projects.filter((project) => project.trusted && unread2(project.settingsStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
     ["gemini_trusted_folders", setup.folderTrust && unread2(setup.trustedFolders), []],
     ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])]
   ];
@@ -4202,8 +4202,8 @@ var REPORT_COPY = {
   partialReadUnknown: { en: "Only part of the {tool} records could be read. How much could not be read is unknown.", ko: "{tool} \uAE30\uB85D\uC744 \uC77C\uBD80\uB9CC \uC77D\uC5C8\uC2B5\uB2C8\uB2E4. \uC5BC\uB9C8\uB098 \uC77D\uC9C0 \uBABB\uD588\uB294\uC9C0\uB294 \uC54C \uC218 \uC5C6\uC2B5\uB2C8\uB2E4." },
   footCalc: { en: "Computed on this PC.", ko: "\uC774 PC\uC5D0\uC11C \uACC4\uC0B0\uD588\uC2B5\uB2C8\uB2E4." },
   footPromise: {
-    en: "The program and the report page make no network requests, except the practical exam steps you approve in its dialog boxes, which ask or run your usual Claude Code or Codex. What the program prints goes to the AI in your current session. For a checkup, that is the scores, the counts, the paths of the report and result files, and the names of what to fix, such as MCP servers that failed to connect and where API keys are written. For a tune-up, it is also the names of what to tune up, the paths of the settings files, and the keys and values it proposes to change. The values of API keys, your conversations, and the text of your instructions are not sent. If you ask for a deep checkup, the AI reads only the instruction files you pick.",
-    ko: "\uD504\uB85C\uADF8\uB7A8\uACFC \uACB0\uACFC \uD654\uBA74\uC740 \uB124\uD2B8\uC6CC\uD06C\uB85C \uC694\uCCAD\uC744 \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC2E4\uC804 \uC2DC\uD5D8\uB9CC \uD655\uC778\uCC3D\uC5D0\uC11C \uC2B9\uC778\uD55C \uB2E8\uACC4\uB9C8\uB2E4 \uD3C9\uC18C \uC4F0\uB294 Claude Code\uB098 Codex\uC5D0 \uBB3B\uAC70\uB098 \uADF8 \uB3C4\uAD6C\uB97C \uC2E4\uD589\uD569\uB2C8\uB2E4. \uD504\uB85C\uADF8\uB7A8\uC774 \uB0B4\uB193\uB294 \uAE00\uC740 \uC9C0\uAE08 \uC4F0\uB294 AI \uB300\uD654\uB85C \uC804\uD574\uC9D1\uB2C8\uB2E4. \uC810\uAC80\uC774\uBA74 \uC810\uC218\uC640 \uC9D1\uACC4, \uACB0\uACFC \uD654\uBA74\uACFC \uACB0\uACFC \uD30C\uC77C\uC758 \uACBD\uB85C, \uACE0\uCE60 \uB300\uC0C1\uC758 \uC774\uB984(\uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD55C \uC11C\uBC84, API \uD0A4\uAC00 \uC801\uD78C \uC790\uB9AC \uAC19\uC740 \uAC83)\uC785\uB2C8\uB2E4. \uC815\uBE44\uBA74 \uC815\uBE44\uD560 \uAC83\uC758 \uC774\uB984, \uC124\uC815 \uD30C\uC77C\uC758 \uACBD\uB85C, \uBC14\uAFC0 \uD56D\uBAA9\uACFC \uADF8 \uAC12\uB3C4 \uC804\uD574\uC9D1\uB2C8\uB2E4. API \uD0A4\uC758 \uAC12\uACFC \uB300\uD654 \uB0B4\uC6A9, \uC9C0\uCE68\uC758 \uAE00\uC740 \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC815\uBC00 \uC810\uAC80\uC744 \uC2DC\uD0A4\uBA74 \uACE0\uB978 \uC9C0\uCE68 \uD30C\uC77C\uB9CC AI\uAC00 \uC77D\uC2B5\uB2C8\uB2E4."
+    en: "The program and the report page make no network requests, except the practical exam steps you approve in its dialog boxes, which ask or run your usual Claude Code or Codex. What the program prints goes to the AI in your current session. For a checkup, that is the scores, the counts, the paths of the report and result files, and the names of what to fix, such as MCP servers that failed to connect and where API keys are written. For a tune-up, it is also the names of what to tune up, the paths of the settings files and of any records it could not read, and the keys and values it proposes to change. The values of API keys, your conversations, and the text of your instructions are not sent. If you ask for a deep checkup, the AI reads only the instruction files you pick.",
+    ko: "\uD504\uB85C\uADF8\uB7A8\uACFC \uACB0\uACFC \uD654\uBA74\uC740 \uB124\uD2B8\uC6CC\uD06C\uB85C \uC694\uCCAD\uC744 \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC2E4\uC804 \uC2DC\uD5D8\uB9CC \uD655\uC778\uCC3D\uC5D0\uC11C \uC2B9\uC778\uD55C \uB2E8\uACC4\uB9C8\uB2E4 \uD3C9\uC18C \uC4F0\uB294 Claude Code\uB098 Codex\uC5D0 \uBB3B\uAC70\uB098 \uADF8 \uB3C4\uAD6C\uB97C \uC2E4\uD589\uD569\uB2C8\uB2E4. \uD504\uB85C\uADF8\uB7A8\uC774 \uB0B4\uB193\uB294 \uAE00\uC740 \uC9C0\uAE08 \uC4F0\uB294 AI \uB300\uD654\uB85C \uC804\uD574\uC9D1\uB2C8\uB2E4. \uC810\uAC80\uC774\uBA74 \uC810\uC218\uC640 \uC9D1\uACC4, \uACB0\uACFC \uD654\uBA74\uACFC \uACB0\uACFC \uD30C\uC77C\uC758 \uACBD\uB85C, \uACE0\uCE60 \uB300\uC0C1\uC758 \uC774\uB984(\uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD55C \uC11C\uBC84, API \uD0A4\uAC00 \uC801\uD78C \uC790\uB9AC \uAC19\uC740 \uAC83)\uC785\uB2C8\uB2E4. \uC815\uBE44\uBA74 \uC815\uBE44\uD560 \uAC83\uC758 \uC774\uB984, \uC124\uC815 \uD30C\uC77C\uACFC \uC77D\uC9C0 \uBABB\uD55C \uAE30\uB85D\uC758 \uACBD\uB85C, \uBC14\uAFC0 \uD56D\uBAA9\uACFC \uADF8 \uAC12\uB3C4 \uC804\uD574\uC9D1\uB2C8\uB2E4. API \uD0A4\uC758 \uAC12\uACFC \uB300\uD654 \uB0B4\uC6A9, \uC9C0\uCE68\uC758 \uAE00\uC740 \uBCF4\uB0B4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC815\uBC00 \uC810\uAC80\uC744 \uC2DC\uD0A4\uBA74 \uACE0\uB978 \uC9C0\uCE68 \uD30C\uC77C\uB9CC AI\uAC00 \uC77D\uC2B5\uB2C8\uB2E4."
   },
   footNames: { en: "This file contains the names of your skills and project folders. Anyone you send the file to can see them. To share your result, use the card.", ko: "\uC774 \uD30C\uC77C\uC5D0\uB294 \uC2A4\uD0AC\uACFC \uD504\uB85C\uC81D\uD2B8 \uD3F4\uB354\uC758 \uC774\uB984\uC774 \uB4E4\uC5B4 \uC788\uC2B5\uB2C8\uB2E4. \uD30C\uC77C\uC9F8 \uBCF4\uB0B4\uBA74 \uADF8 \uC774\uB984\uB3C4 \uBCF4\uC785\uB2C8\uB2E4. \uACB0\uACFC\uB97C \uB098\uB20C \uB54C\uB294 \uCE74\uB4DC\uB97C \uC4F0\uC138\uC694." },
   cardBtn: { en: "Save as card", ko: "\uCE74\uB4DC\uB85C \uC800\uC7A5" },
@@ -5041,12 +5041,12 @@ function tools(view) {
   if (list.length === 0) return { chart: `<p class="empty">${both(REPORT_COPY.noTools)}</p>`, table: `<p class="empty">${both(REPORT_COPY.noTools)}</p>` };
   const width = (part, total) => Math.round(part / (total || 1) * 1e4) / 100;
   const row = (label, pick, format) => {
-    const shown2 = list.filter((tool) => pick(tool) !== null);
+    const shown3 = list.filter((tool) => pick(tool) !== null);
     const value = (tool) => pick(tool) ?? 0;
-    const total = shown2.reduce((sum2, tool) => sum2 + value(tool), 0);
-    if (shown2.length === 0) return "";
+    const total = shown3.reduce((sum2, tool) => sum2 + value(tool), 0);
+    if (shown3.length === 0) return "";
     return perLang(
-      (lang) => `<div class="t"><span>${esc(label[lang])}</span><b>${esc(format(total, lang))}</b><div class="splitbar" role="img" aria-label="${esc(shown2.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${format(value(tool), lang)}`).join(", "))}">${shown2.map((tool) => `<i style="width:${width(value(tool), total)}%;background:${TOOL_COLORS[tool.tool]}"></i>`).join("")}</div><div class="lg">${shown2.map((tool) => `<small><i class="sw" style="background:${TOOL_COLORS[tool.tool]}"></i>${esc(TOOL_NAMES[tool.tool][lang])} ${esc(format(value(tool), lang))}</small>`).join("")}</div></div>`
+      (lang) => `<div class="t"><span>${esc(label[lang])}</span><b>${esc(format(total, lang))}</b><div class="splitbar" role="img" aria-label="${esc(shown3.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${format(value(tool), lang)}`).join(", "))}">${shown3.map((tool) => `<i style="width:${width(value(tool), total)}%;background:${TOOL_COLORS[tool.tool]}"></i>`).join("")}</div><div class="lg">${shown3.map((tool) => `<small><i class="sw" style="background:${TOOL_COLORS[tool.tool]}"></i>${esc(TOOL_NAMES[tool.tool][lang])} ${esc(format(value(tool), lang))}</small>`).join("")}</div></div>`
     );
   };
   const chart = `<div class="tools">${row(REPORT_COPY.kMain, (tool) => tool.mainSessions, (count3) => groupDigits(count3))}${row(REPORT_COPY.kOut, (tool) => tool.outputTokens, shortTokens)}</div>`;
@@ -5951,8 +5951,8 @@ var inside = (path, base) => path === base || path.startsWith(base.endsWith("/")
 function unseenInUnreadablePlace(facts) {
   const unreadableDirs = facts.unreadableDirs.map((dir) => normalizePath(dir));
   const linkedRoots = facts.plugins.flatMap((plugin) => {
-    const shown2 = normalizePath(plugin.installPath);
-    return plugin.installRealPath === null || plugin.installRealPath === shown2 ? [] : [{ shown: shown2, real: plugin.installRealPath }];
+    const shown3 = normalizePath(plugin.installPath);
+    return plugin.installRealPath === null || plugin.installRealPath === shown3 ? [] : [{ shown: shown3, real: plugin.installRealPath }];
   });
   const unreadablePluginDirs = unreadableDirs.flatMap((dir) => [dir, ...linkedRoots.filter((root) => inside(dir, root.shown)).map((root) => `${root.real}${dir.slice(root.shown.length)}`)]);
   const userSkillsDir = normalizePath(join8(facts.home, "skills"));
@@ -6636,16 +6636,16 @@ var ResponseTable = class {
   }
   /** 아직 값이 없을 때만 채운다(모델·강도는 처음 값을 쓴다). */
   fillFirst(row, column, value) {
-    const at = row * NAME_WIDTH + (column === "model" ? MODEL : EFFORT);
-    if (value !== null && this.nameCells[at] === NONE) this.nameCells[at] = this.nameId(value);
+    const at2 = row * NAME_WIDTH + (column === "model" ? MODEL : EFFORT);
+    if (value !== null && this.nameCells[at2] === NONE) this.nameCells[at2] = this.nameId(value);
   }
   /** 귀속된 스킬을 마지막 값으로 바꾼다. 같은 이름이 여러 줄에 있으면 근거인지는 첫 줄의 것을 쓴다. 뒷줄은 이 응답이 낸 새 호출 뒤에 올 수 있다 */
   setSkill(row, value, proven) {
     if (value === null) return;
-    const at = row * NAME_WIDTH + SKILL;
+    const at2 = row * NAME_WIDTH + SKILL;
     const id = this.nameId(value);
-    if (this.nameCells[at] === id) return;
-    this.nameCells[at] = id;
+    if (this.nameCells[at2] === id) return;
+    this.nameCells[at2] = id;
     const flags = this.flagCells[row];
     this.flagCells[row] = proven ? flags | SKILL_PROVEN : flags & ~SKILL_PROVEN;
   }
@@ -7593,10 +7593,10 @@ function skillFilePlaces(command2) {
   if (!/skill\.md/i.test(command2)) return [];
   const places = /* @__PURE__ */ new Set();
   for (const match of command2.matchAll(SKILL_MD)) {
-    const at = match.index;
-    let from = at;
+    const at2 = match.index;
+    let from = at2;
     while (from > 0 && !PATH_STOP.test(command2[from - 1])) from--;
-    const token = command2.slice(from, at);
+    const token = command2.slice(from, at2);
     if (!/[\\/]$/.test(token)) continue;
     const parts = token.split(/[\\/]+/).filter((part) => part !== "");
     if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) continue;
@@ -7645,7 +7645,7 @@ function skillHeaderNames(text) {
       const form = skillNameForm2(name);
       if (form !== "") names2.add(form);
     }
-    const close = lines2.findIndex((other, at) => at > index && other.trim() === "---");
+    const close = lines2.findIndex((other, at2) => at2 > index && other.trim() === "---");
     if (close > index) index = close;
   }
   return [...names2].sort();
@@ -8708,9 +8708,9 @@ function mergeEvents(base, replace) {
 }
 async function readPluginInstall(group, markets) {
   const { id, installPath } = group;
-  const at = id.lastIndexOf("@");
-  const entryName = at === -1 ? id : id.slice(0, at);
-  const marketplace = at === -1 ? "" : id.slice(at + 1);
+  const at2 = id.lastIndexOf("@");
+  const entryName = at2 === -1 ? id : id.slice(0, at2);
+  const marketplace = at2 === -1 ? "" : id.slice(at2 + 1);
   const plugin = {
     id,
     entryName,
@@ -11320,7 +11320,7 @@ async function startExam(stateDir2, request, clock, options = {}) {
     throw error;
   }
 }
-async function cancelPlanExamLocked(stateDir2, planId, at, held, known6 = null) {
+async function cancelPlanExamLocked(stateDir2, planId, at2, held, known6 = null) {
   const linked = await readLink(stateDir2, planId);
   const examId = linked.status === "ok" ? linked.value.examId : known6;
   if (examId === null) return { state: linked.status === "broken" && linked.code !== DAMAGED ? "broken" : "none", examId };
@@ -11332,7 +11332,7 @@ async function cancelPlanExamLocked(stateDir2, planId, at, held, known6 = null) 
     if (exam.phase === "grading" || !ACTIVE_EXAM_PHASES.includes(exam.phase)) return { state: "finished", examId };
     if (exam.cancelRequestedAt === null) {
       if (!await held()) throw Object.assign(new Error("practice lock lost"), { code: "ELOCKLOST" });
-      await saveExam(stateDir2, { ...exam, cancelRequestedAt: at });
+      await saveExam(stateDir2, { ...exam, cancelRequestedAt: at2 });
     }
     return { state: "requested", examId };
   }
@@ -11340,7 +11340,7 @@ async function cancelPlanExamLocked(stateDir2, planId, at, held, known6 = null) 
   const plan = await readPlan(stateDir2, planId);
   if (plan.status !== "ok") return { state: "broken", examId };
   if (!await held()) throw Object.assign(new Error("practice lock lost"), { code: "ELOCKLOST" });
-  await saveExam(stateDir2, { ...reservation(plan.value, examId, { nowMs: Date.parse(at) }), phase: "cancelled", cancelRequestedAt: at, finishedAt: at, reason: "user_cancelled" });
+  await saveExam(stateDir2, { ...reservation(plan.value, examId, { nowMs: Date.parse(at2) }), phase: "cancelled", cancelRequestedAt: at2, finishedAt: at2, reason: "user_cancelled" });
   return { state: "closed", examId };
 }
 async function findReservation(stateDir2, examId) {
@@ -11352,13 +11352,13 @@ async function findReservation(stateDir2, examId) {
   if (code !== void 0 && code !== DAMAGED) throw new RecordUnread(code);
   return null;
 }
-async function cancelReservation(stateDir2, examId, at, options = {}) {
+async function cancelReservation(stateDir2, examId, at2, options = {}) {
   const lock = await takePracticeLock(stateDir2, options);
   if (lock === null) return "locked";
   try {
     const reserved = await findReservation(stateDir2, examId);
     if (reserved === null) return "missing";
-    return (await cancelPlanExamLocked(stateDir2, reserved.planId, at, lock.held)).state === "closed" ? "closed" : "missing";
+    return (await cancelPlanExamLocked(stateDir2, reserved.planId, at2, lock.held)).state === "closed" ? "closed" : "missing";
   } catch (error) {
     if (codeOf(error) === "ELOCKLOST") return "locked";
     throw error;
@@ -11384,7 +11384,7 @@ function reservation(plan, examId, clock) {
 var originsDir = (stateDir2) => join20(practiceDir(stateDir2), "origins");
 var originPath = (stateDir2, examId) => join20(originsDir(stateDir2), `${examId}.json`);
 var SNAPSHOT_STATUS = /* @__PURE__ */ new Set(["ok", "missing", "unparsable", "unreadable"]);
-var isTimes = (value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.entries(value).every(([key, at]) => /^[0-9a-f]{64}$/.test(key) && (at === null || isDateMs(at)));
+var isTimes = (value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.entries(value).every(([key, at2]) => /^[0-9a-f]{64}$/.test(key) && (at2 === null || isDateMs(at2)));
 var isSnapshot = (value) => {
   const snapshot = value;
   return typeof snapshot === "object" && snapshot !== null && SNAPSHOT_STATUS.has(snapshot.status) && isTimes(snapshot.skills) && isTimes(snapshot.plugins);
@@ -11516,8 +11516,8 @@ function escapeDecoder() {
           continue;
         }
         let code = 0;
-        for (let at = slash + 2; at < slash + 6; at++) {
-          const digit = hexValue(input[at]);
+        for (let at2 = slash + 2; at2 < slash + 6; at2++) {
+          const digit = hexValue(input[at2]);
           code = digit < 0 || code < 0 ? -1 : code * 16 + digit;
         }
         if (code < 0) {
@@ -11647,6 +11647,9 @@ var CLAUDE_PARSER_ID = `claude-code@${CLAUDE_PARSER_VERSION}`;
 function unreadableCount(read) {
   return read.unreadableFiles.length + read.unreadableDirs.length;
 }
+var hidesFolder = ({ kind, cwd, missing }, partial) => kind === "main" && cwd === null && (partial || missing.brokenLines + missing.tooLongLines + missing.tailFragments > 0);
+var foldersOf = (summaries) => summaries.flatMap(({ cwd }) => cwd === null ? [] : [cwd]);
+var inSubagents = (path) => basename5(path) === "subagents" || basename5(dirname5(path)) === "subagents";
 var MIXED_MARGIN_MS = 1e4;
 var REGISTER_MARGIN_MS = 6e4;
 var MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
@@ -11775,8 +11778,8 @@ async function collectClaude(options) {
   const workspaces = entries.map((entry) => entry.workspace);
   const since = /* @__PURE__ */ new Map();
   for (const entry of entries) {
-    const at = Date.parse(entry.registeredAt);
-    if (Number.isFinite(at)) since.set(entry.workspace, at);
+    const at2 = Date.parse(entry.registeredAt);
+    if (Number.isFinite(at2)) since.set(entry.workspace, at2);
   }
   const withWorkspace = entriesBy((entry) => entry.workspace);
   const withMarker = entriesBy((entry) => entry.marker);
@@ -11789,8 +11792,8 @@ async function collectClaude(options) {
   const byContent2 = async (summary, file) => {
     const root = workspaceOf(summary.cwd, workspaces);
     if (root !== null) {
-      const at = since.get(root);
-      const exam = at === void 0 || file.mtimeMs >= at - REGISTER_MARGIN_MS;
+      const at2 = since.get(root);
+      const exam = at2 === void 0 || file.mtimeMs >= at2 - REGISTER_MARGIN_MS;
       const names2 = exam ? signaledSkills(summary) : [];
       if (names2.length > 0) {
         const found2 = await findMarkers(file.path, file.size, markers);
@@ -11828,6 +11831,7 @@ async function collectFromList(home, list, options, exam) {
     summaries.push(summary);
   };
   const unreadableFiles = [...list.unreadableFiles];
+  const unplaced = [...list.unreadableDirs, ...list.unreadableFiles].filter((path) => !inSubagents(path));
   let unreadableFileBytes = 0;
   let bytes = 0;
   let fromCache = 0;
@@ -11857,6 +11861,7 @@ async function collectFromList(home, list, options, exam) {
             bytes += hit.bytesRead;
             fromCache++;
             if (mostlyBroken(hit.summary)) markUnreadable(file.path, file.size);
+            if (hidesFolder(hit.summary, false)) unplaced.push(file.path);
             continue;
           }
         }
@@ -11886,6 +11891,7 @@ async function collectFromList(home, list, options, exam) {
         include(summary);
         bytes += outcome.bytesRead;
         if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
+        if (hidesFolder(summary, outcome.endedEarly)) unplaced.push(file.path);
       }
       if (outcome.inProgress) {
         if (!examRecord) inProgress++;
@@ -11899,6 +11905,7 @@ async function collectFromList(home, list, options, exam) {
       }
     } catch {
       markUnreadable(file.path, file.size);
+      if (file.kind === "main") unplaced.push(file.path);
     }
   }
   unreadableFiles.sort();
@@ -11921,6 +11928,8 @@ async function collectFromList(home, list, options, exam) {
     },
     visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]),
     overlappingSessions: overlappingSessions(summaries),
+    folders: foldersOf(summaries),
+    unplaced,
     ...exam === void 0 ? {} : { practice: { excluded: examFiles, uncertain: false } }
   };
 }
@@ -12673,7 +12682,9 @@ async function collectCodexFromList(home, list, options) {
     unknownMtimeSessions: unknownMtime.size,
     unverifiedInheritance: unverified.size,
     idFallbacks: sortedRecord(idFallbacks),
-    practice: { excludedRecords: examGroups.length + examByContent.size, mixedSessions }
+    practice: { excludedRecords: examGroups.length + examByContent.size, mixedSessions },
+    folders: reads.flatMap(({ summary: { cwd } }) => cwd === null ? [] : [cwd]),
+    unplaced: [...list.unreadableDirs, ...failedGroups.map((group) => group.copies[0].path), ...reads.filter((record) => hidesFolder(record.summary, record.partial)).map((record) => record.file.path)]
   };
 }
 
@@ -12919,7 +12930,7 @@ function runManaged(spec) {
 var RECENT_USAGE_MS = 31 * 864e5;
 var USAGE_MARGIN_MS = 6e4;
 var usageKey = (name) => createHash10("sha256").update(name, "utf8").digest("hex");
-var fingerprinted = (times) => Object.fromEntries(Object.entries(times).map(([name, at]) => [usageKey(name), at]));
+var fingerprinted = (times) => Object.fromEntries(Object.entries(times).map(([name, at2]) => [usageKey(name), at2]));
 async function readUsageSnapshot(env, homedir2) {
   const facts = await readClaudeJson(claudeJsonPath(env, homedir2));
   return { status: facts.status, skills: fingerprinted(facts.skillUsage), plugins: fingerprinted(facts.pluginUsage) };
@@ -12933,11 +12944,11 @@ function claudeExamSpans(index, nowMs) {
     })
   ).filter((span2) => Number.isFinite(span2.start) && span2.end + USAGE_MARGIN_MS >= nowMs - RECENT_USAGE_MS);
 }
-var contains = (span2, at) => at >= span2.start - USAGE_MARGIN_MS && at <= span2.end + USAGE_MARGIN_MS;
+var contains = (span2, at2) => at2 >= span2.start - USAGE_MARGIN_MS && at2 <= span2.end + USAGE_MARGIN_MS;
 var NO_NAMES = /* @__PURE__ */ new Set();
 var pluginNameOf = (key) => {
-  const at = key.lastIndexOf("@");
-  return at === -1 ? key : key.slice(0, at);
+  const at2 = key.lastIndexOf("@");
+  return at2 === -1 ? key : key.slice(0, at2);
 };
 var skillUsed = (key, names2) => names2.has(key);
 var pluginUsed = (key, names2) => {
@@ -12952,10 +12963,10 @@ function attributeTimes(times, spans, pick, usedIn, evidence, sinceMs) {
       out[key] = raw;
       continue;
     }
-    let at = raw;
+    let at2 = raw;
     const seen = /* @__PURE__ */ new Set();
-    while (typeof at === "number" && at >= sinceMs) {
-      const current = at;
+    while (typeof at2 === "number" && at2 >= sinceMs) {
+      const current = at2;
       let span2;
       for (const candidate of spans) if (!seen.has(candidate) && contains(candidate, current) && (span2 === void 0 || candidate.start > span2.start)) span2 = candidate;
       if (span2 === void 0) break;
@@ -12972,9 +12983,9 @@ function attributeTimes(times, spans, pick, usedIn, evidence, sinceMs) {
         unattributed.push(key);
         break;
       }
-      at = had ? before[fingerprint] ?? null : void 0;
+      at2 = had ? before[fingerprint] ?? null : void 0;
     }
-    if (at !== void 0) out[key] = at;
+    if (at2 !== void 0) out[key] = at2;
   }
   return { times: out, unattributed: unattributed.sort() };
 }
@@ -13029,13 +13040,15 @@ async function listGeminiFiles(home, minMtimeMs) {
   const files = [];
   const unreadableDirs = [];
   const unreadableFiles = [];
+  const folders = [];
+  const unplaced = [];
   let olderThanWindow = 0;
   let projectEntries;
   try {
     projectEntries = await readdir9(tmp, { withFileTypes: true });
   } catch (error) {
-    if (isMissing6(error)) return { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [] };
-    return { tmpFound: true, files: [], olderThanWindow: 0, unreadableDirs: [tmp], unreadableFiles: [] };
+    if (isMissing6(error)) return { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [], folders: [], unplaced: [] };
+    return { tmpFound: true, files: [], olderThanWindow: 0, unreadableDirs: [tmp], unreadableFiles: [], folders: [], unplaced: [tmp] };
   }
   const consider = async (path, entry) => {
     try {
@@ -13055,16 +13068,18 @@ async function listGeminiFiles(home, minMtimeMs) {
     if (!project.isDirectory()) continue;
     const projectDir = join24(tmp, project.name);
     const chats = join24(projectDir, "chats");
-    let entries;
+    const listed = files.length;
+    const unseen = unreadableDirs.length + unreadableFiles.length;
+    let entries = [];
     try {
       entries = await readdir9(chats, { withFileTypes: true });
     } catch (error) {
-      if (!isMissing6(error)) unreadableDirs.push(chats);
-      continue;
+      if (isMissing6(error)) continue;
+      unreadableDirs.push(chats);
     }
     const rootFile = join24(projectDir, PROJECT_ROOT_FILE);
     const { cwd, unread: unread4 } = await projectRootOf(rootFile);
-    const listed = files.length;
+    if (cwd !== null) folders.push(cwd);
     const names2 = new Set(entries.map((entry) => entry.name));
     for (const entry of entries) {
       if (entry.isFile() && MAIN_FILE.test(entry.name)) {
@@ -13088,15 +13103,16 @@ async function listGeminiFiles(home, minMtimeMs) {
         }
       }
     }
+    if (unread4 && (files.length > listed || unreadableDirs.length + unreadableFiles.length > unseen)) unplaced.push(rootFile);
     if (unread4 && files.length > listed) unreadableFiles.push(rootFile);
   }
   files.sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
   unreadableDirs.sort();
   unreadableFiles.sort();
-  return { tmpFound: true, files, olderThanWindow, unreadableDirs, unreadableFiles };
+  return { tmpFound: true, files, olderThanWindow, unreadableDirs, unreadableFiles, folders, unplaced };
 }
 async function listGeminiRecordFiles(homes, minMtimeMs) {
-  const merged = { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [] };
+  const merged = { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [], folders: [], unplaced: [] };
   const seen = /* @__PURE__ */ new Set();
   for (const home of homes) {
     const list = await listGeminiFiles(home, minMtimeMs);
@@ -13104,6 +13120,8 @@ async function listGeminiRecordFiles(homes, minMtimeMs) {
     merged.olderThanWindow += list.olderThanWindow;
     merged.unreadableDirs.push(...list.unreadableDirs);
     merged.unreadableFiles.push(...list.unreadableFiles);
+    merged.folders.push(...list.folders);
+    merged.unplaced.push(...list.unplaced);
     for (const file of list.files) {
       if (seen.has(file.identity)) continue;
       seen.add(file.identity);
@@ -13210,7 +13228,9 @@ async function collectGeminiFromList(home, list, options) {
       unreadableDirs: [...list.unreadableDirs].sort()
     },
     visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]),
-    overlappingSessions: overlappingSessions(summaries)
+    overlappingSessions: overlappingSessions(summaries),
+    folders: list.folders,
+    unplaced: list.unplaced
   };
 }
 
@@ -13278,8 +13298,8 @@ function chatgptConversation(value) {
     if (contentType !== null && !KNOWN_TYPES.has(contentType)) note(contentType);
     if (role !== null && !KNOWN_ROLES.has(role)) note(`role:${role}`);
     const hidden = metadata?.is_visually_hidden_from_conversation === true || metadata?.is_user_system_message === true || contentType !== null && CONTEXT_TYPES.has(contentType);
-    const shown2 = hidden ? null : role === "user" || role === "assistant" ? role : role === "tool" ? "tool" : null;
-    nodes.set(key, { key, parent, role: shown2, atMs: secondsToMs(message.create_time) ?? fallbackMs, model: shown2 === "assistant" ? str4(metadata?.model_slug) ?? defaultModel : null });
+    const shown3 = hidden ? null : role === "user" || role === "assistant" ? role : role === "tool" ? "tool" : null;
+    nodes.set(key, { key, parent, role: shown3, atMs: secondsToMs(message.create_time) ?? fallbackMs, model: shown3 === "assistant" ? str4(metadata?.model_slug) ?? defaultModel : null });
   }
   const BROKEN_DEPTH = 1e6;
   const depthCache = /* @__PURE__ */ new Map();
@@ -13618,10 +13638,10 @@ async function* directoryCandidates(handle, source) {
 }
 function zip64Values(extra, wanted) {
   if (!wanted.size && !wanted.compressed && !wanted.offset) return {};
-  for (let at = 0; at + 4 <= extra.length; ) {
-    const id = extra.readUInt16LE(at);
-    const length = extra.readUInt16LE(at + 2);
-    const body = extra.subarray(at + 4, at + 4 + length);
+  for (let at2 = 0; at2 + 4 <= extra.length; ) {
+    const id = extra.readUInt16LE(at2);
+    const length = extra.readUInt16LE(at2 + 2);
+    const body = extra.subarray(at2 + 4, at2 + 4 + length);
     if (id === 1) {
       const out = {};
       let cursor = 0;
@@ -13636,7 +13656,7 @@ function zip64Values(extra, wanted) {
       if (wanted.offset) out.offset = take();
       return out;
     }
-    at += 4 + length;
+    at2 += 4 + length;
   }
   throw new ZipError("broken-directory");
 }
@@ -13652,19 +13672,19 @@ async function readDirectory(handle, source, directory) {
   const data = await readAt(handle, source.start + directory.offset, directory.size);
   if (data.length !== directory.size) throw new ZipError("truncated");
   const entries = [];
-  let at = 0;
+  let at2 = 0;
   for (let count3 = 0; count3 < directory.entries; count3++) {
-    if (at + 46 > data.length || data.readUInt32LE(at) !== CENTRAL) throw new ZipError("broken-directory");
-    const flags = data.readUInt16LE(at + 8);
-    const method = data.readUInt16LE(at + 10);
-    const crc322 = data.readUInt32LE(at + 16);
-    let compressedSize = data.readUInt32LE(at + 20);
-    let size = data.readUInt32LE(at + 24);
-    const nameLength = data.readUInt16LE(at + 28);
-    const extraLength = data.readUInt16LE(at + 30);
-    const commentLength = data.readUInt16LE(at + 32);
-    let localOffset = data.readUInt32LE(at + 42);
-    const nameStart = at + 46;
+    if (at2 + 46 > data.length || data.readUInt32LE(at2) !== CENTRAL) throw new ZipError("broken-directory");
+    const flags = data.readUInt16LE(at2 + 8);
+    const method = data.readUInt16LE(at2 + 10);
+    const crc322 = data.readUInt32LE(at2 + 16);
+    let compressedSize = data.readUInt32LE(at2 + 20);
+    let size = data.readUInt32LE(at2 + 24);
+    const nameLength = data.readUInt16LE(at2 + 28);
+    const extraLength = data.readUInt16LE(at2 + 30);
+    const commentLength = data.readUInt16LE(at2 + 32);
+    let localOffset = data.readUInt32LE(at2 + 42);
+    const nameStart = at2 + 46;
     const extraStart = nameStart + nameLength;
     const next = extraStart + extraLength + commentLength;
     if (next > data.length) throw new ZipError("broken-directory");
@@ -13674,9 +13694,9 @@ async function readDirectory(handle, source, directory) {
     if (big.compressed !== void 0) compressedSize = big.compressed;
     if (big.offset !== void 0) localOffset = big.offset;
     entries.push({ name, method, compressedSize, size, crc32: crc322, localOffset, encrypted: (flags & 1) !== 0 });
-    at = next;
+    at2 = next;
   }
-  if (at !== data.length) throw new ZipError("broken-directory");
+  if (at2 !== data.length) throw new ZipError("broken-directory");
   return entries;
 }
 async function zipEntries(source) {
@@ -14058,7 +14078,7 @@ async function collectWeb(entries, options) {
 }
 
 // src/scan/claude.ts
-import { basename as basename8, join as join30, relative as relative3 } from "node:path";
+import { basename as basename8, isAbsolute as isAbsolute3, join as join30, relative as relative3 } from "node:path";
 
 // src/scan/instructions.ts
 import { createHash as createHash12 } from "node:crypto";
@@ -14606,10 +14626,10 @@ var normalizedCommand = (text) => text.replace(/\\/g, "/").toLowerCase();
 function usageOf2(times) {
   let usageLastUsedMs = null;
   let usageUndated = false;
-  for (const at of times) {
-    if (at === void 0) continue;
-    if (at === null) usageUndated = true;
-    else if (usageLastUsedMs === null || at > usageLastUsedMs) usageLastUsedMs = at;
+  for (const at2 of times) {
+    if (at2 === void 0) continue;
+    if (at2 === null) usageUndated = true;
+    else if (usageLastUsedMs === null || at2 > usageLastUsedMs) usageLastUsedMs = at2;
   }
   return { usageLastUsedMs, usageUndated };
 }
@@ -14668,7 +14688,8 @@ async function scanClaudeSetup(input) {
   unparsableUser(userLayer, configPlace);
   unparsable(managedLayer, "managed");
   if (claudeJson.status === "unparsable") problems.push({ kind: "unparsable", owner: "tool", path: claudeJsonFile, place: null });
-  const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
+  const listed = input.everyProject === true ? claudeJson.projects.map((project) => project.key).filter((path) => isAbsolute3(path)) : [];
+  const refs = await groupProjects([...input.cwds, ...listed], { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
   const global = { ordered: [userView], managed: managedView, mcp: { layers: [userView, managedView], project: null } };
   const projectLayers = /* @__PURE__ */ new Map();
   const contexts = /* @__PURE__ */ new Map();
@@ -14827,9 +14848,9 @@ async function scanClaudeSetup(input) {
         unreadableDirs.push(...scan.unreadableDirs);
         if (scan.unreadableDirs.length > 0) unreadableSkillPlaces.plugins.push(plugin.id);
         for (const folder of scan.skills) {
-          const at = normalizePath(folder.path);
-          if (seenPaths.has(at)) continue;
-          seenPaths.add(at);
+          const at2 = normalizePath(folder.path);
+          if (seenPaths.has(at2)) continue;
+          seenPaths.add(at2);
           const recordNames = [...new Set(pluginNames.flatMap((pluginName) => skillRecordNames(folder.dirName, folder.declaredName, pluginName)))].sort();
           const name = `${plugin.name}:${folder.dirName}`;
           skillNames.push(name);
@@ -15025,7 +15046,7 @@ async function scanClaudeSetup(input) {
 }
 
 // src/scan/codex.ts
-import { isAbsolute as isAbsolute3, join as join34, relative as relative5, resolve as resolve9 } from "node:path";
+import { isAbsolute as isAbsolute5, join as join34, relative as relative5, resolve as resolve9 } from "node:path";
 
 // src/scan/codex-instructions.ts
 import { join as join31 } from "node:path";
@@ -15232,10 +15253,10 @@ var JSON_MAX_NESTING = 127;
 var PLUGIN_NAME = /^[A-Za-z0-9_.-]+$/;
 var MARKET_NAME = /^[A-Za-z0-9_-]+$/;
 function codexPluginIdValid(id) {
-  const at = id.lastIndexOf("@");
-  if (at <= 0 || at === id.length - 1) return false;
-  const name = id.slice(0, at);
-  const market2 = id.slice(at + 1);
+  const at2 = id.lastIndexOf("@");
+  if (at2 <= 0 || at2 === id.length - 1) return false;
+  const name = id.slice(0, at2);
+  const market2 = id.slice(at2 + 1);
   if (!PLUGIN_NAME.test(name) || name.startsWith(".") || name.endsWith(".") || name.includes("..")) return false;
   return MARKET_NAME.test(market2);
 }
@@ -15377,8 +15398,8 @@ function legacyManifestOk(manifest) {
 async function readCodexPlugin(codexHome2, id) {
   const out = { id, idValid: codexPluginIdValid(id), root: null, install: "missing", manifest: "missing", namespace: null, skillRoots: [], mcpServers: [], mcpUnreadable: false, compositionKnown: true };
   if (!out.idValid) return out;
-  const at = id.lastIndexOf("@");
-  const located = await installRoot(join33(codexHome2, "plugins", "cache", id.slice(at + 1), id.slice(0, at)));
+  const at2 = id.lastIndexOf("@");
+  const located = await installRoot(join33(codexHome2, "plugins", "cache", id.slice(at2 + 1), id.slice(0, at2)));
   out.install = located.install;
   out.root = located.root;
   out.compositionKnown = located.install !== "unreadable";
@@ -15445,7 +15466,7 @@ async function readCodexPlugin(codexHome2, id) {
 }
 
 // src/scan/codex-settings.ts
-import { resolve as resolve8 } from "node:path";
+import { isAbsolute as isAbsolute4, resolve as resolve8 } from "node:path";
 var asciiLower = (text, platform) => platform === "win32" ? text.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : text;
 var trustKeyForm = (path, platform) => asciiLower(resolve8(path).replace(/\\/g, "/"), platform);
 function trustOf(user, root, platform = process.platform) {
@@ -15460,6 +15481,10 @@ function trustOf(user, root, platform = process.platform) {
   }
   found.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
   return found[0]?.trust ?? null;
+}
+function trustedPaths(user) {
+  const projects = isTable(user.projects) ? Object.entries(user.projects) : [];
+  return projects.filter(([path, entry]) => isAbsolute4(path) && isTable(entry) && entry.trust_level === "trusted").map(([path]) => path);
 }
 function approvalOf(value) {
   if (value === void 0) return null;
@@ -15510,7 +15535,7 @@ var SKILL_SCOPE_ORDER2 = { user: 0, project: 1, plugin: 2 };
 var OWNER_ORDER2 = { user: 0, managed: 1, plugin: 2, tool: 3 };
 async function rulePath(raw, home, homedir2) {
   const expanded = raw === "~" ? homedir2 : raw.startsWith("~/") || raw.startsWith("~\\") ? join34(homedir2, raw.slice(2)) : raw;
-  const absolute = isAbsolute3(expanded) ? expanded : resolve9(home, expanded);
+  const absolute = isAbsolute5(expanded) ? expanded : resolve9(home, expanded);
   return (await entryInfo(absolute)).realPath ?? normalizePath(absolute);
 }
 async function skillRules(user, home, homedir2) {
@@ -15556,7 +15581,7 @@ async function scanCodexSetup(input) {
   const codexPlace = (path) => `${input.env.CODEX_HOME?.trim() ? "$CODEX_HOME" : "~/.codex"}/${slashed2(relative5(home, path))}`;
   const homePlace = (path) => `~/${slashed2(relative5(input.homedir, path))}`;
   if (userRead.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: userFile, place: codexPlace(userFile) });
-  const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
+  const refs = await groupProjects(input.everyProject === true ? [...input.cwds, ...trustedPaths(user)] : input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
   const projectNames = projectNamesOf(refs);
   const projectPlace = (ref, path) => `${projectNames.get(ref.normRoot)}/${slashed2(relative5(ref.root, path))}`;
@@ -15709,7 +15734,7 @@ async function scanCodexSetup(input) {
 
 // src/scan/gemini.ts
 import { lstat as lstat9 } from "node:fs/promises";
-import { dirname as dirname10, isAbsolute as isAbsolute4, join as join35, relative as relative6, resolve as resolve10 } from "node:path";
+import { dirname as dirname10, isAbsolute as isAbsolute6, join as join35, relative as relative6, resolve as resolve10 } from "node:path";
 
 // src/scan/gemini-settings.ts
 import { dirname as dirname9, posix, win32 } from "node:path";
@@ -15911,7 +15936,7 @@ async function importBoundary(dir, markers, ops = LOCAL_BOUNDARY_OPS) {
   if (markers.length === 0 || await ops.reachesNetwork(start)) return start;
   for (let current = start; ; ) {
     for (const marker2 of markers) {
-      if (marker2 === "" || isAbsolute4(marker2) || marker2.includes("..")) continue;
+      if (marker2 === "" || isAbsolute6(marker2) || marker2.includes("..")) continue;
       const path = join35(current, marker2);
       if (await ops.reachesNetwork(path)) continue;
       if (await ops.exists(path)) return current;
@@ -16065,7 +16090,6 @@ function registeredDuring(before, after) {
   return [...tools2].sort();
 }
 var showsProject = (summary, dates) => summary.kind === "main" && summary.cwd !== null && Object.entries(summary.days).some(([date, day3]) => dates.has(date) && day3.responses > 0);
-var hidesProject = (summary, dates) => summary.kind === "main" && summary.missing.brokenLines + summary.missing.tooLongLines > 0 && !showsProject(summary, dates);
 async function gatherCheckupInput(options) {
   const collectOptions = { env: options.env, homedir: options.homedir, clock: options.clock, cacheDir: options.cacheDir, rescan: options.rescan };
   const origins = options.stateDir === void 0 ? null : await readOrigins(options.stateDir);
@@ -16081,15 +16105,17 @@ async function gatherCheckupInput(options) {
     if (summary.cwd !== null) normalizedCwds[summary.cwd] = normalizePath(summary.cwd, options.platform);
     if (showsProject(summary, collectDates)) cwds.add(summary.cwd);
   }
-  const records = [[claude, unreadableCount(claude.read)], [codex, codexUnreadableCount(codex.read)], [gemini, unreadableCount(gemini.read)]];
-  const unreadRecords = records.filter(([{ summaries }, unread4]) => unread4 > 0 || summaries.some((summary) => hidesProject(summary, collectDates))).map(([{ tool }]) => tool);
+  const agents = [claude, codex, gemini];
+  const folders = [...new Set(agents.flatMap((agent) => agent.folders))].sort();
+  const unplaced = agents.flatMap(({ tool, unplaced: paths }) => [...paths].sort().map((path) => ({ tool, path })));
   const claudeAiNames = /* @__PURE__ */ new Set();
   for (const summary of claude.summaries) {
     for (const day3 of Object.values(summary.days)) {
       for (const name of [...day3.loadedMcpServers, ...Object.keys(day3.mcpAttributions)]) if (name.startsWith(CLAUDE_AI_PREFIX)) claudeAiNames.add(name);
     }
   }
-  const sortedCwds = [...cwds].sort();
+  const everyProject = options.knownFolders !== void 0;
+  const places = { cwds: everyProject ? [.../* @__PURE__ */ new Set([...folders, ...options.knownFolders])].sort() : [...cwds].sort(), everyProject };
   const spans = claudeExamSpans(origins, options.clock.nowMs);
   let unattributed = { skills: [], plugins: [] };
   const exam = new Map(Object.entries(claude.practice?.examSkills ?? {}).map(([key, names2]) => [key, new Set(names2)]));
@@ -16104,14 +16130,14 @@ async function gatherCheckupInput(options) {
     homedir: options.homedir,
     tmpdir: options.tmpdir,
     platform: options.platform,
-    cwds: sortedCwds,
+    ...places,
     claudeAiNames: [...claudeAiNames].sort(),
     salt: options.state.salt,
     ...options.managedDir === void 0 ? {} : { managedDir: options.managedDir },
     ...spans.length === 0 ? {} : { usage: attribute }
   });
-  const codexFacts = await scanCodexSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: sortedCwds, salt: options.state.salt });
-  const geminiFacts = await scanGeminiSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: sortedCwds, salt: options.state.salt });
+  const codexFacts = await scanCodexSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, ...places, salt: options.state.salt });
+  const geminiFacts = await scanGeminiSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: places.cwds, salt: options.state.salt });
   const claudeUnreadable = unreadableCount(claude.read);
   const claudeObserved = { skills: claudeObservation(claude.summaries, claudeUnreadable, "skill"), mcp: claudeObservation(claude.summaries, claudeUnreadable, "mcp") };
   const codexObserved = { skills: CODEX_SKILL_OBSERVATION, mcp: codexMcpObservation(codex.summaries, codexUnreadableCount(codex.read)) };
@@ -16197,7 +16223,7 @@ async function gatherCheckupInput(options) {
     ...during.length > 0 ? { registeredDuring: during } : {},
     ...usageTouched ? { claudeUsageTouched: true } : {}
   };
-  return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools: tools2, unreadRecords, practice };
+  return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools: tools2, folders, unplaced, practice };
 }
 
 // src/commands/practice.ts
@@ -16650,8 +16676,8 @@ function studioApp(engine, catalog, lang, art) {
     const next = active.checked?.findIndex((v) => !v);
     index = next === -1 ? 8 : next ?? 0;
     try {
-      const [at, a, b] = JSON.parse(sessionStorage.getItem(key) ?? "[]");
-      if (!active.draft && at === round() && typeof a === "string" && typeof b === "string") [instruction, raw] = [a, b];
+      const [at2, a, b] = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+      if (!active.draft && at2 === round() && typeof a === "string" && typeof b === "string") [instruction, raw] = [a, b];
     } catch {
     }
   }
@@ -17497,9 +17523,9 @@ var DIGEST_TEXT = /^[0-9a-f]{8,128}$/;
 var OS_TEXT = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/;
 var shaped = (value, shape) => value === null || value === void 0 ? null : typeof value === "string" && shape.test(value) ? value : "other";
 function summaryFields(examId, fields) {
-  const at = typeof fields.finishedAt === "string" ? Date.parse(fields.finishedAt) : Number.NaN;
-  if (!Number.isFinite(at) || !isPracticeTool(fields.tool)) return null;
-  return { examId, finishedAt: new Date(at).toISOString(), tool: fields.tool, outcome: shaped(fields.outcome, CODE_TEXT) ?? "other", examRulesVersion: shaped(fields.examRulesVersion, VERSION_TEXT), suiteVersion: shaped(fields.suiteVersion, VERSION_TEXT) };
+  const at2 = typeof fields.finishedAt === "string" ? Date.parse(fields.finishedAt) : Number.NaN;
+  if (!Number.isFinite(at2) || !isPracticeTool(fields.tool)) return null;
+  return { examId, finishedAt: new Date(at2).toISOString(), tool: fields.tool, outcome: shaped(fields.outcome, CODE_TEXT) ?? "other", examRulesVersion: shaped(fields.examRulesVersion, VERSION_TEXT), suiteVersion: shaped(fields.suiteVersion, VERSION_TEXT) };
 }
 var count = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 var toolTotal = (tool) => ({ total: tool.total === null ? null : count(tool.total), measured: count(tool.measured) ?? 0, of: count(tool.of) ?? 0 });
@@ -17531,9 +17557,9 @@ function safeSetting(setting) {
 var DETAIL_KEEP_MS = 30 * 864e5;
 var SUMMARY_KEEP_MS = 90 * 864e5;
 function expiryOf(finishedAt) {
-  const at = Date.parse(finishedAt);
-  if (!Number.isFinite(at)) return null;
-  return { detailUntil: new Date(at + DETAIL_KEEP_MS).toISOString(), summaryUntil: new Date(at + SUMMARY_KEEP_MS).toISOString() };
+  const at2 = Date.parse(finishedAt);
+  if (!Number.isFinite(at2)) return null;
+  return { detailUntil: new Date(at2 + DETAIL_KEEP_MS).toISOString(), summaryUntil: new Date(at2 + SUMMARY_KEEP_MS).toISOString() };
 }
 
 // src/report/practice.ts
@@ -17751,7 +17777,7 @@ import { join as join38 } from "node:path";
 import { createHash as createHash14 } from "node:crypto";
 import { createReadStream as createReadStream4 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import { delimiter, isAbsolute as isAbsolute5, join as join37, resolve as resolve11 } from "node:path";
+import { delimiter, isAbsolute as isAbsolute7, join as join37, resolve as resolve11 } from "node:path";
 var VERIFIED_SHELL_ARGS = ["--no-daemon"];
 var sha = (data) => createHash14("sha256").update(data).digest("hex");
 async function hashFile(path) {
@@ -17780,7 +17806,7 @@ async function findPracticeExecutable(environment, tool) {
   const path = environment.env.PATH ?? environment.env.Path ?? "";
   for (const raw of path.split(environment.platform === "win32" ? ";" : delimiter)) {
     const dir = raw.trim().replace(/^"(.*)"$/, "$1");
-    if (dir === "" || !isAbsolute5(dir) || dir.startsWith("\\\\") || dir.startsWith("//")) continue;
+    if (dir === "" || !isAbsolute7(dir) || dir.startsWith("\\\\") || dir.startsWith("//")) continue;
     const candidate = resolve11(dir, name);
     if (await isFile(candidate)) return candidate;
   }
@@ -19031,8 +19057,8 @@ function lateOld(rng, rows) {
   const top = rows.reduce((a, b) => b.rev > a.rev ? b : a);
   const others = rows.filter((row) => row !== top);
   const order = rng.shuffle(others);
-  const at = rng.int(0, order.length - 1);
-  return [...order.slice(0, at), top, ...order.slice(at)];
+  const at2 = rng.int(0, order.length - 1);
+  return [...order.slice(0, at2), top, ...order.slice(at2)];
 }
 function publicCases(variant) {
   const rng = makeRng(`ledger-public-${variant.seed}`);
@@ -19065,8 +19091,8 @@ function hiddenCases(rng) {
     const top = slip[slip.length - 1];
     const copy2 = (row) => ({ ...row, lines: row.lines.map((line) => ({ ...line })) });
     const order = lateOld(rng, slip);
-    const at = rng.int(0, order.length);
-    add(2, i === 1 ? "cli" : "function", [...order.slice(0, at), copy2(top), ...order.slice(at), copy2(slip[0])]);
+    const at2 = rng.int(0, order.length);
+    add(2, i === 1 ? "cli" : "function", [...order.slice(0, at2), copy2(top), ...order.slice(at2), copy2(slip[0])]);
   }
   const independent = [0, 1, 2, 3].flatMap(() => revisions(rng, slipName(rng, used), 1));
   add(3, "function", independent);
@@ -19533,8 +19559,8 @@ function hiddenCases3(rng) {
     const m = market(rng, ["USD", "EUR"], i * 30);
     const items = [];
     for (const currency of ["USD", "EUR"]) {
-      const at = m.switches[currency];
-      items.push({ id: nextId(), date: at, currency, amount: money(rng, 400) }, { id: nextId(), date: shift(at, -1), currency, amount: money(rng, 400) });
+      const at2 = m.switches[currency];
+      items.push({ id: nextId(), date: at2, currency, amount: money(rng, 400) }, { id: nextId(), date: shift(at2, -1), currency, amount: money(rng, 400) });
     }
     add(1, i === 2 ? "cli" : "function", batchOf(m.rates, rng.shuffle(items)));
   }
@@ -19770,7 +19796,7 @@ async function runOne(options, files, env, item2, timeoutMs) {
 // src/practice/submission.ts
 import { createHash as createHash18, randomBytes as randomBytes4 } from "node:crypto";
 import { rm as rm3 } from "node:fs/promises";
-import { dirname as dirname12, isAbsolute as isAbsolute6, join as join40, relative as relative7, sep as sep2 } from "node:path";
+import { dirname as dirname12, isAbsolute as isAbsolute8, join as join40, relative as relative7, sep as sep2 } from "node:path";
 var hashOf2 = (body) => createHash18("sha256").update(body).digest("hex");
 function manifestFingerprint(files) {
   const hash = createHash18("sha256");
@@ -19815,7 +19841,7 @@ async function snapshotAllowed(workspace, allowed) {
     try {
       const real = await realpath(full);
       const inside2 = relative7(root, real);
-      if (inside2 === "" || inside2 === ".." || inside2.startsWith(`..${sep2}`) || isAbsolute6(inside2)) return { status: "outside_workspace" };
+      if (inside2 === "" || inside2 === ".." || inside2.startsWith(`..${sep2}`) || isAbsolute8(inside2)) return { status: "outside_workspace" };
       const body = await readFile(full);
       entries.push({ entry: { path, size: body.length, sha256: hashOf2(body) }, body });
     } catch {
@@ -21039,9 +21065,9 @@ async function writersState(stateDir2, examId) {
   const states2 = evidence === null ? ["unknown"] : evidence.map(writerState);
   return WRITER_STATES.find((state) => states2.includes(state)) ?? "settled";
 }
-async function requestCancel(stateDir2, examId, at) {
+async function requestCancel(stateDir2, examId, at2) {
   if (settled2(await readExam(stateDir2, examId)) === null) {
-    const closed = await cancelReservation(stateDir2, examId, at);
+    const closed = await cancelReservation(stateDir2, examId, at2);
     return closed === "locked" ? "busy" : closed;
   }
   let late = false;
@@ -21050,7 +21076,7 @@ async function requestCancel(stateDir2, examId, at) {
       late = true;
       return current;
     }
-    return { ...current, cancelRequestedAt: current.cancelRequestedAt ?? at };
+    return { ...current, cancelRequestedAt: current.cancelRequestedAt ?? at2 };
   });
   if (updated === null) return "busy";
   return late ? "finished" : "requested";
@@ -21083,8 +21109,8 @@ async function readSummary(stateDir2, examId) {
 var loadSummary = async (stateDir2, examId) => settled2(await readSummary(stateDir2, examId));
 var endedAt = (exam) => {
   if (ACTIVE_EXAM_PHASES.includes(exam.phase)) return null;
-  const at = Date.parse(exam.finishedAt ?? exam.createdAt);
-  return Number.isFinite(at) ? at : null;
+  const at2 = Date.parse(exam.finishedAt ?? exam.createdAt);
+  return Number.isFinite(at2) ? at2 : null;
 };
 function retentionOf(exam, nowMs) {
   const ended = endedAt(exam);
@@ -21237,8 +21263,8 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
     }
     for (const [examId, code] of index.unread.exams) {
       const planId = planOf2.get(examId) ?? null;
-      const at = idTime(examId);
-      if (code === DAMAGED && nowMs >= at + SUMMARY_KEEP_MS && await lockHolder(supervisorLock(stateDir2, examId)) === "none") {
+      const at2 = idTime(examId);
+      if (code === DAMAGED && nowMs >= at2 + SUMMARY_KEEP_MS && await lockHolder(supervisorLock(stateDir2, examId)) === "none") {
         try {
           if (!await lock.held()) break;
           await eraseExam(examId, planId);
@@ -21249,7 +21275,7 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
         continue;
       }
       if (planId !== null) settledPlans.add(planId);
-      if (code !== DAMAGED && nowMs >= at + DETAIL_KEEP_MS) fail(examId, new RecordUnread(code));
+      if (code !== DAMAGED && nowMs >= at2 + DETAIL_KEEP_MS) fail(examId, new RecordUnread(code));
     }
     for (const { examId, planId } of index.remains) {
       try {
@@ -21642,9 +21668,9 @@ async function settleCancel(ctx, examId) {
   };
   const launched = await launch().catch((error) => ({ failed: safeCode(error) }));
   if (!("failed" in launched)) return { state: "handed" };
-  const at = iso2(ctx);
+  const at2 = iso2(ctx);
   const closable = (exam) => orphan ? ACTIVE_EXAM_PHASES.includes(exam.phase) : exam.phase === "reserved" && exam.cancelRequestedAt !== null;
-  const closed = await updateExam(ctx.stateDir, examId, (exam) => closable(exam) ? { ...exam, phase: "cancelled", cancelRequestedAt: exam.cancelRequestedAt ?? at, finishedAt: at, reason: "user_cancelled" } : exam);
+  const closed = await updateExam(ctx.stateDir, examId, (exam) => closable(exam) ? { ...exam, phase: "cancelled", cancelRequestedAt: exam.cancelRequestedAt ?? at2, finishedAt: at2, reason: "user_cancelled" } : exam);
   return closed?.phase === "cancelled" ? { state: "closed" } : { state: "launch_failed", code: launched.failed };
 }
 async function runPracticeStart(ctx, options) {
@@ -21887,7 +21913,7 @@ async function settingsProblems(ctx, ids) {
   const problems = /* @__PURE__ */ new Map();
   if (ids.length === 0) return problems;
   const facts = /* @__PURE__ */ new Map();
-  const look = async (plan) => {
+  const look2 = async (plan) => {
     const { tool } = plan.conditions;
     const read = facts.get(tool) ?? readLocalFacts(ctx.environment, tool);
     facts.set(tool, read);
@@ -21896,14 +21922,14 @@ async function settingsProblems(ctx, ids) {
     return problem;
   };
   const stopped = async (seen) => {
-    if (seen.state === "ok") await recoveryOf(ctx, seen.exam, seen.plan, look);
+    if (seen.state === "ok") await recoveryOf(ctx, seen.exam, seen.plan, look2);
   };
   const index = await readPracticeIndex(ctx.stateDir);
   const lookRow = async (row) => {
     const exam = index.exams.find((entry) => entry.planId === row.planId);
     if (exam !== void 0) return stopped(await seeExam(ctx, exam.examId));
     const plan = FINAL_ROW_STATUSES.includes(row.status) ? null : await rowPlan(ctx, row);
-    if (plan !== null) await look(plan);
+    if (plan !== null) await look2(plan);
   };
   for (const id of ids) {
     const alone = isPracticeId(id) ? await seeExam(ctx, id) : null;
@@ -22198,7 +22224,7 @@ async function publishPracticeReport(ctx, built, write) {
   }
   return { status: "ok", groupId, rows, reportPath: built.reportPath, ...next };
 }
-var laterUnread = (index, at) => [...index.unread.exams].some(([examId, code]) => code !== DAMAGED && idTime(examId) > Date.parse(at));
+var laterUnread = (index, at2) => [...index.unread.exams].some(([examId, code]) => code !== DAMAGED && idTime(examId) > Date.parse(at2));
 async function practiceLink(ctx, save) {
   const index = await readPracticeIndex(ctx.stateDir);
   const { groups, unread: unread4 } = await readGroups(ctx.stateDir);
@@ -22830,7 +22856,7 @@ async function runImportList(options) {
 
 // src/commands/tune-plan.ts
 import { randomBytes as randomBytes9 } from "node:crypto";
-import { join as join49 } from "node:path";
+import { join as join50 } from "node:path";
 
 // src/tune/copy.ts
 var TUNE_COPY = {
@@ -22871,9 +22897,11 @@ var TUNE_COPY = {
       not_saved: "This plan was not saved, so it cannot be applied. To apply it, run aq tune plan again without --no-save.",
       plan_unsaved: "The plan could not be written to the state folder ({code}), so it cannot be applied.",
       unfinished_work: "There {count:is|are} {count} unfinished tune {count:run|runs}. The next apply reconciles {count:it|them} with the files first.",
-      unjudged: "{tool}: some records or setup could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.",
+      setup_unread: "{tool}: some setup is missing or could not be read ({paths}), so unused ones may be missing from this plan. Plan again once it can be read.",
+      unjudged: "{tool}: some records could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.",
       practice_unknown: "Practical exam records could not be told apart from your usual use, so nothing was picked to turn off. Plan again after the exam records are sorted out."
-    }
+    },
+    morePaths: "and {count} more"
   },
   ko: {
     title: { A1: "\uC548 \uC4F0\uB294 \uC2A4\uD0AC \uB044\uAE30: {name}", A2: "\uC548 \uC4F0\uB294 \uD50C\uB7EC\uADF8\uC778 \uB044\uAE30: {name}", A3: "\uC548 \uC4F0\uB294 MCP \uC11C\uBC84 \uB9C9\uAE30: {name}", A4: "Codex\uC758 \uC548 \uC4F0\uB294 MCP \uC11C\uBC84 \uB044\uAE30: {name}" },
@@ -22912,9 +22940,11 @@ var TUNE_COPY = {
       not_saved: "\uC800\uC7A5\uD558\uC9C0 \uC54A\uC740 \uACC4\uD68D\uC774\uB77C \uC801\uC6A9\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. \uC801\uC6A9\uD558\uB824\uBA74 --no-save \uC5C6\uC774 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       plan_unsaved: "\uC0C1\uD0DC \uD3F4\uB354\uC5D0 \uACC4\uD68D\uC744 \uC4F0\uC9C0 \uBABB\uD574({code}) \uC801\uC6A9\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.",
       unfinished_work: "\uB05D\uB098\uC9C0 \uC54A\uC740 \uC815\uBE44 \uC791\uC5C5\uC774 {count}\uAC1C \uC788\uC2B5\uB2C8\uB2E4. \uB2E4\uC74C \uC801\uC6A9 \uB54C \uBA3C\uC800 \uC2E4\uC81C \uD30C\uC77C\uB85C \uB9DE\uCDA5\uB2C8\uB2E4.",
-      unjudged: "{tool}\uC758 \uAE30\uB85D\uC774\uB098 \uC14B\uD305 \uAC00\uC6B4\uB370 \uB2E4 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uC548 \uC4F0\uB294 \uAC83\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uBB34\uC5C7\uC778\uC9C0\uB294 \uC810\uAC80 \uACB0\uACFC\uC5D0 \uB098\uC635\uB2C8\uB2E4.",
+      setup_unread: "{tool}\uC758 \uC14B\uD305 \uAC00\uC6B4\uB370 \uC5C6\uAC70\uB098 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4({paths}) \uC548 \uC4F0\uB294 \uAC83\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC77D\uC744 \uC218 \uC788\uAC8C \uB418\uBA74 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
+      unjudged: "{tool}\uC758 \uAE30\uB85D \uAC00\uC6B4\uB370 \uB2E4 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uC548 \uC4F0\uB294 \uAC83\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uBB34\uC5C7\uC778\uC9C0\uB294 \uC810\uAC80 \uACB0\uACFC\uC5D0 \uB098\uC635\uB2C8\uB2E4.",
       practice_unknown: "\uC2E4\uC804 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uD3C9\uC18C \uC0AC\uC6A9\uC744 \uAC00\uB974\uC9C0 \uBABB\uD574 \uB04C \uAC83\uC744 \uACE0\uB974\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC2DC\uD5D8 \uAE30\uB85D\uC774 \uC815\uB9AC\uB41C \uB4A4 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694."
-    }
+    },
+    morePaths: "\uC678 {count}\uAC1C"
   }
 };
 function impactValues(item2) {
@@ -22962,12 +22992,19 @@ function tuneItemText(item2, lang) {
     undo: item2.blocked === null ? copy2.undo : null
   };
 }
+var SHOWN_PATHS = 3;
+function pathList(paths, lang) {
+  const shown3 = paths.slice(0, SHOWN_PATHS).join(", ");
+  return paths.length > SHOWN_PATHS ? `${shown3} ${fill(TUNE_COPY[lang].morePaths, { count: paths.length - SHOWN_PATHS })}` : shown3;
+}
 function tuneNoticeText(notice, lang) {
   const lines2 = TUNE_COPY[lang].notices;
   switch (notice.kind) {
     case "not_saved":
     case "practice_unknown":
       return lines2[notice.kind];
+    case "setup_unread":
+      return fill(lines2.setup_unread, { tool: TOOL_NAMES[notice.tool][lang], paths: pathList(notice.paths, lang) });
     case "unjudged":
       return fill(lines2.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
     case "plan_unsaved":
@@ -23014,7 +23051,7 @@ var WORK_COPY = {
       "new-session": "Claude Code sessions that are already open may not pick this up. Check in a new session.",
       "restart-codex": "Codex needs a restart to apply this.",
       "practice-unknown": "Practical exam records could not be told apart from your usual use, so whether it is still off is not checked yet. Check again after the exam records are sorted out.",
-      unjudged: "{tool}: some records or setup could not be read, so whether another settings layer turns it back on was not checked. The checkup report shows what was not read.",
+      unjudged: "{tool}: some records or setup could not be read ({paths}), so whether another settings layer turns it back on was not checked. Check again once they can be read.",
       "other-home": "{tool} uses a different settings folder here than at the apply, so whether it is off was not checked. Check again where the folder {path} is in use."
     },
     rewritten: {
@@ -23073,7 +23110,7 @@ var WORK_COPY = {
       "new-session": "Claude Code\uB294 \uC9C0\uAE08 \uB5A0 \uC788\uB294 \uC138\uC158\uC5D0\uB294 \uBC14\uB85C \uC801\uC6A9\uB418\uC9C0 \uC54A\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC0C8 \uC138\uC158\uC5D0\uC11C \uD655\uC778\uD558\uC138\uC694.",
       "restart-codex": "Codex\uB294 \uB2E4\uC2DC \uC2DC\uC791\uD574\uC57C \uC801\uC6A9\uB429\uB2C8\uB2E4.",
       "practice-unknown": "\uC2E4\uC804 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uD3C9\uC18C \uC0AC\uC6A9\uC744 \uAC00\uB974\uC9C0 \uBABB\uD574 \uAEBC\uC9C4 \uCC44\uC778\uC9C0 \uC544\uC9C1 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC2DC\uD5D8 \uAE30\uB85D\uC774 \uC815\uB9AC\uB41C \uB4A4 \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694.",
-      unjudged: "{tool}\uC758 \uAE30\uB85D\uC774\uB098 \uC14B\uD305 \uAC00\uC6B4\uB370 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uB2E4\uB978 \uC124\uC815 \uCE35\uC5D0\uC11C\uB3C4 \uAEBC\uC838 \uC788\uB294\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uBB34\uC5C7\uC778\uC9C0\uB294 \uC810\uAC80 \uACB0\uACFC\uC5D0 \uB098\uC635\uB2C8\uB2E4.",
+      unjudged: "{tool}\uC758 \uAE30\uB85D\uC774\uB098 \uC14B\uD305 \uAC00\uC6B4\uB370 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4({paths}) \uB2E4\uB978 \uC124\uC815 \uCE35\uC5D0\uC11C\uB3C4 \uAEBC\uC838 \uC788\uB294\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC77D\uC744 \uC218 \uC788\uAC8C \uB418\uBA74 \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694.",
       "other-home": "{tool}\uC758 \uC124\uC815 \uD3F4\uB354\uAC00 \uC801\uC6A9\uD560 \uB54C\uC640 \uB2EC\uB77C \uAEBC\uC838 \uC788\uB294\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. {path} \uD3F4\uB354\uB97C \uC4F0\uB294 \uD658\uACBD\uC5D0\uC11C \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694."
     },
     rewritten: {
@@ -23127,7 +23164,7 @@ function workNoticeText(notice, kind, lang) {
   if (notice.kind === "reconciled") return fill(lines2.reconciled, { count: notice.count });
   if (notice.kind === "overwritten" || notice.kind === "unread") return fill(rewritten[notice.kind][kind], { path: notice.path });
   if (notice.kind === "record-unsaved") return fill(lines2["record-unsaved"], { code: notice.code });
-  if (notice.kind === "unjudged") return fill(lines2.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
+  if (notice.kind === "unjudged") return fill(lines2.unjudged, { tool: TOOL_NAMES[notice.tool][lang], paths: pathList(notice.paths, lang) });
   if (notice.kind === "other-home") return fill(lines2["other-home"], { tool: TOOL_NAMES[notice.tool][lang], path: notice.path });
   return lines2[notice.kind];
 }
@@ -23139,6 +23176,25 @@ function verifyText(result, lang) {
   return result.stillOn ? copy2.still : copy2.ok;
 }
 
+// src/tune/unread.ts
+import { join as join49 } from "node:path";
+var at = (status, path) => unread(status) ? [path] : [];
+var rootOf = (projects, normRoot) => projects.find((project) => project.normRoot === normRoot)?.root ?? normRoot;
+function claudeUnread(facts, claudeJson) {
+  const { home, projects, unreadableSkillPlaces: places } = facts;
+  return {
+    global: [...at(facts.settings.user, join49(home, "settings.json")), ...facts.settings.managedParts.flatMap((part) => at(part.status, part.path))],
+    settings: projects.flatMap(({ root, settingsStatus, localSettingsStatus }) => [...at(settingsStatus, join49(root, ".claude", "settings.json")), ...at(localSettingsStatus, join49(root, ".claude", "settings.local.json"))]),
+    skillDirs: [...places.user ? [join49(home, "skills")] : [], ...places.projects.map((normRoot) => join49(rootOf(projects, normRoot), ".claude", "skills"))],
+    plugins: at(facts.pluginsFile, join49(home, "plugins", "installed_plugins.json")),
+    servers: [...at(facts.claudeJson, claudeJson), ...projects.flatMap(({ root, mcpJsonStatus }) => at(mcpJsonStatus, join49(root, ".mcp.json")))]
+  };
+}
+function codexUnread(facts, known6) {
+  const trusted = facts.projects.filter((project) => project.trust === "trusted");
+  return { global: at(facts.config, join49(facts.home, "config.toml")), projects: trusted.flatMap(({ configStatus, normRoot }) => at(configStatus, join49(rootOf(known6, normRoot), ".codex", "config.toml"))) };
+}
+
 // src/commands/tune-plan.ts
 var codeOf3 = (error) => error?.code ?? "unknown";
 var RULE_OF = { A1: "E5", A2: "E5", A3: "E6", A4: "E6" };
@@ -23148,21 +23204,25 @@ function unjudged(judged, tool, rule2) {
   const complete = judged.input.tools.find((item2) => item2.tool === tool)?.complete;
   return complete === void 0 || complete[rule2 === "E5" ? "skills" : "mcp"] ? null : "records";
 }
-async function judgeTune(options) {
+async function gatherTune(options, knownFolders) {
   const opened = await openReadable(options.stateDir);
-  const gathered = await gatherCheckupInput({
+  return gatherCheckupInput({
     env: options.env,
     homedir: options.homedir,
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.cache ? join49(options.stateDir, "cache") : null,
+    cacheDir: options.cache ? join50(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
     ...options.managedDir === void 0 ? {} : { managedDir: options.managedDir },
-    stateDir: options.stateDir
+    stateDir: options.stateDir,
+    ...knownFolders === void 0 ? {} : { knownFolders }
   });
+}
+async function judgeTune(options) {
+  const gathered = await gatherTune(options);
   const evaluation = evaluate(gathered.input);
   const reads = /* @__PURE__ */ new Map();
   const items = [];
@@ -23175,7 +23235,12 @@ async function judgeTune(options) {
     const context = { home, bundles: judged.skills, servers: judged.servers, versionOk: versionVerified(candidate.tool, highestMainVersion(input.summaries)) };
     items.push(tuneItem(candidate, context, reads.get(path)));
   }
-  return { items, reads, evaluation, input: gathered.input, attributionUnknown: gathered.practice.attribution === "unknown", unreadRecords: gathered.unreadRecords };
+  return { items, reads, evaluation, input: gathered.input, facts: gathered.facts, attributionUnknown: gathered.practice.attribution === "unknown", folders: gathered.folders };
+}
+function unreadSetup({ claude, codex }, tool, { env, homedir: homedir2 }) {
+  if (tool === "codex") return Object.values(codexUnread(codex, claude.projects)).flat();
+  const claudeJson = claudeJsonPath(env, homedir2);
+  return [...Object.values(claudeUnread(claude, claudeJson)).flat(), ...claude.claudeJson === "missing" ? [claudeJson] : []];
 }
 async function runTunePlan(options) {
   const now = options.now ?? Date.now;
@@ -23188,7 +23253,9 @@ async function runTunePlan(options) {
   if (judged.attributionUnknown) notices2.push({ kind: "practice_unknown" });
   else
     for (const [tool, rules] of [["claude-code", ["E5", "E6"]], ["codex", ["E6"]]]) {
-      if (rules.some((rule2) => unjudged(judged, tool, rule2) !== null)) notices2.push({ kind: "unjudged", tool });
+      const why = rules.map((rule2) => unjudged(judged, tool, rule2));
+      if (why.includes("setup")) notices2.push({ kind: "setup_unread", tool, paths: unreadSetup(judged.facts, tool, options) });
+      if (why.includes("records")) notices2.push({ kind: "unjudged", tool });
     }
   const pending = (await listWorks(options.stateDir)).filter(unfinished).length;
   if (pending > 0) notices2.push({ kind: "unfinished_work", count: pending });
@@ -23211,7 +23278,7 @@ async function runTunePlan(options) {
 // src/commands/tune-run.ts
 import { randomBytes as randomBytes10 } from "node:crypto";
 import { realpath as realpath8 } from "node:fs/promises";
-import { dirname as dirname18, join as join50 } from "node:path";
+import { dirname as dirname18, join as join51 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
 // src/tune/engine.ts
@@ -23253,9 +23320,9 @@ function tokensOf(text) {
 function treeOf(text) {
   const tokens2 = tokensOf(text);
   if (tokens2 === null) return null;
-  let at = 0;
+  let at2 = 0;
   const value = () => {
-    const token = tokens2[at++];
+    const token = tokens2[at2++];
     if (token === void 0) return null;
     if (token.type === "string" || token.type === "scalar") return { type: "value", start: token.start, end: token.end };
     if (token.type !== "{" && token.type !== "[") return null;
@@ -23263,11 +23330,11 @@ function treeOf(text) {
     const members = [];
     const items = [];
     const done = (end) => token.type === "{" ? { type: "object", start: token.start, end, members } : { type: "array", start: token.start, end, items };
-    if (tokens2[at]?.type === close) return done(tokens2[at++].end);
+    if (tokens2[at2]?.type === close) return done(tokens2[at2++].end);
     for (; ; ) {
       if (token.type === "{") {
-        const key = tokens2[at++];
-        if (key?.type !== "string" || tokens2[at++]?.type !== ":") return null;
+        const key = tokens2[at2++];
+        if (key?.type !== "string" || tokens2[at2++]?.type !== ":") return null;
         const inner = value();
         if (inner === null) return null;
         members.push({ key: JSON.parse(text.slice(key.start, key.end)), start: key.start, value: inner });
@@ -23276,14 +23343,14 @@ function treeOf(text) {
         if (inner === null) return null;
         items.push(inner);
       }
-      const sep3 = tokens2[at++];
+      const sep3 = tokens2[at2++];
       if (sep3?.type === close) return done(sep3.end);
       if (sep3?.type !== ",") return null;
     }
   };
   try {
     const root = value();
-    return root !== null && at === tokens2.length ? root : null;
+    return root !== null && at2 === tokens2.length ? root : null;
   } catch {
     return null;
   }
@@ -23361,12 +23428,12 @@ function editOne(text, op) {
       }
     } else {
       if (node.type !== "object") return null;
-      const at = lastIndexOf(node, op.name);
+      const at2 = lastIndexOf(node, op.name);
       if (op.op === "delete") {
-        if (at < 0) return null;
-        edit = removeAt(node, at);
-      } else if (at >= 0) {
-        const value = node.members[at].value;
+        if (at2 < 0) return null;
+        edit = removeAt(node, at2);
+      } else if (at2 >= 0) {
+        const value = node.members[at2].value;
         edit = { start: value.start, end: value.end, text: JSON.stringify(op.value) };
       } else edit = insertInto(text, node, member(op.name, scalar(op.value)), style2, multiline);
     }
@@ -23612,11 +23679,38 @@ async function runFiles(work, io, planned) {
   return notices2;
 }
 
+// src/tune/still-on.ts
+function look({ unit, target }, { facts, claudeJson, unplaced }) {
+  const { claude, codex } = facts;
+  const of = (tool, paths) => paths.map((path) => ({ tool, path }));
+  const serverOn2 = (server) => server.name === target && server.enabled;
+  if (unit === "A4") {
+    const { global: global2, projects } = codexUnread(codex, claude.projects);
+    return { found: codex.mcpServers.some(serverOn2), global: of("codex", global2), hidden: of("codex", projects) };
+  }
+  const { global, settings, skillDirs, plugins, servers } = claudeUnread(claude, claudeJson);
+  const seen = (found, ...hidden) => ({ found, global: of("claude-code", global), hidden: [...of("claude-code", [settings, ...hidden].flat()), ...unplaced] });
+  switch (unit) {
+    case "A1":
+      return seen(claude.skills.some((skill) => skill.enabled && skill.recordNames.includes(target)), skillDirs);
+    case "A2":
+      return seen(claude.plugins.some((plugin) => plugin.id === target && plugin.enabled), plugins, target.endsWith(`@${SKILLS_DIR}`) ? skillDirs : []);
+    case "A3":
+      return seen(claude.mcpServers.some((server) => server.scope !== "plugin" && serverOn2(server)), servers);
+  }
+}
+function stillOn(item2, kept, seen) {
+  if (item2.unit === "A3" && kept === true) return { on: false, unread: [] };
+  const { found, global, hidden } = look(item2, seen);
+  if (global.length > 0 || !found && hidden.length > 0) return { on: null, unread: [...global, ...hidden] };
+  return { on: found, unread: [] };
+}
+
 // src/commands/tune-run.ts
 var failure5 = (code, message) => Object.assign(new Error(message), { code });
 async function withLock2(options, body) {
   const lock = await takeLock(options.stateDir, options.alive);
-  if (lock === null) throw failure5("locked", `another tune run holds the lock: ${join50(options.stateDir, LOCK_FILE)}`);
+  if (lock === null) throw failure5("locked", `another tune run holds the lock: ${join51(options.stateDir, LOCK_FILE)}`);
   try {
     return await body();
   } finally {
@@ -23625,7 +23719,7 @@ async function withLock2(options, body) {
 }
 async function loadPlan2(stateDir2, planId) {
   if (!ID_PATTERN.test(planId)) return null;
-  const text = await readText(join50(stateDir2, PLANS_DIR, `${planId}.json`));
+  const text = await readText(join51(stateDir2, PLANS_DIR, `${planId}.json`));
   try {
     const plan = JSON.parse(text ?? "null");
     return plan !== null && plan.planId === planId && Array.isArray(plan.items) && Array.isArray(plan.files) ? plan : null;
@@ -23646,6 +23740,10 @@ var newWork = (options, kind, planId, of) => ({
   files: []
 });
 var engineIo = (options) => ({ read: readTarget, replace: replaceSetting, save: (work) => saveWork(options.stateDir, work), ...options.io });
+function shown2({ projects: _projects, ...work }) {
+  return work;
+}
+var needsFolders = (work) => work.items.some((item2) => item2.unit === "A1" || item2.unit === "A2");
 var REPLAN = /* @__PURE__ */ new Set(["no-longer-candidate", "plan-differs", "changed-since-plan", "changed-before-write", "overwritten"]);
 function noticesOf(work, engine, reconciled) {
   const notices2 = [];
@@ -23660,7 +23758,7 @@ function noticesOf(work, engine, reconciled) {
 function outcomeOf(options, started, work, notices2) {
   const now = options.now ?? Date.now;
   const text = { items: Object.fromEntries(work.items.map((item2) => [item2.id, workItemText(item2, work.kind, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, work.kind, options.lang)) };
-  return { work, run: { durationMs: now() - started, notices: notices2, text } };
+  return { work: shown2(work), run: { durationMs: now() - started, notices: notices2, text } };
 }
 async function runTuneApply(options) {
   const started = (options.now ?? Date.now)();
@@ -23686,6 +23784,7 @@ async function runTuneApply(options) {
       work.items.push({ id, unit: base.unit, tool: base.tool, target: base.target, file: base.file, key: base.key, before: "current" in base ? { present: true, value: base.current } : { present: false }, after: afterOf(base), state, reason });
     }
     work.files = filesOf(work.items);
+    if (needsFolders(work)) work.projects = judged.folders;
     await saveWork(options.stateDir, work);
     const engine = await runFiles(work, engineIo(options), new Map(plan.files.map((file) => [file.path, file.fingerprint])));
     return outcomeOf(options, started, work, noticesOf(work, engine, reconciled));
@@ -23729,30 +23828,15 @@ async function runTuneUndo(options) {
     return outcomeOf(options, started, work, noticesOf(work, engine, reconciled));
   });
 }
-function stillOn(item2, judged) {
-  const tool = judged.evaluation.tools.find((x) => x.tool === item2.tool);
-  if (tool === void 0) return false;
-  if (unjudged(judged, item2.tool, RULE_OF[item2.unit]) === "setup" || !tool.scored && item2.unit !== "A2") return null;
-  return foundOn(item2, tool, judged) || (reopenable(item2) && judged.unreadRecords.length > 0 ? null : false);
-}
-var reopenable = (item2) => item2.unit !== "A3";
-function foundOn(item2, tool, judged) {
-  switch (item2.unit) {
-    case "A1":
-      return tool.skills.some((bundle) => bundle.enabled && bundle.positions.some((position) => position.recordNames.includes(item2.target)));
-    case "A2": {
-      const input = judged.input.tools.find((x) => x.tool === "claude-code");
-      return input !== void 0 && input.tool === "claude-code" && input.setup.plugins.some((plugin) => plugin.id === item2.target && plugin.enabled);
-    }
-    case "A3":
-    case "A4":
-      return tool.servers.some(({ server }) => server.name === item2.target && server.enabled);
-  }
-}
 var realOf = (path) => realpath8(path).catch(() => path);
 async function inThisHome(item2, { env, homedir: homedir2 }) {
   const home = item2.tool === "codex" ? codexHome(env, homedir2) : claudeHome(env, homedir2);
   return await realOf(home) === await realOf(dirname18(item2.file));
+}
+function unreadNotices(found) {
+  const paths = /* @__PURE__ */ new Map();
+  for (const { tool, path } of found.flatMap((item2) => item2.unread)) paths.set(tool, (paths.get(tool) ?? /* @__PURE__ */ new Set()).add(path));
+  return [...paths].map(([tool, list]) => ({ kind: "unjudged", tool, paths: [...list] }));
 }
 async function runTuneVerify(options) {
   const now = options.now ?? Date.now;
@@ -23762,37 +23846,40 @@ async function runTuneVerify(options) {
     const target = await loadWork(options.stateDir, options.workId);
     if (target === null || target.kind !== "apply") throw failure5("work-not-found", `no apply run: ${options.workId}`);
     settled3(target);
-    const judged = await judgeTune({ ...options, cache: true });
+    const gathered = await gatherTune({ ...options, cache: true }, target.projects ?? []);
+    const attributionUnknown = gathered.practice.attribution === "unknown";
+    const seen = { facts: gathered.facts, claudeJson: claudeJsonPath(options.env, options.homedir), unplaced: gathered.unplaced };
     const results = [];
-    const elsewhere = /* @__PURE__ */ new Set();
+    const unknown = [];
+    const elsewhere = /* @__PURE__ */ new Map();
     for (const item2 of target.items) {
       if (!isUndoable(item2)) continue;
       const slot = slotOf(await readTarget(item2.file), item2.key);
-      const kept = typeof slot === "string" ? { kept: null, reason: slot } : { kept: slot !== null && sameSlot(slot, item2.after) };
-      if (!await inThisHome(item2, options)) elsewhere.add(item2);
-      const result = { id: item2.id, ...kept, stillOn: judged.attributionUnknown || elsewhere.has(item2) ? null : stillOn(item2, judged) };
-      if (result.kept && result.stillOn === false) item2.state = "verified";
-      results.push(result);
+      const value = typeof slot === "string" ? { kept: null, reason: slot } : { kept: slot !== null && sameSlot(slot, item2.after) };
+      const here = await inThisHome(item2, options);
+      const found = here && !attributionUnknown ? stillOn(item2, value.kept, seen) : { on: null, unread: [] };
+      if (value.kept === true && found.on === false) item2.state = "verified";
+      if (value.kept === true && found.on === null) {
+        unknown.push(found);
+        if (!here) elsewhere.set(item2.tool, dirname18(item2.file));
+      }
+      results.push({ id: item2.id, ...value, stillOn: found.on });
     }
+    if (needsFolders(target)) target.projects = [.../* @__PURE__ */ new Set([...target.projects ?? [], ...gathered.folders])].sort();
     const unsaved = await trySave(engineIo(options), target);
     const notices2 = reconciled.length > 0 ? [{ kind: "reconciled", count: reconciled.length }] : [];
     if (unsaved !== null) notices2.push({ kind: "record-unsaved", code: unsaved });
-    const unseen = target.items.filter((item2) => results.some((result) => result.id === item2.id && result.kept === true && result.stillOn === null));
-    if (judged.attributionUnknown) notices2.push({ kind: "practice-unknown" });
-    else {
-      const unread4 = unseen.filter((item2) => !elsewhere.has(item2)).flatMap((item2) => [...unjudged(judged, item2.tool, RULE_OF[item2.unit]) === null ? [] : [item2.tool], ...reopenable(item2) ? judged.unreadRecords : []]);
-      for (const tool of new Set(unread4)) notices2.push({ kind: "unjudged", tool });
-    }
-    for (const item2 of unseen.filter((item3) => elsewhere.has(item3)))
-      if (!notices2.some((notice) => notice.kind === "other-home" && notice.tool === item2.tool)) notices2.push({ kind: "other-home", tool: item2.tool, path: dirname18(item2.file) });
+    if (attributionUnknown) notices2.push({ kind: "practice-unknown" });
+    notices2.push(...unreadNotices(unknown));
+    for (const [tool, path] of elsewhere) notices2.push({ kind: "other-home", tool, path });
     const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, target.kind, options.lang)) };
-    return { work: target, run: { durationMs: now() - started, results, notices: notices2, text } };
+    return { work: shown2(target), run: { durationMs: now() - started, results, notices: notices2, text } };
   });
 }
 
 // src/commands/clean.ts
 import { lstat as lstat11, readdir as readdir11, realpath as realpath9 } from "node:fs/promises";
-import { join as join51 } from "node:path";
+import { join as join52 } from "node:path";
 var TURNED = [REPORTS_DIR, HISTORY_FILE, STATE_FILE, TURN_FILE, BADGE_FILE, WEB_EXPORTS_FILE];
 var PRACTICE = "practice";
 var codeOf4 = (error) => error?.code ?? "unknown";
@@ -23810,12 +23897,12 @@ async function cleanReports(path, boundary) {
   let latest = null;
   for (const name of names2) {
     const stamp = stampOf(name);
-    if (stamp !== null && (latest === null || stamp > latest) && (await lstat11(join51(path, name))).isFile()) latest = stamp;
+    if (stamp !== null && (latest === null || stamp > latest) && (await lstat11(join52(path, name))).isFile()) latest = stamp;
   }
   const removed = { name: "reports", files: 0, bytes: 0 };
   const kept = { name: "reports", files: 0, bytes: 0 };
   for (const name of names2) {
-    const full = join51(path, name);
+    const full = join52(path, name);
     const info = await lstat11(full);
     if (latest !== null && stampOf(name) === latest && info.isFile()) {
       kept.files++;
@@ -23829,8 +23916,8 @@ async function cleanReports(path, boundary) {
   return { removed, kept };
 }
 async function cleanEntry(dir, boundary, spec, level, report, options) {
-  const path = join51(dir, spec.name);
-  const left = async () => (await leftovers(dir)).filter(({ of }) => of === spec.name).map(({ name }) => join51(dir, name));
+  const path = join52(dir, spec.name);
+  const left = async () => (await leftovers(dir)).filter(({ of }) => of === spec.name).map(({ name }) => join52(dir, name));
   const info = await lstatOrNull(path);
   if (info === null && (await left()).length === 0) return;
   const link2 = info?.isSymbolicLink() ?? false;
@@ -23913,13 +24000,13 @@ async function clean(dir, level, options) {
 
 // src/commands/doctor.ts
 import { mkdir as mkdir12, rm as rm5, stat as stat12, writeFile as writeFile5 } from "node:fs/promises";
-import { join as join52 } from "node:path";
+import { join as join53 } from "node:path";
 import * as zlib3 from "node:zlib";
 function hasZstd() {
   return typeof zlib3.createZstdDecompress === "function";
 }
 async function canWrite(dir) {
-  const probe = join52(dir, `.write-probe-${process.pid}`);
+  const probe = join53(dir, `.write-probe-${process.pid}`);
   try {
     await mkdir12(dir, { recursive: true });
     await writeFile5(probe, "ok");
@@ -23967,7 +24054,7 @@ async function doctor(input) {
 
 // src/commands/where.ts
 import { lstat as lstat12, readdir as readdir12 } from "node:fs/promises";
-import { join as join53 } from "node:path";
+import { join as join54 } from "node:path";
 var isMissing8 = (error) => error?.code === "ENOENT";
 async function where(dir) {
   const report = { dir, exists: false, link: false, entries: [], files: 0, bytes: 0, others: [], noSaveResultsInOsTemp: true };
@@ -23984,8 +24071,8 @@ async function where(dir) {
   for (const spec of STATE_ENTRIES) {
     const entry = { name: spec.name, kind: spec.kind, exists: false, link: false, files: 0, bytes: 0, removedBy: spec.removedBy, unreadable: false };
     if (inside2) {
-      const own = join53(dir, spec.name);
-      const mine = left.filter(({ of }) => of === spec.name).map(({ name }) => join53(dir, name));
+      const own = join54(dir, spec.name);
+      const mine = left.filter(({ of }) => of === spec.name).map(({ name }) => join54(dir, name));
       entry.exists = mine.length > 0;
       try {
         entry.link = (await lstat12(own)).isSymbolicLink();

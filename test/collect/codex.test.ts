@@ -158,6 +158,36 @@ describe("기록 폴더와 읽은 양", () => {
     expect(codexUnreadableCount(result.read)).toBe(2);
   });
 
+  it("기록에서 안 작업 폴더 모두와, 읽지 못해 작업 폴더를 모르는 기록과 폴더를 낸다. 한 세션으로 합친 기록도 파일마다 보고, 캐시를 써도 같다", async () => {
+    // 응답이 없거나 절반 넘게 깨졌어도 첫 줄의 작업 폴더는 안다. 되돌려 생긴 기록은 앞 기록과 합치지만 작업 폴더는 다를 수 있다
+    await rollout(1, [meta(ID(1), { cwd: "C:/work/a" })]);
+    await reverted(1, 3, [meta(ID(1), { ...HISTORY, cwd: "C:/work/b" }), "{x", "{y"]);
+    const lost = [await rollout(4, ["{broken", record("r1", 10), record("r2", 10)]), await rollout(5, [meta(ID(5))])];
+    // 끝까지 읽었는데 적혀 있지 않은 것은 모르는 기록이 아니다
+    await rollout(6, [record("r3", 10)]);
+    const list = { ...(await listCodexFiles(join(root, ".codex"), null, sameTimes)), unreadableDirs: [join(root, ".codex", "sessions", "2026", "10")] };
+    await rm(lost[1]!);
+    for (const cacheDir of [null, join(root, "state", "cache"), join(root, "state", "cache")]) {
+      const result = await collectCodexFromList(join(root, ".codex"), list, options({ cacheDir }));
+      expect(result.mergedSessions).toBe(1);
+      expect([...result.folders].sort()).toEqual(["C:/work/a", "C:/work/b"]);
+      expect([...result.unplaced].sort()).toEqual([...list.unreadableDirs, ...lost].sort());
+    }
+  });
+
+  it("작업 폴더는 첫 줄에 있다. 읽는 동안 줄어도 첫 줄을 읽었으면 알고, 비워져 한 줄도 읽지 못했으면 모르는 기록이다", async () => {
+    const lines = [meta(ID(1), { cwd: "C:/work/a" }), record("r1", 10)];
+    const path = await rollout(1, lines);
+    for (const [keep, folders, unplaced] of [[Buffer.byteLength(lines[0]!) + 1, ["C:/work/a"], []], [0, [], [path]]] as const) {
+      await rollout(1, lines);
+      const { done } = shortenRead(path, keep);
+      const result = await collectCodex(options({ cacheDir: null }));
+      done();
+      expect(result.read.partialFiles).toEqual([path]);
+      expect([result.folders, result.unplaced]).toEqual([folders, unplaced]);
+    }
+  });
+
   it("크기를 보지 못한 사본은 정본을 읽은 기록의 것이어도 크기를 모르는 사본으로 세고, 수정 시각을 보지 못한 사본이 있던 세션을 센다. 목록 바이트는 읽은 사본의 것이다", async () => {
     const path = await rollout(1, [meta(ID(1)), record("r1", 10)]);
     const listed = await listCodexFiles(join(root, ".codex"), null, sameTimes);

@@ -144,24 +144,46 @@ describe("gatherCheckupInput", () => {
     expect(collected.claude.read.unreadableFiles).toHaveLength(1);
     expect(input.tools[0]!.complete).toEqual({ skills: false, mcp: false });
   });
-  it("프로젝트를 놓쳤을 수 있는 기록이 있는 도구를 낸다. 풀지 못한 줄이 있어도 목록에 든 세션이나 하위 세션이면 놓친 것이 아니다", async () => {
-    const tools = async (): Promise<string[]> => (await gatherCheckupInput(options())).unreadRecords;
-    const opened = user({ at: "2026-11-11T02:00:00Z", content: "열어만 봤다", origin: "human", extra: { cwd: other } });
-    // 준비한 기록에는 응답이 없는 세션도 있지만 줄은 모두 풀린다
-    expect(await tools()).toEqual([]);
-    await session("p-proj", "s1", [...turn("a-1", proj), "{깨진 줄"]);
-    await session(join("p-other", "s3", "subagents"), "agent-x", [opened, "{깨진 줄"]);
-    expect(await tools()).toEqual([]);
-    await session("p-other", "s3", [opened, "{깨진 줄"]);
-    expect(await tools()).toEqual(["claude-code"]);
-    // 줄 상한보다 커서 풀지 않은 옛 꼴의 제미나이 기록
-    const chats = join(home, ".gemini", "tmp", "other");
-    await put(join(chats, ".project_root"), other);
+  it("세 도구의 기록에서 안 작업 폴더 모두와, 읽지 못해 작업 폴더를 모르는 기록을 낸다. 줄이 깨졌어도 작업 폴더를 알거나 하위 세션이면 모르는 기록이 아니다", async () => {
+    const places = async () => {
+      const { folders, unplaced } = await gatherCheckupInput(options());
+      return [folders, unplaced];
+    };
+    const third = join(root, "work", "third");
+    // 응답이 없는 세션과 하위 세션의 작업 폴더도 든다
+    expect(await places()).toEqual([[other, proj, join(proj, "sub")], []]);
+    await session("p-other", "s3", [user({ at: "2026-11-11T02:00:00Z", content: "열어만 봤다", origin: "human", extra: { cwd: other } }), "{깨진 줄", "{깨진 줄"]);
+    await session(join("p-other", "s3", "subagents"), "agent-x", [...turn("x-1", third), "{깨진 줄"]);
+    await session(join("p-other", "s3", "subagents"), "agent-y", ["{깨진 줄"]);
+    // 줄 상한보다 커서 풀지 않은 옛 꼴의 제미나이 기록. 작업 폴더는 기록 밖에 적혀 있다
+    const chats = join(home, ".gemini", "tmp", "fourth");
+    await put(join(chats, ".project_root"), join(root, "work", "fourth"));
     const large = join(chats, "chats", "session-2026-11-11T04-00-g2000000.json");
     await put(large, "{");
     await truncate(large, MAX_LINE_BYTES + 1);
     await utimes(large, FILE_TIME / 1000, FILE_TIME / 1000);
-    expect(await tools()).toEqual(["claude-code", "gemini"]);
+    const known = [join(root, "work", "fourth"), other, proj, join(proj, "sub"), third];
+    expect(await places()).toEqual([known, []]);
+    const lost = await session("p-lost", "s4", ["{깨진 줄"]);
+    await codexSession(proj);
+    const codex = join(home, ".codex", "sessions", "2026", "11", "11", `rollout-2026-11-11T12-00-00-${CODEX_ID}.jsonl`);
+    await writeFile(codex, "{깨진 줄\n");
+    await utimes(codex, FILE_TIME / 1000, FILE_TIME / 1000);
+    expect(await places()).toEqual([known, [{ tool: "claude-code", path: lost }, { tool: "codex", path: codex }]]);
+  });
+  it("정비의 확인에는 프로젝트 목록 대신 지금 알 수 있는 프로젝트 모두의 셋팅을 준다. 적용할 때 알던 것, 기록에서 안 것, 도구의 설정에 적힌 것이다", async () => {
+    const at = (name: string): string => join(root, "work", name);
+    for (const name of ["known", "listed", "trusted"]) await put(join(at(name), ".git", "HEAD"), "ref: refs/heads/main\n");
+    await put(join(home, ".claude.json"), JSON.stringify({ projects: { [at("listed")]: {}, "work/relative": {} } }));
+    await put(join(home, ".codex", "config.toml"), `[projects.${JSON.stringify(at("trusted"))}]\ntrust_level = "trusted"\n[projects."work/relative"]\ntrust_level = "trusted"\n[projects.${JSON.stringify(at("denied"))}]\ntrust_level = "untrusted"\n`);
+    const roots = async (overrides: Partial<CheckupInputOptions> = {}) => {
+      const { claude, codex } = (await gatherCheckupInput(options(overrides))).facts;
+      return [claude, codex].map(({ projects }) => projects.map((project) => project.normRoot).sort());
+    };
+    const norm = (...paths: string[]): string[] => paths.map((path) => normalizePath(path)).sort();
+    expect(await roots()).toEqual([norm(proj), norm(proj)]);
+    expect(await roots({ knownFolders: [] })).toEqual([norm(proj, other, at("listed")), norm(proj, other, at("trusted"))]);
+    expect(await roots({ knownFolders: [at("known"), proj] })).toEqual([norm(proj, other, at("listed"), at("known")), norm(proj, other, at("trusted"), at("known"))]);
   });
   it("기록 폴더가 없어도 입력 묶음을 만든다. 평가는 점수 없이 나온다", async () => {
     const { input, collected } = await gatherCheckupInput(options({ homedir: join(root, "nobody") }));

@@ -3,16 +3,18 @@ import { randomBytes } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { claudeHome } from "../adapters/claude/locate.ts";
+import { claudeHome, claudeJsonPath } from "../adapters/claude/locate.ts";
 import { codexHome } from "../adapters/codex/locate.ts";
+import type { ToolId } from "../adapters/types.ts";
 import { readText } from "../state/held.ts";
 import { verifyText, workItemText, workNoticeText, type WorkNotice } from "../tune/copy.ts";
 import { replaceSetting, runFiles, trySave, type EngineIo, type EngineNotice } from "../tune/engine.ts";
 import { readTarget, sameSlot, slotOf, type Slot, type SlotUnknown, type TuneItem } from "../tune/items.ts";
 import { PLANS_DIR, planIdOf, type TunePlan } from "../tune/plan.ts";
+import { stillOn, type StillOn } from "../tune/still-on.ts";
 import { ID_PATTERN, isReverted, isUndoable, LOCK_FILE, loadWork, reconcileWorks, saveWork, takeLock, unfinished, workIds, type TuneWork, type WorkFile, type WorkItem } from "../tune/work.ts";
 import { PROGRAM_VERSION } from "../version.ts";
-import { judgeTune, RULE_OF, unjudged, type Judged, type TunePlanOptions } from "./tune-plan.ts";
+import { gatherTune, judgeTune, RULE_OF, unjudged, type TunePlanOptions } from "./tune-plan.ts";
 
 export type TuneRunOptions = Omit<TunePlanOptions, "save"> & {
   /** 시험이 파일 읽기·쓰기와 끼어듦 자리를 바꿔 끼운다 */
@@ -22,7 +24,7 @@ export type TuneRunOptions = Omit<TunePlanOptions, "save"> & {
 };
 
 export interface TuneWorkOutcome {
-  /** 이번 작업의 기록(되돌리기면 되돌리기 작업의 기록) */
+  /** 이번 작업의 기록(되돌리기면 되돌리기 작업의 기록). 작업 폴더의 목록(projects)은 뺀 것이다 */
   work: TuneWork;
   run: { durationMs: number; notices: WorkNotice[]; text: { items: Record<string, string>; notices: string[] } };
 }
@@ -32,7 +34,7 @@ export interface VerifyResult {
   /** 그 자리의 지금 값이 이 작업이 쓴 값과 같다. 그 파일을 지금 읽지 못했거나 내용이 풀리지 않아 값을 보지 못했으면 null이고 까닭(reason)이 있다 */
   kept: boolean | null;
   reason?: SlotUnknown;
-  /** 다시 한 판정에서 그 대상이 아직 켜져 있다. 사용자 층을 바꿔도 다른 층(프로젝트 설정 같은 것)이 다시 켜면 켜진 것이다(16.7). 판정하지 못했거나(2교시 귀속 불명 따위) 적용할 때와 다른 설정 폴더를 판정했으면 null이다 */
+  /** 지금의 셋팅에서 그 대상이 아직 켜져 있다. 사용자 층을 바꿔도 다른 층(프로젝트 설정 같은 것)이 다시 켜면 켜진 것이다(16.7). 켜진 곳을 숨길 수 있는 것을 읽지 못했거나, 2교시 귀속이 불명이거나, 적용할 때와 다른 설정 폴더를 쓰면 null이다 */
   stillOn: boolean | null;
 }
 
@@ -80,6 +82,14 @@ const newWork = (options: TuneRunOptions, kind: TuneWork["kind"], planId: string
 });
 const engineIo = (options: TuneRunOptions): EngineIo => ({ read: readTarget, replace: replaceSetting, save: (work) => saveWork(options.stateDir, work), ...options.io });
 
+/** 명령의 출력에 싣는 작업 기록. 작업 폴더의 목록은 상태 폴더에만 두고 AI 대화로 보내지 않는다(설계 19.1) */
+function shown({ projects: _projects, ...work }: TuneWork): TuneWork {
+  return work;
+}
+
+/** 프로젝트의 설정이 다시 켤 수 있는데 그 프로젝트를 기록으로만 아는 단위. Codex(A4)는 신뢰한 프로젝트의 목록이 사용자 설정에 있고, 막는 목록(A3)은 다시 켜지지 않는다 */
+const needsFolders = (work: TuneWork): boolean => work.items.some((item) => item.unit === "A1" || item.unit === "A2");
+
 /** 다시 계획하라는 까닭(계획과 지금이 다른 것) */
 const REPLAN = new Set(["no-longer-candidate", "plan-differs", "changed-since-plan", "changed-before-write", "overwritten"]);
 
@@ -97,7 +107,7 @@ function noticesOf(work: TuneWork, engine: readonly EngineNotice[], reconciled: 
 function outcomeOf(options: TuneRunOptions, started: number, work: TuneWork, notices: WorkNotice[]): TuneWorkOutcome {
   const now = options.now ?? Date.now;
   const text = { items: Object.fromEntries(work.items.map((item) => [item.id, workItemText(item, work.kind, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, work.kind, options.lang)) };
-  return { work, run: { durationMs: now() - started, notices, text } };
+  return { work: shown(work), run: { durationMs: now() - started, notices, text } };
 }
 
 /** aq tune apply <계획 ID> <항목 ID…>. 판정을 다시 해, 승인받은 항목이 여전히 후보이고 바꿀 변경이 계획과 같을 때만 바꾼다(「6단계 계획 전 결정」 6번) */
@@ -126,6 +136,7 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
       work.items.push({ id, unit: base.unit, tool: base.tool, target: base.target, file: base.file, key: base.key, before: "current" in base ? { present: true, value: base.current } : { present: false }, after: afterOf(base), state, reason });
     }
     work.files = filesOf(work.items);
+    if (needsFolders(work)) work.projects = judged.folders;
     // 기록을 먼저 쓰고 나서 바꾼다(16.4)
     await saveWork(options.stateDir, work);
     const engine = await runFiles(work, engineIo(options), new Map(plan.files.map((file) => [file.path, file.fingerprint])));
@@ -185,36 +196,6 @@ export async function runTuneUndo(options: TuneRunOptions & { workId: string | n
   });
 }
 
-/**
- * 다시 한 판정에서 그 대상이 아직 켜져 있는지. 후보로 다시 나오는지가 아니라 실제 켜짐을 본다(프로젝트 층이 다시 켠 Codex 서버는 후보가 아니어도 켜져 있다, 6단계 나머지 구현 검증).
- * 셋팅을 읽지 못했거나 점수에 넣지 않은 도구는 스킬과 서버의 목록이 비어 있다. 꺼진 것이 아니라 못 본 것이라 null이다.
- * 열지 못한 기록이 있어 못 본 프로젝트가 있을 수 있을 때도, 켜진 곳을 찾지 못한 것만으로는 null이다(짝 7차)
- */
-export function stillOn(item: Pick<WorkItem, "unit" | "tool" | "target">, judged: Pick<Judged, "evaluation" | "input" | "unreadRecords">): boolean | null {
-  const tool = judged.evaluation.tools.find((x) => x.tool === item.tool);
-  if (tool === undefined) return false;
-  if (unjudged(judged, item.tool, RULE_OF[item.unit]) === "setup" || (!tool.scored && item.unit !== "A2")) return null;
-  return foundOn(item, tool, judged) || (reopenable(item) && judged.unreadRecords.length > 0 ? null : false);
-}
-
-/** 프로젝트의 설정이 다시 켤 수 있는 단위. 막는 목록(A3)은 어느 층에 적어도 모든 층에 들어 다시 켜지지 않는다 */
-const reopenable = (item: Pick<WorkItem, "unit">): boolean => item.unit !== "A3";
-
-/** 읽은 셋팅 가운데 그 대상이 켜진 곳이 있다 */
-function foundOn(item: Pick<WorkItem, "unit" | "tool" | "target">, tool: Judged["evaluation"]["tools"][number], judged: Pick<Judged, "input">): boolean {
-  switch (item.unit) {
-    case "A1":
-      return tool.skills.some((bundle) => bundle.enabled && bundle.positions.some((position) => position.recordNames.includes(item.target)));
-    case "A2": {
-      const input = judged.input.tools.find((x) => x.tool === "claude-code");
-      return input !== undefined && input.tool === "claude-code" && input.setup.plugins.some((plugin) => plugin.id === item.target && plugin.enabled);
-    }
-    case "A3":
-    case "A4":
-      return tool.servers.some(({ server }) => server.name === item.target && server.enabled);
-  }
-}
-
 /** 폴더의 실제 경로. 표기나 링크만 다른 것은 같은 폴더다. 폴더가 없어 알 수 없으면 적힌 경로다 */
 const realOf = (path: string): Promise<string> => realpath(path).catch(() => path);
 
@@ -224,7 +205,14 @@ async function inThisHome(item: Pick<WorkItem, "tool" | "file">, { env, homedir 
   return (await realOf(home)) === (await realOf(dirname(item.file)));
 }
 
-/** aq tune verify <작업 ID>. 쓴 값이 그대로인지 보고, 다시 판정해 그 대상이 어느 층에서도 켜져 있지 않은지 본다(16.7의 바로 하는 확인). 둘 다 맞으면 확인됨으로 적는다 */
+/** 켜짐을 모르는 까닭으로 알릴, 지금 읽지 못한 파일과 폴더. 도구마다 하나로 묶는다 */
+function unreadNotices(found: readonly StillOn[]): WorkNotice[] {
+  const paths = new Map<ToolId, Set<string>>();
+  for (const { tool, path } of found.flatMap((item) => item.unread)) paths.set(tool, (paths.get(tool) ?? new Set()).add(path));
+  return [...paths].map(([tool, list]) => ({ kind: "unjudged", tool, paths: [...list] }));
+}
+
+/** aq tune verify <작업 ID>. 쓴 값이 그대로인지 보고, 지금 알 수 있는 프로젝트 모두의 셋팅을 읽어 그 대상이 어느 층에서도 켜져 있지 않은지 본다(16.7의 바로 하는 확인). 둘 다 맞으면 확인됨으로 적는다 */
 export async function runTuneVerify(options: TuneRunOptions & { workId: string }): Promise<TuneVerifyOutcome> {
   const now = options.now ?? Date.now;
   const started = now();
@@ -233,34 +221,38 @@ export async function runTuneVerify(options: TuneRunOptions & { workId: string }
     const target = await loadWork(options.stateDir, options.workId);
     if (target === null || target.kind !== "apply") throw failure("work-not-found", `no apply run: ${options.workId}`);
     settled(target);
-    const judged = await judgeTune({ ...options, cache: true });
+    const gathered = await gatherTune({ ...options, cache: true }, target.projects ?? []);
+    const attributionUnknown = gathered.practice.attribution === "unknown";
+    const seen = { facts: gathered.facts, claudeJson: claudeJsonPath(options.env, options.homedir), unplaced: gathered.unplaced };
     const results: VerifyResult[] = [];
-    /** 다른 설정 폴더에서 바꾼 항목. 지금 폴더의 셋팅으로는 꺼졌다고도 켜졌다고도 할 수 없다(짝 8차) */
-    const elsewhere = new Set<WorkItem>();
+    // 값은 그대로인데 켜짐을 모르는 항목의 까닭
+    const unknown: StillOn[] = [];
+    const elsewhere = new Map<ToolId, string>();
     for (const item of target.items) {
       if (!isUndoable(item)) continue;
       const slot = slotOf(await readTarget(item.file), item.key);
-      const kept = typeof slot === "string" ? { kept: null, reason: slot } : { kept: slot !== null && sameSlot(slot, item.after) };
-      if (!(await inThisHome(item, options))) elsewhere.add(item);
+      const value = typeof slot === "string" ? { kept: null, reason: slot } : { kept: slot !== null && sameSlot(slot, item.after) };
+      // 다른 설정 폴더에서 바꾼 항목은 지금 폴더의 셋팅으로 꺼졌다고도 켜졌다고도 할 수 없다(짝 8차)
+      const here = await inThisHome(item, options);
       // 2교시 시험 기록의 귀속이 불명이면 동작을 판정하지 않고(null) 확인을 끝내지 않는다
-      const result: VerifyResult = { id: item.id, ...kept, stillOn: judged.attributionUnknown || elsewhere.has(item) ? null : stillOn(item, judged) };
-      if (result.kept && result.stillOn === false) item.state = "verified";
-      results.push(result);
+      const found: StillOn = here && !attributionUnknown ? stillOn(item, value.kept, seen) : { on: null, unread: [] };
+      if (value.kept === true && found.on === false) item.state = "verified";
+      if (value.kept === true && found.on === null) {
+        unknown.push(found);
+        // 한 도구의 항목은 모두 같은 폴더에서 바꾼 것이다
+        if (!here) elsewhere.set(item.tool, dirname(item.file));
+      }
+      results.push({ id: item.id, ...value, stillOn: found.on });
     }
+    // 이번에 안 작업 폴더도 남겨, 그 기록이 없어진 뒤의 확인도 그 프로젝트를 본다
+    if (needsFolders(target)) target.projects = [...new Set([...(target.projects ?? []), ...gathered.folders])].sort();
     const unsaved = await trySave(engineIo(options), target);
     const notices: WorkNotice[] = reconciled.length > 0 ? [{ kind: "reconciled", count: reconciled.length }] : [];
     if (unsaved !== null) notices.push({ kind: "record-unsaved", code: unsaved });
-    const unseen = target.items.filter((item) => results.some((result) => result.id === item.id && result.kept === true && result.stillOn === null));
-    if (judged.attributionUnknown) notices.push({ kind: "practice-unknown" });
-    else {
-      // 켜짐을 못 본 까닭이 셋팅이나 기록을 읽지 못한 것이면, 읽지 못한 도구마다 한 번 알린다
-      const unread = unseen.filter((item) => !elsewhere.has(item)).flatMap((item) => [...(unjudged(judged, item.tool, RULE_OF[item.unit]) === null ? [] : [item.tool]), ...(reopenable(item) ? judged.unreadRecords : [])]);
-      for (const tool of new Set(unread)) notices.push({ kind: "unjudged", tool });
-    }
-    // 한 도구의 항목은 모두 같은 폴더에서 바꾼 것이다
-    for (const item of unseen.filter((item) => elsewhere.has(item)))
-      if (!notices.some((notice) => notice.kind === "other-home" && notice.tool === item.tool)) notices.push({ kind: "other-home", tool: item.tool, path: dirname(item.file) });
+    if (attributionUnknown) notices.push({ kind: "practice-unknown" });
+    notices.push(...unreadNotices(unknown));
+    for (const [tool, path] of elsewhere) notices.push({ kind: "other-home", tool, path });
     const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, target.kind, options.lang)) };
-    return { work: target, run: { durationMs: now() - started, results, notices, text } };
+    return { work: shown(target), run: { durationMs: now() - started, results, notices, text } };
   });
 }

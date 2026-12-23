@@ -7,7 +7,7 @@ import { codexConfigShapeOk, isTable, mergeCodexLayers, parseCodexConfig, readCo
 import { readCodexGlobalInstructions, readCodexProjectInstructions } from "./codex-instructions.ts";
 import { codexMcpFacts, codexMcpSecrets, type CodexMcpContext } from "./codex-mcp.ts";
 import { readCodexPlugin, type CodexPluginRead } from "./codex-plugins.ts";
-import { fallbackNames, pluginsFeatureOn, projectDocDisabled, safetyOf, trustOf, type CodexSafetyFact } from "./codex-settings.ts";
+import { fallbackNames, pluginsFeatureOn, projectDocDisabled, safetyOf, trustedPaths, trustOf, type CodexSafetyFact } from "./codex-settings.ts";
 import { scanCodexSkillRoot, type CodexSkillRootScan } from "./codex-skills.ts";
 import { entryInfo, readText } from "./fs.ts";
 import { codexMcpInstallKey, codexSkillInstallKey } from "./identity.ts";
@@ -22,6 +22,8 @@ export interface CodexScanInput {
   platform: NodeJS.Platform;
   /** 수집 구간에 응답이 있는 주 세션의 작업 폴더(두 도구를 합친 것, 설계 10 「프로젝트 목록」) */
   cwds: readonly string[];
+  /** 사용자 설정에 신뢰한다고 적힌 프로젝트도 모두 본다(정비의 확인, 설계 16.7) */
+  everyProject?: boolean;
   /** 상태 파일의 무작위 값(16진 64자) */
   salt: string;
 }
@@ -101,7 +103,7 @@ export async function scanCodexSetup(input: CodexScanInput): Promise<CodexSetupF
   if (userRead.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: userFile, place: codexPlace(userFile) });
 
   // 프로젝트와 맥락. 신뢰한 프로젝트의 층만 사용자 층 위에 얹는다(「5단계 2부 계획 전 결정」 1·2번)
-  const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
+  const refs = await groupProjects(input.everyProject === true ? [...input.cwds, ...trustedPaths(user)] : input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
   const projectNames = projectNamesOf(refs);
   const projectPlace = (ref: ProjectRef, path: string): string => `${projectNames.get(ref.normRoot)!}/${slashed(relative(ref.root, path))}`;

@@ -22,6 +22,9 @@ export interface GeminiCollectResult {
   read: GeminiReadStats;
   visibleFrom: LocalDate | null;
   overlappingSessions: number;
+  /** 기록에서 안 작업 폴더와, 읽지 못해 작업 폴더를 모르는 기록(ClaudeCollectResult와 같다). 제미나이의 작업 폴더는 기록 파일 밖(.project_root)에 있다 */
+  folders: string[];
+  unplaced: string[];
 }
 
 export const GEMINI_PARSER_ID = `gemini@${GEMINI_PARSER_VERSION}`;
@@ -128,5 +131,7 @@ export async function collectGeminiFromList(home: string, list: GeminiFileList, 
     },
     visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]!),
     overlappingSessions: overlappingSessions(summaries),
+    folders: list.folders,
+    unplaced: list.unplaced,
   };
 }

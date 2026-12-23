@@ -590,6 +590,8 @@ describe("collectClaude", () => {
     }
     expect(cut).toBe(true);
     expect(result.read.unreadableFiles).toEqual([first, last]);
+    // 작업 폴더가 적힌 줄까지 읽지 못했다
+    expect([...result.unplaced].sort()).toEqual([first, last]);
   });
   it("수정 시각이 평가 시각에서 2초 안쪽이거나 평가 시각보다 뒤여도, 읽는 동안 줄어 덜 읽은 파일은 읽지 못한 파일이다(쓰는 중과 덜 읽음은 따로 안다)", async () => {
     const lines = sampleLines("a");
@@ -800,6 +802,40 @@ describe("collectClaude", () => {
     expect(result.read.unreadableDirs).toHaveLength(2);
     expect(result.read.unreadableFiles.length / result.read.files).toBe(0);
     expect(claudeObservation(result.summaries, unreadableCount(result.read), "skill").complete).toBe(false);
+  });
+  it("기록에서 안 작업 폴더 모두와, 읽지 못해 작업 폴더를 모르는 주 세션의 기록과 폴더를 낸다. 캐시를 써도 같다", async () => {
+    const line = (extra: Record<string, unknown> = {}): string => user({ at: "2026-11-11T01:00:00Z", content: "hi", origin: "human", extra });
+    const sub = join("p", "s2", "subagents");
+    // 응답이 없거나 절반 넘게 깨졌거나 하위 세션이어도 적힌 작업 폴더는 안다
+    await session("p", "s1", [line({ cwd: "C:/work/a" })]);
+    await session("p", "s2", [line({ cwd: "C:/work/b" }), "{broken", "{broken"]);
+    await session(sub, "agent-1", [line({ cwd: "C:/work/c" })]);
+    const lost = [
+      await session("p", "s3", ["{broken", line()]),
+      await session("p", "s4", [`{"cwd":"C:/work/d","x":"${"x".repeat(linesModule.MAX_LINE_BYTES)}"}`, line()]),
+      await session("p", "s5", [line()]),
+      await session("p", "s6", [line()]),
+    ];
+    // 쓰는 중이라 끝나지 않은 줄에 적혀 있을 수 있다
+    await writeFile(lost[2]!, `${line()}\n{"cwd":"C:/wo`);
+    await utimes(lost[2]!, NOW / 1000, NOW / 1000);
+    // 끝까지 읽었는데 적혀 있지 않은 것과 하위 세션은 모르는 기록이 아니다
+    await session("p", "s7", [line()]);
+    await session(sub, "agent-2", ["{broken"]);
+    const home = claudeHome({}, root);
+    const at = (...parts: string[]): string => join(home, "projects", ...parts);
+    const listed = await listClaudeFiles(home, null);
+    // s6과 하위 세션 하나는 목록에 든 뒤 열지 못하고, s8과 하위 세션 하나는 크기를 보지 못한 것으로, 폴더 둘은 목록을 읽지 못한 것으로 넘긴다
+    const gone = await session(sub, "agent-3", [line()]);
+    const list = { ...(await listClaudeFiles(home, null)), unreadableFiles: [at("p", "s8.jsonl"), at(sub, "agent-4.jsonl")], unreadableDirs: [at("q"), at(sub)] };
+    expect(list.files).toHaveLength(listed.files.length + 1);
+    await rm(lost[3]!);
+    await rm(gone);
+    for (const cacheDir of [null, join(root, "state", "cache"), join(root, "state", "cache")]) {
+      const { folders, unplaced } = await collectFromList(home, list, options({ cacheDir }));
+      expect(folders).toEqual(["C:/work/a", "C:/work/b", "C:/work/c"]);
+      expect([...unplaced].sort()).toEqual([...lost, at("p", "s8.jsonl"), at("q")].sort());
+    }
   });
   it("볼 수 있는 날짜 범위는 세지 않는 종류의 줄 날짜도 본다", async () => {
     await session("p", "s1", ['{"type":"api-request","timestamp":"2026-10-20T05:00:00Z"}', ...sampleLines("a")]);

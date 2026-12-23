@@ -20,6 +20,8 @@ interface TuneCopy {
   /** 직접 고치는 법. 바꾸는 법은 계획에 적혀 있지만, 되돌리기에서 그대로 하라고 하면 다시 끄라는 말이 된다 */
   byHand: { apply: string; unreadable: string; undo: string };
   notices: Record<TuneRunNotice["kind"], string>;
+  /** 읽지 못한 파일과 폴더의 경로를 앞의 몇 개만 적고 나머지를 세는 말 */
+  morePaths: string;
 }
 
 export const TUNE_COPY: Texts<TuneCopy> = {
@@ -60,9 +62,11 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       not_saved: "This plan was not saved, so it cannot be applied. To apply it, run aq tune plan again without --no-save.",
       plan_unsaved: "The plan could not be written to the state folder ({code}), so it cannot be applied.",
       unfinished_work: "There {count:is|are} {count} unfinished tune {count:run|runs}. The next apply reconciles {count:it|them} with the files first.",
-      unjudged: "{tool}: some records or setup could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.",
+      setup_unread: "{tool}: some setup is missing or could not be read ({paths}), so unused ones may be missing from this plan. Plan again once it can be read.",
+      unjudged: "{tool}: some records could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.",
       practice_unknown: "Practical exam records could not be told apart from your usual use, so nothing was picked to turn off. Plan again after the exam records are sorted out.",
     },
+    morePaths: "and {count} more",
   },
   ko: {
     title: { A1: "안 쓰는 스킬 끄기: {name}", A2: "안 쓰는 플러그인 끄기: {name}", A3: "안 쓰는 MCP 서버 막기: {name}", A4: "Codex의 안 쓰는 MCP 서버 끄기: {name}" },
@@ -101,9 +105,11 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       not_saved: "저장하지 않은 계획이라 적용할 수 없습니다. 적용하려면 --no-save 없이 다시 계획하세요.",
       plan_unsaved: "상태 폴더에 계획을 쓰지 못해({code}) 적용할 수 없습니다.",
       unfinished_work: "끝나지 않은 정비 작업이 {count}개 있습니다. 다음 적용 때 먼저 실제 파일로 맞춥니다.",
-      unjudged: "{tool}의 기록이나 셋팅 가운데 다 읽지 못한 것이 있어 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 무엇인지는 점검 결과에 나옵니다.",
+      setup_unread: "{tool}의 셋팅 가운데 없거나 읽지 못한 것이 있어({paths}) 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 읽을 수 있게 되면 다시 계획하세요.",
+      unjudged: "{tool}의 기록 가운데 다 읽지 못한 것이 있어 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 무엇인지는 점검 결과에 나옵니다.",
       practice_unknown: "실전 시험 기록과 평소 사용을 가르지 못해 끌 것을 고르지 않았습니다. 시험 기록이 정리된 뒤 다시 계획하세요.",
     },
+    morePaths: "외 {count}개",
   },
 };
 
@@ -174,12 +180,22 @@ export function tuneItemText(item: TuneItem, lang: Lang): TuneItemText {
   };
 }
 
+/** 알림 하나에 적는 경로의 수. 나머지는 수만 적는다 */
+const SHOWN_PATHS = 3;
+
+function pathList(paths: readonly string[], lang: Lang): string {
+  const shown = paths.slice(0, SHOWN_PATHS).join(", ");
+  return paths.length > SHOWN_PATHS ? `${shown} ${fill(TUNE_COPY[lang].morePaths, { count: paths.length - SHOWN_PATHS })}` : shown;
+}
+
 export function tuneNoticeText(notice: TuneRunNotice, lang: Lang): string {
   const lines = TUNE_COPY[lang].notices;
   switch (notice.kind) {
     case "not_saved":
     case "practice_unknown":
       return lines[notice.kind];
+    case "setup_unread":
+      return fill(lines.setup_unread, { tool: TOOL_NAMES[notice.tool][lang], paths: pathList(notice.paths, lang) });
     case "unjudged":
       return fill(lines.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
     case "plan_unsaved":
@@ -198,7 +214,7 @@ export type WorkNotice =
   | { kind: "new-session" }
   | { kind: "restart-codex" }
   | { kind: "practice-unknown" }
-  | { kind: "unjudged"; tool: ToolId }
+  | { kind: "unjudged"; tool: ToolId; paths: string[] }
   | { kind: "other-home"; tool: ToolId; path: string };
 
 /** 적용 안 됨의 까닭 가운데 문장이 따로 있는 것. 그 밖의 까닭은 쓰기의 오류 코드다 */
@@ -264,7 +280,7 @@ export const WORK_COPY: Texts<WorkCopy> = {
       "new-session": "Claude Code sessions that are already open may not pick this up. Check in a new session.",
       "restart-codex": "Codex needs a restart to apply this.",
       "practice-unknown": "Practical exam records could not be told apart from your usual use, so whether it is still off is not checked yet. Check again after the exam records are sorted out.",
-      unjudged: "{tool}: some records or setup could not be read, so whether another settings layer turns it back on was not checked. The checkup report shows what was not read.",
+      unjudged: "{tool}: some records or setup could not be read ({paths}), so whether another settings layer turns it back on was not checked. Check again once they can be read.",
       "other-home": "{tool} uses a different settings folder here than at the apply, so whether it is off was not checked. Check again where the folder {path} is in use.",
     },
     rewritten: {
@@ -323,7 +339,7 @@ export const WORK_COPY: Texts<WorkCopy> = {
       "new-session": "Claude Code는 지금 떠 있는 세션에는 바로 적용되지 않을 수 있습니다. 새 세션에서 확인하세요.",
       "restart-codex": "Codex는 다시 시작해야 적용됩니다.",
       "practice-unknown": "실전 시험 기록과 평소 사용을 가르지 못해 꺼진 채인지 아직 확인하지 못했습니다. 시험 기록이 정리된 뒤 다시 확인하세요.",
-      unjudged: "{tool}의 기록이나 셋팅 가운데 읽지 못한 것이 있어 다른 설정 층에서도 꺼져 있는지 보지 못했습니다. 무엇인지는 점검 결과에 나옵니다.",
+      unjudged: "{tool}의 기록이나 셋팅 가운데 읽지 못한 것이 있어({paths}) 다른 설정 층에서도 꺼져 있는지 보지 못했습니다. 읽을 수 있게 되면 다시 확인하세요.",
       "other-home": "{tool}의 설정 폴더가 적용할 때와 달라 꺼져 있는지 보지 못했습니다. {path} 폴더를 쓰는 환경에서 다시 확인하세요.",
     },
     rewritten: {
@@ -381,7 +397,7 @@ export function workNoticeText(notice: WorkNotice, kind: TuneWork["kind"], lang:
   if (notice.kind === "reconciled") return fill(lines.reconciled, { count: notice.count });
   if (notice.kind === "overwritten" || notice.kind === "unread") return fill(rewritten[notice.kind][kind], { path: notice.path });
   if (notice.kind === "record-unsaved") return fill(lines["record-unsaved"], { code: notice.code });
-  if (notice.kind === "unjudged") return fill(lines.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
+  if (notice.kind === "unjudged") return fill(lines.unjudged, { tool: TOOL_NAMES[notice.tool][lang], paths: pathList(notice.paths, lang) });
   if (notice.kind === "other-home") return fill(lines["other-home"], { tool: TOOL_NAMES[notice.tool][lang], path: notice.path });
   return lines[notice.kind];
 }

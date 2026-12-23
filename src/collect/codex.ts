@@ -14,7 +14,7 @@ import { readZstdLines, zstdAvailable } from "../adapters/codex/zstd.ts";
 import type { SessionSummary } from "../adapters/types.ts";
 import { cacheKeyFor, keyStillMatches, loadCached, storeCached, type CacheKey } from "../state/cache.ts";
 import { rm } from "../state/held.ts";
-import { visibleFrom, type CollectOptions } from "./claude.ts";
+import { hidesFolder, visibleFrom, type CollectOptions } from "./claude.ts";
 import { workspaceOf, type CodexExclusion } from "../practice/origin.ts";
 import { mkdtemp, open as openFile, readFile as readBytes, writeFile as writeBytes } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -162,6 +162,9 @@ export interface CodexCollectResult {
    * 문항이 끝난 뒤에도 바뀌어 일반 사용과 섞였을 수 있는 시험 스레드 수(귀속 불명)
    */
   practice: { excludedRecords: number; mixedSessions: number };
+  /** 기록에서 안 작업 폴더와, 읽지 못해 작업 폴더를 모르는 기록(ClaudeCollectResult와 같다). 같은 세션으로 합친 기록도 파일마다 본다. 합친 요약에는 첫 기록의 작업 폴더만 남는다 */
+  folders: string[];
+  unplaced: string[];
 }
 
 /** 관측(설계 9.8 표의 첫 줄)에 넘기는 읽지 못한 것의 수. 읽지 못한 파일과 폴더, 건너뛴 압축 파일, 일부만 읽은 파일을 더한다 */
@@ -593,5 +596,7 @@ export async function collectCodexFromList(home: string, list: CodexFileList, op
     unverifiedInheritance: unverified.size,
     idFallbacks: sortedRecord(idFallbacks),
     practice: { excludedRecords: examGroups.length + examByContent.size, mixedSessions },
+    folders: reads.flatMap(({ summary: { cwd } }) => (cwd === null ? [] : [cwd])),
+    unplaced: [...list.unreadableDirs, ...failedGroups.map((group) => group.copies[0]!.path), ...reads.filter((record) => hidesFolder(record.summary, record.partial)).map((record) => record.file.path)],
   };
 }

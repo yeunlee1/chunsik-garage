@@ -1,5 +1,5 @@
 // Claude Code의 지금 셋팅을 읽어 셋팅 사실로 낸다. 설정 층·지침·스킬·플러그인·MCP 서버·권한과 훅의 겉모양을 프로젝트 목록과 함께 본다. 값과 글은 메모리에서 쓰고 버린다(설계 7.2, 10, 11.3, 19.1)
-import { basename, join, relative } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
 import { claudeHome, claudeJsonPath, normalizePath } from "../adapters/claude/locate.ts";
 import { readClaudeJson, type ClaudeJsonProject, type UsageTimes } from "./claude-json.ts";
 import { entryInfo, readJson } from "./fs.ts";
@@ -24,6 +24,8 @@ export interface ScanInput {
   platform: NodeJS.Platform;
   /** 수집 구간에 응답이 있는 주 세션의 작업 폴더(세션마다 처음 적힌 것, 설계 10 「프로젝트 목록」) */
   cwds: readonly string[];
+  /** .claude.json에 적힌 프로젝트도 모두 본다(정비의 확인, 설계 16.7) */
+  everyProject?: boolean;
   /** 세션 기록에 나온 claude.ai 서버의 이름('claude.ai '로 시작하는 것) */
   claudeAiNames: readonly string[];
   /** 상태 파일의 무작위 값(16진 64자) */
@@ -178,7 +180,8 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   if (claudeJson.status === "unparsable") problems.push({ kind: "unparsable", owner: "tool", path: claudeJsonFile, place: null });
 
   // 프로젝트와 맥락
-  const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
+  const listed = input.everyProject === true ? claudeJson.projects.map((project) => project.key).filter((path) => isAbsolute(path)) : [];
+  const refs = await groupProjects([...input.cwds, ...listed], { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
   const global: Context = { ordered: [userView], managed: managedView, mcp: { layers: [userView, managedView], project: null } };
   const projectLayers = new Map<string, { project: SettingsLayer; local: SettingsLayer }>();
   const contexts = new Map<string, Context>();

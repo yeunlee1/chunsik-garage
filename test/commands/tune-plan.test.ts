@@ -1,10 +1,10 @@
 // aq tune plan의 실행(입력 모으기, 평가, 계획 항목, 바꿀 파일의 지문, 저장하거나 저장하지 않음, 실행 알림)을 임시 홈 폴더로 시험한다(설계 16.5의 1번, 「6단계 1부 계획 전 결정」 5·6번)
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runCheckup, type CheckupOptions } from "../../src/commands/checkup.ts";
-import { runTunePlan, type TunePlanOptions } from "../../src/commands/tune-plan.ts";
+import { runTunePlan, unjudged, type TunePlanOptions } from "../../src/commands/tune-plan.ts";
 import { resultStamp } from "../../src/state/reports.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
 import { makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
@@ -77,17 +77,18 @@ describe("저장하는 계획", () => {
 });
 
 describe("판정하지 못했을 때의 계획", () => {
-  const UNJUDGED = "Claude Code: some records or setup could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.";
+  const UNJUDGED = "Claude Code: some records could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.";
+  const setupUnread = (tool: string, ...paths: string[]): string => `${tool}: some setup is missing or could not be read (${paths.join(", ")}), so unused ones may be missing from this plan. Plan again once it can be read.`;
 
-  it("셋팅을 읽지 못해 항목이 없으면 그 까닭을 도구의 알림으로 말한다. 풀리면 알림 없이 항목이 다시 나온다", async () => {
+  it("셋팅을 읽지 못해 항목이 없으면 어느 파일인지 도구의 알림으로 말한다. 풀리면 알림 없이 항목이 다시 나온다", async () => {
     await checkup(NOW - 20 * DAY);
     const local = join(proj, ".claude", "settings.local.json");
     await put(local, "{}\n");
     const open = await seal(local);
     const blocked = await runTunePlan(options());
     expect(blocked.plan.items).toEqual([]);
-    expect(blocked.run.notices).toEqual([{ kind: "unjudged", tool: "claude-code" }]);
-    expect(blocked.run.text.notices).toEqual([UNJUDGED]);
+    expect(blocked.run.notices).toEqual([{ kind: "setup_unread", tool: "claude-code", paths: [local] }]);
+    expect(blocked.run.text.notices).toEqual([setupUnread("Claude Code", local)]);
     await open();
     const plan = await runTunePlan(options());
     expect(plan.plan.items).toHaveLength(1);
@@ -100,6 +101,48 @@ describe("판정하지 못했을 때의 계획", () => {
     const plan = await runTunePlan(options());
     expect(plan.plan.items).toEqual([]);
     expect(plan.run.text.notices).toEqual([UNJUDGED]);
+  });
+
+  it("스킬의 집계가 든 전역 파일이 없으면 점검 결과에는 없는 까닭이라 그 자리를 말한다. 설정 폴더를 정해 쓰면 그 폴더 안의 자리다", async () => {
+    await rm(join(home, ".claude.json"));
+    expect((await runTunePlan(options())).run.text.notices).toEqual([setupUnread("Claude Code", join(home, ".claude.json"))]);
+    const env = { CLAUDE_CONFIG_DIR: join(home, ".claude") };
+    expect((await runTunePlan(options({ env }))).run.text.notices).toEqual([setupUnread("Claude Code", join(home, ".claude", ".claude.json"))]);
+  });
+
+  it("셋팅과 기록을 함께 읽지 못했으면 둘 다, 도구마다 말한다", async () => {
+    const config = join(home, ".codex", "config.toml");
+    await put(config, "[mcp_servers");
+    const record = join(home, ".codex", "sessions", "2026", "11", "11", "rollout-2026-11-11T12-00-00-019a0000-0000-7000-8000-000000000001.jsonl");
+    const usage = { input_tokens: 100, cached_input_tokens: 60, output_tokens: 1, total_tokens: 101 };
+    const lines = [["session_meta", { id: "019a0000-0000-7000-8000-000000000001", cwd: proj, cli_version: "0.166.0", thread_source: "user" }], ["token_usage_record", { response_id: "r1", usage, thread_token_usage: usage }]];
+    await put(record, `${lines.map(([type, payload]) => JSON.stringify({ timestamp: "2026-11-11T03:00:00Z", type, payload })).join("\n")}\n`);
+    await utimes(record, FILE_TIME / 1000, FILE_TIME / 1000);
+    // 전역 파일이 없어 스킬을, 기록 하나가 깨져 프로젝트의 서버를 판정하지 못한다
+    await rm(join(home, ".claude.json"));
+    await put(join(proj, ".mcp.json"), JSON.stringify({ mcpServers: { one: { command: "one" }, two: { command: "two" } } }));
+    await put(settings, '{"enableAllProjectMcpServers":true}');
+    await writeFile(join(home, ".claude", "projects", "p-proj", "s2.jsonl"), "{\n{\n");
+    await utimes(join(home, ".claude", "projects", "p-proj", "s2.jsonl"), FILE_TIME / 1000, FILE_TIME / 1000);
+    expect((await runTunePlan(options())).run.text.notices).toEqual([setupUnread("Claude Code", join(home, ".claude.json")), UNJUDGED, setupUnread("Codex", config)]);
+  });
+});
+
+describe("안 쓰는 것을 판정하지 못한 까닭", () => {
+  type JudgedArg = Parameters<typeof unjudged>[0];
+  it("셋팅을 읽지 못한 것과 기록을 다 읽지 못한 것을 가른다. 판정했거나 볼 기록이 없는 도구는 null이다", () => {
+    const judged = ({ reasons = {}, scored = true, complete = true }: { reasons?: { E5?: string; E6?: string }; scored?: boolean; complete?: boolean }) =>
+      ({
+        evaluation: { findings: (["E5", "E6"] as const).map((ruleId) => ({ ruleId, tools: scored ? [{ tool: "claude-code", reason: reasons[ruleId] ?? null }] : [] })) },
+        input: { tools: [{ tool: "claude-code", complete: { skills: complete, mcp: complete } }] },
+      }) as unknown as JudgedArg;
+    const why = (parts: Parameters<typeof judged>[0]) => [unjudged(judged(parts), "claude-code", "E5"), unjudged(judged(parts), "claude-code", "E6")];
+    expect(why({ reasons: { E5: "unreadable" } })).toEqual(["setup", null]);
+    expect(why({ reasons: { E6: "incomplete" } })).toEqual([null, "records"]);
+    expect(why({ reasons: { E5: "watching", E6: "not_applicable" } })).toEqual([null, null]);
+    expect(why({ scored: false, complete: false })).toEqual(["records", "records"]);
+    expect(why({ scored: false })).toEqual([null, null]);
+    expect(unjudged(judged({}), "codex", "E6")).toBeNull();
   });
 });
 

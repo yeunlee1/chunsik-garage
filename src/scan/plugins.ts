@@ -84,7 +84,7 @@ function declarationsOf(value: unknown): (string | Json | null)[] {
 }
 
 /** 스킬 폴더에 둔 플러그인의 ID에서 마켓 자리에 오는 이름(공식 문서 marketplace-reference 「Reserved names」). */
-const SKILLS_DIR = "skills-dir";
+export const SKILLS_DIR = "skills-dir";
 
 /**
  * 뿌리 항목 하나가 소개 쪽인지. 소개 파일, SKILL.md가 아닌 .md 파일(문서), 보조 폴더다. 링크는 대상의 꼴로 본다.

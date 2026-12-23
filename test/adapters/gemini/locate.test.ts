@@ -8,7 +8,7 @@ import { geminiHome, geminiRecordHomes, listGeminiFiles, listGeminiRecordFiles }
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...real, readFile: vi.fn(real.readFile) };
+  return { ...real, readFile: vi.fn(real.readFile), stat: vi.fn(real.stat) };
 });
 
 let root: string;
@@ -98,10 +98,30 @@ describe("listGeminiFiles", () => {
     vi.mocked(fsp.readFile).mockRejectedValueOnce(Object.assign(new Error("EBUSY"), { code: "EBUSY" }));
     const list = await listGeminiFiles(home, null);
     expect(list.files.map((file) => file.cwd)).toEqual([null]);
-    expect(list.unreadableFiles).toEqual([join(home, "tmp", "app", ".project_root")]);
+    const rootFile = join(home, "tmp", "app", ".project_root");
+    expect([list.unreadableFiles, list.folders, list.unplaced]).toEqual([[rootFile], [], [rootFile]]);
     vi.mocked(fsp.readFile).mockRejectedValueOnce(Object.assign(new Error("EBUSY"), { code: "EBUSY" }));
-    expect(await listGeminiFiles(home, Date.now() + 60_000)).toMatchObject({ files: [], olderThanWindow: 1, unreadableFiles: [] });
-    expect((await listGeminiFiles(home, null)).files[0]!.cwd).toBe("c:\\work\\app");
+    expect(await listGeminiFiles(home, Date.now() + 60_000)).toMatchObject({ files: [], olderThanWindow: 1, unreadableFiles: [], folders: [], unplaced: [] });
+    const read = await listGeminiFiles(home, null);
+    expect([read.files[0]!.cwd, read.folders, read.unplaced]).toEqual(["c:\\work\\app", ["c:\\work\\app"], []]);
+  });
+
+  it("기록을 읽지 못한 프로젝트도 .project_root에 적힌 폴더는 안다. 그것도 읽지 못했으면 그 파일을, 기록 폴더를 통째로 읽지 못했으면 그 폴더를 어느 프로젝트의 것인지 모르는 곳으로 낸다", async () => {
+    const [home, sandbox] = [join(root, ".gemini"), join(root, ".cache", ".gemini")];
+    const [rootFile, chats] = [".project_root", "chats"].map((name) => join(home, "tmp", "app", name)) as [string, string];
+    await put(rootFile, "c:\\work\\app\n");
+    await put(chats, "폴더가 아니다");
+    expect(await listGeminiFiles(home, null)).toMatchObject({ unreadableDirs: [chats], unreadableFiles: [], folders: ["c:\\work\\app"], unplaced: [] });
+    vi.mocked(fsp.readFile).mockRejectedValueOnce(Object.assign(new Error("EBUSY"), { code: "EBUSY" }));
+    expect(await listGeminiFiles(home, null)).toMatchObject({ unreadableDirs: [chats], unreadableFiles: [], folders: [], unplaced: [rootFile] });
+    await put(join(sandbox, "tmp"), "폴더가 아니다");
+    expect(await listGeminiRecordFiles([home, sandbox], null)).toMatchObject({ folders: ["c:\\work\\app"], unplaced: [join(sandbox, "tmp")] });
+    // 크기를 보지 못한 기록 하나뿐이어도 같다. 표지와 기록의 크기를 차례로 보지 못한다
+    await rm(chats);
+    const session = join(chats, "session-2026-11-10T01-00-aaaaaaaa.jsonl");
+    await put(session);
+    for (let i = 0; i < 2; i++) vi.mocked(fsp.stat).mockRejectedValueOnce(Object.assign(new Error("EBUSY"), { code: "EBUSY" }));
+    expect(await listGeminiFiles(home, null)).toMatchObject({ files: [], unreadableFiles: [session], unplaced: [rootFile] });
   });
 
   it(".project_root가 없는 옛 해시 폴더의 세션은 프로젝트 폴더를 모른다", async () => {

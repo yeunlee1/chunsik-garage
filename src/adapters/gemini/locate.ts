@@ -1,4 +1,5 @@
 // 제미나이 CLI 기록 폴더를 찾고, 수집 구간에 걸리는 세션 파일(주 세션과 하위 에이전트 세션)의 목록을 정규화한 경로 차례로 만든다. 자리는 공개 소스 v0.68.0의 config/storage.ts·services/chatRecordingService.ts다(설계 「0.4.0에서 정한 것」)
+import type { Dirent } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { normalizePath } from "../claude/locate.ts";
@@ -31,6 +32,10 @@ export interface GeminiFileList {
   unreadableDirs: string[];
   /** 목록에는 있지만 크기와 수정 시각을 보지 못한 파일과, 읽지 못해 그 폴더의 기록이 어느 프로젝트의 것인지 모르는 .project_root */
   unreadableFiles: string[];
+  /** 기록 폴더에 적힌 프로젝트 폴더 모두. 그 안의 기록을 읽지 못했어도 든다 */
+  folders: string[];
+  /** 읽지 못해 어느 프로젝트의 기록인지 모르는 곳. 기록 폴더(tmp) 전체이거나 .project_root다 */
+  unplaced: string[];
 }
 
 /** 제미나이 CLI의 전역 폴더. GEMINI_CLI_HOME이 있으면 그 아래, 없으면 홈 아래의 .gemini다(소스 utils/paths.ts의 homedir, config/storage.ts의 getGlobalGeminiDir) */
@@ -76,14 +81,16 @@ export async function listGeminiFiles(home: string, minMtimeMs: number | null): 
   const files: GeminiLogFile[] = [];
   const unreadableDirs: string[] = [];
   const unreadableFiles: string[] = [];
+  const folders: string[] = [];
+  const unplaced: string[] = [];
   let olderThanWindow = 0;
 
   let projectEntries;
   try {
     projectEntries = await readdir(tmp, { withFileTypes: true });
   } catch (error) {
-    if (isMissing(error)) return { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [] };
-    return { tmpFound: true, files: [], olderThanWindow: 0, unreadableDirs: [tmp], unreadableFiles: [] };
+    if (isMissing(error)) return { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [], folders: [], unplaced: [] };
+    return { tmpFound: true, files: [], olderThanWindow: 0, unreadableDirs: [tmp], unreadableFiles: [], folders: [], unplaced: [tmp] };
   }
 
   const consider = async (path: string, entry: Omit<GeminiLogFile, "path" | "normPath" | "size" | "mtimeMs" | "identity">): Promise<void> => {
@@ -106,17 +113,19 @@ export async function listGeminiFiles(home: string, minMtimeMs: number | null): 
     if (!project.isDirectory()) continue;
     const projectDir = join(tmp, project.name);
     const chats = join(projectDir, "chats");
-    let entries;
+    const listed = files.length;
+    const unseen = unreadableDirs.length + unreadableFiles.length;
+    let entries: Dirent[] = [];
     try {
       entries = await readdir(chats, { withFileTypes: true });
     } catch (error) {
       // 기록이 없는 프로젝트 폴더(검사점, 로그만 있는 것)는 chats가 없다
-      if (!isMissing(error)) unreadableDirs.push(chats);
-      continue;
+      if (isMissing(error)) continue;
+      unreadableDirs.push(chats);
     }
     const rootFile = join(projectDir, PROJECT_ROOT_FILE);
     const { cwd, unread } = await projectRootOf(rootFile);
-    const listed = files.length;
+    if (cwd !== null) folders.push(cwd);
     const names = new Set(entries.map((entry) => entry.name));
     for (const entry of entries) {
       if (entry.isFile() && MAIN_FILE.test(entry.name)) {
@@ -141,18 +150,19 @@ export async function listGeminiFiles(home: string, minMtimeMs: number | null): 
         }
       }
     }
+    if (unread && (files.length > listed || unreadableDirs.length + unreadableFiles.length > unseen)) unplaced.push(rootFile);
     if (unread && files.length > listed) unreadableFiles.push(rootFile);
   }
 
   files.sort((a, b) => (a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0));
   unreadableDirs.sort();
   unreadableFiles.sort();
-  return { tmpFound: true, files, olderThanWindow, unreadableDirs, unreadableFiles };
+  return { tmpFound: true, files, olderThanWindow, unreadableDirs, unreadableFiles, folders, unplaced };
 }
 
 /** 여러 기록 자리(geminiRecordHomes)의 목록을 합친다. 같은 파일(장치와 파일 번호, 연결로 두 자리에 보여도 하나)은 한 번만 넣고, 결과는 정규화한 경로 차례다 */
 export async function listGeminiRecordFiles(homes: readonly string[], minMtimeMs: number | null): Promise<GeminiFileList> {
-  const merged: GeminiFileList = { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [] };
+  const merged: GeminiFileList = { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [], folders: [], unplaced: [] };
   const seen = new Set<string>();
   for (const home of homes) {
     const list = await listGeminiFiles(home, minMtimeMs);
@@ -160,6 +170,8 @@ export async function listGeminiRecordFiles(homes: readonly string[], minMtimeMs
     merged.olderThanWindow += list.olderThanWindow;
     merged.unreadableDirs.push(...list.unreadableDirs);
     merged.unreadableFiles.push(...list.unreadableFiles);
+    merged.folders.push(...list.folders);
+    merged.unplaced.push(...list.unplaced);
     for (const file of list.files) {
       if (seen.has(file.identity)) continue;
       seen.add(file.identity);

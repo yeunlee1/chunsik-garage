@@ -133,4 +133,15 @@ describe("실행 알림의 문장", () => {
     expect(tuneNoticeText({ kind: "plan_unsaved", code: "EACCES" }, "ko")).toBe("상태 폴더에 계획을 쓰지 못해(EACCES) 적용할 수 없습니다.");
     expect(tuneNoticeText({ kind: "plan_unsaved", code: "EACCES" }, "en")).toBe("The plan could not be written to the state folder (EACCES), so it cannot be applied.");
   });
+
+  it("읽지 못한 것은 자리를 셋까지 적고 나머지는 수로 적는다. 점검 결과에 나온다는 말은 기록에만 한다", () => {
+    const paths = ["/a", "/b", "/c", "/d", "/e"];
+    const plan = (count: number, lang: "en" | "ko") => tuneNoticeText({ kind: "setup_unread", tool: "codex", paths: paths.slice(0, count) }, lang);
+    const verify = (count: number, lang: "en" | "ko") => workNoticeText({ kind: "unjudged", tool: "gemini", paths: paths.slice(0, count) }, "apply", lang);
+    expect(plan(3, "ko")).toBe("Codex의 셋팅 가운데 없거나 읽지 못한 것이 있어(/a, /b, /c) 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 읽을 수 있게 되면 다시 계획하세요.");
+    expect(plan(4, "en")).toBe("Codex: some setup is missing or could not be read (/a, /b, /c and 1 more), so unused ones may be missing from this plan. Plan again once it can be read.");
+    expect(verify(5, "ko")).toBe("Gemini CLI의 기록이나 셋팅 가운데 읽지 못한 것이 있어(/a, /b, /c 외 2개) 다른 설정 층에서도 꺼져 있는지 보지 못했습니다. 읽을 수 있게 되면 다시 확인하세요.");
+    expect(verify(1, "en")).toBe("Gemini CLI: some records or setup could not be read (/a), so whether another settings layer turns it back on was not checked. Check again once they can be read.");
+    expect(tuneNoticeText({ kind: "unjudged", tool: "claude-code" }, "ko")).toBe("Claude Code의 기록 가운데 다 읽지 못한 것이 있어 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 무엇인지는 점검 결과에 나옵니다.");
+  });
 });

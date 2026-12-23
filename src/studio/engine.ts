@@ -89,7 +89,7 @@ export function studioEngine(exercise: typeof jobExercise = jobExercise) {
     question(form ? t("최종 고유 응답자는 몇 명인가?", "Final number of unique respondents?") : t("취소 반영 후 남은 고유 신청자는 몇 명인가?", "How many unique active applicants remain?"),
       "number", String(count), n + " + " + m + " − " + overlap + (form ? " + " : " − ") + adjustment + " = " + count);
     if (form) {
-      choice(t("초대 대비 응답률이 80%라는 보고를 검증하려면 무엇이 더 필요한가?", "What is missing to verify a claimed response rate of 80% among invitees?"),
+      choice(t("초대 대비 정확한 응답률을 계산하려면 무엇이 더 필요한가?", "What else is needed to calculate the exact response rate among invitees?"),
         t("중복을 뺀 전체 초대 인원", "Total unique invitees"),
         [t("현장 응답자 이름", "Names of on-site respondents"), t("온라인 응답 건수", "Online response count"), t("추가 자료 없이 확정 가능", "No further evidence")],
         t("응답률을 구하려면 전체 초대 인원이 필요합니다.", "The denominator is all distinct invitees."));

@@ -15915,7 +15915,7 @@ function studioApp(engine, catalog, lang, art) {
   let instruction = "";
   let raw = "";
   const edits = /* @__PURE__ */ new Map();
-  let warning = "";
+  let warning = () => "";
   const unsaved = () => t("\uC774 \uCC3D\uC5D0\uC11C\uB9CC \uC9C4\uD589\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uB2EB\uC73C\uBA74 \uC0C8 \uAE30\uB85D\uC774 \uC0AC\uB77C\uC9D1\uB2C8\uB2E4. \uC131\uC801\uC740 \uC778\uC1C4\uB85C \uB0A8\uAE30\uC138\uC694.", "This window only. New progress will be lost on close. Print your report to keep it.");
   let last = null;
   try {
@@ -15923,24 +15923,36 @@ function studioApp(engine, catalog, lang, art) {
     const data = JSON.parse(last ?? "{}");
     if (data.active && engine.valid(data.active, catalog.ko) && !data.active.finished) active = data.active;
     history = Array.isArray(data.history) ? data.history.filter((s) => engine.valid(s, catalog.ko) && s.finished).slice(0, 20) : [];
-    if (data.active && !active || data.history && data.history.length !== history.length) warning = t("\uC77D\uC744 \uC218 \uC5C6\uB294 \uC751\uC2DC \uAE30\uB85D\uC744 \uC81C\uC678\uD588\uC2B5\uB2C8\uB2E4.", "Unreadable attempts were skipped.");
+    if (data.active && !active || data.history && data.history.length !== history.length) warning = () => t("\uC77D\uC744 \uC218 \uC5C6\uB294 \uC751\uC2DC \uAE30\uB85D\uC744 \uC81C\uC678\uD588\uC2B5\uB2C8\uB2E4.", "Unreadable attempts were skipped.");
   } catch {
-    warning = last === null ? unsaved() : t("\uAE30\uC874 \uAE30\uB85D\uC744 \uC77D\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. \uC0C8 \uC2DC\uD5D8\uC744 \uC2DC\uC791\uD558\uBA74 \uC774 \uBE0C\uB77C\uC6B0\uC800\uC758 \uC190\uC0C1\uB41C \uAE30\uB85D\uC744 \uB300\uCCB4\uD569\uB2C8\uB2E4.", "Stored data is unreadable. Starting a new attempt will replace the broken data.");
+    warning = last === null ? unsaved : () => t("\uAE30\uC874 \uAE30\uB85D\uC744 \uC77D\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. \uC0C8 \uC2DC\uD5D8\uC744 \uC2DC\uC791\uD558\uBA74 \uC774 \uBE0C\uB77C\uC6B0\uC800\uC758 \uC190\uC0C1\uB41C \uAE30\uB85D\uC744 \uB300\uCCB4\uD569\uB2C8\uB2E4.", "Stored data is unreadable. Starting a new attempt will replace the broken data.");
+  }
+  function notify() {
+    const text = warning();
+    if (el("notice").textContent !== text) el("notice").textContent = text;
   }
   function save() {
     try {
       if (localStorage.getItem(key) !== last) {
-        warning = t("\uB2E4\uB978 \uCC3D\uC5D0\uC11C \uAE30\uB85D\uC774 \uBC14\uB00C\uC5B4 \uC774 \uCC3D\uC758 \uBCC0\uACBD\uC740 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uC5F4\uC5B4 \uCD5C\uC2E0 \uAE30\uB85D\uC744 \uD655\uC778\uD558\uC138\uC694.", "Another window changed the records. This tab will not save. Reopen for the latest records.");
+        warning = () => t("\uB2E4\uB978 \uCC3D\uC5D0\uC11C \uAE30\uB85D\uC774 \uBC14\uB00C\uC5B4 \uC774 \uCC3D\uC758 \uBCC0\uACBD\uC740 \uC800\uC7A5\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uC5F4\uC5B4 \uCD5C\uC2E0 \uAE30\uB85D\uC744 \uD655\uC778\uD558\uC138\uC694.", "Another window changed the records. This tab will not save. Reopen for the latest records.");
         return;
       }
       const text = JSON.stringify({ active, history });
       localStorage.setItem(key, text);
       last = text;
-      warning = "";
+      warning = () => "";
     } catch {
-      warning = unsaved();
+      warning = unsaved;
     } finally {
-      el("notice").textContent = warning;
+      notify();
+    }
+  }
+  const round = () => active.id + (active.solo ? 3 : 2);
+  function keep() {
+    try {
+      if (instruction || raw) sessionStorage.setItem(key, JSON.stringify([round(), instruction, raw]));
+      else sessionStorage.removeItem(key);
+    } catch {
     }
   }
   const img = (src, cls) => src ? `<img alt="" class="${cls}" src="${src}">` : "";
@@ -15988,6 +16000,7 @@ function studioApp(engine, catalog, lang, art) {
     active = { id, job: selected, ai: model, started: Date.now(), first: prev ? prev.first ? 0 : 1 : Math.random() < 0.5 ? 0 : 1 };
     instruction = raw = "";
     index = 0;
+    keep();
     save();
     go("paper");
   }
@@ -16013,9 +16026,11 @@ function studioApp(engine, catalog, lang, art) {
   function bindImport(s, paper) {
     if (s.solo) field("direct").oninput = () => {
       instruction = field("direct").value;
+      keep();
     };
     field("answer").oninput = () => {
       raw = field("answer").value;
+      keep();
     };
     click("copy", async () => {
       const text = engine.packet(paper, lang, instruction);
@@ -16046,6 +16061,7 @@ function studioApp(engine, catalog, lang, art) {
         index = 0;
       } else s.solo = answers;
       raw = instruction = "";
+      keep();
       save();
       go("paper");
     };
@@ -16138,7 +16154,7 @@ function studioApp(engine, catalog, lang, art) {
       <section class="panel"><h2>${t("\uB0B4\uAC00 \uAC80\uD1A0\uD55C 3\uAD50\uC2DC \uB2F5\uC548", "Your round 3 review")}</h2>
       <p>${t(
       `\uAC00\uC838\uC628 \uCD08\uC548 ${draft.total}\uC810 \u2192 \uCD5C\uC885 ${two.total}\uC810. \uC624\uB2F5\uC744 \uACE0\uCE5C \uBB38\uD56D ${gained}\uAC1C, \uC815\uB2F5\uC744 \uC624\uB2F5\uC73C\uB85C \uBC14\uAFBC \uBB38\uD56D ${lost}\uAC1C.`,
-      `Imported draft ${draft.total} \u2192 final ${two.total}. Corrected ${gained} errors and introduced ${lost}.`
+      `Imported draft ${draft.total} \u2192 final ${two.total}. Errors corrected: ${gained}. Errors introduced: ${lost}.`
     )}</p>
       <p class="why">${t("\uB450 \uAD50\uC2DC \uBB38\uC81C\uB294 \uB2E4\uB985\uB2C8\uB2E4. \uC810\uC218 \uCC28\uC774\uC5D0\uB294 \uBB38\uC81C \uB09C\uC774\uB3C4\uC640 AI \uC751\uB2F5 \uCC28\uC774\uB3C4 \uC11E\uC785\uB2C8\uB2E4. \uAC1C\uC778\uC758 \uAE30\uC5EC\uB3C4\uB85C \uB2E8\uC815\uD558\uAC70\uB098 \uC9C1\uAD70\uB07C\uB9AC \uBE44\uAD50\uD560 \uC218 \uC5C6\uC5B4\uC694.", "Different tasks and AI replies can affect the gap. It cannot measure personal impact or rank roles.")}</p>
       <table><thead><tr><th>${t("\uCC44\uC810 \uAE30\uC900", "Breakdown")}</th><th>${solo()}</th><th>${team()}</th></tr></thead>
@@ -16165,7 +16181,7 @@ function studioApp(engine, catalog, lang, art) {
     document.title = t("\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C \xB7 \uC9C1\uAD70\uBCC4 \uC2E4\uC804 \uC2DC\uD5D8", "Chunsik's Garage \xB7 Role practice");
     const main2 = el("main");
     el("header").innerHTML = `<button id="home">${img(art.face, "face")}${t("\uCD98\uC2DD\uC774 \uC815\uBE44\uC18C", "Chunsik's Garage")}</button><nav><button id="lang">${t("EN", "\uD55C\uAD6D\uC5B4")}</button><button id="records">${t("\uB0B4 \uC131\uC801", "History")}</button></nav>`;
-    el("notice").textContent = warning;
+    notify();
     el("foot").textContent = t("\uC790\uC728 \uC2DC\uD5D8 \xB7 \uC774 \uBE0C\uB77C\uC6B0\uC800\uC5D0 \uC9C4\uD589 \uC911\uC778 \uB2F5\uACFC \uCD5C\uADFC \uC131\uC801 20\uD68C \uC800\uC7A5 \xB7 \uBC84\uC804 ", "Self-guided \xB7 One attempt and up to 20 reports stored in this browser \xB7 Version ") + engine.version;
     click("lang", () => {
       lang = lang === "ko" ? "en" : "ko";
@@ -16210,19 +16226,21 @@ function studioApp(engine, catalog, lang, art) {
         if (!confirm(t("\uC774 \uBE0C\uB77C\uC6B0\uC800\uC758 \uC9C1\uAD70 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uC9C4\uD589 \uC911\uC778 \uB2F5\uC744 \uBAA8\uB450 \uC9C0\uC6B8\uAE4C\uC694? \uB418\uB3CC\uB9B4 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Clear all role reports and any current attempt in this browser? This cannot be undone."))) return;
         try {
           if (localStorage.getItem(key) !== last) {
-            el("notice").textContent = t("\uAE30\uB85D\uC774 \uBC14\uB00C\uC5C8\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uC5F4\uC5B4 \uD655\uC778\uD558\uC138\uC694.", "Records changed. Reopen before clearing.");
+            warning = () => t("\uAE30\uB85D\uC774 \uBC14\uB00C\uC5C8\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uC5F4\uC5B4 \uD655\uC778\uD558\uC138\uC694.", "Records changed. Reopen before clearing.");
+            notify();
             return;
           }
           localStorage.removeItem(key);
           last = null;
-          warning = "";
+          warning = () => "";
         } catch {
-          warning = t("\uBE0C\uB77C\uC6B0\uC800\uC5D0 \uC800\uC7A5\uD55C \uAE30\uB85D\uC740 \uC9C0\uC6B0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not clear browser storage.");
+          warning = () => t("\uBE0C\uB77C\uC6B0\uC800\uC5D0 \uC800\uC7A5\uD55C \uAE30\uB85D\uC740 \uC9C0\uC6B0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.", "Could not clear browser storage.");
         }
         active = report = void 0;
         history = [];
         edits.clear();
         instruction = model = selected = raw = "";
+        keep();
         go("records");
       });
       document.querySelectorAll("[data-index]").forEach((btn) => btn.onclick = () => {
@@ -16236,11 +16254,26 @@ function studioApp(engine, catalog, lang, art) {
       main2.querySelector("h1").focus({ preventScroll: true });
     }
   }
+  let folded = [];
+  window.onbeforeprint = () => {
+    folded = [...document.querySelectorAll("details")].filter((box) => !box.open);
+    folded.forEach((box) => {
+      box.open = true;
+    });
+  };
+  window.onafterprint = () => folded.forEach((box) => {
+    box.open = false;
+  });
   if (active) {
     model = active.ai;
     selected = active.job;
     const next = active.checked?.findIndex((v) => !v);
     index = next === -1 ? 8 : next ?? 0;
+    try {
+      const [at, a, b] = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+      if (!active.draft && at === round() && typeof a === "string" && typeof b === "string") [instruction, raw] = [a, b];
+    } catch {
+    }
   }
   go(active ? "paper" : "home", false);
 }
@@ -16578,7 +16611,7 @@ function studioEngine(exercise = jobExercise) {
     );
     if (form) {
       choice(
-        t("\uCD08\uB300 \uB300\uBE44 \uC751\uB2F5\uB960\uC774 80%\uB77C\uB294 \uBCF4\uACE0\uB97C \uAC80\uC99D\uD558\uB824\uBA74 \uBB34\uC5C7\uC774 \uB354 \uD544\uC694\uD55C\uAC00?", "What is missing to verify a claimed response rate of 80% among invitees?"),
+        t("\uCD08\uB300 \uB300\uBE44 \uC815\uD655\uD55C \uC751\uB2F5\uB960\uC744 \uACC4\uC0B0\uD558\uB824\uBA74 \uBB34\uC5C7\uC774 \uB354 \uD544\uC694\uD55C\uAC00?", "What else is needed to calculate the exact response rate among invitees?"),
         t("\uC911\uBCF5\uC744 \uBE80 \uC804\uCCB4 \uCD08\uB300 \uC778\uC6D0", "Total unique invitees"),
         [t("\uD604\uC7A5 \uC751\uB2F5\uC790 \uC774\uB984", "Names of on-site respondents"), t("\uC628\uB77C\uC778 \uC751\uB2F5 \uAC74\uC218", "Online response count"), t("\uCD94\uAC00 \uC790\uB8CC \uC5C6\uC774 \uD655\uC815 \uAC00\uB2A5", "No further evidence")],
         t("\uC751\uB2F5\uB960\uC744 \uAD6C\uD558\uB824\uBA74 \uC804\uCCB4 \uCD08\uB300 \uC778\uC6D0\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.", "The denominator is all distinct invitees.")
@@ -16781,7 +16814,7 @@ pre{font:inherit;font-size:14px;max-height:330px;overflow:auto}
 .option{display:flex;align-items:center;cursor:pointer;gap:10px;margin-top:10px;font-weight:500;padding:12px}
 .option input{margin:0;width:18px;height:18px;flex:none;accent-color:var(--teal)}
 .scroll{overflow:auto}.scroll th:first-child{white-space:nowrap}
-table{width:100%;border-collapse:collapse;margin-top:18px;font-size:15px;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:15px;font-variant-numeric:tabular-nums;overflow-wrap:break-word}
 th,td{padding:10px 6px;text-align:center;border-bottom:1px solid var(--line)}thead{background:#eef5f3}
 tbody+tbody{border-top:3px solid var(--teal)}
 .marks{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
@@ -16810,9 +16843,10 @@ nav{gap:0;flex-shrink:0}nav button{padding:8px 10px;font-size:14px}
 @media(max-width:365px){
 .hero{padding:16px 12px}.hero h1{max-width:76%}.scene{width:27%;top:18%}
 .roles button{padding:8px 6px;gap:6px}.roles svg{width:28px;height:28px;padding:5px}
+.scroll th,.scroll td{padding:9px 2px}.scroll th{font-size:12px}
 }
 @media(prefers-reduced-motion:reduce){button{transition:none}}
-@media print{header,.actions,#foot{display:none}.panel,article{break-inside:avoid}body{padding:0}}
+@media print{header,.actions,#foot{display:none}.panel,article{break-inside:avoid}details.panel{break-inside:auto}body{padding:0}}
 `;
 function studioHtml(lang, { face, scene }) {
   const inputs = [{ ko: jobsFor("ko"), en: jobsFor("en") }, lang, { face, scene }].map((x) => JSON.stringify(x).replaceAll("<", "\\u003c"));

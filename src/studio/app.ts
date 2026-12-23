@@ -24,7 +24,8 @@ export function studioApp(engine: ReturnType<typeof studioEngine>, catalog: Reco
   let instruction = "";
   let raw = "";
   const edits = new Map<number,string>();
-  let warning = "";
+  // 언어를 바꾸면 떠 있던 알림도 그 언어로 다시 적도록 문장이 아니라 문장을 만드는 함수를 둔다.
+  let warning: () => string = () => "";
   const unsaved = () => t("이 창에서만 진행할 수 있습니다. 닫으면 새 기록이 사라집니다. 성적은 인쇄로 남기세요.", "This window only. New progress will be lost on close. Print your report to keep it.");
   let last: string | null = null;
   try {
@@ -32,22 +33,35 @@ export function studioApp(engine: ReturnType<typeof studioEngine>, catalog: Reco
     const data = JSON.parse(last ?? "{}");
     if (data.active && engine.valid(data.active, catalog.ko) && !data.active.finished) active = data.active;
     history = Array.isArray(data.history) ? data.history.filter((s: unknown) => engine.valid(s,catalog.ko) && s.finished).slice(0,20) : [];
-    if ((data.active && !active) || (data.history && data.history.length !== history.length)) warning = t("읽을 수 없는 응시 기록을 제외했습니다.", "Unreadable attempts were skipped.");
+    if ((data.active && !active) || (data.history && data.history.length !== history.length)) warning = () => t("읽을 수 없는 응시 기록을 제외했습니다.", "Unreadable attempts were skipped.");
   } catch {
-    warning = last === null ? unsaved() : t("기존 기록을 읽을 수 없습니다. 새 시험을 시작하면 이 브라우저의 손상된 기록을 대체합니다.", "Stored data is unreadable. Starting a new attempt will replace the broken data.");
+    warning = last === null ? unsaved : () => t("기존 기록을 읽을 수 없습니다. 새 시험을 시작하면 이 브라우저의 손상된 기록을 대체합니다.", "Stored data is unreadable. Starting a new attempt will replace the broken data.");
+  }
+  function notify() {
+    const text = warning();
+    // 같은 글을 다시 넣으면 화면 낭독기가 글자를 칠 때마다 되풀이해 읽는다.
+    if (el("notice").textContent !== text) el("notice").textContent = text;
   }
   function save() {
     try {
       if (localStorage.getItem(key) !== last) {
-        warning = t("다른 창에서 기록이 바뀌어 이 창의 변경은 저장하지 않습니다. 다시 열어 최신 기록을 확인하세요.", "Another window changed the records. This tab will not save. Reopen for the latest records.");
+        warning = () => t("다른 창에서 기록이 바뀌어 이 창의 변경은 저장하지 않습니다. 다시 열어 최신 기록을 확인하세요.", "Another window changed the records. This tab will not save. Reopen for the latest records.");
         return;
       }
       const text = JSON.stringify({ active, history });
       localStorage.setItem(key, text);
       last = text;
-      warning = "";
-    } catch { warning = unsaved(); }
-    finally { el("notice").textContent = warning; }
+      warning = () => "";
+    } catch { warning = unsaved; }
+    finally { notify(); }
+  }
+  // 제출하기 전의 지시와 답안은 새로고침에 대비해 이 탭에만 둔다. 제출하거나 탭을 닫으면 사라진다.
+  const round = () => active!.id + (active!.solo ? 3 : 2);
+  function keep() {
+    try {
+      if (instruction || raw) sessionStorage.setItem(key, JSON.stringify([round(), instruction, raw]));
+      else sessionStorage.removeItem(key);
+    } catch { /* 막힌 브라우저에서는 이 화면에만 남는다. */ }
   }
   const img = (src: string | null, cls: string) => src ? `<img alt="" class="${cls}" src="${src}">` : "";
   const icons = [
@@ -92,6 +106,7 @@ export function studioApp(engine: ReturnType<typeof studioEngine>, catalog: Reco
     active = { id, job:selected, ai:model, started:Date.now(), first:prev ? (prev.first ? 0 : 1) : (Math.random()<0.5 ? 0 : 1) };
     instruction = raw = "";
     index = 0;
+    keep();
     save();
     go("paper");
   }
@@ -117,8 +132,8 @@ export function studioApp(engine: ReturnType<typeof studioEngine>, catalog: Reco
       <p id="error" role="alert"></p><button class="primary">${together ? t("내 검토 시작","Review the draft") : t("답안 확정하고 3교시로","Lock and start round 3")} →</button></form></section>`;
   }
   function bindImport(s: Sitting, paper: Sheet) {
-    if (s.solo) field("direct").oninput = () => { instruction = field("direct").value; };
-    field("answer").oninput = () => { raw = field("answer").value; };
+    if (s.solo) field("direct").oninput = () => { instruction = field("direct").value; keep(); };
+    field("answer").oninput = () => { raw = field("answer").value; keep(); };
     click("copy", async () => {
       const text = engine.packet(paper,lang,instruction);
       const fallback = field("manual"), status = el("copied");
@@ -148,6 +163,7 @@ export function studioApp(engine: ReturnType<typeof studioEngine>, catalog: Reco
         index = 0;
       } else s.solo = answers;
       raw = instruction = "";
+      keep();
       save();
       go("paper");
     };
@@ -238,7 +254,7 @@ export function studioApp(engine: ReturnType<typeof studioEngine>, catalog: Reco
        `<div>${label}<strong>${[one.total,two.total,diff(gap)][i]}<small>${t("점"," pts")}</small></strong></div>`).join("")}</div>
       <section class="panel"><h2>${t("내가 검토한 3교시 답안","Your round 3 review")}</h2>
       <p>${t(`가져온 초안 ${draft.total}점 → 최종 ${two.total}점. 오답을 고친 문항 ${gained}개, 정답을 오답으로 바꾼 문항 ${lost}개.`,
-        `Imported draft ${draft.total} → final ${two.total}. Corrected ${gained} errors and introduced ${lost}.`)}</p>
+        `Imported draft ${draft.total} → final ${two.total}. Errors corrected: ${gained}. Errors introduced: ${lost}.`)}</p>
       <p class="why">${t("두 교시 문제는 다릅니다. 점수 차이에는 문제 난이도와 AI 응답 차이도 섞입니다. 개인의 기여도로 단정하거나 직군끼리 비교할 수 없어요.", "Different tasks and AI replies can affect the gap. It cannot measure personal impact or rank roles.")}</p>
       <table><thead><tr><th>${t("채점 기준", "Breakdown")}</th><th>${solo()}</th><th>${team()}</th></tr></thead>
       <tbody>${row(t("공통","Shared"),one.common,two.common,30)}${row(t("직무","Role"),one.work,two.work,70)}</tbody>
@@ -267,7 +283,7 @@ export function studioApp(engine: ReturnType<typeof studioEngine>, catalog: Reco
     document.title = t("춘식이 정비소 · 직군별 실전 시험", "Chunsik's Garage · Role practice");
     const main = el("main");
     el("header").innerHTML = `<button id="home">${img(art.face,"face")}${t("춘식이 정비소", "Chunsik's Garage")}</button><nav><button id="lang">${t("EN","한국어")}</button><button id="records">${t("내 성적","History")}</button></nav>`;
-    el("notice").textContent = warning;
+    notify();
     el("foot").textContent = t("자율 시험 · 이 브라우저에 진행 중인 답과 최근 성적 20회 저장 · 버전 ", "Self-guided · One attempt and up to 20 reports stored in this browser · Version ") + engine.version;
     click("lang", () => { lang = lang==="ko" ? "en" : "ko"; go(tab); });
     click("home", () => go("home"));
@@ -300,17 +316,19 @@ export function studioApp(engine: ReturnType<typeof studioEngine>, catalog: Reco
         if (!confirm(t("이 브라우저의 직군 시험 기록과 진행 중인 답을 모두 지울까요? 되돌릴 수 없습니다.", "Clear all role reports and any current attempt in this browser? This cannot be undone."))) return;
         try {
           if (localStorage.getItem(key) !== last) {
-            el("notice").textContent = t("기록이 바뀌었습니다. 다시 열어 확인하세요.", "Records changed. Reopen before clearing.");
+            warning = () => t("기록이 바뀌었습니다. 다시 열어 확인하세요.", "Records changed. Reopen before clearing.");
+            notify();
             return;
           }
           localStorage.removeItem(key);
           last = null;
-          warning = "";
-        } catch { warning = t("브라우저에 저장한 기록은 지우지 못했습니다.", "Could not clear browser storage."); }
+          warning = () => "";
+        } catch { warning = () => t("브라우저에 저장한 기록은 지우지 못했습니다.", "Could not clear browser storage."); }
         active = report = undefined;
         history = [];
         edits.clear();
         instruction = model = selected = raw = "";
+        keep();
         go("records");
       });
       document.querySelectorAll<HTMLButtonElement>("[data-index]").forEach(btn => btn.onclick = () => {
@@ -324,11 +342,23 @@ export function studioApp(engine: ReturnType<typeof studioEngine>, catalog: Reco
       main.querySelector("h1")!.focus({preventScroll:true});
     }
   }
+  // 접힌 풀이는 인쇄하면 제목만 남으므로 인쇄하는 동안만 펼친다. 브라우저 메뉴에서 인쇄해도 같다.
+  let folded: HTMLDetailsElement[] = [];
+  window.onbeforeprint = () => {
+    folded = [...document.querySelectorAll("details")].filter(box => !box.open);
+    folded.forEach(box => { box.open = true; });
+  };
+  window.onafterprint = () => folded.forEach(box => { box.open = false; });
   if (active) {
     model = active.ai;
     selected = active.job;
     const next = active.checked?.findIndex(v => !v);
     index = next === -1 ? 8 : next ?? 0;
+    try {
+      const [at, a, b] = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+      // 다른 창에서 다음 교시로 넘어갔으면 앞 교시에 적던 글을 넣지 않는다.
+      if (!active.draft && at === round() && typeof a === "string" && typeof b === "string") [instruction, raw] = [a, b];
+    } catch { /* 읽지 못하면 빈 칸으로 연다. */ }
   }
   go(active ? "paper" : "home",false);
 }

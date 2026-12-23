@@ -54,7 +54,7 @@ pre{font:inherit;font-size:14px;max-height:330px;overflow:auto}
 .option{display:flex;align-items:center;cursor:pointer;gap:10px;margin-top:10px;font-weight:500;padding:12px}
 .option input{margin:0;width:18px;height:18px;flex:none;accent-color:var(--teal)}
 .scroll{overflow:auto}.scroll th:first-child{white-space:nowrap}
-table{width:100%;border-collapse:collapse;margin-top:18px;font-size:15px;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:15px;font-variant-numeric:tabular-nums;overflow-wrap:break-word}
 th,td{padding:10px 6px;text-align:center;border-bottom:1px solid var(--line)}thead{background:#eef5f3}
 tbody+tbody{border-top:3px solid var(--teal)}
 .marks{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
@@ -83,9 +83,10 @@ nav{gap:0;flex-shrink:0}nav button{padding:8px 10px;font-size:14px}
 @media(max-width:365px){
 .hero{padding:16px 12px}.hero h1{max-width:76%}.scene{width:27%;top:18%}
 .roles button{padding:8px 6px;gap:6px}.roles svg{width:28px;height:28px;padding:5px}
+.scroll th,.scroll td{padding:9px 2px}.scroll th{font-size:12px}
 }
 @media(prefers-reduced-motion:reduce){button{transition:none}}
-@media print{header,.actions,#foot{display:none}.panel,article{break-inside:avoid}body{padding:0}}
+@media print{header,.actions,#foot{display:none}.panel,article{break-inside:avoid}details.panel{break-inside:auto}body{padding:0}}
 `;
 export function studioHtml(lang: Lang, {face,scene}: ReportArt): string {
   const inputs = [{ko:jobsFor("ko"),en:jobsFor("en")},lang,{face,scene}].map(x => JSON.stringify(x).replaceAll("<","\\u003c"));

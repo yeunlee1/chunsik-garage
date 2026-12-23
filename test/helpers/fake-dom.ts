@@ -4,6 +4,8 @@ const RAW = new Set(["script", "style"]);
 const decode = (text: string): string => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 
 type Listener = (event: FakeEvent) => void;
+/** 화면 스크립트가 요소에 바로 넣는 처리기. 시험이 직접 부른다 */
+type Handler = ((event?: { preventDefault: () => void }) => unknown) | null;
 export interface FakeEvent {
   type: string;
   target: FakeElement;
@@ -24,6 +26,10 @@ export class FakeElement {
   rows = 0;
   open = false;
   selected = false;
+  checked = false;
+  onclick: Handler = null;
+  oninput: Handler = null;
+  onsubmit: Handler = null;
   listeners = new Map<string, Listener[]>();
   constructor(
     public tagName: string,
@@ -95,6 +101,19 @@ export class FakeElement {
   set download(value: string) {
     this.setAttribute("download", value);
   }
+  /** `data-이름` 속성. 이 저장소의 화면 스크립트는 한 낱말 이름만 이렇게 읽는다 */
+  get dataset(): Record<string, string> {
+    return Object.fromEntries(this.attributes.filter((attr) => /^data-[a-z]+$/.test(attr.name)).map((attr) => [attr.name.slice(5), attr.value]));
+  }
+  /** 안쪽을 통째로 바꾼다. 앞의 요소와 거기에 단 처리기는 문서에서 사라진다 */
+  set innerHTML(html: string) {
+    this.childNodes = [];
+    parseInto(this.ownerDocument, this, html);
+  }
+  reportValidity(): boolean {
+    this.focus();
+    return this.value !== "";
+  }
   get textContent(): string {
     return this.childNodes.map((node) => (node instanceof FakeText ? node.text : node.textContent)).join("");
   }
@@ -128,12 +147,12 @@ export class FakeElement {
     const siblings = this.parent.children;
     return siblings[siblings.indexOf(this) + 1] ?? null;
   }
-  /** 이 대역은 단순 선택자(`[이름]`, `.이름`, `태그`)만 다룬다 */
+  /** 이 대역은 단순 선택자(`[이름]`, `[이름="값"]`, `.이름`, `태그`)만 다룬다 */
   matches(selector: string): boolean {
-    const attr = /^\[([\w-]+)\]$/.exec(selector);
-    if (attr) return this.hasAttribute(attr[1]!);
+    const attr = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(selector);
+    if (attr) return attr[2] === undefined ? this.hasAttribute(attr[1]!) : this.getAttribute(attr[1]!) === attr[2];
     if (selector.startsWith(".")) return this.classList.contains(selector.slice(1));
-    if (/^[a-z]+$/.test(selector)) return this.tagName === selector;
+    if (/^[a-z][a-z0-9]*$/.test(selector)) return this.tagName === selector;
     throw new Error(`대역이 다루지 않는 선택자: ${selector}`);
   }
   closest(selector: string): FakeElement | null {
@@ -288,6 +307,9 @@ export class FakeDocument {
   getElementById(id: string): FakeElement | null {
     return this.root.querySelectorAll(`[id]`).find((element) => element.id === id) ?? null;
   }
+  querySelector(selector: string): FakeElement | null {
+    return this.root.querySelector(selector);
+  }
   querySelectorAll(selector: string): FakeElement[] {
     return this.root.querySelectorAll(selector);
   }
@@ -306,7 +328,13 @@ export class FakeDocument {
 /** 이 저장소가 만드는 HTML을 읽는다. 큰따옴표 속성, 빈 속성, 닫는 빗금, 원문 그대로인 script와 style만 다룬다 */
 export function parseHtml(html: string): FakeDocument {
   const doc = new FakeDocument();
-  const stack: FakeElement[] = [doc.root];
+  parseInto(doc, doc.root, html);
+  return doc;
+}
+
+/** HTML을 읽어 그 요소의 안쪽에 넣는다. 입력 칸의 값, 고른 상태, 펼친 상태는 속성에 적힌 처음 값에서 시작한다 */
+function parseInto(doc: FakeDocument, parent: FakeElement, html: string): void {
+  const stack: FakeElement[] = [parent];
   let index = 0;
   while (index < html.length) {
     if (html.startsWith("<!", index)) {
@@ -316,7 +344,11 @@ export function parseHtml(html: string): FakeDocument {
     if (html.startsWith("</", index)) {
       const end = html.indexOf(">", index);
       const name = html.slice(index + 2, end).trim().toLowerCase();
-      while (stack.length > 1 && stack.pop()!.tagName !== name);
+      while (stack.length > 1) {
+        const closed = stack.pop()!;
+        if (closed.tagName === "textarea") closed.value = closed.textContent;
+        if (closed.tagName === name) break;
+      }
       index = end + 1;
       continue;
     }
@@ -334,6 +366,9 @@ export function parseHtml(html: string): FakeDocument {
         element.setAttribute(match[1]!, decode(match[2] ?? ""));
         cursor = attribute.lastIndex;
       }
+      element.value = element.getAttribute("value") ?? "";
+      element.checked = element.hasAttribute("checked");
+      element.open = element.hasAttribute("open");
       const close = html.indexOf(">", cursor);
       const selfClosing = html[close - 1] === "/";
       stack[stack.length - 1]!.appendChild(element);
@@ -352,7 +387,16 @@ export function parseHtml(html: string): FakeDocument {
     if (text !== "") stack[stack.length - 1]!.childNodes.push(new FakeText(decode(text)));
     index = next === -1 ? html.length : next;
   }
-  return doc;
+}
+
+/** 양식의 값. 이름이 같은 칸 가운데 라디오는 고른 것, 그 밖은 적은 글이다 */
+class FakeFormData {
+  constructor(private form: FakeElement) {}
+  get(name: string): string | null {
+    const fields = this.form.querySelectorAll(`[name="${name}"]`);
+    const field = fields.find((item) => item.getAttribute("type") !== "radio" || item.checked);
+    return field?.value ?? null;
+  }
 }
 
 /** 그림. 주소를 넣으면 다음 차례에 불러온 것으로 알린다. 빈 주소는 불러오지 못한 것이다 */
@@ -367,13 +411,20 @@ export class FakeImage {
 export interface ScriptWorld {
   doc: FakeDocument;
   clipboard: { writeText: (text: string) => Promise<void> } | undefined;
+  /** 화면 스크립트가 보는 창. 스크립트가 단 인쇄 처리기를 시험이 여기서 꺼내 부른다 */
+  window?: Record<string, unknown>;
+  /** 브라우저 저장소. 막힌 저장소는 부를 때 오류를 던지게 해서 흉내 낸다 */
+  storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** 그 탭에만 남는 저장소 */
+  session?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  confirm?: (message: string) => boolean;
 }
 
 /** 문서 대역 위에서 스크립트를 돌린다. 시계는 지금 전역의 setTimeout이다(시험이 가짜 시계로 바꿀 수 있다) */
 export function runScript(script: string, world: ScriptWorld): void {
   const navigator = world.clipboard === undefined ? {} : { clipboard: world.clipboard };
-  const window = { isSecureContext: true };
-  new Function("document", "window", "navigator", "Image", "Element", "setTimeout", "clearTimeout", script)(world.doc, window, navigator, FakeImage, FakeElement, setTimeout, clearTimeout);
+  const window = world.window ?? { isSecureContext: true };
+  new Function("document", "window", "navigator", "Image", "Element", "setTimeout", "clearTimeout", "localStorage", "sessionStorage", "confirm", "FormData", script)(world.doc, window, navigator, FakeImage, FakeElement, setTimeout, clearTimeout, world.storage, world.session, world.confirm, FakeFormData);
 }
 
 /** 기다리고 있는 약속을 모두 풀어 준다 */

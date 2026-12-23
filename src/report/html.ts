@@ -123,6 +123,12 @@ function serversBlock(finding: ViewFinding, view: ReportView): string {
   return `<details class="how"><summary>${both(copy("serversOut", { n: view.servers.length }))}</summary>${notes}<ul class="names">${items}${deny}</ul></details>`;
 }
 
+/** 처방. 도구마다의 처방이면 도구마다 한 줄이다. 두 언어는 같은 도구를 가리켜 줄 수가 같다 */
+function fixLines(finding: ViewFinding): string {
+  const lines = { en: finding.text.en.prescription?.split("\n") ?? [], ko: finding.text.ko.prescription?.split("\n") ?? [] };
+  return lines.en.map((_, index) => `<p class="fix">→ ${both(textsOf((l) => lines[l][index] ?? ""))}</p>`).join("");
+}
+
 /** 규칙이 가리키는 이름의 칩. 정리할 것(withTargets일 때), S3의 고칠 곳, S5의 연결에 실패한 서버, F3·F4의 프로젝트다. 항목과 다음 등급으로 가는 셋팅 방법이 같이 쓴다 */
 function ruleChips(finding: ViewFinding, view: ReportView, lang: Lang, withTargets: boolean): string {
   const targets = withTargets ? chips(lang, REPORT_COPY.targets, finding.targets.map((name) => `<li>${esc(name)}</li>`)) : "";
@@ -177,7 +183,7 @@ function nextPath(view: ReportView, lang: Lang): string {
           : finding.value === null || finding.score === null || finding.text.en.value === null
             ? []
             : [textsOf((l) => nowLine(l, pooled ? nowText(step.ruleId, finding.value!, finding.tools, l) : joinValue(finding.text[l].value!, finding.text[l].unit!, l), finding.value!, finding.score!, null))];
-      const fix = finding.text.en.prescription !== null ? `<p class="fix">→ ${both(textsOf((l) => finding.text[l].prescription ?? ""))}</p>` : "";
+      const fix = fixLines(finding);
       return `<li class="step"><div class="sh"><b>${both(textsOf((l) => finding.text[l].title))}</b><span class="aq">${both(copy("nextAfter", { aq: step.aq }))}</span></div>${lines.map((line) => `<p class="now">${both(line)}</p>`).join("")}${fix}${ruleChips(finding, view, lang, true)}</li>`;
     })
     .join("");
@@ -216,7 +222,7 @@ function item(finding: ViewFinding, view: ReportView, lang: Lang): string {
       : `<span class="tag up">${both(textsOf((l) => fill(SUMMARY_COPY[l].gain, { axis: AXIS_NAMES[finding.axis][l], gain })))}</span>`;
   const kept = view.ignored.includes(finding.ruleId) ? `<span class="tag kept">${both(REPORT_COPY.kept)}</span>` : "";
   const description = finding.text.en.description || finding.text.ko.description ? `<p>${both(textsOf((l) => finding.text[l].description))}</p>` : "";
-  const prescription = finding.category !== "strength" && finding.text.en.prescription !== null ? `<p class="fix">→ ${both(textsOf((l) => finding.text[l].prescription ?? ""))}</p>` : "";
+  const prescription = finding.category === "strength" ? "" : fixLines(finding);
   const named = ruleChips(finding, view, lang, repair);
   const phrase = textsOf((l) => fill(REPORT_COPY.phrase[l], { name: finding.text[l].name }));
   const button = repair && finding.targets.length > 0 ? `<button type="button" class="act" data-act="copy" data-phrase-en="${esc(phrase.en)}" data-phrase-ko="${esc(phrase.ko)}">${both(REPORT_COPY.clean)}</button>` : "";

@@ -32,7 +32,7 @@ export interface FindingText {
   /** 못 잰 이유의 낱말. 점수 자리에 "잴 수 없음"과 함께 보인다. 쟀으면 null이다 */
   reason: string | null;
   description: string;
-  /** 처방. 보통과 정비할 것에만 있다 */
+  /** 처방. 보통과 정비할 것에만 있다. 도구가 둘 이상 걸리면 도구마다 한 줄이다(줄바꿈으로 나눈다) */
   prescription: string | null;
   /** 어떻게 쟀나. 계산식 한 줄과 근거 숫자의 줄(도구별 규칙은 도구마다 한 줄) */
   method: string[];
@@ -148,7 +148,7 @@ function pointedTools(finding: FindingInput, details: FindingDetails): ToolId[] 
   }
 }
 
-/** 처방. 도구마다의 처방이 있는 규칙은 그 규칙이 가리키는 도구마다의 문장을 도구의 차례로 잇는다. 가리키는 도구가 없으면 도구를 가리지 않는 처방이다 */
+/** 처방. 도구마다의 처방이 있는 규칙은 그 규칙이 가리키는 도구마다의 글을 도구의 차례로 한 줄씩 적는다. 가리키는 도구가 없으면 도구를 가리지 않는 처방이다 */
 function prescriptionOf(finding: FindingInput, copy: RuleCopy, details: FindingDetails): string {
   const byTool = copy.prescriptionByTool;
   if (byTool === undefined) return copy.prescription;
@@ -156,7 +156,7 @@ function prescriptionOf(finding: FindingInput, copy: RuleCopy, details: FindingD
     .sort()
     .map((tool) => byTool[tool])
     .filter((sentence): sentence is string => sentence !== undefined);
-  return sentences.length > 0 ? sentences.join(" ") : copy.prescription;
+  return sentences.length > 0 ? sentences.join("\n") : copy.prescription;
 }
 
 /**

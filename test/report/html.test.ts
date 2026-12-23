@@ -360,7 +360,7 @@ describe("다음 등급으로 가는 셋팅 방법(0.3.0, 사용자 추가 요�
       expect(section).toContain(esc(finding.text.ko.title));
       expect(section).toContain(esc(`여기까지 고치면 AQ ${step.aq}`));
       expect(section).toContain(esc(`지금 ${finding.text.ko.value}${finding.text.ko.unit} → 목표 ${ruleValueText(step.ruleId, ruleSpec(step.ruleId).fullAt, "ko")}`));
-      if (finding.text.ko.prescription !== null) expect(section).toContain(esc(finding.text.ko.prescription));
+      for (const line of finding.text.ko.prescription?.split("\n") ?? []) expect(section).toContain(esc(line));
     }
     expect(reportHtml({ ...view, nextPlan: null }, art)).not.toContain('<section class="next"');
   });
@@ -402,6 +402,12 @@ describe("다음 등급으로 가는 셋팅 방법(0.3.0, 사용자 추가 요�
     const section = between(html, '<section class="next"', "</section>");
     expect(section).toContain(esc("Claude Code 지금 98% → 목표 60% · 95%보다 줄여야 점수가 오르기 시작합니다."));
     expect(section).toContain(esc("Codex 지금 100% → 목표 60% · 95%보다 줄여야 점수가 오르기 시작합니다."));
+    // 처방은 도구마다 한 줄이다. 한 문단에 이으면 어디부터 다음 도구의 방법인지 보이지 않는다
+    const { ko, en } = RULE_COPY.F1;
+    for (const part of [section, between(html, 'id="h-fix"', "</section>")]) {
+      const lines = (part.match(/<p class="fix">.*?<\/p>/g) ?? []).map((line) => (["claude-code", "codex"] as const).filter((tool) => [ko, en].every((copy) => line.includes(esc(copy.prescriptionByTool![tool]!)))));
+      expect(lines.filter((tools) => tools.length > 0)).toEqual([["claude-code"], ["codex"]]);
+    }
   });
 
   it("도구를 합쳐 채점하는 오류율은 합친 값 한 줄에 도구별 현황을 붙이고, 이미 만점인 도구나 도구마다의 목표를 적지 않는다", () => {

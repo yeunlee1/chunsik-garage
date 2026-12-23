@@ -181,17 +181,17 @@ describe("규칙마다 덧붙는 것", () => {
     expect(text("ko", { tool: "codex", guardHook: null, permissionChecks: null }).description).toBe("측정한 응답 중 안전장치가 있는 도구의 비중은 99.9%입니다. 묻지 않고 셸 명령을 실행할 수 있는 도구가 있습니다.");
   });
 
-  it("S2의 처방은 안전장치가 없는 도구마다의 문장을 도구의 차례로 잇는다", () => {
+  it("S2의 처방은 안전장치가 없는 도구마다의 문장을 도구의 차례로 한 줄씩 적는다", () => {
     const s2 = finding("S2", { axis: "setup", value: 0, score: 0, category: "repair", evidence: { guarded: 0, tools: 2, unreadTools: 0 } });
     const prescription = (safeguards: ToolSafeguard[]) => findingText(s2, { safeguards, unjudgedServers: [] }, "ko").prescription;
     const byTool = RULE_COPY.S2.ko.prescriptionByTool!;
     const none = (tool: ToolSafeguard["tool"]): ToolSafeguard => ({ tool, guardHook: false, permissionChecks: false });
     expect(prescription([none("claude-code"), { tool: "codex", guardHook: false, permissionChecks: true }])).toBe(byTool["claude-code"]);
     expect(prescription([{ tool: "claude-code", guardHook: true, permissionChecks: false }, none("codex")])).toBe(byTool.codex);
-    expect(prescription([none("codex"), none("claude-code")])).toBe(`${byTool["claude-code"]} ${byTool.codex}`);
+    expect(prescription([none("codex"), none("claude-code")])).toBe(`${byTool["claude-code"]}\n${byTool.codex}`);
     // 읽지 못해 뺀 도구는 처방에 넣지 않는다
     expect(prescription([none("claude-code"), { tool: "codex", guardHook: null, permissionChecks: null }])).toBe(byTool["claude-code"]);
-    expect(prescription([none("gemini"), none("codex")])).toBe(`${byTool.codex} ${byTool.gemini}`);
+    expect(prescription([none("gemini"), none("codex")])).toBe(`${byTool.codex}\n${byTool.gemini}`);
     expect(byTool.gemini).toBe("Gemini CLI에서 tools.allowed에서 run_shell_command를 빼거나 샌드박스(tools.sandbox)를 켜세요. 사용자 설정, 시스템 설정, 신뢰한 프로젝트의 설정을 모두 봅니다.");
     expect(byTool.codex).toBe("Codex에서 승인 정책을 never로 두려면 샌드박스를 전면 해제(danger-full-access)하지 마세요. 전면 해제가 필요하면 승인 정책을 on-request로 두세요. 사용자 config.toml과 신뢰한 프로젝트의 설정을 모두 봅니다.");
     for (const lang of ["en", "ko"] as const) {
@@ -201,12 +201,12 @@ describe("규칙마다 덧붙는 것", () => {
     }
   });
 
-  it("E6의 처방은 정비 후보가 나온 도구마다 그 도구의 끄는 법을 도구의 차례로 잇는다. 후보가 나온 도구가 없으면 두 도구에 맞는 문장이다(「6단계 1부 계획 전 결정」 8번)", () => {
+  it("E6의 처방은 정비 후보가 나온 도구마다 그 도구의 끄는 법을 도구의 차례로 한 줄씩 적는다. 후보가 나온 도구가 없으면 두 도구에 맞는 문장이다(「6단계 1부 계획 전 결정」 8번)", () => {
     const e6 = (tools: ResultToolValue[]) => findingText(finding("E6", { value: 0.5, score: 0.5, category: "repair", tools }), NONE, "ko").prescription;
     const byTool = RULE_COPY.E6.ko.prescriptionByTool!;
     expect(e6([toolValue({ candidates: ["A3:claude-code:db"] }), toolValue({ tool: "codex" })])).toBe(byTool["claude-code"]);
     expect(e6([toolValue({}), toolValue({ tool: "codex", candidates: ["A4:codex:db"] })])).toBe(byTool.codex);
-    expect(e6([toolValue({ tool: "codex", candidates: ["A4:codex:db"] }), toolValue({ candidates: ["A3:claude-code:db"] })])).toBe(`${byTool["claude-code"]} ${byTool.codex}`);
+    expect(e6([toolValue({ tool: "codex", candidates: ["A4:codex:db"] }), toolValue({ candidates: ["A3:claude-code:db"] })])).toBe(`${byTool["claude-code"]}\n${byTool.codex}`);
     expect(e6([toolValue({}), toolValue({ tool: "codex" })])).toBe(RULE_COPY.E6.ko.prescription);
     expect(byTool["claude-code"]).toBe('Claude Code에서는 부르지 않는 서버를 /mcp에서 끄거나, 사용자 설정(~/.claude/settings.json)의 deniedMcpServers 목록에 { "serverName": "<이름>" }을 더해 막으세요.');
     expect(byTool.codex).toBe("Codex에서는 부르지 않는 서버를 사용자 config.toml의 [mcp_servers.<이름>]에 enabled = false를 적어 끄세요. 바꾼 뒤에는 Codex를 다시 시작해야 합니다.");
@@ -218,11 +218,11 @@ describe("규칙마다 덧붙는 것", () => {
     }
   });
 
-  it("S1·F3·E4·F1의 처방은 그 규칙에서 모자란 도구마다 그 도구의 파일과 명령을 도구의 차례로 잇는다", () => {
+  it("S1·F3·E4·F1의 처방은 그 규칙에서 모자란 도구마다 그 도구의 파일과 명령을 도구의 차례로 한 줄씩 적는다", () => {
     const byTool = (ruleId: "S1" | "F3" | "E4" | "F1") => RULE_COPY[ruleId].ko.prescriptionByTool!;
     const s1 = (missingGlobal: readonly ("claude-code" | "codex" | "gemini")[]) => findingText(finding("S1", { axis: "setup", category: "repair" }), { ...NONE, missingGlobal }, "ko").prescription;
     expect(s1(["codex"])).toBe(byTool("S1").codex);
-    expect(s1(["gemini", "claude-code"])).toBe(`${byTool("S1")["claude-code"]} ${byTool("S1").gemini}`);
+    expect(s1(["gemini", "claude-code"])).toBe(`${byTool("S1")["claude-code"]}\n${byTool("S1").gemini}`);
     // 화면에 이름을 드는 프로젝트의 도구만 본다. 하루 쓴 프로젝트(a)의 Claude Code는 처방에 넣지 않는다
     // Codex는 프로젝트에 AGENTS.override.md가 있으면(비어 있어도) AGENTS.md를 보지 않는다. 그 말이 없으면 안내대로 해도 점수가 그대로다
     for (const lang of ["en", "ko"] as const) for (const ruleId of ["S1", "F3"] as const) expect(RULE_COPY[ruleId][lang].prescriptionByTool!.codex, `${ruleId} ${lang}`).toContain("AGENTS.override.md");
@@ -231,12 +231,12 @@ describe("규칙마다 덧붙는 것", () => {
     const project = (name: string, days: number, ...tools: ("claude-code" | "codex" | "gemini")[]) => ({ normRoot: `/w/${name}`, name, tools, days });
     const f3 = (...missingInstructions: ReturnType<typeof project>[]) => findingText(finding("F3", { axis: "fit", category: "repair" }), { ...NONE, missingInstructions }, "ko").prescription;
     expect(f3(project("main", 9, "codex"), project("a", 1, "claude-code"))).toBe(byTool("F3").codex);
-    expect(f3(project("main", 9, "gemini"), project("b", 4, "claude-code", "gemini"))).toBe(`${byTool("F3")["claude-code"]} ${byTool("F3").gemini}`);
+    expect(f3(project("main", 9, "gemini"), project("b", 4, "claude-code", "gemini"))).toBe(`${byTool("F3")["claude-code"]}\n${byTool("F3").gemini}`);
     // 도구별 규칙은 만점이 아닌 도구만 가리킨다. 재지 못한 도구는 가리키지 않는다
     for (const ruleId of ["E4", "F1"] as const) {
       const text = (tools: ResultToolValue[]) => findingText(finding(ruleId, { category: "repair", tools }), NONE, "ko").prescription;
       expect(text([toolValue({ score: 1 }), toolValue({ tool: "codex", score: 0.2 })])).toBe(byTool(ruleId).codex);
-      expect(text([toolValue({ score: 0.9 }), toolValue({ tool: "codex", score: 0 })])).toBe(`${byTool(ruleId)["claude-code"]} ${byTool(ruleId).codex}`);
+      expect(text([toolValue({ score: 0.9 }), toolValue({ tool: "codex", score: 0 })])).toBe(`${byTool(ruleId)["claude-code"]}\n${byTool(ruleId).codex}`);
       expect(text([toolValue({ score: 0.4 }), toolValue({ tool: "codex", status: "unmeasured", reason: "too_little", value: null, score: null })])).toBe(byTool(ruleId)["claude-code"]);
     }
   });

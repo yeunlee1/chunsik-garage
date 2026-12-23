@@ -2759,7 +2759,7 @@ function prescriptionOf(finding, copy2, details) {
   const byTool = copy2.prescriptionByTool;
   if (byTool === void 0) return copy2.prescription;
   const sentences = [...new Set(pointedTools(finding, details))].sort().map((tool) => byTool[tool]).filter((sentence) => sentence !== void 0);
-  return sentences.length > 0 ? sentences.join(" ") : copy2.prescription;
+  return sentences.length > 0 ? sentences.join("\n") : copy2.prescription;
 }
 function measurementNotes(finding, details, lang) {
   if (finding.status !== "scored") return [];
@@ -4782,6 +4782,10 @@ ${connectors.map((server) => `  { "serverName": ${JSON.stringify(server.name)} }
 ]`)}</pre><span class="when">${both(copy("blockNote"))}</span></li>`;
   return `<details class="how"><summary>${both(copy("serversOut", { n: view.servers.length }))}</summary>${notes}<ul class="names">${items}${deny}</ul></details>`;
 }
+function fixLines(finding) {
+  const lines2 = { en: finding.text.en.prescription?.split("\n") ?? [], ko: finding.text.ko.prescription?.split("\n") ?? [] };
+  return lines2.en.map((_, index) => `<p class="fix">\u2192 ${both(textsOf2((l) => lines2[l][index] ?? ""))}</p>`).join("");
+}
 function ruleChips(finding, view, lang, withTargets) {
   const targets = withTargets ? chips(lang, REPORT_COPY.targets, finding.targets.map((name) => `<li>${esc(name)}</li>`)) : "";
   const places = finding.ruleId === "S3" ? chips(lang, REPORT_COPY.places, view.setupProblems.map((problem) => `<li>${esc(problem.place)}<small>${both(PROBLEM_KIND_COPY[problem.kind])}</small></li>`)) : "";
@@ -4814,7 +4818,7 @@ function nextPath(view, lang) {
     const short = judgedPerTool(step.ruleId, finding.tools) ? finding.tools.filter((tool) => settleScore(tool.score) < 1) : [];
     const pooled = spec.unit === "pooled" && finding.tools.length >= 2;
     const lines2 = short.length > 0 ? short.map((tool) => textsOf2((l) => nowLine(l, ruleValueText(step.ruleId, tool.value, l), tool.value, tool.score, tool.tool))) : finding.value === null || finding.score === null || finding.text.en.value === null ? [] : [textsOf2((l) => nowLine(l, pooled ? nowText(step.ruleId, finding.value, finding.tools, l) : joinValue(finding.text[l].value, finding.text[l].unit, l), finding.value, finding.score, null))];
-    const fix = finding.text.en.prescription !== null ? `<p class="fix">\u2192 ${both(textsOf2((l) => finding.text[l].prescription ?? ""))}</p>` : "";
+    const fix = fixLines(finding);
     return `<li class="step"><div class="sh"><b>${both(textsOf2((l) => finding.text[l].title))}</b><span class="aq">${both(copy("nextAfter", { aq: step.aq }))}</span></div>${lines2.map((line) => `<p class="now">${both(line)}</p>`).join("")}${fix}${ruleChips(finding, view, lang, true)}</li>`;
   }).join("");
   const list = steps === "" ? "" : `<ol class="steps">${steps}</ol>`;
@@ -4838,7 +4842,7 @@ function item(finding, view, lang) {
   const tag = gain === null ? `<span class="tag">${both(AXIS_NAMES[finding.axis])}</span>` : `<span class="tag up">${both(textsOf2((l) => fill(SUMMARY_COPY[l].gain, { axis: AXIS_NAMES[finding.axis][l], gain })))}</span>`;
   const kept = view.ignored.includes(finding.ruleId) ? `<span class="tag kept">${both(REPORT_COPY.kept)}</span>` : "";
   const description2 = finding.text.en.description || finding.text.ko.description ? `<p>${both(textsOf2((l) => finding.text[l].description))}</p>` : "";
-  const prescription = finding.category !== "strength" && finding.text.en.prescription !== null ? `<p class="fix">\u2192 ${both(textsOf2((l) => finding.text[l].prescription ?? ""))}</p>` : "";
+  const prescription = finding.category === "strength" ? "" : fixLines(finding);
   const named2 = ruleChips(finding, view, lang, repair);
   const phrase = textsOf2((l) => fill(REPORT_COPY.phrase[l], { name: finding.text[l].name }));
   const button = repair && finding.targets.length > 0 ? `<button type="button" class="act" data-act="copy" data-phrase-en="${esc(phrase.en)}" data-phrase-ko="${esc(phrase.ko)}">${both(REPORT_COPY.clean)}</button>` : "";

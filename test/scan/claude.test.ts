@@ -7,6 +7,7 @@ import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import { scanClaudeSetup, type ScanInput } from "../../src/scan/claude.ts";
 import { installKeysOf, mcpInstallKey, skillInstallKey } from "../../src/scan/identity.ts";
 import type { ClaudeSetupFacts } from "../../src/scan/types.ts";
+import { EVERYWHERE, hookOwner, onlyAt } from "../helpers/facts.ts";
 import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 let root: string;
@@ -524,25 +525,53 @@ describe("scanClaudeSetup", () => {
 
   it("훅 명령의 지문과 그 명령을 둔 곳(설정, 관리 정책, 플러그인)을 모은다. 명령의 글은 싣지 않는다(규칙 2.0.0)", () => {
     const claude = join(input.homedir, ".claude");
-    const fp = (command: string) => hookFingerprint(command)!;
     const expected = [
-      { fingerprint: fp("node C:/secret/guard-secret.mjs"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] },
-      { fingerprint: fp(`node ${join(claude, "skills", "hooked", "inject.mjs")}`), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] },
-      { fingerprint: fp("echo hi"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["pa@m"], projectPlugins: [], pluginOffRoots: [] },
+      hookOwner("node C:/secret/guard-secret.mjs", { settings: EVERYWHERE }),
+      hookOwner(`node ${join(claude, "skills", "hooked", "inject.mjs")}`, { settings: EVERYWHERE }),
+      hookOwner("echo hi", { plugins: [{ id: "pa@m", places: EVERYWHERE }] }),
       // 관리 정책이 강제로 켠 플러그인의 명령은 관리 쪽이다(짝 4차)
-      { fingerprint: fp("check.sh"), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [], projectPlugins: [], pluginOffRoots: [] },
+      hookOwner("check.sh", { inManaged: true }),
     ].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
     expect(facts.hooks.commandOwners).toEqual(expected);
   });
-  it("프로젝트·로컬 설정의 훅 명령은 그 프로젝트의 뿌리를 주인 자리로 적는다. 사용자 설정에도 있으면 둘 다 적는다(짝 5차)", async () => {
+  it("프로젝트·로컬 설정의 훅 명령은 그 프로젝트에서만 도는 것으로 적는다. 사용자 설정에도 있으면 어디서나 도는 것이다(짝 5차)", async () => {
     const proj = join(root, "work", "proj");
     await put(join(proj, ".claude", "settings.json"), json({ hooks: { PostToolUse: [{ hooks: [{ type: "command", command: "lint-here" }] }] } }));
     await put(join(proj, ".claude", "settings.local.json"), json({ hooks: { Stop: [{ hooks: [{ type: "command", command: "node C:/secret/guard-secret.mjs" }] }] } }));
     const scanned = await scanClaudeSetup(input);
     const root0 = scanned.projects.find((project) => project.root === proj)!.normRoot;
     const owner = (command: string) => scanned.hooks.commandOwners.find((item) => item.fingerprint === hookFingerprint(command));
-    expect(owner("lint-here")).toMatchObject({ inUserSettings: false, projectRoots: [root0] });
-    expect(owner("node C:/secret/guard-secret.mjs")).toMatchObject({ inUserSettings: true, projectRoots: [root0] });
+    expect(owner("lint-here")).toEqual(hookOwner("lint-here", { settings: onlyAt(root0) }));
+    expect(owner("node C:/secret/guard-secret.mjs")).toEqual(hookOwner("node C:/secret/guard-secret.mjs", { settings: EVERYWHERE }));
+  });
+  it("훅을 한꺼번에 끈 곳은 훅이 도는 곳이 아니다. 뒤 층의 거짓이 앞 층의 참을 덮고, 관리 정책의 훅은 관리 정책만 끈다(짝 13차)", async () => {
+    const proj = join(root, "work", "proj");
+    const here = normalizePath(proj);
+    const user = JSON.parse(await readFile(join(input.homedir, ".claude", "settings.json"), "utf8")) as object;
+    const owners = async (off: { user?: unknown; project?: unknown; local?: unknown }, managed: object = {}) => {
+      const layer = (value: unknown): object => (value === undefined ? {} : { disableAllHooks: value });
+      await put(join(input.homedir, ".claude", "settings.json"), json({ ...user, ...layer(off.user) }));
+      await put(join(proj, ".claude", "settings.json"), json({ hooks: { Stop: [{ hooks: [{ type: "command", command: "lint-here" }] }] }, ...layer(off.project) }));
+      await put(join(proj, ".claude", "settings.local.json"), json(layer(off.local)));
+      await put(join(root, "managed", "managed-settings.json"), json({ enabledPlugins: { "forced@m": true }, ...managed }));
+      const { commandOwners, userDisableAll } = (await scanClaudeSetup(input)).hooks;
+      const places = (command: string) => { const owner = commandOwners.find((item) => item.fingerprint === hookFingerprint(command)); return owner === undefined ? null : (owner.plugins[0]?.places ?? owner.settings); };
+      expect(commandOwners.find((item) => item.fingerprint === hookFingerprint("check.sh"))).toEqual(hookOwner("check.sh", { inManaged: true }));
+      return [places("node C:/secret/guard-secret.mjs"), places("echo hi"), places("lint-here"), userDisableAll];
+    };
+    const [here1, butHere] = [onlyAt(here), { outside: true, except: [here] }];
+    expect(await owners({})).toEqual([EVERYWHERE, EVERYWHERE, here1, false]);
+    expect(await owners({ user: true })).toEqual([null, null, null, true]);
+    expect(await owners({ user: true, project: false })).toEqual([here1, here1, here1, true]);
+    expect(await owners({ user: true, project: false, local: true })).toEqual([null, null, null, true]);
+    expect(await owners({ project: true })).toEqual([butHere, butHere, null, false]);
+    expect(await owners({ project: true, local: false })).toEqual([EVERYWHERE, EVERYWHERE, here1, false]);
+    // 참거짓이 아닌 값은 정하지 않은 것이다
+    expect(await owners({ user: true, project: "false" })).toEqual([null, null, null, true]);
+    // 관리 정책의 값이 가장 앞선다. 거짓으로 정하면 사용자 설정의 참은 듣지 않는다(S2도 같다)
+    expect(await owners({ project: false }, { disableAllHooks: true })).toEqual([null, null, null, false]);
+    expect(await owners({ user: true }, { disableAllHooks: false })).toEqual([EVERYWHERE, EVERYWHERE, here1, false]);
+    expect(await owners({}, { allowManagedHooksOnly: true })).toEqual([null, null, null, false]);
   });
   it("결과에는 설정의 값, 훅 명령, 권한 규칙, 지침과 스킬의 글, 메일이 남지 않는다", () => {
     const text = JSON.stringify(facts);
@@ -656,15 +685,15 @@ describe("scanClaudeSetup의 플러그인", () => {
     await put(join(proj, ".claude", "settings.json"), json({ enabledPlugins: { "lint@demo": true } }));
     const scanned = await scanClaudeSetup(input);
     const projRoot = scanned.projects.find((project) => project.root === proj)!.normRoot;
-    expect(scanned.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toMatchObject({ plugins: [], projectPlugins: [{ id: "lint@demo", roots: [projRoot] }] });
+    expect(scanned.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toEqual(hookOwner("lint-project-only", { plugins: [{ id: "lint@demo", places: onlyAt(projRoot) }] }));
     // 사용자 설정에서 켜면 어디서든 그 플러그인의 것이다
     await setEnabled("lint@demo", true);
     const everywhere = await scanClaudeSetup(input);
-    expect(everywhere.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toMatchObject({ plugins: ["lint@demo"], projectPlugins: [], pluginOffRoots: [] });
+    expect(everywhere.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toEqual(hookOwner("lint-project-only", { plugins: [{ id: "lint@demo", places: EVERYWHERE }] }));
     // 사용자 설정에서 켜고 프로젝트 설정에서 끄면 그 프로젝트는 끈 자리로 적는다(짝 7차)
     await put(join(proj, ".claude", "settings.json"), json({ enabledPlugins: { "lint@demo": false } }));
     const offInProject = await scanClaudeSetup(input);
-    expect(offInProject.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toMatchObject({ plugins: ["lint@demo"], projectPlugins: [], pluginOffRoots: [{ id: "lint@demo", roots: [projRoot] }] });
+    expect(offInProject.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toEqual(hookOwner("lint-project-only", { plugins: [{ id: "lint@demo", places: { outside: true, except: [projRoot] } }] }));
   });
 
   it("집계의 항목은 있는데 시각을 읽을 수 없으면 시각 모름으로 낸다. 이름 꼴 하나라도 그러면 그렇다(설계 11.3 「30일의 경계」)", async () => {

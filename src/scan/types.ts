@@ -172,22 +172,19 @@ export interface ClaudeHooksFacts {
   commandOwners: HookCommandOwner[];
 }
 
-/** 훅 명령 하나의 주인. 같은 글의 명령을 여러 곳이 두면 모두 적는다 */
+/**
+ * 훅 명령 하나의 주인과 그 훅이 지금 도는 곳. 같은 글의 명령을 여러 곳이 두면 모두 적는다. 훅을 한꺼번에 끈 곳(disableAllHooks, 관리 정책의 allowManagedHooksOnly)은
+ * 도는 곳이 아니다. 도는 곳이 하나도 없는 명령은 싣지 않는다(짝 5~7차, 13차)
+ */
 export interface HookCommandOwner {
   /** hookFingerprint(명령 글) */
   fingerprint: string;
-  /** 사용자 설정 파일에 있다(어느 프로젝트의 세션에서든 돈다) */
-  inUserSettings: boolean;
-  /** 이 명령을 프로젝트·로컬 설정 파일에 둔 프로젝트의 정규화한 뿌리(글자 차례). 그 프로젝트의 세션에서 돈 것만 사용자가 맞춘 것으로 본다(짝 5차) */
-  projectRoots: string[];
-  /** 관리 정책 파일에 있다 */
+  /** 사용자·프로젝트·로컬 설정 파일에 두어 도는 곳 */
+  settings: EnabledPlaces;
+  /** 관리 정책 파일에 있거나, 관리 정책이 강제로 켠 플러그인이 가졌다 */
   inManaged: boolean;
-  /** 이 명령을 가진, 전역 맥락에서 켜진 플러그인('<이름>@<마켓>', 이름 차례). 어느 프로젝트의 세션에서든 그 플러그인의 것이다 */
-  plugins: string[];
-  /** 이 명령을 가진, 몇 프로젝트에서만 켜진 플러그인과 그 프로젝트의 정규화한 뿌리(이름 차례). 그 프로젝트의 세션에서만 그 플러그인의 것이다(짝 6차) */
-  projectPlugins: { id: string; roots: string[] }[];
-  /** plugins 가운데 프로젝트 설정이 끈 프로젝트의 정규화한 뿌리(이름 차례). 그 프로젝트의 세션에서는 그 플러그인의 것이 아니다(짝 7차) */
-  pluginOffRoots: { id: string; roots: string[] }[];
+  /** 이 명령을 가진 플러그인('<이름>@<마켓>', 이름 차례)과 그 훅이 도는 곳 */
+  plugins: { id: string; places: EnabledPlaces }[];
 }
 
 /** S3의 재료. 누구의 파일인지를 붙인다. 규칙이 어느 것을 셀지는 설계 11.3 S3가 정한다 */

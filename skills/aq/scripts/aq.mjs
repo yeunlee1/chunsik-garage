@@ -1451,11 +1451,9 @@ function hookVerdict(fingerprint, owners, ids, self, root) {
   if (fingerprint === LEGACY_SHARED_HOOK) return "ambiguous";
   const owner = owners.get(fingerprint);
   if (owner === void 0) return "unknown";
-  const offHere = (id) => root !== null && owner.pluginOffRoots.some((plugin) => plugin.id === id && plugin.roots.includes(root));
-  const plugins = [...owner.plugins.filter((id) => !offHere(id)), ...root === null ? [] : owner.projectPlugins.filter((plugin) => plugin.roots.includes(root)).map((plugin) => plugin.id)];
+  const plugins = owner.plugins.filter(({ places }) => isOnIn(places, root)).map(({ id }) => id);
   const selfOwned = plugins.some((id) => isSelfPlugin(id, ids, self));
-  const inScope = owner.inUserSettings || root !== null && owner.projectRoots.includes(root);
-  const otherOwned = inScope || plugins.some((id) => !isSelfPlugin(id, ids, self));
+  const otherOwned = isOnIn(owner.settings, root) || plugins.some((id) => !isSelfPlugin(id, ids, self));
   if (owner.inManaged || selfOwned && otherOwned) return "ambiguous";
   if (otherOwned) return "other";
   return selfOwned ? "self" : "unknown";
@@ -10283,7 +10281,7 @@ function viewOf(value) {
     disabledMcpjsonServers: strings3(v.disabledMcpjsonServers),
     enableAllProjectMcpServers: typeof v.enableAllProjectMcpServers === "boolean" ? v.enableAllProjectMcpServers : null,
     hooks: v.hooks,
-    disableAllHooks: v.disableAllHooks === true,
+    disableAllHooks: typeof v.disableAllHooks === "boolean" ? v.disableAllHooks : null,
     allowManagedHooksOnly: v.allowManagedHooksOnly === true
   };
 }
@@ -14792,53 +14790,38 @@ async function scanClaudeSetup(input) {
     ...[...contexts.values()].flatMap((c) => c.ordered.slice(1).flatMap((view) => hookCommandTexts(view.hooks))),
     ...allPlugins.flatMap((p) => p.hookEvents.flatMap(hookCommandTexts))
   ].map(normalizedCommand);
+  const hooksRunIn = ({ ordered }) => !managedView.allowManagedHooksOnly && [...ordered, managedView].reduce((value, view) => view.disableAllHooks ?? value, null) !== true;
+  const hookContexts = everyContext.filter(hooksRunIn);
   const owners = /* @__PURE__ */ new Map();
   const own = (events, mark) => {
     for (const command2 of hookCommandStrings(events)) {
       const fingerprint = hookFingerprint(command2);
       if (fingerprint === null) continue;
       let owner = owners.get(fingerprint);
-      if (owner === void 0) owners.set(fingerprint, owner = { inUserSettings: false, projectRoots: /* @__PURE__ */ new Set(), inManaged: false, plugins: /* @__PURE__ */ new Set(), projectPlugins: /* @__PURE__ */ new Map(), pluginOffRoots: /* @__PURE__ */ new Map() });
+      if (owner === void 0) owners.set(fingerprint, owner = { settings: /* @__PURE__ */ new Set(), inManaged: false, plugins: /* @__PURE__ */ new Map() });
       mark(owner);
     }
   };
-  own(userView.hooks, (owner) => owner.inUserSettings = true);
-  for (const [root, c] of contexts) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => owner.projectRoots.add(root));
+  if (hookContexts.length > 0) own(userView.hooks, (owner) => hookContexts.forEach((context) => owner.settings.add(context)));
+  for (const context of hookContexts) for (const view of context.ordered.slice(1)) own(view.hooks, (owner) => owner.settings.add(context));
   for (const { hooks } of managedLayer.hookSources) own(hooks, (owner) => owner.inManaged = true);
-  const rootsOf = (list) => list.flatMap(({ projectRoot: projectRoot2 }) => projectRoot2 === null ? [] : [projectRoot2]);
   for (const plugin of allPlugins) {
     const forced = managedView.enabledPlugins[plugin.id] === true;
-    const enabledIn = forced ? [] : pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
-    if (!forced && enabledIn.length === 0) continue;
-    const anywhere = enabledIn.includes(global);
-    const roots = rootsOf(enabledIn);
-    const offRoots = anywhere ? rootsOf(pluginContexts(plugin).filter((context) => !enabledIn.includes(context))) : [];
+    const runsIn = forced ? [] : pluginContexts(plugin).filter((context) => hookContexts.includes(context) && pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
+    if (!forced && runsIn.length === 0) continue;
     for (const events of plugin.hookEvents) {
       own(events, (owner) => {
         if (forced) owner.inManaged = true;
-        else if (anywhere) {
-          owner.plugins.add(plugin.id);
-          if (offRoots.length > 0) {
-            const set = owner.pluginOffRoots.get(plugin.id) ?? /* @__PURE__ */ new Set();
-            for (const root of offRoots) set.add(root);
-            owner.pluginOffRoots.set(plugin.id, set);
-          }
-        } else {
-          const set = owner.projectPlugins.get(plugin.id) ?? /* @__PURE__ */ new Set();
-          for (const root of roots) set.add(root);
-          owner.projectPlugins.set(plugin.id, set);
-        }
+        else owner.plugins.set(plugin.id, /* @__PURE__ */ new Set([...owner.plugins.get(plugin.id) ?? [], ...runsIn]));
       });
     }
   }
+  const placesOf2 = (set) => enabledPlacesIn(everyContext, (context) => set.has(context));
   const commandOwners = [...owners.entries()].sort(([a], [b]) => cmp2(a, b)).map(([fingerprint, owner]) => ({
     fingerprint,
-    inUserSettings: owner.inUserSettings,
-    projectRoots: [...owner.projectRoots].sort(cmp2),
+    settings: placesOf2(owner.settings),
     inManaged: owner.inManaged,
-    plugins: [...owner.plugins].sort(cmp2),
-    projectPlugins: [...owner.projectPlugins.entries()].sort(([a], [b]) => cmp2(a, b)).map(([id, roots]) => ({ id, roots: [...roots].sort(cmp2) })),
-    pluginOffRoots: [...owner.pluginOffRoots.entries()].sort(([a], [b]) => cmp2(a, b)).map(([id, roots]) => ({ id, roots: [...roots].sort(cmp2) }))
+    plugins: [...owner.plugins.entries()].sort(([a], [b]) => cmp2(a, b)).map(([id, set]) => ({ id, places: placesOf2(set) }))
   }));
   const mentionedByHook = (skill) => {
     const fragments = [normalizePath(skill.path), skill.realPath ?? "", `/skills/${skill.dirName}`].filter((f) => f !== "").map((f) => f.toLowerCase());
@@ -15091,8 +15074,9 @@ async function scanClaudeSetup(input) {
     },
     hooks: {
       guards,
-      userDisableAll: userView.disableAllHooks,
-      managedDisableAll: managedView.disableAllHooks,
+      // 관리 정책이 거짓으로 정했으면 사용자 설정의 참은 듣지 않는다
+      userDisableAll: managedView.disableAllHooks === null && userView.disableAllHooks === true,
+      managedDisableAll: managedView.disableAllHooks === true,
       managedAllowManagedOnly: managedView.allowManagedHooksOnly,
       unreadablePlugins: unreadablePlugins.sort(),
       unreadableSettings,

@@ -1,7 +1,8 @@
 // 시험에서 셋팅 사실을 손으로 짓는 도구. 적지 않은 것은 "다 읽었고 아무것도 없다"의 값이다
 import { emptyInstructionSet, instructionWords, type InstructionFile, type InstructionSet } from "../../src/scan/instructions.ts";
 import type { CodexSafetyFact } from "../../src/scan/codex-settings.ts";
-import type { ClaudeSetupFacts, CodexPluginFact, CodexProjectFact, CodexSetupFacts, EnabledPlaces, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
+import type { ClaudeSetupFacts, CodexPluginFact, CodexProjectFact, CodexSetupFacts, EnabledPlaces, HookCommandOwner, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
+import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 
 export const HOME = "/home/u/.claude";
 
@@ -49,6 +50,15 @@ export function project(root: string, input: Partial<ProjectFact> = {}): Project
 
 /** 적지 않은 켜진 곳. 프로젝트에 매인 것은 그 프로젝트에서만, 나머지는 어디서나 enabled와 같다 */
 const placesFor = ({ enabled = true, projectRoot = null }: Partial<SkillFact | McpFact>): EnabledPlaces => (projectRoot === null ? { outside: enabled, except: [] } : { outside: false, except: enabled ? [projectRoot] : [] });
+
+/** 어느 프로젝트에서나 켜져 있다 */
+export const EVERYWHERE: EnabledPlaces = { outside: true, except: [] };
+
+/** 이 프로젝트들에서만 켜져 있다 */
+export const onlyAt = (...roots: string[]): EnabledPlaces => ({ outside: false, except: roots });
+
+/** 훅 명령 하나의 주인. 적지 않으면 어디에도 없다 */
+export const hookOwner = (command: string, input: Partial<HookCommandOwner> = {}): HookCommandOwner => ({ fingerprint: hookFingerprint(command)!, settings: onlyAt(), inManaged: false, plugins: [], ...input });
 
 /** 사용자 범위의 켜져 있는 스킬 하나. 만든 지 오래됐고 집계에는 없다 */
 export function skill(name: string, input: Partial<SkillFact> = {}): SkillFact {

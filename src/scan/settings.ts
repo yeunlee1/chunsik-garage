@@ -192,7 +192,8 @@ export interface SettingsView {
   /** 프로젝트 .mcp.json의 서버를 모두 승인하는지. 이 층이 정하지 않았으면 null이다(층의 우선순위로 고르려고 정하지 않은 것과 거짓을 가른다) */
   enableAllProjectMcpServers: boolean | null;
   hooks: unknown;
-  disableAllHooks: boolean;
+  /** 훅을 모두 끄는지. 이 층이 참거짓으로 정하지 않았으면 null이다(뒤 층의 거짓이 앞 층의 참을 덮는다) */
+  disableAllHooks: boolean | null;
   allowManagedHooksOnly: boolean;
 }
 
@@ -234,7 +235,7 @@ export function viewOf(value: Record<string, unknown> | null): SettingsView {
     disabledMcpjsonServers: strings(v.disabledMcpjsonServers),
     enableAllProjectMcpServers: typeof v.enableAllProjectMcpServers === "boolean" ? v.enableAllProjectMcpServers : null,
     hooks: v.hooks,
-    disableAllHooks: v.disableAllHooks === true,
+    disableAllHooks: typeof v.disableAllHooks === "boolean" ? v.disableAllHooks : null,
     allowManagedHooksOnly: v.allowManagedHooksOnly === true,
   };
 }

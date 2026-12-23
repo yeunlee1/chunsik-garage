@@ -243,62 +243,46 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     ...[...contexts.values()].flatMap((c) => c.ordered.slice(1).flatMap((view) => hookCommandTexts(view.hooks))),
     ...allPlugins.flatMap((p) => p.hookEvents.flatMap(hookCommandTexts)),
   ].map(normalizedCommand);
+  // 사용자·프로젝트·플러그인의 훅이 도는 맥락. 한꺼번에 끄는 값은 층의 우선순위로 고르므로 프로젝트의 거짓이 사용자 설정의 참을 덮는다(공식 문서 hooks 「Disable or remove hooks」)
+  const hooksRunIn = ({ ordered }: Context): boolean =>
+    !managedView.allowManagedHooksOnly && [...ordered, managedView].reduce<boolean | null>((value, view) => view.disableAllHooks ?? value, null) !== true;
+  const hookContexts = everyContext.filter(hooksRunIn);
   // 훅 명령의 주인(규칙 2.0.0). 글은 메모리에서 지문으로만 바꾸고 버린다. 모으는 곳은 위의 명령 글과 같다
-  type Owner = { inUserSettings: boolean; projectRoots: Set<string>; inManaged: boolean; plugins: Set<string>; projectPlugins: Map<string, Set<string>>; pluginOffRoots: Map<string, Set<string>> };
+  type Owner = { settings: Set<Context>; inManaged: boolean; plugins: Map<string, Set<Context>> };
   const owners = new Map<string, Owner>();
   const own = (events: unknown, mark: (owner: Owner) => void): void => {
     for (const command of hookCommandStrings(events)) {
       const fingerprint = hookFingerprint(command);
       if (fingerprint === null) continue;
       let owner = owners.get(fingerprint);
-      if (owner === undefined) owners.set(fingerprint, (owner = { inUserSettings: false, projectRoots: new Set(), inManaged: false, plugins: new Set(), projectPlugins: new Map(), pluginOffRoots: new Map() }));
+      if (owner === undefined) owners.set(fingerprint, (owner = { settings: new Set(), inManaged: false, plugins: new Map() }));
       mark(owner);
     }
   };
-  own(userView.hooks, (owner) => (owner.inUserSettings = true));
+  if (hookContexts.length > 0) own(userView.hooks, (owner) => hookContexts.forEach((context) => owner.settings.add(context)));
   // 프로젝트·로컬 설정의 명령은 그 프로젝트의 것이다. 다른 프로젝트에서 돈 같은 명령의 주인으로 쓰지 않는다(짝 5차)
-  for (const [root, c] of contexts) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => owner.projectRoots.add(root));
+  for (const context of hookContexts) for (const view of context.ordered.slice(1)) own(view.hooks, (owner) => owner.settings.add(context));
   for (const { hooks } of managedLayer.hookSources) own(hooks, (owner) => (owner.inManaged = true));
-  // 플러그인의 명령은 어느 맥락에서든 켜진 것만 그 플러그인의 것으로 둔다. 관리 정책이 강제로 켠 것은 사용자가 맞춘 것이 아니라 관리 쪽이다(짝 4차).
-  // 전역 맥락에서 켜진 플러그인은 어디서든, 몇 프로젝트에서만 켜진 플러그인은 그 프로젝트들에서만 그 플러그인의 것이다(짝 6차)
-  const rootsOf = (list: readonly Context[]): string[] => list.flatMap(({ projectRoot }) => (projectRoot === null ? [] : [projectRoot]));
+  // 플러그인의 명령은 그 플러그인이 켜져 있고 훅이 도는 맥락에서만 그 플러그인의 것이다(짝 6·7차). 관리 정책이 강제로 켠 것은 사용자가 맞춘 것이 아니라 관리 쪽이다(짝 4차)
   for (const plugin of allPlugins) {
     const forced = managedView.enabledPlugins[plugin.id] === true;
-    const enabledIn = forced ? [] : pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
-    if (!forced && enabledIn.length === 0) continue;
-    const anywhere = enabledIn.includes(global);
-    const roots = rootsOf(enabledIn);
-    // 전역에서 켰어도 프로젝트 설정이 끈 프로젝트에서는 그 플러그인이 돌지 않는다(짝 7차)
-    const offRoots = anywhere ? rootsOf(pluginContexts(plugin).filter((context) => !enabledIn.includes(context))) : [];
+    const runsIn = forced ? [] : pluginContexts(plugin).filter((context) => hookContexts.includes(context) && pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
+    if (!forced && runsIn.length === 0) continue;
     for (const events of plugin.hookEvents) {
       own(events, (owner) => {
         if (forced) owner.inManaged = true;
-        else if (anywhere) {
-          owner.plugins.add(plugin.id);
-          if (offRoots.length > 0) {
-            const set = owner.pluginOffRoots.get(plugin.id) ?? new Set<string>();
-            for (const root of offRoots) set.add(root);
-            owner.pluginOffRoots.set(plugin.id, set);
-          }
-        }
-        else {
-          const set = owner.projectPlugins.get(plugin.id) ?? new Set<string>();
-          for (const root of roots) set.add(root);
-          owner.projectPlugins.set(plugin.id, set);
-        }
+        else owner.plugins.set(plugin.id, new Set([...(owner.plugins.get(plugin.id) ?? []), ...runsIn]));
       });
     }
   }
+  const placesOf = (set: ReadonlySet<Context>): EnabledPlaces => enabledPlacesIn(everyContext, (context) => set.has(context));
   const commandOwners = [...owners.entries()]
     .sort(([a], [b]) => cmp(a, b))
     .map(([fingerprint, owner]) => ({
       fingerprint,
-      inUserSettings: owner.inUserSettings,
-      projectRoots: [...owner.projectRoots].sort(cmp),
+      settings: placesOf(owner.settings),
       inManaged: owner.inManaged,
-      plugins: [...owner.plugins].sort(cmp),
-      projectPlugins: [...owner.projectPlugins.entries()].sort(([a], [b]) => cmp(a, b)).map(([id, roots]) => ({ id, roots: [...roots].sort(cmp) })),
-      pluginOffRoots: [...owner.pluginOffRoots.entries()].sort(([a], [b]) => cmp(a, b)).map(([id, roots]) => ({ id, roots: [...roots].sort(cmp) })),
+      plugins: [...owner.plugins.entries()].sort(([a], [b]) => cmp(a, b)).map(([id, set]) => ({ id, places: placesOf(set) })),
     }));
   const mentionedByHook = (skill: SkillFolder): boolean => {
     const fragments = [normalizePath(skill.path), skill.realPath ?? "", `/skills/${skill.dirName}`].filter((f) => f !== "").map((f) => f.toLowerCase());
@@ -586,8 +570,9 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     },
     hooks: {
       guards,
-      userDisableAll: userView.disableAllHooks,
-      managedDisableAll: managedView.disableAllHooks,
+      // 관리 정책이 거짓으로 정했으면 사용자 설정의 참은 듣지 않는다
+      userDisableAll: managedView.disableAllHooks === null && userView.disableAllHooks === true,
+      managedDisableAll: managedView.disableAllHooks === true,
       managedAllowManagedOnly: managedView.allowManagedHooksOnly,
       unreadablePlugins: unreadablePlugins.sort(),
       unreadableSettings,

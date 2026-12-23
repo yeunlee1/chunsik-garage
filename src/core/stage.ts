@@ -127,20 +127,16 @@ type HookVerdict = "other" | "self" | "ambiguous" | "unknown";
 
 /**
  * 훅 명령 지문 하나의 주인. 자기 것이 아닌 설정·플러그인에만 있고 관리 정책에 없을 때만 남의 것이다(설계 3안 2절).
- * 설정 파일의 명령은 사용자 설정이거나 그 세션의 프로젝트 설정에 있어야 한다. 다른 프로젝트에만 있으면 그 세션에서 누가 둔 것인지 모른다(짝 5차)
+ * 그 세션의 프로젝트에서 지금 도는 것만 본다. 다른 프로젝트에만 두거나 켠 명령, 훅을 한꺼번에 끈 곳의 명령은 그 세션에서 누가 둔 것인지 모른다(짝 5~7차, 13차)
  */
 function hookVerdict(fingerprint: string, owners: ReadonlyMap<string, HookCommandOwner>, ids: ReadonlySet<string>, self: SelfIdentity, root: string | null): HookVerdict {
   if (fingerprint === NO_COMMAND) return "unknown";
   if (fingerprint === LEGACY_SHARED_HOOK) return "ambiguous";
   const owner = owners.get(fingerprint);
   if (owner === undefined) return "unknown";
-  // 몇 프로젝트에서만 켜진 플러그인은 그 프로젝트의 세션에서만 주인이다(짝 6차)
-  // 전역에서 켰어도 그 세션의 프로젝트가 끈 플러그인은 빼고, 몇 프로젝트에서만 켜진 플러그인은 그 프로젝트에서만 넣는다(짝 6·7차)
-  const offHere = (id: string): boolean => root !== null && owner.pluginOffRoots.some((plugin) => plugin.id === id && plugin.roots.includes(root));
-  const plugins = [...owner.plugins.filter((id) => !offHere(id)), ...(root === null ? [] : owner.projectPlugins.filter((plugin) => plugin.roots.includes(root)).map((plugin) => plugin.id))];
+  const plugins = owner.plugins.filter(({ places }) => isOnIn(places, root)).map(({ id }) => id);
   const selfOwned = plugins.some((id) => isSelfPlugin(id, ids, self));
-  const inScope = owner.inUserSettings || (root !== null && owner.projectRoots.includes(root));
-  const otherOwned = inScope || plugins.some((id) => !isSelfPlugin(id, ids, self));
+  const otherOwned = isOnIn(owner.settings, root) || plugins.some((id) => !isSelfPlugin(id, ids, self));
   if (owner.inManaged || (selfOwned && otherOwned)) return "ambiguous";
   if (otherOwned) return "other";
   return selfOwned ? "self" : "unknown";

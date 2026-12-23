@@ -8,7 +8,7 @@ import { codexReadKey, codexSkillPlace } from "../../src/core/stage.ts";
 import { emptyInstructionSet, type InstructionSet } from "../../src/scan/instructions.ts";
 import type { GeminiSetupFacts, HookCommandOwner, McpFact, SkillFact } from "../../src/scan/types.ts";
 import { claudeTool, codexTool, evaluationInput, webTool } from "./evaluation.ts";
-import { codexProject, instructionFile, instructions, mcpServer, project, skill } from "./facts.ts";
+import { codexProject, EVERYWHERE, hookOwner, instructionFile, instructions, mcpServer, project, skill } from "./facts.ts";
 import { summary, type DayInput, type SummaryInput } from "./summaries.ts";
 
 export type LadderTool = "claude-code" | "codex" | "gemini";
@@ -73,10 +73,10 @@ function guide(path: string, blank = false): InstructionSet {
 
 function hookOwners(): HookCommandOwner[] {
   return [
-    { fingerprint: fp(USER_HOOK), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] },
-    { fingerprint: fp(SELF_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [SELF_PLUGIN], projectPlugins: [], pluginOffRoots: [] },
-    { fingerprint: fp(LEGACY_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["superpowers@superpowers-marketplace", SELF_PLUGIN], projectPlugins: [], pluginOffRoots: [] },
-    { fingerprint: fp(MANAGED_HOOK), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [], projectPlugins: [], pluginOffRoots: [] },
+    hookOwner(USER_HOOK, { settings: EVERYWHERE }),
+    hookOwner(SELF_HOOK, { plugins: [{ id: SELF_PLUGIN, places: EVERYWHERE }] }),
+    hookOwner(LEGACY_HOOK, { plugins: ["superpowers@superpowers-marketplace", SELF_PLUGIN].map((id) => ({ id, places: EVERYWHERE })) }),
+    hookOwner(MANAGED_HOOK, { inManaged: true }),
   ].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
 }
 

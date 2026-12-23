@@ -3,7 +3,7 @@ import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import type { EvaluationInput } from "../../src/core/evaluate.ts";
 import type { SetupProblem } from "../../src/scan/types.ts";
 import { claudeTool, evaluationInput, watched } from "./evaluation.ts";
-import { instructionFile, instructions, mcpServer, project, skill } from "./facts.ts";
+import { EVERYWHERE, hookOwner, instructionFile, instructions, mcpServer, project, skill } from "./facts.ts";
 import type { DayInput, SummaryInput } from "./summaries.ts";
 
 /** 규칙마다 바라는 값. 세션은 열둘, 스킬은 열, MCP 서버는 넷으로 고정한다 */
@@ -112,7 +112,7 @@ export function personaInput(p: Persona): EvaluationInput {
   const setup = {
     globalInstructions: p.globalInstructions ? instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 2000 })], lineHashes: globalLines }) : instructions(),
     settings: { user: "ok" as const, managedParts: [], defaultMode: { user: p.safeguard ? null : ("bypass" as const), managed: null } },
-    hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [], commandOwners: [{ fingerprint: hookFingerprint(USER_HOOK)!, inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] }] },
+    hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [], commandOwners: [hookOwner(USER_HOOK, { settings: EVERYWHERE })] },
     projects: roots.map((root, i) =>
       project(root, {
         instructions: i < p.guidedProjects ? instructions({ files: [instructionFile(`${root}/CLAUDE.md`)], lineHashes: i === 0 ? [...globalLines.slice(0, p.overlappingLines), "own-line"] : ["own-line"] }) : instructions(),

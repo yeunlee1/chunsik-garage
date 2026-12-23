@@ -14,7 +14,7 @@ import { stageConditionText } from "../../src/core/copy/next-grade.ts";
 import { globalInstructionPresence } from "../../src/core/metrics/setup.ts";
 import { toolTotals } from "../../src/core/totals.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts } from "../../src/scan/types.ts";
-import { codexFacts, codexProject, facts, instructionFile, instructions, instructionText, mcpServer, project, skill } from "../helpers/facts.ts";
+import { codexFacts, codexPlugin, codexProject, EVERYWHERE, facts, hookOwner, instructionFile, instructions, instructionText, mcpServer, onlyAt, plugin, project, skill } from "../helpers/facts.ts";
 import { SELF } from "../helpers/ladder.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
@@ -118,7 +118,7 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
   });
   it("프로젝트 설정의 훅과 프로젝트 범위의 MCP 서버는 그 프로젝트의 세션에서만 사용자가 맞춘 것으로 센다(짝 5차)", () => {
     const fp = (command: string) => hookFingerprint(command)!;
-    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("lint-a"), inUserSettings: false, projectRoots: ["/work/a"], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] }, { fingerprint: fp("guard-all"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] }] };
+    const hooks = { ...facts().hooks, commandOwners: [hookOwner("lint-a", { settings: onlyAt("/work/a") }), hookOwner("guard-all", { settings: EVERYWHERE })] };
     const servers = [mcpServer("db", { scope: "project", projectRoot: "/work/a" })];
     const cell = { responses: 1, hookSuccesses: { [fp("lint-a")]: 1 }, mcpSuccesses: { db: 1 } };
     const sessions: SummaryInput[] = [
@@ -136,7 +136,7 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
   });
   it("몇 프로젝트에서만 켜진 플러그인의 훅은 그 프로젝트의 세션에서만 그 플러그인의 것이다(짝 6차)", () => {
     const fp = (command: string) => hookFingerprint(command)!;
-    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("plugin-lint"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [{ id: "lint@m", roots: ["/work/a"] }], pluginOffRoots: [] }] };
+    const hooks = { ...facts().hooks, commandOwners: [hookOwner("plugin-lint", { plugins: [{ id: "lint@m", places: onlyAt("/work/a") }] })] };
     const cell = { responses: 1, hookSuccesses: { [fp("plugin-lint")]: 1 } };
     const sessions: SummaryInput[] = [
       { cwd: "/work/a", days: { "2026-11-10": cell } },
@@ -149,7 +149,7 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
   });
   it("전역에서 켰어도 그 프로젝트가 끈 플러그인의 훅은 그 프로젝트의 세션에서 그 플러그인의 것이 아니다(짝 7차)", () => {
     const fp = (command: string) => hookFingerprint(command)!;
-    const hooks = { ...facts().hooks, commandOwners: [{ fingerprint: fp("plugin-format"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["fmt@m"], projectPlugins: [], pluginOffRoots: [{ id: "fmt@m", roots: ["/work/b"] }] }] };
+    const hooks = { ...facts().hooks, commandOwners: [hookOwner("plugin-format", { plugins: [{ id: "fmt@m", places: { outside: true, except: ["/work/b"] } }] })] };
     const cell = { responses: 1, hookSuccesses: { [fp("plugin-format")]: 1 } };
     const sessions: SummaryInput[] = [
       { cwd: "/work/a", days: { "2026-11-10": cell } },

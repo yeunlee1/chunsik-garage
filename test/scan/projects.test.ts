@@ -53,18 +53,11 @@ describe("프로젝트로 보지 않는 폴더", () => {
   const norm = (path: string): string => normalizePath(path);
   it("홈 자체, 바탕화면·문서·내려받기 자체, 임시 폴더 아래, 드라이브 뿌리", () => {
     const home = context.homedir;
-    expect(isExcludedFolder(norm(home), norm(home), context)).toBe(true);
-    expect(isExcludedFolder(norm(join(home, "Desktop")), norm(join(home, "Desktop")), context)).toBe(true);
-    expect(isExcludedFolder(norm(join(home, "Downloads")), norm(join(home, "Downloads")), context)).toBe(true);
-    expect(isExcludedFolder(norm(join(context.tmpdir, "x", "y")), norm(join(context.tmpdir, "x", "y")), context)).toBe(true);
-    expect(isExcludedFolder("c:/", "c:/", context)).toBe(true);
-    expect(isExcludedFolder("/", "/", context)).toBe(true);
+    for (const path of [home, join(home, "Desktop"), join(home, "Documents"), join(home, "Downloads"), context.tmpdir, join(context.tmpdir, "x", "y")]) expect(isExcludedFolder(norm(path), context), path).toBe(true);
+    for (const path of ["c:/", "/"]) expect(isExcludedFolder(path, context), path).toBe(true);
   });
   it("그 아래의 폴더는 프로젝트다", () => {
-    const desktopProject = norm(join(context.homedir, "Desktop", "notes"));
-    expect(isExcludedFolder(desktopProject, desktopProject, context)).toBe(false);
-    const work = norm(join(context.homedir, "dev", "app"));
-    expect(isExcludedFolder(work, work, context)).toBe(false);
+    for (const path of [join(context.homedir, "Desktop", "notes"), join(context.homedir, "dev", "app")]) expect(isExcludedFolder(norm(path), context), path).toBe(false);
   });
 });
 
@@ -76,6 +69,19 @@ describe("groupProjects", () => {
     const projects = await groupProjects([join(root, "b-repo", "x"), join(root, "a-plain"), join(root, "b-repo"), join(root, "b-repo", "x")], context);
     expect(projects.map((p) => p.root)).toEqual([join(root, "a-plain"), join(root, "b-repo")]);
     expect(projects[1]!.cwds).toEqual([normalizePath(join(root, "b-repo")), normalizePath(join(root, "b-repo", "x"))].sort());
+  });
+  it("임시 폴더에서 연 세션은 프로젝트에서 빼되, 그것이 떼어 낸 본 저장소나 임시 폴더를 둔 저장소까지 빼지는 않는다", async () => {
+    const [main, wt] = [join(root, "main"), join(context.tmpdir, "wt")];
+    const worktreeGit = join(main, ".git", "worktrees", "wt");
+    await put(join(worktreeGit, "commondir"), "../..\n");
+    await put(join(wt, ".git"), `gitdir: ${worktreeGit}\n`);
+    await mkdir(join(wt, "src"), { recursive: true });
+    const seen = async (cwds: string[], tmpdir = context.tmpdir) => (await groupProjects(cwds, { ...context, tmpdir })).map(({ root: at, excluded, cwds: own }) => [at, excluded, own.length]);
+    expect(await seen([wt, main, join(wt, "src")])).toEqual([[main, false, 1], [wt, true, 2]]);
+    expect(await seen([wt])).toEqual([[wt, true, 1]]);
+    // 임시 폴더가 저장소 안에 있을 때
+    await mkdir(join(main, "tmp", "x"), { recursive: true });
+    expect(await seen([main, join(main, "tmp", "x")], join(main, "tmp"))).toEqual([[main, false, 1], [join(main, "tmp", "x"), true, 1]]);
   });
   it.runIf(process.platform === "win32")("Windows에서 같은 폴더를 대소문자만 달리 적어도 원문 뿌리가 입력 차례와 상관없이 같다", async () => {
     await mkdir(join(root, "Repo", ".git"), { recursive: true });

@@ -781,11 +781,11 @@ function sessionListings(summaries, kind, normalizedCwds, lookup) {
   }
   return out;
 }
-function loadedSince(listings, recordNames, projectRoot, windows) {
+function loadedSince(listings, recordNames, projectRoot2, windows) {
   const collect = new Set(windows.collectDates);
   const loadedOn = /* @__PURE__ */ new Map();
   for (const listing of listings) {
-    if (listing.initial === null || projectRoot !== null && listing.projectRoot !== projectRoot) continue;
+    if (listing.initial === null || projectRoot2 !== null && listing.projectRoot !== projectRoot2) continue;
     for (const day3 of listing.days) {
       if (!collect.has(day3.date) || day3.responses <= 0) continue;
       loadedOn.set(day3.date, (loadedOn.get(day3.date) ?? true) && anyIn(recordNames, day3.loaded));
@@ -5970,12 +5970,12 @@ function unseenInUnreadablePlace(facts) {
     }
     if (!Array.isArray(parsed) || !parsed.every((part) => typeof part === "string") || parsed[1] !== "claude-code") return false;
     const scope = parsed[2] ?? "";
-    const projectRoot = parsed[3] ?? "";
+    const projectRoot2 = parsed[3] ?? "";
     if (parsed[0] === "skill" && parsed.length === 6) {
       const realPath = parsed[5] ?? "";
       if (scope === "user") return unreadableDirs.includes(userSkillsDir);
       if (scope === "project") {
-        const project = scanned2.get(projectRoot);
+        const project = scanned2.get(projectRoot2);
         return project !== void 0 && unreadableDirs.includes(normalizePath(join8(project.root, ".claude", "skills")));
       }
       if (scope === "plugin") return pluginsFileUnread || unknownPluginRoots.some((root) => inside(realPath, root)) || unreadablePluginDirs.some((dir) => inside(realPath, dir));
@@ -5983,8 +5983,8 @@ function unseenInUnreadablePlace(facts) {
     }
     if (parsed[0] === "mcp" && parsed.length === 7) {
       if (scope === "user") return claudeJsonUnread;
-      if (scope === "local") return scanned2.has(projectRoot) && claudeJsonUnread;
-      if (scope === "project") return unread3(scanned2.get(projectRoot)?.mcpJsonStatus);
+      if (scope === "local") return scanned2.has(projectRoot2) && claudeJsonUnread;
+      if (scope === "project") return unread3(scanned2.get(projectRoot2)?.mcpJsonStatus);
       if (scope === "plugin") return pluginsFileUnread || mcpUnreadPlugins.has(parsed[4] ?? "");
       return false;
     }
@@ -6010,17 +6010,17 @@ function codexUnseenInUnreadablePlace(facts) {
     }
     if (!Array.isArray(parsed) || !parsed.every((part) => typeof part === "string") || parsed[1] !== "codex") return false;
     const scope = parsed[2] ?? "";
-    const projectRoot = parsed[3] ?? "";
+    const projectRoot2 = parsed[3] ?? "";
     if (parsed[0] === "skill" && parsed.length === 6) {
       if (scope === "user") return facts.unreadableSkillPlaces.user;
-      if (scope === "project") return scanned2.has(projectRoot) && facts.unreadableSkillPlaces.projects.includes(projectRoot);
+      if (scope === "project") return scanned2.has(projectRoot2) && facts.unreadableSkillPlaces.projects.includes(projectRoot2);
       if (scope === "plugin") return pluginSkillsUnseen;
       return false;
     }
     if (parsed[0] === "mcp" && parsed.length === 7) {
-      if (scope === "project" && !scanned2.has(projectRoot)) return false;
+      if (scope === "project" && !scanned2.has(projectRoot2)) return false;
       if (configUnread) return scope === "user" || scope === "project" || scope === "plugin";
-      if (scope === "project") return unread3(scanned2.get(projectRoot)?.configStatus);
+      if (scope === "project") return unread3(scanned2.get(projectRoot2)?.configStatus);
       if (scope === "plugin") return unknownPlugins.has(parsed[4] ?? "");
       return false;
     }
@@ -14538,30 +14538,33 @@ async function gitRootFrom(start) {
   for (; ; ) {
     const dotGit = join29(dir, ".git");
     const info = await entryInfo(dotGit);
-    if (info.exists && info.isDir) return dir;
-    if (info.exists && info.isFile) return await mainRootFromGitFile(dir, dotGit) ?? dir;
+    if (info.exists && info.isDir) return { dir, root: dir };
+    if (info.exists && info.isFile) return { dir, root: await mainRootFromGitFile(dir, dotGit) ?? dir };
     const parent = dirname7(dir);
     if (parent === dir) return null;
     dir = parent;
   }
 }
 var under = (path, base) => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
-function isExcludedFolder(normRoot, normCwd, context) {
-  const norm = (path) => normalizePath(path, context.platform);
-  const specials = [context.homedir, join29(context.homedir, "Desktop"), join29(context.homedir, "Documents"), join29(context.homedir, "Downloads")].map(norm);
-  const tmp = norm(context.tmpdir);
+var inTemp = (path, { tmpdir: tmpdir9, platform }) => under(normalizePath(path, platform), normalizePath(tmpdir9, platform));
+function isExcludedFolder(normRoot, context) {
+  const specials = [context.homedir, join29(context.homedir, "Desktop"), join29(context.homedir, "Documents"), join29(context.homedir, "Downloads")].map((path) => normalizePath(path, context.platform));
   const driveRoot = /^[a-z]:\/?$/i.test(normRoot) || normRoot === "/";
-  return specials.includes(normRoot) || driveRoot || under(normRoot, tmp) || under(normCwd, tmp);
+  return specials.includes(normRoot) || driveRoot || inTemp(normRoot, context);
+}
+function projectRoot(cwd, git, context) {
+  if (git === null) return cwd;
+  if (!inTemp(cwd, context)) return git.root;
+  return inTemp(git.dir, context) ? git.dir : cwd;
 }
 async function resolveProject(cwd, context) {
   const absolute = resolve6(cwd);
   const info = await entryInfo(absolute);
   const exists3 = info.exists && info.isDir;
-  const gitRoot = exists3 ? await gitRootFrom(absolute) : null;
-  const root = gitRoot ?? absolute;
+  const git = exists3 ? await gitRootFrom(absolute) : null;
+  const root = projectRoot(absolute, git, context);
   const normRoot = normalizePath(root, context.platform);
-  const normCwd = normalizePath(absolute, context.platform);
-  return { root, normRoot, kind: gitRoot === null ? "folder" : "git", exists: exists3, excluded: isExcludedFolder(normRoot, normCwd, context), cwds: [normCwd] };
+  return { root, normRoot, kind: git === null ? "folder" : "git", exists: exists3, excluded: isExcludedFolder(normRoot, context), cwds: [normalizePath(absolute, context.platform)] };
 }
 async function groupProjects(cwds, context) {
   const byNormCwd = /* @__PURE__ */ new Map();
@@ -14580,7 +14583,6 @@ async function groupProjects(cwds, context) {
     }
     existing.cwds.push(normCwd);
     existing.exists ||= ref.exists;
-    existing.excluded ||= ref.excluded;
     if (ref.root < existing.root) existing.root = ref.root;
   }
   const out = [...byRoot.values()].sort((x, y) => x.normRoot < y.normRoot ? -1 : x.normRoot > y.normRoot ? 1 : 0);
@@ -14806,12 +14808,12 @@ async function scanClaudeSetup(input) {
       ...usageOf2(fields.recordNames.map((name) => claudeJson.skillUsage[name]))
     });
   };
-  const addOwnSkills = (scan, scope, projectRoot, scopeContexts, placeOf) => {
+  const addOwnSkills = (scan, scope, projectRoot2, scopeContexts, placeOf) => {
     for (const path of scan.danglingLinks) problems.push({ kind: "danglingLink", owner: "user", path, place: placeOf(path) });
     unreadableDirs.push(...scan.unreadableDirs);
     if (scan.unreadableDirs.length > 0) {
-      if (projectRoot === null) unreadableSkillPlaces.user = true;
-      else unreadableSkillPlaces.projects.push(projectRoot);
+      if (projectRoot2 === null) unreadableSkillPlaces.user = true;
+      else unreadableSkillPlaces.projects.push(projectRoot2);
     }
     for (const folder of scan.skills) {
       const recordNames = skillRecordNames(folder.dirName, folder.declaredName, null);
@@ -14821,7 +14823,7 @@ async function scanClaudeSetup(input) {
         scope,
         name: folder.dirName,
         recordNames,
-        projectRoot,
+        projectRoot: projectRoot2,
         pluginId: null,
         enabled: modes.some((mode) => mode !== "off"),
         listed: !folder.disableModelInvocation && modes.some((mode) => mode !== "off" && mode !== "user-invocable-only"),
@@ -14915,14 +14917,14 @@ async function scanClaudeSetup(input) {
   const pluginsWithoutInstall = [...mentionedIds].filter((id) => !installedIds.has(id) && !id.endsWith("@builtin")).filter((id) => everyContext.some((context) => pluginEnabledIn(context, id, false))).sort();
   const userSettings = userLayer.value;
   const secrets = envSecretKeys(typeof userSettings === "object" && userSettings !== null ? userSettings.env : void 0).map((key) => ({ scope: "settings", server: null, projectRoot: null, field: "env", key }));
-  const addServer = (scope, entry, projectRoot, enabled) => {
+  const addServer = (scope, entry, projectRoot2, enabled) => {
     const names2 = mcpRecordNames(entry.name, null);
-    for (const spot of secretSpots(entry.definition)) secrets.push({ scope, server: entry.name, projectRoot, ...spot });
+    for (const spot of secretSpots(entry.definition)) secrets.push({ scope, server: entry.name, projectRoot: projectRoot2, ...spot });
     mcpServers.push({
       scope,
       name: entry.name,
       recordNames: names2,
-      projectRoot,
+      projectRoot: projectRoot2,
       pluginId: null,
       definitionHash: entry.definition === null ? null : definitionHash(input.salt, entry.definition),
       enabled,
@@ -15094,10 +15096,10 @@ function pluginServerOn(context, id, name, declared) {
 }
 function codexMcpSecrets(user, projects) {
   const secrets = [];
-  const add = (scope, projectRoot, layer) => {
+  const add = (scope, projectRoot2, layer) => {
     for (const [name, definition] of Object.entries(serversOf(layer))) {
       if (!isTable(definition)) continue;
-      for (const spot of secretSpots(tomlToJson(definition))) secrets.push({ scope, server: name, projectRoot, ...spot });
+      for (const spot of secretSpots(tomlToJson(definition))) secrets.push({ scope, server: name, projectRoot: projectRoot2, ...spot });
     }
   };
   add("user", null, user);
@@ -16012,14 +16014,14 @@ async function scanGeminiSetup(input) {
   }
   const mcpServers = [];
   const secrets = [];
-  const addServers = (scope, projectRoot, layer, filter) => {
+  const addServers = (scope, projectRoot2, layer, filter) => {
     for (const [name, definition] of Object.entries(serversOfLayer(layer))) {
       const shaped2 = isObject5(definition) ? definition : null;
       mcpServers.push({
         scope,
         name,
         recordNames: [geminiServerRecordName(name)],
-        projectRoot,
+        projectRoot: projectRoot2,
         pluginId: null,
         definitionHash: shaped2 === null ? null : definitionHash(input.salt, shaped2),
         enabled: shaped2 !== null && serverOn(filter, name),
@@ -16027,7 +16029,7 @@ async function scanGeminiSetup(input) {
         // 이 버전은 제미나이 서버의 안 쓰는 것을 판정하지 않아 관측 기록에 넣지 않는다
         installKey: null
       });
-      for (const spot of secretSpots(shaped2)) secrets.push({ scope, server: name, projectRoot, ...spot });
+      for (const spot of secretSpots(shaped2)) secrets.push({ scope, server: name, projectRoot: projectRoot2, ...spot });
     }
   };
   addServers("user", null, user, mcpFilterOf(layersWith(null)));

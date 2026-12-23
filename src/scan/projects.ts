@@ -35,13 +35,14 @@ async function mainRootFromGitFile(dir: string, dotGit: string): Promise<string 
   return parse(commonDir).base.toLowerCase() === ".git" ? dirname(commonDir) : null;
 }
 
-async function gitRootFrom(start: string): Promise<string | null> {
+/** 위로 올라가며 처음 만나는, .git을 둔 폴더(dir)와 그 저장소의 뿌리(root). 떼어 낸 작업 폴더(워크트리)만 둘이 다르다 */
+async function gitRootFrom(start: string): Promise<{ dir: string; root: string } | null> {
   let dir = start;
   for (;;) {
     const dotGit = join(dir, ".git");
     const info = await entryInfo(dotGit);
-    if (info.exists && info.isDir) return dir;
-    if (info.exists && info.isFile) return (await mainRootFromGitFile(dir, dotGit)) ?? dir;
+    if (info.exists && info.isDir) return { dir, root: dir };
+    if (info.exists && info.isFile) return { dir, root: (await mainRootFromGitFile(dir, dotGit)) ?? dir };
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
@@ -50,24 +51,33 @@ async function gitRootFrom(start: string): Promise<string | null> {
 
 const under = (path: string, base: string): boolean => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
 
-/** 프로젝트로 보지 않는 폴더인지 본다. 경로는 정규화한 것이다. */
-export function isExcludedFolder(normRoot: string, normCwd: string, context: ProjectContext): boolean {
-  const norm = (path: string): string => normalizePath(path, context.platform);
-  const specials = [context.homedir, join(context.homedir, "Desktop"), join(context.homedir, "Documents"), join(context.homedir, "Downloads")].map(norm);
-  const tmp = norm(context.tmpdir);
+const inTemp = (path: string, { tmpdir, platform }: ProjectContext): boolean => under(normalizePath(path, platform), normalizePath(tmpdir, platform));
+
+/** 프로젝트로 보지 않는 폴더인지 본다. 경로는 프로젝트의 뿌리를 정규화한 것이다. */
+export function isExcludedFolder(normRoot: string, context: ProjectContext): boolean {
+  const specials = [context.homedir, join(context.homedir, "Desktop"), join(context.homedir, "Documents"), join(context.homedir, "Downloads")].map((path) => normalizePath(path, context.platform));
   const driveRoot = /^[a-z]:\/?$/i.test(normRoot) || normRoot === "/";
-  return specials.includes(normRoot) || driveRoot || under(normRoot, tmp) || under(normCwd, tmp);
+  return specials.includes(normRoot) || driveRoot || inTemp(normRoot, context);
+}
+
+/**
+ * 작업 폴더가 드는 프로젝트의 뿌리. 임시 폴더에서 연 세션은 프로젝트에서 빼므로(설계 10) 임시 폴더 밖의 저장소로 묶지 않는다.
+ * 묶으면 그 저장소에서 연 다른 세션의 프로젝트까지 함께 빠진다(짝 10차)
+ */
+function projectRoot(cwd: string, git: { dir: string; root: string } | null, context: ProjectContext): string {
+  if (git === null) return cwd;
+  if (!inTemp(cwd, context)) return git.root;
+  return inTemp(git.dir, context) ? git.dir : cwd;
 }
 
 export async function resolveProject(cwd: string, context: ProjectContext): Promise<ProjectRef> {
   const absolute = resolve(cwd);
   const info = await entryInfo(absolute);
   const exists = info.exists && info.isDir;
-  const gitRoot = exists ? await gitRootFrom(absolute) : null;
-  const root = gitRoot ?? absolute;
+  const git = exists ? await gitRootFrom(absolute) : null;
+  const root = projectRoot(absolute, git, context);
   const normRoot = normalizePath(root, context.platform);
-  const normCwd = normalizePath(absolute, context.platform);
-  return { root, normRoot, kind: gitRoot === null ? "folder" : "git", exists, excluded: isExcludedFolder(normRoot, normCwd, context), cwds: [normCwd] };
+  return { root, normRoot, kind: git === null ? "folder" : "git", exists, excluded: isExcludedFolder(normRoot, context), cwds: [normalizePath(absolute, context.platform)] };
 }
 
 /** 작업 폴더들을 프로젝트로 묶는다. 정규화한 뿌리 차례로 낸다. 같은 뿌리로 묶인 작업 폴더는 cwds에 모이고, 원문 뿌리는 표기 가운데 글자 차례로 가장 앞선 것이다. */
@@ -89,7 +99,6 @@ export async function groupProjects(cwds: readonly string[], context: ProjectCon
     }
     existing.cwds.push(normCwd);
     existing.exists ||= ref.exists;
-    existing.excluded ||= ref.excluded;
     if (ref.root < existing.root) existing.root = ref.root;
   }
   const out = [...byRoot.values()].sort((x, y) => (x.normRoot < y.normRoot ? -1 : x.normRoot > y.normRoot ? 1 : 0));

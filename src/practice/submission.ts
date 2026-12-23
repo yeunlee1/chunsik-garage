@@ -1,7 +1,8 @@
 // 2교시 제출 고정: 작성자 종료 뒤 허용 파일 전체를 한 시점의 묶음으로 복사·대조해 풀이 폴더 밖에 원자적으로 게시하고, 채점 직전에 다시 대조한다
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { isHeldError, lstat, mkdir, readdir, readFile, realpath, rename, writeFile } from "../state/held.ts";
 
 export interface FrozenEntry {
   path: string;
@@ -156,6 +157,7 @@ export async function readFrozen(dir: string, expected: FrozenExpectation): Prom
       const filesInfo = await lstat(join(dir, "files"));
       if (filesInfo.isSymbolicLink() || !filesInfo.isDirectory()) return null;
     } catch (error) {
+      if (isHeldError(error)) throw error;
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
     }
     const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")) as FrozenManifest;
@@ -174,7 +176,9 @@ export async function readFrozen(dir: string, expected: FrozenExpectation): Prom
       files[entry.path] = body;
     }
     return { manifest, files };
-  } catch {
+  } catch (error) {
+    // 지금 읽지 못한 묶음을 어긋난 것으로 채점하지 않는다
+    if (isHeldError(error)) throw error;
     return null;
   }
 }
@@ -187,6 +191,7 @@ async function readTree(root: string): Promise<Record<string, Buffer> | null> {
     try {
       names = await readdir(join(root, relativePath));
     } catch (error) {
+      if (isHeldError(error)) throw error;
       return relativePath === "" && (error as NodeJS.ErrnoException).code === "ENOENT";
     }
     for (const name of names) {

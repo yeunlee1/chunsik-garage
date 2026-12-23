@@ -1,12 +1,12 @@
 // 2교시 시험 기록의 출처 등록부(practice/origins): 응시 CLI를 띄우기 전에 시험·문항·전용 폴더·시각을 적고 첫 스레드 ID와 끝을 보강해, 1교시가 세기 전에 시험 기록을 가를 근거로 쓴다
-import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
 import { isDateMs } from "../scan/claude-json.ts";
+import { mkdir, readdir } from "../state/held.ts";
 import { writeDurable } from "../tune/work.ts";
 import { isItemKey, type PracticeItemKey } from "./item-keys.ts";
 import { isPracticeTool, type PracticeTool } from "./types.ts";
-import { isPracticeId, practiceDir } from "./state.ts";
+import { isPracticeId, practiceDir, readRecord, settled, type RecordRead } from "./state.ts";
 
 export interface OriginEntry {
   item: PracticeItemKey;
@@ -65,28 +65,21 @@ const isEntry = (value: unknown): value is OriginEntry => {
   );
 };
 
-async function readRecord(stateDir: string, examId: string): Promise<OriginRecord | "missing" | "broken"> {
-  let text: string;
-  try {
-    text = await readFile(originPath(stateDir, examId), "utf8");
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "broken";
-  }
-  try {
-    const value = JSON.parse(text) as OriginRecord;
-    return value?.examId === examId && isPracticeTool(value.tool) && Array.isArray(value.entries) && value.entries.every(isEntry) ? value : "broken";
-  } catch {
-    return "broken";
-  }
-}
+/** 회차 하나의 등록부 */
+export const readOrigin = (stateDir: string, examId: string): Promise<RecordRead<OriginRecord>> =>
+  readRecord(originPath(stateDir, examId), (value): value is OriginRecord => {
+    const record = value as OriginRecord;
+    return record.examId === examId && isPracticeTool(record.tool) && Array.isArray(record.entries) && record.entries.every(isEntry);
+  });
 
 async function update(stateDir: string, examId: string, change: (record: OriginRecord) => OriginRecord, tool?: PracticeTool): Promise<void> {
   if (!isPracticeId(examId)) throw new Error("invalid exam id");
-  const current = await readRecord(stateDir, examId);
-  if (current === "broken") throw new Error("origin record broken");
-  if (current === "missing" && tool === undefined) throw new Error("origin record missing");
-  if (current !== "missing" && tool !== undefined && current.tool !== tool) throw new Error("origin tool mismatch");
-  const next = change(current === "missing" ? { examId, tool: tool!, entries: [] } : current);
+  const read = await readOrigin(stateDir, examId);
+  const current = settled(read);
+  if (read.status === "broken") throw new Error("origin record broken");
+  if (current === null && tool === undefined) throw new Error("origin record missing");
+  if (current !== null && tool !== undefined && current.tool !== tool) throw new Error("origin tool mismatch");
+  const next = change(current ?? { examId, tool: tool!, entries: [] });
   await mkdir(originsDir(stateDir), { recursive: true });
   await writeDurable(originPath(stateDir, examId), `${JSON.stringify(next, null, 2)}\n`);
 }
@@ -137,9 +130,9 @@ export async function readOrigins(stateDir: string): Promise<OriginIndex> {
     if (!name.endsWith(".json")) continue;
     const examId = name.slice(0, -5);
     if (!isPracticeId(examId)) continue;
-    const record = await readRecord(stateDir, examId);
-    if (typeof record === "string") broken.push(examId);
-    else records.push(record);
+    const read = await readOrigin(stateDir, examId);
+    if (read.status === "ok") records.push(read.value);
+    else broken.push(examId);
   }
   return { records, broken };
 }

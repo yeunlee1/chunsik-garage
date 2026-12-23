@@ -1,7 +1,7 @@
 // 2교시 상태 폴더(~/.chunsik-garage/practice)의 계획·회차·문항 기록과 중복 시작 방지, 소유자 확인 잠금
 import { createHash, randomBytes } from "node:crypto";
-import { link, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { link, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, waitLimit } from "../state/held.ts";
 import { isAlive, writeDurable } from "../tune/work.ts";
 import { planIdOf } from "../tune/plan.ts";
 import { isItemKey, type PracticeItemKey } from "./item-keys.ts";
@@ -21,6 +21,8 @@ export const PRACTICE_DIR = "practice";
 export const PRACTICE_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/;
 /** 내용을 읽을 수 없는 잠금·표시는 이보다 오래됐을 때만 버려진 것으로 본다(게시는 내용을 다 쓴 뒤라 정상 주인의 것은 늘 읽힌다) */
 export const LOCK_STALE_MS = 10 * 60_000;
+/** 잠금을 기다리는 기본 한도 */
+const LOCK_WAIT_MS = 3000;
 
 const EXAM_PHASES: readonly ExamPhase[] = ["reserved", "running", "grading", "done", "cancelled", "unmeasured"];
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -85,21 +87,45 @@ export function planFingerprint(conditions: PlanConditions): string {
   return createHash("sha256").update(JSON.stringify(pickConditions(conditions))).digest("hex");
 }
 
-type JsonRead = { status: "ok"; value: unknown } | { status: "missing" } | { status: "broken" };
+/** 파일은 있는데 이 프로그램이 쓴 내용이 아닐 때의 코드. 다시 읽어도 풀리지 않는다 */
+export const DAMAGED = "damaged";
 
-async function readJson(path: string): Promise<JsonRead> {
-  let text: string;
+/**
+ * 기록 하나를 읽은 결과. broken은 파일이 있는데 쓰지 못하는 것이고 code가 까닭이다. DAMAGED면 내용이 깨진 것, 그 밖은 지금 읽지 못한 오류 코드다(다른 프로그램이 쥐고 있는 것 따위라 뒤에 풀릴 수 있다).
+ * 읽지 못한 것을 없는 것으로 보면 진행 중인 시험을 지우거나 한 번뿐인 재시험을 두 번 쓰게 된다. 부르는 쪽은 missing과 늘 가른다
+ */
+export type RecordRead<T> = { status: "ok"; value: T } | { status: "missing" } | { status: "broken"; code: string };
+
+const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? "unknown";
+
+/** 기록이 있는데 지금 읽지 못했다(다른 프로그램이 쥐고 있는 것 따위). 없는 것으로 다루지 않게 오류로 낸다. code는 RecordRead의 것이다 */
+export class RecordUnread extends Error {
+  constructor(readonly code: string) {
+    super("record unreadable");
+  }
+}
+
+/** 읽은 기록. 없거나 내용이 깨졌으면 null이고, 지금 읽지 못한 것이면 RecordUnread를 낸다 */
+export function settled<T>(read: RecordRead<T>): T | null {
+  if (read.status === "broken" && read.code !== DAMAGED) throw new RecordUnread(read.code);
+  return read.status === "ok" ? read.value : null;
+}
+
+/** JSON 기록 하나를 읽는다. check는 이 프로그램이 쓴 모양인지 보고, 던져도 모양이 틀린 것으로 본다 */
+export async function readRecord<T>(path: string, check: (value: unknown) => value is T): Promise<RecordRead<T>> {
+  let bytes: Buffer;
   try {
-    text = await readFile(path, "utf8");
+    bytes = await readFile(path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "missing" };
-    return { status: "broken" };
+    return codeOf(error) === "ENOENT" ? { status: "missing" } : { status: "broken", code: codeOf(error) };
   }
   try {
-    return { status: "ok", value: JSON.parse(text) as unknown };
+    const value: unknown = JSON.parse(bytes.toString("utf8"));
+    if (check(value)) return { status: "ok", value };
   } catch {
-    return { status: "broken" };
+    // 내용이 깨졌다
   }
+  return { status: "broken", code: DAMAGED };
 }
 
 const isNullableString = (value: unknown): boolean => value === null || typeof value === "string";
@@ -157,19 +183,9 @@ const isExam = (value: unknown, examId: string): value is ExamRecord => {
   );
 };
 
-type RecordRead<T> = { status: "ok"; value: T } | { status: "missing" } | { status: "broken" };
+export const readPlan = (stateDir: string, planId: string): Promise<RecordRead<PlanRecord>> => readRecord(planPath(stateDir, planId), (value): value is PlanRecord => isPlan(value, planId));
 
-async function readPlan(stateDir: string, planId: string): Promise<RecordRead<PlanRecord>> {
-  const read = await readJson(planPath(stateDir, planId));
-  if (read.status !== "ok") return read;
-  return isPlan(read.value, planId) ? { status: "ok", value: read.value } : { status: "broken" };
-}
-
-async function readExam(stateDir: string, examId: string): Promise<RecordRead<ExamRecord>> {
-  const read = await readJson(examPath(stateDir, examId));
-  if (read.status !== "ok") return read;
-  return isExam(read.value, examId) ? { status: "ok", value: read.value } : { status: "broken" };
-}
+export const readExam = (stateDir: string, examId: string): Promise<RecordRead<ExamRecord>> => readRecord(examPath(stateDir, examId), (value): value is ExamRecord => isExam(value, examId));
 
 export async function loadPlan(stateDir: string, planId: string): Promise<PlanRecord | null> {
   if (!isPracticeId(planId)) return null;
@@ -199,6 +215,15 @@ async function savePlan(stateDir: string, plan: PlanRecord): Promise<void> {
   await writeDurable(planPath(stateDir, plan.planId), planText(plan));
 }
 
+/** 배타 게시를 하지 못했다. 코드는 까닭이 된 파일 오류의 것이다 */
+class PublishFailed extends Error {
+  readonly code: string;
+  constructor(cause: unknown) {
+    super("exclusive publish failed", { cause });
+    this.code = codeOf(cause);
+  }
+}
+
 /** 글을 임시 파일에 다 쓴 뒤 하드 링크로 배타 게시한다. 이미 있으면 false다(같은 볼륨이라 반쯤 쓴 파일이 보이지 않는다) */
 async function publishExclusive(path: string, data: string): Promise<boolean> {
   const temporary = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
@@ -208,7 +233,7 @@ async function publishExclusive(path: string, data: string): Promise<boolean> {
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw Object.assign(new Error("exclusive publish failed"), { code: "ESTORAGE", cause: error });
+    throw new PublishFailed(error);
   } finally {
     await rm(temporary, { force: true }).catch(() => undefined);
   }
@@ -240,7 +265,7 @@ export interface PracticeLock {
 }
 
 export interface LockOptions {
-  /** 잡을 때까지 기다리는 시간. 0이면 한 번만 해 본다 */
+  /** 잡을 때까지 기다리는 시간. 0이면 한 번만 해 본다. 주지 않으면 3초이고, 막힌 파일을 더 오래 기다리는 쪽(감독자)은 그만큼이다 */
   waitMs?: number;
   alive?: (pid: number) => boolean;
   /** 버려진 잠금을 봤을 때 치우기 직전에 부른다. 시험에서 경합을 만들 때만 쓴다 */
@@ -266,7 +291,7 @@ async function readLock(path: string): Promise<LockSeen> {
     mtimeMs = (await stat(path)).mtimeMs;
     bytes = await readFile(path);
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" } : { kind: "read_error" };
+    return codeOf(error) === "ENOENT" ? { kind: "missing" } : { kind: "read_error" };
   }
   let parsed: unknown = null;
   try {
@@ -316,6 +341,13 @@ async function retire(path: string, seen: LockSeen): Promise<boolean> {
 const isStale = (seen: LockSeen, alive: (pid: number) => boolean, now: number): boolean =>
   seen.kind === "ok" ? !alive(seen.pid) : seen.kind === "unreadable" && now - seen.mtimeMs > LOCK_STALE_MS;
 
+/** 잠금 파일의 주인. none은 잠금이 없거나 버려진 것이고, unknown은 잠금이 있는데 주인을 읽지 못한 것이다(살아 있는 주인일 수 있다) */
+export async function lockHolder(path: string): Promise<"none" | "alive" | "unknown"> {
+  const seen = await readLock(path);
+  if (seen.kind === "missing" || isStale(seen, isAlive, Date.now())) return "none";
+  return seen.kind === "ok" ? "alive" : "unknown";
+}
+
 /**
  * 버려진 잠금을 치운다. 치우는 사람 표시(lock.break, 프로세스 번호와 표식)를 배타 게시한 한 사람만, 잠금이 본 것 그대로인지 다시 확인한 뒤 치운다.
  * 치우는 사람 표시도 주인이 끝났을 때만(본 것 그대로인지 확인하며) 치운다. 지웠으면 true다. 실패는 던지지 않는다(부른 쪽이 기한을 지킨다).
@@ -364,7 +396,8 @@ export async function takeReportLock(stateDir: string, options: LockOptions = {}
 export async function takeFileLock(path: string, options: LockOptions = {}): Promise<PracticeLock | null> {
   const alive = options.alive ?? isAlive;
   const token = randomBytes(16).toString("hex");
-  const deadline = Date.now() + (options.waitMs ?? 3000);
+  // 다른 명령이 이 잠금을 쥔 채 막힌 파일을 몇 초 기다릴 수 있다. 감독자가 먼저 포기하면 그 문항을 띄우지 못한다
+  const deadline = Date.now() + (options.waitMs ?? Math.max(LOCK_WAIT_MS, waitLimit()));
   await mkdir(dirname(path), { recursive: true });
   for (;;) {
     if (await publishExclusive(path, JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() }))) {
@@ -506,48 +539,48 @@ export async function saveItem(stateDir: string, item: ItemRecord): Promise<void
   await writeDurable(join(itemsDir(stateDir, item.examId), itemFileName(item.key, round)), `${JSON.stringify(item, null, 2)}\n`);
 }
 
-/** 문항 기록 한 칸: 파일이 없으면 absent, 있는데 읽지 못하거나 모양이 틀리면 broken이다(감독자가 새로 시작해도 되는지 가른다) */
-export async function readItemSlot(stateDir: string, examId: string, key: PracticeItemKey, round = 1): Promise<{ status: "absent" } | { status: "broken" } | { status: "ok"; item: ItemRecord }> {
-  if (!isPracticeId(examId)) return { status: "broken" };
-  const read = await readJson(join(itemsDir(stateDir, examId), itemFileName(key, round)));
-  if (read.status === "missing") return { status: "absent" };
-  if (read.status !== "ok") return { status: "broken" };
-  const item = read.value as ItemRecord | null;
-  if (typeof item !== "object" || item === null || item.examId !== examId || item.key !== key || (item.round ?? 1) !== round || typeof item.phase !== "string") return { status: "broken" };
-  return { status: "ok", item };
+/** 문항 기록 한 칸: 파일이 없으면 missing, 있는데 읽지 못하거나 모양이 틀리면 broken이다(감독자가 새로 시작해도 되는지 가른다) */
+export async function readItemSlot(stateDir: string, examId: string, key: PracticeItemKey, round = 1): Promise<RecordRead<ItemRecord>> {
+  if (!isPracticeId(examId)) return { status: "broken", code: DAMAGED };
+  return readRecord(join(itemsDir(stateDir, examId), itemFileName(key, round)), (value): value is ItemRecord => {
+    const item = value as ItemRecord;
+    return item.examId === examId && item.key === key && (item.round ?? 1) === round && typeof item.phase === "string";
+  });
 }
 
-/** 문항 기록 전부(열쇠 차례). 풀리지 않는 것은 건너뛴다 */
-export async function loadItems(stateDir: string, examId: string): Promise<ItemRecord[]> {
-  if (!isPracticeId(examId)) return [];
+/** 문항 기록 전부(회차·문항 차례). 내용이 깨진 것은 건너뛴다. 지금 읽지 못한 것이 있으면 unread에 처음 난 오류 코드가 있고, 그때 items는 일부일 수 있다 */
+export async function readItems(stateDir: string, examId: string): Promise<{ items: ItemRecord[]; unread: string | null }> {
+  if (!isPracticeId(examId)) return { items: [], unread: null };
   let names: string[];
   try {
     names = await readdir(itemsDir(stateDir, examId));
-  } catch {
-    return [];
+  } catch (error) {
+    return { items: [], unread: codeOf(error) === "ENOENT" ? null : codeOf(error) };
   }
   const items: ItemRecord[] = [];
+  let unread: string | null = null;
   for (const name of names.sort()) {
     const match = /^([a-z]+)(?:-r(\d))?\.json$/.exec(name);
     if (match === null || !isItemKey(match[1])) continue;
-    const round = match[2] === undefined ? 1 : Number(match[2]);
-    const read = await readJson(join(itemsDir(stateDir, examId), name));
-    if (read.status !== "ok") continue;
-    const item = read.value as ItemRecord;
-    if (item?.examId === examId && item.key === match[1] && (item.round ?? 1) === round) items.push(item);
+    const read = await readItemSlot(stateDir, examId, match[1], match[2] === undefined ? 1 : Number(match[2]));
+    if (read.status === "ok") items.push(read.value);
+    else if (read.status === "broken" && read.code !== DAMAGED) unread ??= read.code;
   }
   // 회차 차례, 그 안에서 문항 차례
   const order = (item: ItemRecord): number => (item.round ?? 1) * 10 + ["ledger", "queue", "settle"].indexOf(item.key);
-  return items.sort((a, b) => order(a) - order(b));
+  return { items: items.sort((a, b) => order(a) - order(b)), unread };
 }
 
-/** 폴더의 번호 목록. 폴더가 없으면 빈 목록, 읽지 못하면 null이다 */
-async function listIds(path: string, suffix: string): Promise<string[] | null> {
+/** 문항 기록 가운데 읽히는 것 */
+export const loadItems = async (stateDir: string, examId: string): Promise<ItemRecord[]> => (await readItems(stateDir, examId)).items;
+
+/** 폴더의 번호 목록. 폴더가 없으면 빈 목록이고, 읽지 못하면 그 오류 코드(글)다 */
+async function listIds(path: string, suffix: string): Promise<string[] | string> {
   let names: string[];
   try {
     names = await readdir(path);
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
+    return codeOf(error) === "ENOENT" ? [] : codeOf(error);
   }
   return names
     .map((name) => (suffix === "" ? name : name.endsWith(suffix) ? name.slice(0, -suffix.length) : ""))
@@ -555,30 +588,92 @@ async function listIds(path: string, suffix: string): Promise<string[] | null> {
     .sort();
 }
 
+/** 계획·회차 번호를 붙인 시각(ms). 기록을 읽지 못해 만든 때를 모를 때 쓴다 */
+export const idTime = (id: string): number => Date.parse(id.replace(/^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z-[0-9a-f]{6}$/, "$1:$2:$3.$4Z"));
+
 export interface PracticeIndex {
   plans: PlanRecord[];
   exams: ExamRecord[];
+  /** 파일은 있는데 읽지 못한 기록의 번호와 까닭(RecordRead의 code). 연결은 계획 번호로 싣는다 */
+  unread: { plans: Map<string, string>; exams: Map<string, string>; links: Map<string, string> };
+  /** 시작 연결(계획 번호 → 회차 번호) */
+  links: Map<string, string>;
+  /** 연결만 게시되고 회차 기록이 없는 예약(번호를 붙인 직후 끊긴 것). 저장된 기록이 아니라 만든 것이므로 exams와 나눈다 */
+  reserved: ExamRecord[];
+  /** 지우다 남은 회차: 회차 기록이 없는 폴더와, 한 번 돈 뒤 폴더까지 지워진 연결. planId는 연결이 있을 때만 있다 */
+  remains: { examId: string; planId: string | null }[];
+  /** 계획·회차·연결의 목록을 읽지 못한 오류 코드. null이 아니면 위의 것이 빠져 있을 수 있다 */
+  listError: string | null;
 }
 
-/** 계획과 시험 기록을 읽기만 한다. 폴더가 없어도 아무것도 만들지 않는다. 모양이 어긋난 기록은 뺀다 */
+/** 계획과 시험 기록을 읽기만 한다. 폴더가 없어도 아무것도 만들지 않는다 */
 export async function readPracticeIndex(stateDir: string): Promise<PracticeIndex> {
-  const plans: PlanRecord[] = [];
-  for (const id of (await listIds(plansDir(stateDir), ".json")) ?? []) {
-    const plan = await loadPlan(stateDir, id);
-    if (plan !== null) plans.push(plan);
+  const index: PracticeIndex = { plans: [], exams: [], unread: { plans: new Map(), exams: new Map(), links: new Map() }, links: new Map(), reserved: [], remains: [], listError: null };
+  const ids = async (path: string, suffix: string): Promise<string[]> => {
+    const listed = await listIds(path, suffix);
+    if (typeof listed !== "string") return listed;
+    index.listError ??= listed;
+    return [];
+  };
+  for (const id of await ids(plansDir(stateDir), ".json")) {
+    const read = await readPlan(stateDir, id);
+    if (read.status === "ok") index.plans.push(read.value);
+    else if (read.status === "broken") index.unread.plans.set(id, read.code);
   }
-  const exams: ExamRecord[] = [];
-  for (const id of (await listIds(examsDir(stateDir), "")) ?? []) {
-    const exam = await loadExam(stateDir, id);
-    if (exam !== null) exams.push(exam);
+  const bare = new Set<string>();
+  for (const id of await ids(examsDir(stateDir), "")) {
+    const read = await readExam(stateDir, id);
+    if (read.status === "ok") index.exams.push(read.value);
+    else if (read.status === "broken") index.unread.exams.set(id, read.code);
+    else bare.add(id);
   }
-  return { plans, exams };
+  const recorded = new Set([...index.exams.map((exam) => exam.examId), ...index.unread.exams.keys()]);
+  for (const planId of await ids(startsDir(stateDir), ".json")) {
+    const read = await readLink(stateDir, planId);
+    if (read.status === "broken") index.unread.links.set(planId, read.code);
+    if (read.status !== "ok") continue;
+    const { examId } = read.value;
+    index.links.set(planId, examId);
+    // 계획이나 회차의 목록을 읽지 못했으면 기록이 없는 회차인지 알 수 없다
+    if (recorded.has(examId) || index.listError !== null) continue;
+    const plan = index.plans.find((entry) => entry.planId === planId);
+    if (await wasRun(stateDir, examId)) index.remains.push({ examId, planId });
+    else if (plan !== undefined) index.reserved.push(reservation(plan, examId, { nowMs: idTime(examId) }));
+    else continue;
+    bare.delete(examId);
+  }
+  for (const examId of bare) index.remains.push({ examId, planId: null });
+  return index;
+}
+
+/** 이 계획의 회차가 있는지 알 수 없으면 그 까닭(목록이나 연결, 그 연결이 가리키는 회차를 읽지 못한 코드)이고, 알 수 있으면 null이다. null이 아니면 회차가 없는 것으로 다루지 않는다 */
+export function examUnread(index: PracticeIndex, planId: string): string | null {
+  return index.listError ?? index.unread.links.get(planId) ?? index.unread.exams.get(index.links.get(planId) ?? "") ?? null;
+}
+
+/**
+ * 회차 기록이 없는 번호가 한 번이라도 돈 회차의 것인가(회차 폴더에 남은 파일이나 출처 등록이 있다). 그러면 시작하다 끊긴 예약이 아니라 지우다 남은 것이다.
+ * 예약으로 보면 승인이 든 계획이 남아 있을 때 확인창 없이 새 시험이 시작된다. 흔적을 볼 수 없으면 돈 것으로 본다
+ */
+async function wasRun(stateDir: string, examId: string): Promise<boolean> {
+  try {
+    // 저장하다 끊긴 회차 기록의 임시 파일은 흔적이 아니다
+    if ((await readdir(examDir(stateDir, examId))).some((name) => !name.startsWith("exam.json"))) return true;
+  } catch (error) {
+    if (codeOf(error) !== "ENOENT") return true;
+  }
+  try {
+    await stat(join(practiceDir(stateDir), "origins", `${examId}.json`));
+    return true;
+  } catch (error) {
+    return codeOf(error) !== "ENOENT";
+  }
 }
 
 /** 이 시험 번호를 가리키는 연결의 계획 번호들. 연결 목록·내용을 읽지 못하면 null이다 */
 async function linkOwnersOf(stateDir: string, examId: string): Promise<string[] | null> {
   const ids = await listIds(startsDir(stateDir), ".json");
-  if (ids === null) return null;
+  if (typeof ids === "string") return null;
   const owners: string[] = [];
   for (const planId of ids) {
     const read = await readLink(stateDir, planId);
@@ -594,16 +689,15 @@ interface StartLink {
   fingerprint: string;
 }
 
-async function readLink(stateDir: string, planId: string): Promise<RecordRead<StartLink>> {
-  const read = await readJson(startLinkPath(stateDir, planId));
-  if (read.status !== "ok") return read;
-  const value = read.value as Partial<StartLink> | null;
-  return value?.planId === planId && isPracticeId(value.examId) && typeof value.fingerprint === "string" ? { status: "ok", value: value as StartLink } : { status: "broken" };
-}
+const readLink = (stateDir: string, planId: string): Promise<RecordRead<StartLink>> =>
+  readRecord(startLinkPath(stateDir, planId), (value): value is StartLink => {
+    const link = value as StartLink;
+    return link.planId === planId && isPracticeId(link.examId) && typeof link.fingerprint === "string";
+  });
 
 /**
  * 진행 중인 회차를 모은다. 활성 단계의 시험 기록과, 연결만 게시되고 시험 기록이 아직 없는 예약(번호를 붙인 직후 끊긴 것)을 진행 중으로 센다.
- * 시험 기록이 깨졌거나 모양이 어긋나 활성 여부를 알 수 없는 회차가 있으면 unknown에 담는다.
+ * 계획이 없거나 깨진 연결은 시작할 수 없고 한 번 돈 회차의 연결은 정리가 도중에 막혀 남은 것이라 세지 않는다. 시험 기록이 깨졌거나 모양이 어긋나 활성 여부를 알 수 없는 회차가 있으면 unknown에 담는다.
  */
 async function scanActive(stateDir: string): Promise<{ active: { examId: string; planId: string }[]; unknown: string[] }> {
   const active: { examId: string; planId: string }[] = [];
@@ -611,20 +705,22 @@ async function scanActive(stateDir: string): Promise<{ active: { examId: string;
   const seen = new Set<string>();
   const examIds = await listIds(examsDir(stateDir), "");
   const linkIds = await listIds(startsDir(stateDir), ".json");
-  if (examIds === null) unknown.push("list:exams");
-  if (linkIds === null) unknown.push("list:starts");
-  for (const id of examIds ?? []) {
+  if (typeof examIds === "string") unknown.push("list:exams");
+  if (typeof linkIds === "string") unknown.push("list:starts");
+  for (const id of typeof examIds === "string" ? [] : examIds) {
     const read = await readExam(stateDir, id);
     if (read.status === "missing") continue;
     seen.add(id);
     if (read.status === "broken") unknown.push(id);
     else if (ACTIVE_EXAM_PHASES.includes(read.value.phase)) active.push({ examId: id, planId: read.value.planId });
   }
-  for (const planId of linkIds ?? []) {
+  for (const planId of typeof linkIds === "string" ? [] : linkIds) {
     const read = await readLink(stateDir, planId);
+    if (read.status === "missing" || (read.status === "ok" && seen.has(read.value.examId))) continue;
+    const plan = await readPlan(stateDir, planId);
+    if (plan.status === "missing" || (plan.status === "broken" && plan.code === DAMAGED)) continue;
     if (read.status === "broken") unknown.push(`link:${planId}`);
-    if (read.status !== "ok" || seen.has(read.value.examId)) continue;
-    if ((await readExam(stateDir, read.value.examId)).status === "missing") active.push({ examId: read.value.examId, planId });
+    else if ((await readExam(stateDir, read.value.examId)).status === "missing" && !(await wasRun(stateDir, read.value.examId))) active.push({ examId: read.value.examId, planId });
   }
   return { active, unknown };
 }
@@ -675,6 +771,8 @@ export async function startExam(stateDir: string, request: StartRequest, clock: 
           const exam = existing.value;
           return exam.planId === plan.planId && exam.planFingerprint === plan.fingerprint ? { status: "started", examId, created: false } : { status: "broken", examId };
         }
+        // 정리가 회차를 지우고 계획에서 막혀 남은 연결이다. 승인이 남아 있어도 다시 시작하지 않는다
+        if (await wasRun(stateDir, examId)) return { status: "missing" };
         // 연결만 남은 예약을 되살린다. 다른 계획의 회차가 진행 중이면 기다린다
         const scan = await scanActive(stateDir);
         if (scan.unknown.length > 0) return { status: "broken", examId: isPracticeId(scan.unknown[0]) ? scan.unknown[0] : null };
@@ -710,7 +808,7 @@ export async function startExam(stateDir: string, request: StartRequest, clock: 
     });
     return result === "locked" ? { status: "locked" } : result;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESTORAGE") return { status: "storage_error" };
+    if (error instanceof PublishFailed) return { status: "storage_error" };
     throw error;
   }
 }
@@ -722,13 +820,14 @@ export type PlanCancel =
 /**
  * 2교시 잠금을 쥔 쪽에서 부른다(held로 잠금이 아직 자기 것인지 쓰기 직전에 본다). 이 계획의 회차에 취소를 적는다.
  * 끝나지 않은 회차는 취소 시각을 적어 감독자가 처리하게 하고(requested), 연결만 게시되고 시험 기록이 없는 예약(띄우기 전에 끊긴 것)은
- * 취소된 회차로 닫아(closed) 다른 계획의 시작을 막지 않게 한다. 회차가 없으면 none, 이미 끝났으면 finished, 연결·기록이 깨졌으면 broken이다
+ * 취소된 회차로 닫아(closed) 다른 계획의 시작을 막지 않게 한다. 회차가 없으면 none, 이미 끝났으면 finished, 연결·기록이 깨졌거나 지금 읽지 못하면 broken이다.
+ * known은 회차 기록에서 찾은 이 계획의 회차 번호다. 연결이 깨졌거나 읽히지 않아도 그 회차를 취소한다
  */
-export async function cancelPlanExamLocked(stateDir: string, planId: string, at: string, held: () => Promise<boolean>): Promise<PlanCancel> {
+export async function cancelPlanExamLocked(stateDir: string, planId: string, at: string, held: () => Promise<boolean>, known: string | null = null): Promise<PlanCancel> {
   const linked = await readLink(stateDir, planId);
   if (linked.status === "missing") return { state: "none", examId: null };
-  if (linked.status === "broken") return { state: "broken", examId: null };
-  const examId = linked.value.examId;
+  const examId = linked.status === "ok" ? linked.value.examId : known;
+  if (examId === null) return { state: "broken", examId };
   const existing = await readExam(stateDir, examId);
   if (existing.status === "broken") return { state: "broken", examId };
   if (existing.status === "ok") {
@@ -742,11 +841,40 @@ export async function cancelPlanExamLocked(stateDir: string, planId: string, at:
     }
     return { state: "requested", examId };
   }
+  // 정리가 회차를 지우고 막혀 남은 연결이면 취소할 회차가 없다
+  if (await wasRun(stateDir, examId)) return { state: "none", examId: null };
   const plan = await readPlan(stateDir, planId);
   if (plan.status !== "ok") return { state: "broken", examId };
   if (!(await held())) throw Object.assign(new Error("practice lock lost"), { code: "ELOCKLOST" });
   await saveExam(stateDir, { ...reservation(plan.value, examId, { nowMs: Date.parse(at) }), phase: "cancelled", cancelRequestedAt: at, finishedAt: at, reason: "user_cancelled" });
   return { state: "closed", examId };
+}
+
+/** 회차 기록 없이 연결만 남은 예약을 회차 번호로 찾는다. 없으면 null이고, 연결이나 그 계획을 지금 읽지 못해 있는지 알 수 없으면 RecordUnread를 낸다 */
+export async function findReservation(stateDir: string, examId: string): Promise<ExamRecord | null> {
+  const index = await readPracticeIndex(stateDir);
+  const reserved = index.reserved.find((exam) => exam.examId === examId);
+  if (reserved !== undefined) return reserved;
+  const planId = [...index.links].find(([, linked]) => linked === examId)?.[0];
+  const code = index.listError ?? (planId === undefined ? [...index.unread.links.values()].find((entry) => entry !== DAMAGED) : index.unread.plans.get(planId));
+  if (code !== undefined && code !== DAMAGED) throw new RecordUnread(code);
+  return null;
+}
+
+/** 연결만 남은 예약을 회차 번호로 취소한다(취소된 회차로 닫는다). 그런 예약이 없으면 missing이다 */
+export async function cancelReservation(stateDir: string, examId: string, at: string, options: LockOptions = {}): Promise<"closed" | "missing" | "locked"> {
+  const lock = await takePracticeLock(stateDir, options);
+  if (lock === null) return "locked";
+  try {
+    const reserved = await findReservation(stateDir, examId);
+    if (reserved === null) return "missing";
+    return (await cancelPlanExamLocked(stateDir, reserved.planId, at, lock.held)).state === "closed" ? "closed" : "missing";
+  } catch (error) {
+    if (codeOf(error) === "ELOCKLOST") return "locked";
+    throw error;
+  } finally {
+    await lock.release();
+  }
 }
 
 function reservation(plan: PlanRecord, examId: string, clock: PracticeClock): ExamRecord {

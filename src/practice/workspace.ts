@@ -1,9 +1,9 @@
 // 2교시 문항 폴더 만들기: 임시 폴더에 빈 Git 틀과 시작 저장소를 풀고 실제 루트와 초기 내용 지문을 확인한다
-import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from "../state/held.ts";
 import type { PracticeItemKey } from "./item-keys.ts";
 import { buildStartTree, MARKER_DIR, type Variant } from "./suite.ts";
 
@@ -63,6 +63,8 @@ export interface WorkspaceOptions {
   marker?: Record<string, unknown>;
   /** 임시 폴더의 위. 기본은 os.tmpdir() */
   tmpRoot?: string;
+  /** workspacePlace로 정해 둔 자리. 없으면 새로 정한다 */
+  dir?: string;
 }
 
 export interface Workspace {
@@ -73,22 +75,29 @@ export interface Workspace {
   fingerprint: string;
 }
 
+/** 문항 폴더의 자리(아직 만들지 않은 경로)와 그 실제 경로를 정한다. 만들기 전에 적어 두면 만들다 끊긴 폴더도 찾아 지울 수 있다 */
+export async function workspacePlace(key: PracticeItemKey, tmpRoot: string = tmpdir()): Promise<Pick<Workspace, "dir" | "realDir">> {
+  const name = `aq-practice-${key}-${randomBytes(8).toString("hex")}`;
+  return { dir: join(tmpRoot, name), realDir: normalizePath(join(await realpath(tmpRoot), name)) };
+}
+
 /**
- * mkdtemp로 문항 폴더를 만들고 빈 Git 틀과 시작 저장소를 쓴다. 다시 읽어 지문이 맞는지와 실제 경로를 확인한다.
- * 숨은 자료·기대값·기준 수정본은 쓰지 않는다.
+ * 이 계정만 여는 새 문항 폴더를 만들고 빈 Git 틀과 시작 저장소를 쓴다(이미 있는 자리면 실패한다). 다시 읽어 지문이 맞는지와 실제 경로를 확인한다.
+ * 표식을 가장 먼저 써서, 만들다 끊겨도 이 시험의 폴더인지 알아볼 수 있다. 숨은 자료·기대값·기준 수정본은 쓰지 않는다.
  */
 export async function createWorkspace(options: WorkspaceOptions): Promise<Workspace> {
-  const dir = await mkdtemp(join(options.tmpRoot ?? tmpdir(), `aq-practice-${options.key}-`));
+  const dir = options.dir ?? (await workspacePlace(options.key, options.tmpRoot)).dir;
+  await mkdir(dir, { mode: 0o700 });
+  if (options.marker !== undefined) {
+    await mkdir(join(dir, MARKER_DIR), { recursive: true });
+    await writeFile(join(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}\n`);
+  }
   const skeleton = gitSkeleton();
   const files: Record<string, string> = { ...skeleton.files, ...buildStartTree(options.key, options.variant, options.publicCommand) };
   for (const sub of skeleton.dirs) await mkdir(join(dir, sub), { recursive: true });
   for (const [path, body] of Object.entries(files)) {
     await mkdir(dirname(join(dir, path)), { recursive: true });
     await writeFile(join(dir, path), body);
-  }
-  if (options.marker !== undefined) {
-    await mkdir(join(dir, MARKER_DIR), { recursive: true });
-    await writeFile(join(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}\n`);
   }
   const expected = treeFingerprint(files);
   const read = await readTree(dir, (path) => path === MARKER_DIR);

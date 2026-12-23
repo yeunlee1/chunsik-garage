@@ -163,7 +163,7 @@ describe("숨은 사례", () => {
         expect(core.some((item) => !passes(start, spec, item, "inprocess")), `${key} ${seed}`).toBe(true);
       }
     }
-  });
+  }, 30_000);
 
   it("공개 예시만 외운 수정은 숨은 사례에서 틀린다", async () => {
     const spec = SUITE.ledger;

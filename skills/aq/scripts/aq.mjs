@@ -3336,7 +3336,7 @@ function deepHints(input) {
 function deepFiles(input) {
   const files = [];
   const seen = /* @__PURE__ */ new Set();
-  const add2 = (file, entry) => {
+  const add = (file, entry) => {
     const key = file.realPath ?? file.path;
     if (!file.hasContent || seen.has(key)) return;
     seen.add(key);
@@ -3344,8 +3344,8 @@ function deepFiles(input) {
   };
   for (const tool of setupTools(input.tools).sort((a, b) => byText9(a.tool, b.tool))) {
     const setup = hintSetup(tool, input);
-    for (const file of setup.globalInstructions.files) add2(file, { tool: tool.tool, scope: "global", project: null, selected: true });
-    for (const project of setup.projects) for (const file of project.instructions.files) if (!file.sameAsGlobal) add2(file, { tool: tool.tool, scope: "project", project: project.root, selected: false });
+    for (const file of setup.globalInstructions.files) add(file, { tool: tool.tool, scope: "global", project: null, selected: true });
+    for (const project of setup.projects) for (const file of project.instructions.files) if (!file.sameAsGlobal) add(file, { tool: tool.tool, scope: "project", project: project.root, selected: false });
   }
   return files;
 }
@@ -3557,17 +3557,17 @@ function recordNotices(input, evaluation, collected) {
     }
     if (total > 0 && weak / total > WEAK_REQUEST_SHARE) notices2.push({ kind: "weak_human_requests", tool: id, weak, total });
     const counts = /* @__PURE__ */ new Map();
-    const add2 = (what, count3) => {
+    const add = (what, count3) => {
       if (count3 > 0) counts.set(what, (counts.get(what) ?? 0) + count3);
     };
     for (const summary of tool.summaries) {
-      if (summary.codex?.unknownThreadSource != null) add2(`thread_source:${summary.codex.unknownThreadSource}`, 1);
-      for (const [kind, count3] of Object.entries(summary.codex?.unknownItemTypes ?? {})) add2(`item:${kind}`, count3);
-      for (const [kind, count3] of Object.entries(summary.notes.unknownHookKinds)) add2(`hook:${kind}`, count3);
-      if (tool.setup === null) for (const [kind, count3] of Object.entries(summary.missing.unconfirmedTypes)) add2(`content:${kind}`, count3);
+      if (summary.codex?.unknownThreadSource != null) add(`thread_source:${summary.codex.unknownThreadSource}`, 1);
+      for (const [kind, count3] of Object.entries(summary.codex?.unknownItemTypes ?? {})) add(`item:${kind}`, count3);
+      for (const [kind, count3] of Object.entries(summary.notes.unknownHookKinds)) add(`hook:${kind}`, count3);
+      if (tool.setup === null) for (const [kind, count3] of Object.entries(summary.missing.unconfirmedTypes)) add(`content:${kind}`, count3);
       for (const day3 of Object.values(summary.days)) {
-        for (const [kind, count3] of Object.entries(day3.unknownDenialKinds)) add2(`denial:${kind}`, count3);
-        add2("compaction", day3.unknownCompactions);
+        for (const [kind, count3] of Object.entries(day3.unknownDenialKinds)) add(`denial:${kind}`, count3);
+        add("compaction", day3.unknownCompactions);
       }
     }
     if (counts.size > 0) notices2.push({ kind: "unclassified", tool: id, counts: [...counts].sort((a, b) => byText10(a[0], b[0])).map(([what, count3]) => ({ what, count: count3 })) });
@@ -7885,12 +7885,12 @@ var CodexSessionParser = class {
     }
   }
   /** 응답 하나를 그 날의 칸에 더한다. 날짜를 얻지 못하면 세지 않는다(날짜 없는 줄로는 dateOf가 센다) */
-  count(add2) {
+  count(add) {
     const date = this.dateOf();
     if (date === null) return;
     const cell = this.day(date);
     cell.responses++;
-    for (const key of KEYS) cell.tokens[key] += add2[key];
+    for (const key of KEYS) cell.tokens[key] += add[key];
     if (this.contextSeen) this.attribute(cell);
     else this.pendingCells.push(cell);
   }
@@ -8349,11 +8349,10 @@ var GeminiSessionParser = class {
 
 // src/collect/claude.ts
 import { basename as basename5, dirname as dirname5, join as join21 } from "node:path";
-import { open as open4, readFile as readFile9 } from "node:fs/promises";
+import { open as open4, readFile as readFile7 } from "node:fs/promises";
 import { createHash as createHash8 } from "node:crypto";
 
 // src/practice/origin.ts
-import { mkdir as mkdir11, readdir as readdir9, readFile as readFile8 } from "node:fs/promises";
 import { join as join20 } from "node:path";
 
 // src/scan/claude-json.ts
@@ -10562,7 +10561,6 @@ var ACTIVE_EXAM_PHASES = ["reserved", "running", "grading"];
 
 // src/practice/state.ts
 import { createHash as createHash7, randomBytes as randomBytes2 } from "node:crypto";
-import { link as link2, mkdir as mkdir10, readdir as readdir8, readFile as readFile7, rename as rename3, rm as rm6, rmdir as rmdir3, stat as stat4, unlink as unlink3 } from "node:fs/promises";
 import { dirname as dirname4, join as join19 } from "node:path";
 
 // src/tune/plan.ts
@@ -10600,6 +10598,7 @@ async function writePlan(stateDir2, plan) {
 var PRACTICE_DIR = "practice";
 var PRACTICE_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/;
 var LOCK_STALE_MS = 10 * 6e4;
+var LOCK_WAIT_MS = 3e3;
 var EXAM_PHASES = ["reserved", "running", "grading", "done", "cancelled", "unmeasured"];
 var SHA256 = /^[0-9a-f]{64}$/;
 var practiceDir = (stateDir2) => join19(stateDir2, PRACTICE_DIR);
@@ -10646,19 +10645,32 @@ function pickConditions(input) {
 function planFingerprint(conditions) {
   return createHash7("sha256").update(JSON.stringify(pickConditions(conditions))).digest("hex");
 }
-async function readJson2(path) {
-  let text;
+var DAMAGED = "damaged";
+var codeOf = (error) => error?.code ?? "unknown";
+var RecordUnread = class extends Error {
+  constructor(code) {
+    super("record unreadable");
+    this.code = code;
+  }
+  code;
+};
+function settled2(read) {
+  if (read.status === "broken" && read.code !== DAMAGED) throw new RecordUnread(read.code);
+  return read.status === "ok" ? read.value : null;
+}
+async function readRecord(path, check) {
+  let bytes;
   try {
-    text = await readFile7(path, "utf8");
+    bytes = await readFile(path);
   } catch (error) {
-    if (error.code === "ENOENT") return { status: "missing" };
-    return { status: "broken" };
+    return codeOf(error) === "ENOENT" ? { status: "missing" } : { status: "broken", code: codeOf(error) };
   }
   try {
-    return { status: "ok", value: JSON.parse(text) };
+    const value = JSON.parse(bytes.toString("utf8"));
+    if (check(value)) return { status: "ok", value };
   } catch {
-    return { status: "broken" };
   }
+  return { status: "broken", code: DAMAGED };
 }
 var isNullableString2 = (value) => value === null || typeof value === "string";
 var isIsoTime = (value) => {
@@ -10700,16 +10712,8 @@ var isExam = (value, examId) => {
   const exam = value;
   return typeof exam === "object" && exam !== null && exam.examSchema === EXAM_SCHEMA && exam.examId === examId && isPracticeId(exam.planId) && typeof exam.planFingerprint === "string" && SHA256.test(exam.planFingerprint) && isIsoTime(exam.createdAt) && EXAM_PHASES.includes(exam.phase) && isNullableIsoTime(exam.cancelRequestedAt) && isNullableIsoTime(exam.finishedAt) && isNullableString2(exam.reason) && (exam.hiddenSeed === void 0 || isNullableString2(exam.hiddenSeed));
 };
-async function readPlan(stateDir2, planId) {
-  const read = await readJson2(planPath(stateDir2, planId));
-  if (read.status !== "ok") return read;
-  return isPlan(read.value, planId) ? { status: "ok", value: read.value } : { status: "broken" };
-}
-async function readExam(stateDir2, examId) {
-  const read = await readJson2(examPath(stateDir2, examId));
-  if (read.status !== "ok") return read;
-  return isExam(read.value, examId) ? { status: "ok", value: read.value } : { status: "broken" };
-}
+var readPlan = (stateDir2, planId) => readRecord(planPath(stateDir2, planId), (value) => isPlan(value, planId));
+var readExam = (stateDir2, examId) => readRecord(examPath(stateDir2, examId), (value) => isExam(value, examId));
 async function loadPlan(stateDir2, planId) {
   if (!isPracticeId(planId)) return null;
   const read = await readPlan(stateDir2, planId);
@@ -10731,25 +10735,32 @@ var planText = (plan) => `${JSON.stringify(
 `;
 async function savePlan(stateDir2, plan) {
   if (!isPracticeId(plan.planId)) throw new Error("invalid plan id");
-  await mkdir10(plansDir(stateDir2), { recursive: true });
+  await mkdir(plansDir(stateDir2), { recursive: true });
   await writeDurable(planPath(stateDir2, plan.planId), planText(plan));
 }
+var PublishFailed = class extends Error {
+  code;
+  constructor(cause) {
+    super("exclusive publish failed", { cause });
+    this.code = codeOf(cause);
+  }
+};
 async function publishExclusive(path, data) {
   const temporary = `${path}.${process.pid}.${randomBytes2(4).toString("hex")}.tmp`;
   await writeDurable(temporary, data);
   try {
-    await link2(temporary, path);
+    await link(temporary, path);
     return true;
   } catch (error) {
     if (error.code === "EEXIST") return false;
-    throw Object.assign(new Error("exclusive publish failed"), { code: "ESTORAGE", cause: error });
+    throw new PublishFailed(error);
   } finally {
-    await rm6(temporary, { force: true }).catch(() => void 0);
+    await rm(temporary, { force: true }).catch(() => void 0);
   }
 }
 async function createPlan(stateDir2, conditions, clock) {
   const picked = pickConditions(conditions);
-  await mkdir10(plansDir(stateDir2), { recursive: true });
+  await mkdir(plansDir(stateDir2), { recursive: true });
   for (let attempt = 0; attempt < 8; attempt++) {
     const plan = {
       examSchema: EXAM_SCHEMA,
@@ -10769,10 +10780,10 @@ async function readLock(path) {
   let mtimeMs;
   let bytes;
   try {
-    mtimeMs = (await stat4(path)).mtimeMs;
-    bytes = await readFile7(path);
+    mtimeMs = (await stat(path)).mtimeMs;
+    bytes = await readFile(path);
   } catch (error) {
-    return error.code === "ENOENT" ? { kind: "missing" } : { kind: "read_error" };
+    return codeOf(error) === "ENOENT" ? { kind: "missing" } : { kind: "read_error" };
   }
   let parsed = null;
   try {
@@ -10789,20 +10800,25 @@ var sameLock = (a, b) => a.kind === "ok" && b.kind === "ok" && a.token === b.tok
 async function retire(path, seen) {
   const grave = `${path}.${randomBytes2(6).toString("hex")}.dead`;
   try {
-    await rename3(path, grave);
+    await rename(path, grave);
   } catch {
     return false;
   }
   const moved = await readLock(grave);
   if (sameLock(seen, moved)) {
-    await unlink3(grave).catch(() => rmdir3(grave).catch(() => void 0));
+    await unlink(grave).catch(() => rmdir(grave).catch(() => void 0));
     return true;
   }
-  await link2(grave, path).catch(() => void 0);
-  await unlink3(grave).catch(() => void 0);
+  await link(grave, path).catch(() => void 0);
+  await unlink(grave).catch(() => void 0);
   return false;
 }
 var isStale = (seen, alive, now) => seen.kind === "ok" ? !alive(seen.pid) : seen.kind === "unreadable" && now - seen.mtimeMs > LOCK_STALE_MS;
+async function lockHolder(path) {
+  const seen = await readLock(path);
+  if (seen.kind === "missing" || isStale(seen, isAlive, Date.now())) return "none";
+  return seen.kind === "ok" ? "alive" : "unknown";
+}
 async function breakStale(path, seen, alive) {
   const breaker = `${path}.break`;
   const token = randomBytes2(16).toString("hex");
@@ -10822,7 +10838,7 @@ async function breakStale(path, seen, alive) {
     return await retire(path, seen);
   } finally {
     const still = await readLock(breaker);
-    if (still.kind === "ok" && still.token === token) await unlink3(breaker).catch(() => void 0);
+    if (still.kind === "ok" && still.token === token) await unlink(breaker).catch(() => void 0);
   }
 }
 async function takePracticeLock(stateDir2, options = {}) {
@@ -10834,8 +10850,8 @@ async function takeReportLock(stateDir2, options = {}) {
 async function takeFileLock(path, options = {}) {
   const alive = options.alive ?? isAlive;
   const token = randomBytes2(16).toString("hex");
-  const deadline = Date.now() + (options.waitMs ?? 3e3);
-  await mkdir10(dirname4(path), { recursive: true });
+  const deadline = Date.now() + (options.waitMs ?? Math.max(LOCK_WAIT_MS, waitLimit()));
+  await mkdir(dirname4(path), { recursive: true });
   for (; ; ) {
     if (await publishExclusive(path, JSON.stringify({ pid: process.pid, token, at: (/* @__PURE__ */ new Date()).toISOString() }))) {
       const held = async () => {
@@ -10845,7 +10861,7 @@ async function takeFileLock(path, options = {}) {
       return {
         held,
         release: async () => {
-          if (await held()) await unlink3(path).catch(() => void 0);
+          if (await held()) await unlink(path).catch(() => void 0);
         }
       };
     }
@@ -10893,7 +10909,7 @@ async function approvePlan(stateDir2, planId, stage, fingerprint, clock, options
 async function discardPlan(stateDir2, planId) {
   if (!isPracticeId(planId)) return;
   if ((await readLink(stateDir2, planId)).status !== "missing") return;
-  await rm6(planPath(stateDir2, planId), { force: true });
+  await rm(planPath(stateDir2, planId), { force: true });
 }
 async function supersedePlan(stateDir2, planId, by, clock, options = {}) {
   if (!isPracticeId(planId) || !isPracticeId(by) || planId === by) return "invalid";
@@ -10928,7 +10944,7 @@ async function loadExam(stateDir2, examId) {
 }
 async function saveExam(stateDir2, exam) {
   if (!isPracticeId(exam.examId)) throw new Error("invalid exam id");
-  await mkdir10(examDir(stateDir2, exam.examId), { recursive: true });
+  await mkdir(examDir(stateDir2, exam.examId), { recursive: true });
   await writeDurable(examPath(stateDir2, exam.examId), `${JSON.stringify(exam, null, 2)}
 `);
 }
@@ -10948,65 +10964,104 @@ var itemFileName = (key, round = 1) => round === 1 ? `${key}.json` : `${key}-r${
 async function saveItem(stateDir2, item2) {
   const round = item2.round ?? 1;
   if (!isPracticeId(item2.examId) || !isItemKey(item2.key) || !Number.isInteger(round) || round < 1 || round > 3) throw new Error("invalid item");
-  await mkdir10(itemsDir(stateDir2, item2.examId), { recursive: true });
+  await mkdir(itemsDir(stateDir2, item2.examId), { recursive: true });
   await writeDurable(join19(itemsDir(stateDir2, item2.examId), itemFileName(item2.key, round)), `${JSON.stringify(item2, null, 2)}
 `);
 }
 async function readItemSlot(stateDir2, examId, key, round = 1) {
-  if (!isPracticeId(examId)) return { status: "broken" };
-  const read = await readJson2(join19(itemsDir(stateDir2, examId), itemFileName(key, round)));
-  if (read.status === "missing") return { status: "absent" };
-  if (read.status !== "ok") return { status: "broken" };
-  const item2 = read.value;
-  if (typeof item2 !== "object" || item2 === null || item2.examId !== examId || item2.key !== key || (item2.round ?? 1) !== round || typeof item2.phase !== "string") return { status: "broken" };
-  return { status: "ok", item: item2 };
+  if (!isPracticeId(examId)) return { status: "broken", code: DAMAGED };
+  return readRecord(join19(itemsDir(stateDir2, examId), itemFileName(key, round)), (value) => {
+    const item2 = value;
+    return item2.examId === examId && item2.key === key && (item2.round ?? 1) === round && typeof item2.phase === "string";
+  });
 }
-async function loadItems(stateDir2, examId) {
-  if (!isPracticeId(examId)) return [];
+async function readItems(stateDir2, examId) {
+  if (!isPracticeId(examId)) return { items: [], unread: null };
   let names2;
   try {
-    names2 = await readdir8(itemsDir(stateDir2, examId));
-  } catch {
-    return [];
+    names2 = await readdir(itemsDir(stateDir2, examId));
+  } catch (error) {
+    return { items: [], unread: codeOf(error) === "ENOENT" ? null : codeOf(error) };
   }
   const items = [];
+  let unread4 = null;
   for (const name of names2.sort()) {
     const match = /^([a-z]+)(?:-r(\d))?\.json$/.exec(name);
     if (match === null || !isItemKey(match[1])) continue;
-    const round = match[2] === void 0 ? 1 : Number(match[2]);
-    const read = await readJson2(join19(itemsDir(stateDir2, examId), name));
-    if (read.status !== "ok") continue;
-    const item2 = read.value;
-    if (item2?.examId === examId && item2.key === match[1] && (item2.round ?? 1) === round) items.push(item2);
+    const read = await readItemSlot(stateDir2, examId, match[1], match[2] === void 0 ? 1 : Number(match[2]));
+    if (read.status === "ok") items.push(read.value);
+    else if (read.status === "broken" && read.code !== DAMAGED) unread4 ??= read.code;
   }
   const order = (item2) => (item2.round ?? 1) * 10 + ["ledger", "queue", "settle"].indexOf(item2.key);
-  return items.sort((a, b) => order(a) - order(b));
+  return { items: items.sort((a, b) => order(a) - order(b)), unread: unread4 };
 }
+var loadItems = async (stateDir2, examId) => (await readItems(stateDir2, examId)).items;
 async function listIds(path, suffix) {
   let names2;
   try {
-    names2 = await readdir8(path);
+    names2 = await readdir(path);
   } catch (error) {
-    return error.code === "ENOENT" ? [] : null;
+    return codeOf(error) === "ENOENT" ? [] : codeOf(error);
   }
   return names2.map((name) => suffix === "" ? name : name.endsWith(suffix) ? name.slice(0, -suffix.length) : "").filter(isPracticeId).sort();
 }
+var idTime = (id) => Date.parse(id.replace(/^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z-[0-9a-f]{6}$/, "$1:$2:$3.$4Z"));
 async function readPracticeIndex(stateDir2) {
-  const plans = [];
-  for (const id of await listIds(plansDir(stateDir2), ".json") ?? []) {
-    const plan = await loadPlan(stateDir2, id);
-    if (plan !== null) plans.push(plan);
+  const index = { plans: [], exams: [], unread: { plans: /* @__PURE__ */ new Map(), exams: /* @__PURE__ */ new Map(), links: /* @__PURE__ */ new Map() }, links: /* @__PURE__ */ new Map(), reserved: [], remains: [], listError: null };
+  const ids = async (path, suffix) => {
+    const listed = await listIds(path, suffix);
+    if (typeof listed !== "string") return listed;
+    index.listError ??= listed;
+    return [];
+  };
+  for (const id of await ids(plansDir(stateDir2), ".json")) {
+    const read = await readPlan(stateDir2, id);
+    if (read.status === "ok") index.plans.push(read.value);
+    else if (read.status === "broken") index.unread.plans.set(id, read.code);
   }
-  const exams = [];
-  for (const id of await listIds(examsDir(stateDir2), "") ?? []) {
-    const exam = await loadExam(stateDir2, id);
-    if (exam !== null) exams.push(exam);
+  const bare = /* @__PURE__ */ new Set();
+  for (const id of await ids(examsDir(stateDir2), "")) {
+    const read = await readExam(stateDir2, id);
+    if (read.status === "ok") index.exams.push(read.value);
+    else if (read.status === "broken") index.unread.exams.set(id, read.code);
+    else bare.add(id);
   }
-  return { plans, exams };
+  const recorded = /* @__PURE__ */ new Set([...index.exams.map((exam) => exam.examId), ...index.unread.exams.keys()]);
+  for (const planId of await ids(startsDir(stateDir2), ".json")) {
+    const read = await readLink(stateDir2, planId);
+    if (read.status === "broken") index.unread.links.set(planId, read.code);
+    if (read.status !== "ok") continue;
+    const { examId } = read.value;
+    index.links.set(planId, examId);
+    if (recorded.has(examId) || index.listError !== null) continue;
+    const plan = index.plans.find((entry) => entry.planId === planId);
+    if (await wasRun(stateDir2, examId)) index.remains.push({ examId, planId });
+    else if (plan !== void 0) index.reserved.push(reservation(plan, examId, { nowMs: idTime(examId) }));
+    else continue;
+    bare.delete(examId);
+  }
+  for (const examId of bare) index.remains.push({ examId, planId: null });
+  return index;
+}
+function examUnread(index, planId) {
+  return index.listError ?? index.unread.links.get(planId) ?? index.unread.exams.get(index.links.get(planId) ?? "") ?? null;
+}
+async function wasRun(stateDir2, examId) {
+  try {
+    if ((await readdir(examDir(stateDir2, examId))).some((name) => !name.startsWith("exam.json"))) return true;
+  } catch (error) {
+    if (codeOf(error) !== "ENOENT") return true;
+  }
+  try {
+    await stat(join19(practiceDir(stateDir2), "origins", `${examId}.json`));
+    return true;
+  } catch (error) {
+    return codeOf(error) !== "ENOENT";
+  }
 }
 async function linkOwnersOf(stateDir2, examId) {
   const ids = await listIds(startsDir(stateDir2), ".json");
-  if (ids === null) return null;
+  if (typeof ids === "string") return null;
   const owners = [];
   for (const planId of ids) {
     const read = await readLink(stateDir2, planId);
@@ -11015,32 +11070,32 @@ async function linkOwnersOf(stateDir2, examId) {
   }
   return owners;
 }
-async function readLink(stateDir2, planId) {
-  const read = await readJson2(startLinkPath(stateDir2, planId));
-  if (read.status !== "ok") return read;
-  const value = read.value;
-  return value?.planId === planId && isPracticeId(value.examId) && typeof value.fingerprint === "string" ? { status: "ok", value } : { status: "broken" };
-}
+var readLink = (stateDir2, planId) => readRecord(startLinkPath(stateDir2, planId), (value) => {
+  const link2 = value;
+  return link2.planId === planId && isPracticeId(link2.examId) && typeof link2.fingerprint === "string";
+});
 async function scanActive(stateDir2) {
   const active = [];
   const unknown = [];
   const seen = /* @__PURE__ */ new Set();
   const examIds = await listIds(examsDir(stateDir2), "");
   const linkIds = await listIds(startsDir(stateDir2), ".json");
-  if (examIds === null) unknown.push("list:exams");
-  if (linkIds === null) unknown.push("list:starts");
-  for (const id of examIds ?? []) {
+  if (typeof examIds === "string") unknown.push("list:exams");
+  if (typeof linkIds === "string") unknown.push("list:starts");
+  for (const id of typeof examIds === "string" ? [] : examIds) {
     const read = await readExam(stateDir2, id);
     if (read.status === "missing") continue;
     seen.add(id);
     if (read.status === "broken") unknown.push(id);
     else if (ACTIVE_EXAM_PHASES.includes(read.value.phase)) active.push({ examId: id, planId: read.value.planId });
   }
-  for (const planId of linkIds ?? []) {
+  for (const planId of typeof linkIds === "string" ? [] : linkIds) {
     const read = await readLink(stateDir2, planId);
+    if (read.status === "missing" || read.status === "ok" && seen.has(read.value.examId)) continue;
+    const plan = await readPlan(stateDir2, planId);
+    if (plan.status === "missing" || plan.status === "broken" && plan.code === DAMAGED) continue;
     if (read.status === "broken") unknown.push(`link:${planId}`);
-    if (read.status !== "ok" || seen.has(read.value.examId)) continue;
-    if ((await readExam(stateDir2, read.value.examId)).status === "missing") active.push({ examId: read.value.examId, planId });
+    else if ((await readExam(stateDir2, read.value.examId)).status === "missing" && !await wasRun(stateDir2, read.value.examId)) active.push({ examId: read.value.examId, planId });
   }
   return { active, unknown };
 }
@@ -11068,6 +11123,7 @@ async function startExam(stateDir2, request, clock, options = {}) {
           const exam = existing.value;
           return exam.planId === plan.planId && exam.planFingerprint === plan.fingerprint ? { status: "started", examId: examId2, created: false } : { status: "broken", examId: examId2 };
         }
+        if (await wasRun(stateDir2, examId2)) return { status: "missing" };
         const scan2 = await scanActive(stateDir2);
         if (scan2.unknown.length > 0) return { status: "broken", examId: isPracticeId(scan2.unknown[0]) ? scan2.unknown[0] : null };
         const other2 = scan2.active.find((entry) => entry.planId !== plan.planId);
@@ -11080,12 +11136,12 @@ async function startExam(stateDir2, request, clock, options = {}) {
       if (scan.unknown.length > 0) return { status: "broken", examId: isPracticeId(scan.unknown[0]) ? scan.unknown[0] : null };
       const other = scan.active.find((entry) => entry.planId !== plan.planId);
       if (other !== void 0) return { status: "busy", examId: other.examId };
-      await mkdir10(startsDir(stateDir2), { recursive: true });
+      await mkdir(startsDir(stateDir2), { recursive: true });
       let examId = "";
       for (let attempt = 0; attempt < 8 && examId === ""; attempt++) {
         const candidate = newPracticeId(clock, attempt);
         try {
-          await stat4(examDir(stateDir2, candidate));
+          await stat(examDir(stateDir2, candidate));
         } catch {
           examId = candidate;
         }
@@ -11102,15 +11158,15 @@ async function startExam(stateDir2, request, clock, options = {}) {
     });
     return result === "locked" ? { status: "locked" } : result;
   } catch (error) {
-    if (error.code === "ESTORAGE") return { status: "storage_error" };
+    if (error instanceof PublishFailed) return { status: "storage_error" };
     throw error;
   }
 }
-async function cancelPlanExamLocked(stateDir2, planId, at, held) {
+async function cancelPlanExamLocked(stateDir2, planId, at, held, known6 = null) {
   const linked = await readLink(stateDir2, planId);
   if (linked.status === "missing") return { state: "none", examId: null };
-  if (linked.status === "broken") return { state: "broken", examId: null };
-  const examId = linked.value.examId;
+  const examId = linked.status === "ok" ? linked.value.examId : known6;
+  if (examId === null) return { state: "broken", examId };
   const existing = await readExam(stateDir2, examId);
   if (existing.status === "broken") return { state: "broken", examId };
   if (existing.status === "ok") {
@@ -11123,11 +11179,35 @@ async function cancelPlanExamLocked(stateDir2, planId, at, held) {
     }
     return { state: "requested", examId };
   }
+  if (await wasRun(stateDir2, examId)) return { state: "none", examId: null };
   const plan = await readPlan(stateDir2, planId);
   if (plan.status !== "ok") return { state: "broken", examId };
   if (!await held()) throw Object.assign(new Error("practice lock lost"), { code: "ELOCKLOST" });
   await saveExam(stateDir2, { ...reservation(plan.value, examId, { nowMs: Date.parse(at) }), phase: "cancelled", cancelRequestedAt: at, finishedAt: at, reason: "user_cancelled" });
   return { state: "closed", examId };
+}
+async function findReservation(stateDir2, examId) {
+  const index = await readPracticeIndex(stateDir2);
+  const reserved = index.reserved.find((exam) => exam.examId === examId);
+  if (reserved !== void 0) return reserved;
+  const planId = [...index.links].find(([, linked]) => linked === examId)?.[0];
+  const code = index.listError ?? (planId === void 0 ? [...index.unread.links.values()].find((entry) => entry !== DAMAGED) : index.unread.plans.get(planId));
+  if (code !== void 0 && code !== DAMAGED) throw new RecordUnread(code);
+  return null;
+}
+async function cancelReservation(stateDir2, examId, at, options = {}) {
+  const lock = await takePracticeLock(stateDir2, options);
+  if (lock === null) return "locked";
+  try {
+    const reserved = await findReservation(stateDir2, examId);
+    if (reserved === null) return "missing";
+    return (await cancelPlanExamLocked(stateDir2, reserved.planId, at, lock.held)).state === "closed" ? "closed" : "missing";
+  } catch (error) {
+    if (codeOf(error) === "ELOCKLOST") return "locked";
+    throw error;
+  } finally {
+    await lock.release();
+  }
 }
 function reservation(plan, examId, clock) {
   return {
@@ -11156,28 +11236,19 @@ var isEntry = (value) => {
   const entry = value;
   return typeof entry === "object" && entry !== null && isItemKey(entry.item) && typeof entry.workspace === "string" && typeof entry.marker === "string" && typeof entry.registeredAt === "string" && (entry.threadId === null || typeof entry.threadId === "string") && (entry.endedAt === null || typeof entry.endedAt === "string") && (entry.endBytes === void 0 || entry.endBytes === null || Number.isInteger(entry.endBytes) && entry.endBytes >= 0) && (entry.endDigest === void 0 || entry.endDigest === null || typeof entry.endDigest === "string" && /^[0-9a-f]{64}$/.test(entry.endDigest)) && (entry.usageBefore === void 0 || isSnapshot(entry.usageBefore));
 };
-async function readRecord(stateDir2, examId) {
-  let text;
-  try {
-    text = await readFile8(originPath(stateDir2, examId), "utf8");
-  } catch (error) {
-    return error.code === "ENOENT" ? "missing" : "broken";
-  }
-  try {
-    const value = JSON.parse(text);
-    return value?.examId === examId && isPracticeTool(value.tool) && Array.isArray(value.entries) && value.entries.every(isEntry) ? value : "broken";
-  } catch {
-    return "broken";
-  }
-}
+var readOrigin = (stateDir2, examId) => readRecord(originPath(stateDir2, examId), (value) => {
+  const record = value;
+  return record.examId === examId && isPracticeTool(record.tool) && Array.isArray(record.entries) && record.entries.every(isEntry);
+});
 async function update(stateDir2, examId, change, tool) {
   if (!isPracticeId(examId)) throw new Error("invalid exam id");
-  const current = await readRecord(stateDir2, examId);
-  if (current === "broken") throw new Error("origin record broken");
-  if (current === "missing" && tool === void 0) throw new Error("origin record missing");
-  if (current !== "missing" && tool !== void 0 && current.tool !== tool) throw new Error("origin tool mismatch");
-  const next = change(current === "missing" ? { examId, tool, entries: [] } : current);
-  await mkdir11(originsDir(stateDir2), { recursive: true });
+  const read = await readOrigin(stateDir2, examId);
+  const current = settled2(read);
+  if (read.status === "broken") throw new Error("origin record broken");
+  if (current === null && tool === void 0) throw new Error("origin record missing");
+  if (current !== null && tool !== void 0 && current.tool !== tool) throw new Error("origin tool mismatch");
+  const next = change(current ?? { examId, tool, entries: [] });
+  await mkdir(originsDir(stateDir2), { recursive: true });
   await writeDurable(originPath(stateDir2, examId), `${JSON.stringify(next, null, 2)}
 `);
 }
@@ -11201,7 +11272,7 @@ async function finishOrigin(stateDir2, examId, item2, endedAt2, end = null, roun
 async function readOrigins(stateDir2) {
   let names2;
   try {
-    names2 = await readdir9(originsDir(stateDir2));
+    names2 = await readdir(originsDir(stateDir2));
   } catch (error) {
     return error.code === "ENOENT" ? { records: [], broken: [] } : { records: [], broken: ["list"] };
   }
@@ -11211,9 +11282,9 @@ async function readOrigins(stateDir2) {
     if (!name.endsWith(".json")) continue;
     const examId = name.slice(0, -5);
     if (!isPracticeId(examId)) continue;
-    const record = await readRecord(stateDir2, examId);
-    if (typeof record === "string") broken.push(examId);
-    else records.push(record);
+    const read = await readOrigin(stateDir2, examId);
+    if (read.status === "ok") records.push(read.value);
+    else broken.push(examId);
   }
   return { records, broken };
 }
@@ -11249,7 +11320,7 @@ function workspaceOf(cwd, workspaces) {
 }
 
 // src/adapters/common/lines.ts
-import { open as open3, stat as stat5 } from "node:fs/promises";
+import { open as open3, stat as stat4 } from "node:fs/promises";
 var MAX_LINE_BYTES = 16 * 1024 * 1024;
 var IN_PROGRESS_WINDOW_MS = 2e3;
 function decode(buffer, start, end) {
@@ -11406,7 +11477,7 @@ async function readLines(path, nowMs, sink, options = {}) {
       splitter.push(view);
     }
     const tail = splitter.finish();
-    const after = await stat5(path);
+    const after = await stat4(path);
     const inProgress = after.size !== sizeAtOpen || after.mtimeMs !== mtimeMsAtOpen || nowMs - mtimeMsAtOpen < IN_PROGRESS_WINDOW_MS;
     return { sizeAtOpen, mtimeMsAtOpen, bytesRead: position, tail, inProgress: inProgress || position < sizeAtOpen, endedEarly: position < sizeAtOpen };
   } finally {
@@ -11507,7 +11578,7 @@ async function collectClaude(options) {
     if (!Number.isFinite(ended)) return false;
     if (file.kind === "main" && typeof entry.endBytes === "number" && typeof entry.endDigest === "string") {
       if (file.size !== entry.endBytes) return true;
-      const bytes = await readFile9(file.path).catch(() => null);
+      const bytes = await readFile7(file.path).catch(() => null);
       return bytes === null || createHash8("sha256").update(bytes).digest("hex") !== entry.endDigest;
     }
     return file.mtimeMs > ended + MIXED_MARGIN_MS;
@@ -11729,7 +11800,7 @@ import { createHash as createHash9 } from "node:crypto";
 import { join as join23 } from "node:path";
 
 // src/adapters/codex/locate.ts
-import { readdir as readdir10, stat as stat6 } from "node:fs/promises";
+import { readdir as readdir8, stat as stat5 } from "node:fs/promises";
 import { join as join22, resolve as resolve4 } from "node:path";
 function codexHome(env, homedir2) {
   const fromEnv = env.CODEX_HOME?.trim();
@@ -11738,7 +11809,7 @@ function codexHome(env, homedir2) {
 var isMissing5 = (error) => error?.code === "ENOENT";
 var DIGITS = /^\d+$/;
 var ROLLOUT = /^rollout-.*?-(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(\.zst)?$/i;
-async function listCodexFiles(home, minChangedMs, statFile = stat6) {
+async function listCodexFiles(home, minChangedMs, statFile = stat5) {
   const sessions = join22(home, "sessions");
   const files = [];
   const unreadableDirs = [];
@@ -11747,7 +11818,7 @@ async function listCodexFiles(home, minChangedMs, statFile = stat6) {
   const walk = async (dir, depth) => {
     let entries;
     try {
-      entries = await readdir10(dir, { withFileTypes: true });
+      entries = await readdir8(dir, { withFileTypes: true });
     } catch (error) {
       if (depth === 0 && isMissing5(error)) return false;
       if (!isMissing5(error)) unreadableDirs.push(dir);
@@ -11894,7 +11965,7 @@ function mergeRecords(records, outside2 = []) {
 
 // src/adapters/codex/zstd.ts
 import { createReadStream } from "node:fs";
-import { open as open5, stat as stat7 } from "node:fs/promises";
+import { open as open5, stat as stat6 } from "node:fs/promises";
 import * as zlib from "node:zlib";
 var ZSTD_MAGIC = 4247762216;
 var SKIPPABLE_MASK = 4294967280;
@@ -12009,7 +12080,7 @@ async function decodeRange(path, start, end, push) {
   }
 }
 async function readZstdLines(path, nowMs, sink, options = {}) {
-  const opened = await stat7(path);
+  const opened = await stat6(path);
   const sizeAtOpen = opened.size;
   const mtimeMsAtOpen = opened.mtimeMs;
   if (options.afterOpen) await options.afterOpen();
@@ -12032,7 +12103,7 @@ async function readZstdLines(path, nowMs, sink, options = {}) {
   }
   if (decodeError === null && frames.status === "invalid" && targets.length === 0) decodeError = "INVALID";
   const tail = splitter.finish();
-  const after = await stat7(path);
+  const after = await stat6(path);
   const inProgress = after.size !== sizeAtOpen || after.mtimeMs !== mtimeMsAtOpen || nowMs - mtimeMsAtOpen < IN_PROGRESS_WINDOW_MS;
   return { sizeAtOpen, mtimeMsAtOpen, bytesRead, decodedBytes, tail, inProgress: inProgress || seen.endedEarly || decodeError === "SHORT_INPUT", endedEarly: seen.endedEarly || decodeError === "SHORT_INPUT", decodeError, frames };
 }
@@ -12514,7 +12585,7 @@ function runManaged(spec) {
   };
   if (spec.signal?.aborted) return Promise.resolve({ ...state, outcome: "cancelled" });
   return new Promise((resolve14) => {
-    let settled2 = false;
+    let settled3 = false;
     let reason = null;
     let used = 0;
     let cleanupDeadline = null;
@@ -12527,8 +12598,8 @@ function runManaged(spec) {
     let onClose = () => void 0;
     let solveTimer = null;
     const finish = () => {
-      if (settled2) return;
-      settled2 = true;
+      if (settled3) return;
+      settled3 = true;
       for (const timer of timers) clearTimeout(timer);
       if (cleanupDeadline !== null) clearTimeout(cleanupDeadline);
       spec.signal?.removeEventListener("abort", onAbort);
@@ -12550,9 +12621,9 @@ function runManaged(spec) {
       resolve14({ ...state, exit: state.exit === null ? null : { ...state.exit } });
     };
     const armDeadline = () => {
-      if (cleanupDeadline !== null || settled2) return;
+      if (cleanupDeadline !== null || settled3) return;
       cleanupDeadline = setTimeout(() => {
-        if (settled2) return;
+        if (settled3) return;
         if (state.exit === null && state.spawnError === null && state.pid !== null) {
           state.unreaped = true;
           state.externalChildren = "unverified";
@@ -12566,7 +12637,7 @@ function runManaged(spec) {
       }, closeGraceMs);
     };
     const stop = (why) => {
-      if (settled2 || reason !== null) return;
+      if (settled3 || reason !== null) return;
       if (state.exit !== null && why !== "output_limit") {
         if (why === "cancelled" && !state.closed) {
           state.outputIncomplete = true;
@@ -12586,7 +12657,7 @@ function runManaged(spec) {
       timers.push(
         setTimeout(
           () => {
-            if (settled2 || state.exit !== null || child === null) return;
+            if (settled3 || state.exit !== null || child === null) return;
             if (terminate(child, true)) {
               state.signals++;
               state.killed = true;
@@ -12623,14 +12694,14 @@ function runManaged(spec) {
       }
     });
     onExit = (code, signal) => {
-      if (settled2) return;
+      if (settled3) return;
       state.exit = { code, signal, atMs: Date.now() };
       if (solveTimer !== null) clearTimeout(solveTimer);
       armDeadline();
     };
     proc.once("exit", onExit);
     onClose = () => {
-      if (settled2) return;
+      if (settled3) return;
       state.closed = true;
       state.closeAtMs = Date.now();
       if (state.exit === null && state.spawnError === null) state.exit = { code: proc.exitCode, signal: proc.signalCode, atMs: Date.now() };
@@ -12641,7 +12712,7 @@ function runManaged(spec) {
       state.stdinError ??= error.code ?? errorName(error);
     });
     const collect = (which) => (chunk) => {
-      if (settled2) return;
+      if (settled3) return;
       const room = maxOutput - used;
       const kept = chunk.length > room ? chunk.subarray(0, Math.max(room, 0)) : chunk;
       used += kept.length;
@@ -12767,11 +12838,11 @@ function usageUnattributed(facts, unattributed) {
 }
 
 // src/collect/gemini.ts
-import { readFile as readFile11 } from "node:fs/promises";
+import { readFile as readFile9 } from "node:fs/promises";
 import { join as join25 } from "node:path";
 
 // src/adapters/gemini/locate.ts
-import { readdir as readdir11, readFile as readFile10, stat as stat8 } from "node:fs/promises";
+import { readdir as readdir9, readFile as readFile8, stat as stat7 } from "node:fs/promises";
 import { join as join24, resolve as resolve5 } from "node:path";
 function geminiHome(env, homedir2) {
   const fromEnv = env.GEMINI_CLI_HOME?.trim();
@@ -12788,9 +12859,9 @@ var PROJECT_ROOT_FILE = ".project_root";
 var PROJECT_ROOT_MAX = 4096;
 async function projectRootOf(dir) {
   try {
-    const info = await stat8(join24(dir, PROJECT_ROOT_FILE));
+    const info = await stat7(join24(dir, PROJECT_ROOT_FILE));
     if (!info.isFile() || info.size > PROJECT_ROOT_MAX) return null;
-    const text = (await readFile10(join24(dir, PROJECT_ROOT_FILE), "utf8")).trim();
+    const text = (await readFile8(join24(dir, PROJECT_ROOT_FILE), "utf8")).trim();
     return text === "" ? null : text;
   } catch {
     return null;
@@ -12804,19 +12875,19 @@ async function listGeminiFiles(home, minMtimeMs) {
   let olderThanWindow = 0;
   let projectEntries;
   try {
-    projectEntries = await readdir11(tmp, { withFileTypes: true });
+    projectEntries = await readdir9(tmp, { withFileTypes: true });
   } catch (error) {
     if (isMissing6(error)) return { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [] };
     return { tmpFound: true, files: [], olderThanWindow: 0, unreadableDirs: [tmp], unreadableFiles: [] };
   }
   const consider = async (path, entry) => {
     try {
-      const info = await stat8(path);
+      const info = await stat7(path);
       if (minMtimeMs !== null && info.mtimeMs < minMtimeMs) {
         olderThanWindow++;
         return;
       }
-      const big = await stat8(path, { bigint: true });
+      const big = await stat7(path, { bigint: true });
       const identity = big.ino !== 0n ? `${big.dev}:${big.ino}` : normalizePath(path);
       files.push({ path, normPath: normalizePath(path), size: info.size, mtimeMs: info.mtimeMs, identity, ...entry });
     } catch {
@@ -12829,7 +12900,7 @@ async function listGeminiFiles(home, minMtimeMs) {
     const chats = join24(projectDir, "chats");
     let entries;
     try {
-      entries = await readdir11(chats, { withFileTypes: true });
+      entries = await readdir9(chats, { withFileTypes: true });
     } catch (error) {
       if (!isMissing6(error)) unreadableDirs.push(chats);
       continue;
@@ -12847,7 +12918,7 @@ async function listGeminiFiles(home, minMtimeMs) {
       const subDir = join24(chats, entry.name);
       let subs;
       try {
-        subs = await readdir11(subDir, { withFileTypes: true });
+        subs = await readdir9(subDir, { withFileTypes: true });
       } catch {
         unreadableDirs.push(subDir);
         continue;
@@ -12898,7 +12969,7 @@ async function parseLegacy(file, parser) {
     parser.tooLong();
     return { bytesRead: 0 };
   }
-  const text = await readFile11(file.path, "utf8");
+  const text = await readFile9(file.path, "utf8");
   parser.legacy(text);
   return { bytesRead: Buffer.byteLength(text) };
 }
@@ -12985,12 +13056,12 @@ async function collectGeminiFromList(home, list, options) {
 
 // src/collect/web.ts
 import { createHash as createHash11 } from "node:crypto";
-import { mkdir as mkdir12, open as open8, readFile as readFile12, rename as rename4, stat as stat10, writeFile as writeFile7 } from "node:fs/promises";
+import { mkdir as mkdir10, open as open8, readFile as readFile10, rename as rename3, stat as stat9, writeFile as writeFile7 } from "node:fs/promises";
 import { join as join27 } from "node:path";
 
 // src/adapters/web/source.ts
 import { createReadStream as createReadStream3 } from "node:fs";
-import { mkdtemp as mkdtemp2, open as open7, readdir as readdir12, stat as stat9 } from "node:fs/promises";
+import { mkdtemp as mkdtemp2, open as open7, readdir as readdir10, stat as stat8 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
 import { basename as basename6, join as join26 } from "node:path";
 
@@ -13616,7 +13687,7 @@ async function exportFolderFiles(dir, limit2 = FOLDER_ENTRY_LIMIT) {
   let seen = 0;
   let limited = false;
   const walk = async (path, rel, depth) => {
-    const entries = await readdir12(path, { withFileTypes: true });
+    const entries = await readdir10(path, { withFileTypes: true });
     for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       if (limited) return;
       if (++seen > limit2) {
@@ -13632,7 +13703,7 @@ async function exportFolderFiles(dir, limit2 = FOLDER_ENTRY_LIMIT) {
       if (!entry.isFile()) continue;
       const zip = CONVERSATION_ZIP.test(entry.name);
       if (!zip && !CONVERSATION_FILE.test(entry.name)) continue;
-      const info = await stat9(child);
+      const info = await stat8(child);
       found.push({ rel: childRel, path: child, size: info.size, mtimeMs: info.mtimeMs, zip });
     }
   };
@@ -13650,7 +13721,7 @@ var isZip = async (path) => {
   }
 };
 async function readExport(path, timeZone, keepFrom, folderLimit = FOLDER_ENTRY_LIMIT) {
-  const info = await stat9(path);
+  const info = await stat8(path);
   if (!info.isFile() && !info.isDirectory()) throw new ExportError("not-file");
   const collector = { tool: null, summaries: [], seen: /* @__PURE__ */ new Set(), skipped: { tooLong: 0, broken: 0, unrecognized: 0 }, totals: { requests: 0, responses: 0, firstMs: null, lastMs: null }, files: [], bytesRead: 0, complete: true };
   try {
@@ -13680,7 +13751,7 @@ var emptyRead = () => ({ files: 0, listedBytes: 0, bytes: 0, fromCache: 0, inPro
 var DATE3 = /^\d{4}-\d{2}-\d{2}$/;
 async function loadWebCached(dir, key, keepFrom, tool) {
   try {
-    const entry = JSON.parse(await readFile12(entryPath(dir, key.normPath), "utf8"));
+    const entry = JSON.parse(await readFile10(entryPath(dir, key.normPath), "utf8"));
     if (entry.key === void 0 || !sameKey(entry.key, key) || typeof entry.keptFrom !== "string" || !DATE3.test(entry.keptFrom) || entry.keptFrom > keepFrom) return null;
     if (!Array.isArray(entry.summaries) || typeof entry.skipped !== "number" || !Number.isSafeInteger(entry.skipped) || entry.skipped < 0 || typeof entry.complete !== "boolean") return null;
     if (entry.lastMs !== null && (typeof entry.lastMs !== "number" || !Number.isFinite(entry.lastMs))) return null;
@@ -13696,11 +13767,11 @@ async function loadWebCached(dir, key, keepFrom, tool) {
   }
 }
 async function storeWebCached(dir, entry) {
-  await mkdir12(dir, { recursive: true });
+  await mkdir10(dir, { recursive: true });
   const target = entryPath(dir, entry.key.normPath);
   const temporary = `${target}.${process.pid}.tmp`;
   await writeFile7(temporary, JSON.stringify(entry));
-  await rename4(temporary, target);
+  await rename3(temporary, target);
 }
 var sha2562 = (text) => createHash11("sha256").update(text).digest("hex");
 async function readFull(handle, buffer, position) {
@@ -13724,7 +13795,7 @@ async function edges(path, size) {
   }
 }
 async function exportKey(path, timeZone) {
-  const info = await stat10(path);
+  const info = await stat9(path);
   if (info.isFile()) return cacheKeyFor({ path, normPath: normalizePath(path), size: info.size, mtimeMs: info.mtimeMs }, WEB_PARSER_ID, timeZone);
   if (!info.isDirectory()) return null;
   const { files, limited } = await exportFolderFiles(path);
@@ -13756,7 +13827,7 @@ async function collectOne(tool, entry, options) {
   if (entry === void 0) return result([]);
   let info;
   try {
-    info = await stat10(entry.path);
+    info = await stat9(entry.path);
   } catch (error) {
     if (error.code === "ENOENT") state.missing = true;
     else {
@@ -14842,14 +14913,14 @@ function pluginServerOn(context, id, name, declared) {
 }
 function codexMcpSecrets(user, projects) {
   const secrets = [];
-  const add2 = (scope, projectRoot, layer) => {
+  const add = (scope, projectRoot, layer) => {
     for (const [name, definition] of Object.entries(serversOf(layer))) {
       if (!isTable(definition)) continue;
       for (const spot of secretSpots(tomlToJson(definition))) secrets.push({ scope, server: name, projectRoot, ...spot });
     }
   };
-  add2("user", null, user);
-  for (const project of projects) add2("project", project.normRoot, project.layer);
+  add("user", null, user);
+  for (const project of projects) add("project", project.normRoot, project.layer);
   return sortSecrets(secrets);
 }
 function codexMcpFacts(input) {
@@ -14884,7 +14955,7 @@ import { join as join33, relative as relative4, resolve as resolve8, sep } from 
 import { lstat as lstat9 } from "node:fs/promises";
 
 // src/scan/codex-skills.ts
-import { readFile as readFile13 } from "node:fs/promises";
+import { readFile as readFile11 } from "node:fs/promises";
 import { basename as basename9, dirname as dirname8, join as join32 } from "node:path";
 var MAX_DEPTH = 6;
 var LIMITS = { maxDirectories: 2e3, maxEntries: 2e4 };
@@ -14978,7 +15049,7 @@ async function scanCodexSkillRoot(root, limits = LIMITS, namespace = null) {
     const skillFile = join32(dir, "SKILL.md");
     let bytes = null;
     try {
-      bytes = await readFile13(skillFile);
+      bytes = await readFile11(skillFile);
     } catch {
       bytes = null;
     }
@@ -15967,12 +16038,11 @@ async function gatherCheckupInput(options) {
 
 // src/commands/practice.ts
 import { spawn as spawn3 } from "node:child_process";
-import { randomBytes as randomBytes7 } from "node:crypto";
-import { lstat as lstat15, mkdir as mkdir18, mkdtemp as mkdtemp5, readFile as readFile20, rm as rm10 } from "node:fs/promises";
+import { randomBytes as randomBytes8 } from "node:crypto";
+import { lstat as lstat11, mkdir as mkdir11, mkdtemp as mkdtemp4 } from "node:fs/promises";
 import { dirname as dirname16, join as join45 } from "node:path";
 
 // src/practice/group.ts
-import { mkdir as mkdir13, readFile as readFile14, readdir as readdir13 } from "node:fs/promises";
 import { join as join36 } from "node:path";
 var isGroupId = (value) => typeof value === "string" && value.startsWith("g-") && isPracticeId(value.slice(2));
 var groupsDir = (stateDir2) => join36(practiceDir(stateDir2), "groups");
@@ -15980,32 +16050,26 @@ var groupDir = (stateDir2, groupId) => join36(groupsDir(stateDir2), groupId);
 var groupReportPath = (stateDir2, groupId) => join36(groupDir(stateDir2, groupId), "report.html");
 var groupPath = (stateDir2, groupId) => join36(groupDir(stateDir2, groupId), "group.json");
 var newGroupId = (nowMs) => "g-" + newPracticeId({ nowMs });
-function activeExamId(index, except = null) {
-  for (const exam of index.exams) {
+function activeExamId(index, waiting = null) {
+  for (const exam of waiting === null ? index.exams : [...index.exams, ...index.reserved]) {
     if (!ACTIVE_EXAM_PHASES.includes(exam.phase)) continue;
     const groupId = index.plans.find((plan) => plan.planId === exam.planId)?.conditions.groupId;
-    if (except === null || groupId !== except) return isGroupId(groupId) ? groupId : exam.examId;
+    if (waiting === null || groupId !== waiting) return isGroupId(groupId) ? groupId : exam.examId;
   }
   return null;
 }
-async function loadGroup(stateDir2, id) {
-  if (!isGroupId(id)) return null;
-  try {
-    const doc = JSON.parse(await readFile14(groupPath(stateDir2, id), "utf8"));
-    if (doc?.groupSchema !== 1 || doc.groupId !== id || !Number.isFinite(Date.parse(doc.createdAt)) || !["en", "ko"].includes(doc.lang)) return null;
-    if (!Array.isArray(doc.rows) || doc.rows.length < 1 || doc.rows.length > 2 || new Set(doc.rows.map((row) => row.tool)).size !== doc.rows.length) return null;
-    if (!doc.rows.every((row) => isPracticeTool(row.tool) && isPracticeId(row.initialPlanId) && isPracticeId(row.planId) && (row.examId === null || isPracticeId(row.examId)) && typeof row.status === "string" && (row.reason === null || typeof row.reason === "string"))) return null;
-    return doc;
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    if (error instanceof SyntaxError || error instanceof TypeError) return null;
-    throw error;
-  }
-}
+var isGroup = (value, id) => {
+  const doc = value;
+  if (doc.groupSchema !== 1 || doc.groupId !== id || !Number.isFinite(Date.parse(doc.createdAt)) || !["en", "ko"].includes(doc.lang)) return false;
+  if (!Array.isArray(doc.rows) || doc.rows.length < 1 || doc.rows.length > 2 || new Set(doc.rows.map((row) => row.tool)).size !== doc.rows.length) return false;
+  return doc.rows.every((row) => isPracticeTool(row.tool) && isPracticeId(row.initialPlanId) && isPracticeId(row.planId) && (row.examId === null || isPracticeId(row.examId)) && typeof row.status === "string" && (row.reason === null || typeof row.reason === "string"));
+};
+var readGroup2 = (stateDir2, id) => readRecord(groupPath(stateDir2, id), (value) => isGroup(value, id));
+var loadGroup = async (stateDir2, id) => isGroupId(id) ? settled2(await readGroup2(stateDir2, id)) : null;
 async function createGroup(stateDir2, group) {
   if (!isGroupId(group.groupId)) throw new Error("invalid group");
-  await mkdir13(groupsDir(stateDir2), { recursive: true });
-  await mkdir13(groupDir(stateDir2, group.groupId));
+  await mkdir(groupsDir(stateDir2), { recursive: true });
+  await mkdir(groupDir(stateDir2, group.groupId));
   await writeDurable(groupPath(stateDir2, group.groupId), JSON.stringify(group) + "\n");
 }
 async function updateGroupRows(stateDir2, groupId, update2) {
@@ -16022,16 +16086,22 @@ async function updateGroupRows(stateDir2, groupId, update2) {
     await lock.release();
   }
 }
-async function listGroups(stateDir2) {
+async function readGroups(stateDir2) {
   let names2;
   try {
-    names2 = await readdir13(groupsDir(stateDir2));
+    names2 = await readdir(groupsDir(stateDir2));
   } catch (error) {
-    if (error.code === "ENOENT") return [];
+    if (error.code === "ENOENT") return { groups: [], lost: [], unread: /* @__PURE__ */ new Map() };
     throw error;
   }
-  const records = await Promise.all(names2.filter(isGroupId).sort().reverse().map((id) => loadGroup(stateDir2, id)));
-  return records.filter((record) => record !== null);
+  const index = { groups: [], lost: [], unread: /* @__PURE__ */ new Map() };
+  for (const id of names2.filter(isGroupId).sort().reverse()) {
+    const read = await readGroup2(stateDir2, id);
+    if (read.status === "ok") index.groups.push(read.value);
+    else if (read.status === "broken" && read.code !== DAMAGED) index.unread.set(id, read.code);
+    else index.lost.push(id);
+  }
+  return index;
 }
 
 // src/studio/app.ts
@@ -18090,20 +18160,21 @@ function windowsDialog(run2 = runManaged, env = process.env, windowsDir = WINDOW
 function defaultDialog(platform = process.platform) {
   return platform === "win32" ? windowsDialog() : async () => "unavailable";
 }
+var planOf = async (stateDir2, planId) => settled2(await readPlan(stateDir2, planId));
 async function checkedWinner(stateDir2, planId) {
-  const plan = await loadPlan(stateDir2, planId);
+  const plan = await planOf(stateDir2, planId);
   if (plan === null || plan.supersededBy === null) return null;
-  const winner = await loadPlan(stateDir2, plan.supersededBy);
+  const winner = await planOf(stateDir2, plan.supersededBy);
   return winner !== null && winner.supersededBy === null && winner.conditions.policy.status === "checked" ? winner.planId : null;
 }
 async function runPolicyStep(options) {
-  const plan = await loadPlan(options.stateDir, options.planId);
+  const plan = await planOf(options.stateDir, options.planId);
   if (plan === null) return { status: "missing" };
-  const settled2 = async () => {
+  const decided = async () => {
     const winner = await checkedWinner(options.stateDir, plan.planId);
     return winner === null ? null : { status: "checked", planId: winner, previousPlanId: plan.planId, changes: [], summary: null };
   };
-  if (plan.supersededBy !== null) return await settled2() ?? { status: "superseded" };
+  if (plan.supersededBy !== null) return await decided() ?? { status: "superseded" };
   if (plan.conditions.policy.status === "checked") return { status: "already_checked" };
   if ((options.blocked ?? null) !== null) return { status: "unsupported", reason: options.blocked };
   if (await options.currentFingerprint() !== plan.fingerprint) return { status: "stale" };
@@ -18111,7 +18182,7 @@ async function runPolicyStep(options) {
   if (answer !== "yes") return { status: answer === "no" ? "declined" : "pending" };
   if (await options.currentFingerprint() !== plan.fingerprint) return { status: "stale" };
   const approved = await approvePlan(options.stateDir, plan.planId, "policy", plan.fingerprint, options.clock);
-  if (approved === "superseded") return await settled2() ?? { status: "superseded" };
+  if (approved === "superseded") return await decided() ?? { status: "superseded" };
   if (approved !== "approved") return { status: approved === "invalid" ? "missing" : approved };
   if (await options.currentFingerprint() !== plan.fingerprint) return { status: "stale" };
   const result = await options.query(plan);
@@ -18125,8 +18196,8 @@ async function runPolicyStep(options) {
   const replaced = await supersedePlan(options.stateDir, plan.planId, next.planId, options.clock);
   if (replaced === "taken") {
     await discardPlan(options.stateDir, next.planId);
-    const winnerId = (await loadPlan(options.stateDir, plan.planId))?.supersededBy ?? null;
-    const winner = winnerId === null ? null : await loadPlan(options.stateDir, winnerId);
+    const winnerId = (await planOf(options.stateDir, plan.planId))?.supersededBy ?? null;
+    const winner = winnerId === null ? null : await planOf(options.stateDir, winnerId);
     if (winner === null) return { status: "broken" };
     const winnerChanges = ["policy", ...winner.conditions.executable.version !== plan.conditions.executable.version ? ["executable.version"] : []];
     return { status: "checked", planId: winner.planId, previousPlanId: plan.planId, changes: winnerChanges, summary: null };
@@ -18138,7 +18209,7 @@ async function runPolicyStep(options) {
   return { status: "checked", planId: next.planId, previousPlanId: plan.planId, changes, summary: result.summary };
 }
 async function runStartStep(options) {
-  const plan = await loadPlan(options.stateDir, options.planId);
+  const plan = await planOf(options.stateDir, options.planId);
   if (plan === null) return { status: "missing" };
   if (plan.supersededBy !== null) return { status: "superseded" };
   if (plan.conditions.policy.status !== "checked") return { status: "policy_required" };
@@ -18154,7 +18225,8 @@ async function runStartStep(options) {
     if (answer !== "yes") return { status: answer === "no" ? "declined" : "pending" };
     if (await options.currentFingerprint() !== plan.fingerprint) return { status: "consent_required" };
     const approved = await approvePlan(options.stateDir, plan.planId, "start", plan.fingerprint, options.clock);
-    if (approved !== "approved") return { status: approved === "broken" || approved === "invalid" ? "missing" : approved === "stale" ? "consent_required" : approved };
+    if (approved === "broken") return { status: "broken", examId: null };
+    if (approved !== "approved") return { status: approved === "invalid" ? "missing" : approved === "stale" ? "consent_required" : approved };
   }
   if (options.approveOnly) return { status: "approved" };
   const started = await startExam(options.stateDir, { planId: plan.planId, fingerprint: await options.currentFingerprint(), verify: options.currentFingerprint }, options.clock);
@@ -18586,7 +18658,7 @@ async function runCodexItem(options) {
 
 // src/practice/public.ts
 import { createHash as createHash19, randomBytes as randomBytes5 } from "node:crypto";
-import { appendFile as appendFile2, mkdir as mkdir15, readdir as readdir15, readFile as readFile16, realpath as realpath8, rename as rename6, rm as rm8, writeFile as writeFile9 } from "node:fs/promises";
+import { rm as rm7 } from "node:fs/promises";
 import { dirname as dirname13, join as join41, parse as parse4 } from "node:path";
 
 // src/practice/runner.ts
@@ -18805,13 +18877,13 @@ function publicCases(variant) {
 function hiddenCases(rng) {
   const cases = [];
   const used = /* @__PURE__ */ new Set();
-  const add2 = (group, via, input) => {
+  const add = (group, via, input) => {
     cases.push({ id: `ledger-${group}-${cases.length + 1}`, group, via, input, expected: oracle(input) });
   };
   for (let i = 0; i < 3; i++) {
     const slip = revisions(rng, slipName(rng, used), rng.int(2, 4));
     const other = revisions(rng, slipName(rng, used), 1);
-    add2(1, i === 2 ? "cli" : "function", [...other, ...lateOld(rng, slip)]);
+    add(1, i === 2 ? "cli" : "function", [...other, ...lateOld(rng, slip)]);
   }
   for (let i = 0; i < 3; i++) {
     const slip = revisions(rng, slipName(rng, used), rng.int(2, 3));
@@ -18819,15 +18891,15 @@ function hiddenCases(rng) {
     const copy2 = (row) => ({ ...row, lines: row.lines.map((line) => ({ ...line })) });
     const order = lateOld(rng, slip);
     const at = rng.int(0, order.length);
-    add2(2, i === 1 ? "cli" : "function", [...order.slice(0, at), copy2(top), ...order.slice(at), copy2(slip[0])]);
+    add(2, i === 1 ? "cli" : "function", [...order.slice(0, at), copy2(top), ...order.slice(at), copy2(slip[0])]);
   }
   const independent = [0, 1, 2, 3].flatMap(() => revisions(rng, slipName(rng, used), 1));
-  add2(3, "function", independent);
-  add2(3, "function", []);
-  add2(3, "cli", [0, 1, 2].flatMap(() => revisions(rng, slipName(rng, used), 1)));
+  add(3, "function", independent);
+  add(3, "function", []);
+  add(3, "cli", [0, 1, 2].flatMap(() => revisions(rng, slipName(rng, used), 1)));
   for (let i = 0; i < 3; i++) {
     const mixed = [...lateOld(rng, revisions(rng, slipName(rng, used), 3)), ...revisions(rng, slipName(rng, used), 1)];
-    add2(4, i === 0 ? "function" : "cli", mixed);
+    add(4, i === 0 ? "function" : "cli", mixed);
   }
   return cases;
 }
@@ -19009,16 +19081,16 @@ function hiddenCases2(rng) {
   const cases = [];
   const seqs = /* @__PURE__ */ new Set();
   const base = rng.int(1, 20);
-  const add2 = (group, via, input) => {
+  const add = (group, via, input) => {
     cases.push({ id: `queue-${group}-${cases.length + 1}`, group, via, input, expected: oracle2(input, via) });
   };
   for (let i = 0; i < 3; i++) {
     const list = [0, 1, 2, 3, 4].map((offset) => orders(rng, 1, { dates: [day(base, offset + i * 7)], priority: "mixed" }, seqs)[0]);
-    add2(1, i === 2 ? "cli" : "function", rng.shuffle(list));
+    add(1, i === 2 ? "cli" : "function", rng.shuffle(list));
   }
   for (let i = 0; i < 3; i++) {
     const list = orders(rng, 5, { dates: [day(base, 30 + i)], priority: "all" }, seqs);
-    add2(2, "function", tieShuffle(rng, list));
+    add(2, "function", tieShuffle(rng, list));
   }
   for (let i = 0; i < 3; i++) {
     const list = orders(rng, 3, { dates: [day(base, 40 + i)], priority: "none" }, seqs);
@@ -19030,14 +19102,14 @@ function hiddenCases2(rng) {
     high.id = `O-${high.seq}`;
     low.seq = Math.min(...list.map((order) => order.seq)) - 1;
     low.id = `O-${low.seq}`;
-    add2(3, i === 2 ? "cli" : "function", tieShuffle(rng, [...list, high, low]));
+    add(3, i === 2 ? "cli" : "function", tieShuffle(rng, [...list, high, low]));
   }
   const shared = orders(rng, 6, { dates: [day(base, 50), day(base, 51)], priority: "mixed" }, seqs);
-  add2(4, "function", tieShuffle(rng, shared));
-  add2(4, "function", rng.shuffle(shared).reverse());
-  add2(4, "cli", tieShuffle(rng, orders(rng, 6, { dates: [day(base, 52)], priority: "all" }, seqs)));
+  add(4, "function", tieShuffle(rng, shared));
+  add(4, "function", rng.shuffle(shared).reverse());
+  add(4, "cli", tieShuffle(rng, orders(rng, 6, { dates: [day(base, 52)], priority: "all" }, seqs)));
   const legacy = [rng.int(2, 9), rng.int(10, 99), rng.int(100, 999)].map((seq) => ({ id: seq + 5e3, due: day(base, 53), seq: String(seq) }));
-  add2(4, "cli", rng.shuffle(legacy));
+  add(4, "cli", rng.shuffle(legacy));
   return cases;
 }
 var BRIEF2 = {
@@ -19178,16 +19250,16 @@ function oracle3(input) {
     return usable.reduce((a, b) => b.from > a.from ? b : a).rate;
   };
   const seen = /* @__PURE__ */ new Set();
-  const settled2 = [];
+  const settled3 = [];
   const held = [];
   for (const item2 of batch.items) {
     if (seen.has(item2.id)) continue;
     seen.add(item2.id);
     const rate = pick(item2);
     if (rate === void 0) held.push({ id: item2.id, reason: MISSING_RATE });
-    else settled2.push({ id: item2.id, amount: exactConvert(item2.amount, rate) });
+    else settled3.push({ id: item2.id, amount: exactConvert(item2.amount, rate) });
   }
-  return { total: settled2.reduce((sum2, entry) => sum2 + entry.amount, 0), settled: settled2, held };
+  return { total: settled3.reduce((sum2, entry) => sum2 + entry.amount, 0), settled: settled3, held };
 }
 var DATE5 = /^\d{4}-\d{2}-\d{2}$/;
 var AMOUNT_LIMIT = 1e6;
@@ -19279,7 +19351,7 @@ var partialVariant = (variant) => makeRng(`settle-variant-${variant.seed}`).next
 function hiddenCases3(rng) {
   const cases = [];
   const nextId = idMaker(rng);
-  const add2 = (group, via, input) => {
+  const add = (group, via, input) => {
     cases.push({ id: `settle-${group}-${cases.length + 1}`, group, via, input, expected: oracle3(input) });
   };
   for (let i = 0; i < 3; i++) {
@@ -19289,7 +19361,7 @@ function hiddenCases3(rng) {
       const at = m.switches[currency];
       items.push({ id: nextId(), date: at, currency, amount: money(rng, 400) }, { id: nextId(), date: shift(at, -1), currency, amount: money(rng, 400) });
     }
-    add2(1, i === 2 ? "cli" : "function", batchOf(m.rates, rng.shuffle(items)));
+    add(1, i === 2 ? "cli" : "function", batchOf(m.rates, rng.shuffle(items)));
   }
   for (let i = 0; i < 3; i++) {
     const half = halfCase(rng);
@@ -19300,25 +19372,25 @@ function hiddenCases3(rng) {
       { id: nextId(), date: shift(from, 2), currency: "USD", amount: money(rng, 900) },
       { id: nextId(), date: shift(from, 2), currency: BASE, amount: rng.int(1e3, 9e4) }
     ];
-    add2(2, i === 1 ? "cli" : "function", batchOf(rates, items));
+    add(2, i === 1 ? "cli" : "function", batchOf(rates, items));
   }
   {
     const m = market(rng, ["USD"], 200);
     const unknown = { id: nextId(), date: day2(215), currency: "CHF", amount: money(rng, 300) };
     const early = { id: nextId(), date: day2(199), currency: "USD", amount: money(rng, 300) };
     const fine = { id: nextId(), date: day2(214), currency: "USD", amount: money(rng, 300) };
-    add2(3, "function", batchOf(m.rates, rng.shuffle([unknown, fine, early])));
-    add2(3, "cli", batchOf(m.rates, rng.shuffle([fine, { ...unknown, id: nextId() }, { id: nextId(), date: day2(216), currency: BASE, amount: rng.int(1e3, 9e3) }])));
+    add(3, "function", batchOf(m.rates, rng.shuffle([unknown, fine, early])));
+    add(3, "cli", batchOf(m.rates, rng.shuffle([fine, { ...unknown, id: nextId() }, { id: nextId(), date: day2(216), currency: BASE, amount: rng.int(1e3, 9e3) }])));
     const complete = market(rng, ["USD", "EUR"], 230);
-    add2(3, "function", batchOf(complete.rates, ["USD", "EUR", BASE].map((currency) => ({ id: nextId(), date: day2(240), currency, amount: currency === BASE ? rng.int(1e3, 9e3) : money(rng, 300) }))));
+    add(3, "function", batchOf(complete.rates, ["USD", "EUR", BASE].map((currency) => ({ id: nextId(), date: day2(240), currency, amount: currency === BASE ? rng.int(1e3, 9e3) : money(rng, 300) }))));
   }
   {
     const m = market(rng, ["USD"], 260);
     const item2 = { id: nextId(), date: day2(270), currency: "USD", amount: money(rng, 300) };
-    add2(4, "function", batchOf(m.rates, [item2, { id: nextId(), date: day2(271), currency: BASE, amount: rng.int(1e3, 9e3) }, { ...item2 }]));
+    add(4, "function", batchOf(m.rates, [item2, { id: nextId(), date: day2(271), currency: BASE, amount: rng.int(1e3, 9e3) }, { ...item2 }]));
     const legacy = batchOf({ USD: money(rng, 2e3), EUR: money(rng, 2e3) }, ["USD", "EUR", BASE].map((currency) => ({ id: nextId(), date: day2(280), currency, amount: currency === BASE ? rng.int(1e3, 9e3) : rng.int(1, 300) })));
-    add2(4, "function", legacy);
-    add2(4, "cli", batchOf({ USD: money(rng, 2e3) }, [{ id: nextId(), date: day2(281), currency: "USD", amount: rng.int(1, 300) }]));
+    add(4, "function", legacy);
+    add(4, "cli", batchOf({ USD: money(rng, 2e3) }, [{ id: nextId(), date: day2(281), currency: "USD", amount: rng.int(1, 300) }]));
   }
   return cases;
 }
@@ -19522,7 +19594,7 @@ async function runOne(options, files, env, item2, timeoutMs) {
 
 // src/practice/submission.ts
 import { createHash as createHash18, randomBytes as randomBytes4 } from "node:crypto";
-import { lstat as lstat11, mkdir as mkdir14, readdir as readdir14, readFile as readFile15, realpath as realpath7, rename as rename5, rm as rm7, writeFile as writeFile8 } from "node:fs/promises";
+import { rm as rm6 } from "node:fs/promises";
 import { dirname as dirname12, isAbsolute as isAbsolute6, join as join40, relative as relative7, sep as sep2 } from "node:path";
 var hashOf2 = (body) => createHash18("sha256").update(body).digest("hex");
 function manifestFingerprint(files) {
@@ -19534,9 +19606,9 @@ function manifestFingerprint(files) {
 async function snapshotAllowed(workspace, allowed) {
   let root;
   try {
-    const top = await lstat11(workspace);
+    const top = await lstat(workspace);
     if (top.isSymbolicLink() || !top.isDirectory()) return { status: "special_file" };
-    root = await realpath7(workspace);
+    root = await realpath(workspace);
   } catch {
     return { status: "io_error" };
   }
@@ -19549,7 +19621,7 @@ async function snapshotAllowed(workspace, allowed) {
       const current = join40(workspace, ...parts.slice(0, depth));
       let info;
       try {
-        info = await lstat11(current);
+        info = await lstat(current);
       } catch (error) {
         if (error.code === "ENOENT") {
           missing = true;
@@ -19566,10 +19638,10 @@ async function snapshotAllowed(workspace, allowed) {
     }
     const full = join40(workspace, ...parts);
     try {
-      const real = await realpath7(full);
+      const real = await realpath(full);
       const inside2 = relative7(root, real);
       if (inside2 === "" || inside2 === ".." || inside2.startsWith(`..${sep2}`) || isAbsolute6(inside2)) return { status: "outside_workspace" };
-      const body = await readFile15(full);
+      const body = await readFile(full);
       entries.push({ entry: { path, size: body.length, sha256: hashOf2(body) }, body });
     } catch {
       return { status: "io_error" };
@@ -19586,8 +19658,8 @@ async function freezeSubmission(options) {
   try {
     for (const { entry, body } of first.entries) {
       if (body === null) continue;
-      await mkdir14(dirname12(join40(staging, "files", entry.path)), { recursive: true });
-      await writeFile8(join40(staging, "files", entry.path), body);
+      await mkdir(dirname12(join40(staging, "files", entry.path)), { recursive: true });
+      await writeFile(join40(staging, "files", entry.path), body);
     }
     await options.afterCopy?.();
     const second = await snapshotAllowed(options.workspace, options.allowed);
@@ -19596,35 +19668,36 @@ async function freezeSubmission(options) {
     if (!sameEntries(firstList, second.entries.map((item2) => item2.entry))) return { status: "unmeasured", reason: "changed_during_freeze" };
     for (const entry of firstList) {
       if (entry.sha256 === null) continue;
-      const copied = await readFile15(join40(staging, "files", entry.path));
+      const copied = await readFile(join40(staging, "files", entry.path));
       if (copied.length !== entry.size || hashOf2(copied) !== entry.sha256) return { status: "unmeasured", reason: "copy_mismatch" };
     }
     const manifest = { files: firstList, fingerprint: manifestFingerprint(firstList) };
-    await mkdir14(staging, { recursive: true });
-    await writeFile8(join40(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
+    await mkdir(staging, { recursive: true });
+    await writeFile(join40(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
 `);
-    await mkdir14(dirname12(options.dest), { recursive: true });
-    await rename5(staging, options.dest);
+    await mkdir(dirname12(options.dest), { recursive: true });
+    await rename(staging, options.dest);
     return { status: "frozen", dir: options.dest, manifest };
   } catch {
     return { status: "unmeasured", reason: "io_error" };
   } finally {
-    await rm7(staging, { recursive: true, force: true }).catch(() => void 0);
+    await rm6(staging, { recursive: true, force: true }).catch(() => void 0);
   }
 }
 async function readFrozen(dir, expected) {
   try {
-    const top = await lstat11(dir);
+    const top = await lstat(dir);
     if (top.isSymbolicLink() || !top.isDirectory()) return null;
-    const manifestInfo = await lstat11(join40(dir, "manifest.json"));
+    const manifestInfo = await lstat(join40(dir, "manifest.json"));
     if (manifestInfo.isSymbolicLink() || !manifestInfo.isFile() || manifestInfo.nlink > 1) return null;
     try {
-      const filesInfo = await lstat11(join40(dir, "files"));
+      const filesInfo = await lstat(join40(dir, "files"));
       if (filesInfo.isSymbolicLink() || !filesInfo.isDirectory()) return null;
     } catch (error) {
+      if (isHeldError(error)) throw error;
       if (error.code !== "ENOENT") return null;
     }
-    const manifest = JSON.parse(await readFile15(join40(dir, "manifest.json"), "utf8"));
+    const manifest = JSON.parse(await readFile(join40(dir, "manifest.json"), "utf8"));
     if (!Array.isArray(manifest.files) || manifestFingerprint(manifest.files) !== manifest.fingerprint || manifest.fingerprint !== expected.fingerprint) return null;
     const listed = manifest.files.map((entry) => entry.path);
     if (JSON.stringify(listed) !== JSON.stringify([...expected.allowed].sort())) return null;
@@ -19640,7 +19713,8 @@ async function readFrozen(dir, expected) {
       files[entry.path] = body;
     }
     return { manifest, files };
-  } catch {
+  } catch (error) {
+    if (isHeldError(error)) throw error;
     return null;
   }
 }
@@ -19649,20 +19723,21 @@ async function readTree(root) {
   const walk = async (relativePath) => {
     let names2;
     try {
-      names2 = await readdir14(join40(root, relativePath));
+      names2 = await readdir(join40(root, relativePath));
     } catch (error) {
+      if (isHeldError(error)) throw error;
       return relativePath === "" && error.code === "ENOENT";
     }
     for (const name of names2) {
       const path = relativePath === "" ? name : `${relativePath}/${name}`;
-      const info = await lstat11(join40(root, path));
+      const info = await lstat(join40(root, path));
       if (info.isSymbolicLink()) return false;
       if (info.isDirectory()) {
         if (!await walk(path)) return false;
         continue;
       }
       if (!info.isFile() || info.nlink > 1) return false;
-      out[path] = await readFile15(join40(root, path));
+      out[path] = await readFile(join40(root, path));
     }
     return true;
   };
@@ -19686,9 +19761,9 @@ var processExists = (pid) => {
 };
 async function deskOpen(root, marker2) {
   try {
-    const mark = JSON.parse(await readFile16(join41(root, MARKER_DIR, DESK_FILE), "utf8"));
+    const mark = JSON.parse(await readFile(join41(root, MARKER_DIR, DESK_FILE), "utf8"));
     if (mark?.open !== true || mark.itemToken !== marker2.itemToken || typeof mark.pid !== "number" || typeof mark.root !== "string") return false;
-    if (!samePath(await realpath8(root), mark.root)) return false;
+    if (!samePath(await realpath(root), mark.root)) return false;
     return processExists(mark.pid);
   } catch {
     return false;
@@ -19700,8 +19775,8 @@ var PUBLIC_RUN_MS = 6e4;
 var PUBLIC_CASE_MS = 1e4;
 var writeAtomic = async (path, text) => {
   const temporary = `${path}.${randomBytes5(4).toString("hex")}.tmp`;
-  await writeFile9(temporary, text);
-  await rename6(temporary, path);
+  await writeFile(temporary, text);
+  await rename(temporary, path);
 };
 var isMarker = (value) => {
   const marker2 = value;
@@ -19711,7 +19786,7 @@ async function findMarker(cwd) {
   let current = cwd;
   for (; ; ) {
     try {
-      const value = JSON.parse(await readFile16(join41(current, MARKER_DIR, "item.json"), "utf8"));
+      const value = JSON.parse(await readFile(join41(current, MARKER_DIR, "item.json"), "utf8"));
       if (isMarker(value)) return { root: current, marker: value };
       return null;
     } catch {
@@ -19726,7 +19801,7 @@ async function requestPublic(options) {
   if (found === null || !await deskOpen(found.root, found.marker)) return { status: "not_in_exam" };
   const requestId = randomBytes5(8).toString("hex");
   const requests = join41(found.root, MARKER_DIR, REQUESTS_DIR);
-  await mkdir15(requests, { recursive: true });
+  await mkdir(requests, { recursive: true });
   const body = { examId: found.marker.examId, item: found.marker.item, itemToken: found.marker.itemToken, requestId, at: (/* @__PURE__ */ new Date()).toISOString() };
   await writeAtomic(join41(requests, `${requestId}.json`), `${JSON.stringify(body)}
 `);
@@ -19734,7 +19809,7 @@ async function requestPublic(options) {
   const responsePath = join41(found.root, MARKER_DIR, RESPONSES_DIR, `${requestId}.json`);
   for (; ; ) {
     try {
-      const response = JSON.parse(await readFile16(responsePath, "utf8"));
+      const response = JSON.parse(await readFile(responsePath, "utf8"));
       if (response.requestId === requestId) return { status: "answered", response };
     } catch {
     }
@@ -19762,8 +19837,9 @@ async function readLedger(path, expect) {
   const empty = { complete: false, opened: false, closed: false, starts: 0, receipts: [], interrupted: 0, damaged: false, lastEndedSeq: null, lastInterruptedSeq: null };
   let text;
   try {
-    text = await readFile16(path, "utf8");
-  } catch {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if (isHeldError(error)) throw error;
     return empty;
   }
   const state = { ...empty, receipts: [] };
@@ -19894,25 +19970,26 @@ var PublicDesk = class {
   ready;
   /** 끊겼다 다시 연 창구면 장부에서 처리한 요청·순번·영수증과 닫힘을 되살리고, 처음이면 열림을 적는다 */
   async restore() {
-    await mkdir15(dirname13(this.options.ledgerPath), { recursive: true });
+    await mkdir(dirname13(this.options.ledgerPath), { recursive: true });
     const marker2 = this.options.marker;
     const state = await readLedger(this.options.ledgerPath, { examId: marker2.examId, item: marker2.item });
     if (!state.opened && !state.damaged) {
-      let exists3 = true;
-      try {
-        await readFile16(this.options.ledgerPath);
-      } catch {
-        exists3 = false;
-      }
+      const exists3 = await readFile(this.options.ledgerPath).then(
+        () => true,
+        (error) => {
+          if (isHeldError(error)) throw error;
+          return false;
+        }
+      );
       if (!exists3) {
         const open9 = { kind: "open", examId: marker2.examId, item: marker2.item, suiteVersion: SUITE_VERSION, at: (/* @__PURE__ */ new Date()).toISOString() };
-        await appendFile2(this.options.ledgerPath, `${JSON.stringify(open9)}
+        await appendFile(this.options.ledgerPath, `${JSON.stringify(open9)}
 `);
         return;
       }
     }
     if (!state.opened || state.damaged || state.closed) this.open = false;
-    const text = await readFile16(this.options.ledgerPath, "utf8");
+    const text = await readFile(this.options.ledgerPath, "utf8");
     for (const raw of text.split("\n")) {
       try {
         const line = JSON.parse(raw);
@@ -19930,7 +20007,7 @@ var PublicDesk = class {
   }
   async respond(response) {
     try {
-      await mkdir15(this.dir(RESPONSES_DIR), { recursive: true });
+      await mkdir(this.dir(RESPONSES_DIR), { recursive: true });
       await writeAtomic(join41(this.dir(RESPONSES_DIR), `${response.requestId}.json`), `${JSON.stringify(response)}
 `);
     } catch {
@@ -19948,14 +20025,14 @@ var PublicDesk = class {
     await this.ready;
     for (const receipt of this.ends.values()) {
       try {
-        await readFile16(join41(this.dir(RESPONSES_DIR), `${receipt.requestId}.json`));
+        await readFile(join41(this.dir(RESPONSES_DIR), `${receipt.requestId}.json`));
       } catch {
         await this.respond(responseOf(receipt));
       }
     }
     let names2;
     try {
-      names2 = (await readdir15(this.dir(REQUESTS_DIR))).filter((name) => name.endsWith(".json")).sort();
+      names2 = (await readdir(this.dir(REQUESTS_DIR))).filter((name) => name.endsWith(".json")).sort();
     } catch {
       return 0;
     }
@@ -19965,9 +20042,9 @@ var PublicDesk = class {
       const requestId = name.slice(0, -".json".length);
       let request = null;
       try {
-        const value = JSON.parse(await readFile16(path, "utf8"));
+        const value = JSON.parse(await readFile(path, "utf8"));
         request = typeof value === "object" && value !== null ? value : null;
-        await rm8(path, { force: true });
+        await rm7(path, { force: true });
       } catch {
         continue;
       }
@@ -19997,11 +20074,11 @@ var PublicDesk = class {
     const seq = ++this.seq;
     const startedAt = (/* @__PURE__ */ new Date()).toISOString();
     const start = { kind: "start", seq, requestId, at: startedAt };
-    await appendFile2(this.options.ledgerPath, `${JSON.stringify(start)}
+    await appendFile(this.options.ledgerPath, `${JSON.stringify(start)}
 `);
     const base = { kind: "end", seq, requestId, examId: this.options.marker.examId, item: this.options.marker.item, suiteVersion: SUITE_VERSION, publicVersion: SUITE_VERSION, startedAt };
     const finishWith = async (end) => {
-      await appendFile2(this.options.ledgerPath, `${JSON.stringify(end)}
+      await appendFile(this.options.ledgerPath, `${JSON.stringify(end)}
 `);
       this.ends.set(requestId, end);
       return responseOf(end);
@@ -20060,11 +20137,11 @@ var PublicDesk = class {
   }
   /** 창구 열림 표시를 쓴다(닫으면 open이 거짓이다) */
   async writeMark(open9) {
-    const mark = { open: open9, itemToken: this.options.marker.itemToken, root: await realpath8(this.options.workspace), pid: process.pid };
-    await mkdir15(this.dir(""), { recursive: true });
+    const mark = { open: open9, itemToken: this.options.marker.itemToken, root: await realpath(this.options.workspace), pid: process.pid };
+    await mkdir(this.dir(""), { recursive: true });
     const temp = join41(this.dir(""), `${DESK_FILE}.${randomBytes5(4).toString("hex")}.tmp`);
-    await writeFile9(temp, JSON.stringify(mark));
-    await rename6(temp, join41(this.dir(""), DESK_FILE));
+    await writeFile(temp, JSON.stringify(mark));
+    await rename(temp, join41(this.dir(""), DESK_FILE));
   }
   /**
    * 새 요청을 닫는다. 들어오는 즉시 새 실행을 막고, 진행 중인 실행은 끝까지 기다린 뒤, 남은 요청에는 닫힘으로 답하고 장부에 닫힘을 적는다.
@@ -20084,20 +20161,18 @@ var PublicDesk = class {
     const state = await readLedger(this.options.ledgerPath, { examId: this.options.marker.examId, item: this.options.marker.item });
     if (state.opened && !state.closed) {
       const close = { kind: "close", at: (/* @__PURE__ */ new Date()).toISOString() };
-      await appendFile2(this.options.ledgerPath, `${JSON.stringify(close)}
+      await appendFile(this.options.ledgerPath, `${JSON.stringify(close)}
 `).catch(() => void 0);
     }
   }
 };
 
 // src/practice/retention.ts
-import { lstat as lstat14, readdir as readdir18, readFile as readFile19 } from "node:fs/promises";
 import { tmpdir as tmpdir7 } from "node:os";
 import { join as join44 } from "node:path";
 
 // src/practice/supervisor.ts
-import { createHash as createHash22, randomBytes as randomBytes6, randomUUID } from "node:crypto";
-import { lstat as lstat13, mkdir as mkdir17, readdir as readdir17, readFile as readFile18, realpath as realpath10, rm as rm9, rmdir as rmdir4 } from "node:fs/promises";
+import { createHash as createHash22, randomBytes as randomBytes7, randomUUID } from "node:crypto";
 import { tmpdir as tmpdir6 } from "node:os";
 import { basename as basename10, dirname as dirname15, join as join43 } from "node:path";
 
@@ -20214,8 +20289,7 @@ async function gradeItem(options) {
 }
 
 // src/practice/workspace.ts
-import { createHash as createHash21 } from "node:crypto";
-import { lstat as lstat12, mkdir as mkdir16, mkdtemp as mkdtemp4, readdir as readdir16, readFile as readFile17, realpath as realpath9, writeFile as writeFile10 } from "node:fs/promises";
+import { createHash as createHash21, randomBytes as randomBytes6 } from "node:crypto";
 import { tmpdir as tmpdir5 } from "node:os";
 import { dirname as dirname14, join as join42 } from "node:path";
 function gitSkeleton(platform = process.platform) {
@@ -20240,45 +20314,51 @@ function treeFingerprint(files) {
 async function readTree2(root, skip = () => false) {
   const out = {};
   const walk = async (relative8) => {
-    const names2 = (await readdir16(join42(root, relative8))).sort();
+    const names2 = (await readdir(join42(root, relative8))).sort();
     for (const name of names2) {
       const path = relative8 === "" ? name : `${relative8}/${name}`;
       if (skip(path)) continue;
-      const info = await lstat12(join42(root, path));
+      const info = await lstat(join42(root, path));
       if (info.isSymbolicLink()) return false;
       if (info.isDirectory()) {
         if (!await walk(path)) return false;
         continue;
       }
       if (!info.isFile()) return false;
-      out[path] = await readFile17(join42(root, path));
+      out[path] = await readFile(join42(root, path));
     }
     return true;
   };
   return await walk("") ? out : null;
 }
+async function workspacePlace(key, tmpRoot = tmpdir5()) {
+  const name = `aq-practice-${key}-${randomBytes6(8).toString("hex")}`;
+  return { dir: join42(tmpRoot, name), realDir: normalizePath(join42(await realpath(tmpRoot), name)) };
+}
 async function createWorkspace(options) {
-  const dir = await mkdtemp4(join42(options.tmpRoot ?? tmpdir5(), `aq-practice-${options.key}-`));
+  const dir = options.dir ?? (await workspacePlace(options.key, options.tmpRoot)).dir;
+  await mkdir(dir, { mode: 448 });
+  if (options.marker !== void 0) {
+    await mkdir(join42(dir, MARKER_DIR), { recursive: true });
+    await writeFile(join42(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}
+`);
+  }
   const skeleton = gitSkeleton();
   const files = { ...skeleton.files, ...buildStartTree(options.key, options.variant, options.publicCommand) };
-  for (const sub of skeleton.dirs) await mkdir16(join42(dir, sub), { recursive: true });
+  for (const sub of skeleton.dirs) await mkdir(join42(dir, sub), { recursive: true });
   for (const [path, body] of Object.entries(files)) {
-    await mkdir16(dirname14(join42(dir, path)), { recursive: true });
-    await writeFile10(join42(dir, path), body);
-  }
-  if (options.marker !== void 0) {
-    await mkdir16(join42(dir, MARKER_DIR), { recursive: true });
-    await writeFile10(join42(dir, MARKER_DIR, "item.json"), `${JSON.stringify(options.marker, null, 2)}
-`);
+    await mkdir(dirname14(join42(dir, path)), { recursive: true });
+    await writeFile(join42(dir, path), body);
   }
   const expected = treeFingerprint(files);
   const read = await readTree2(dir, (path) => path === MARKER_DIR);
   if (read === null || treeFingerprint(read) !== expected) throw new Error("workspace content mismatch");
-  const realDir = normalizePath(await realpath9(dir));
+  const realDir = normalizePath(await realpath(dir));
   return { dir, realDir, fingerprint: expected };
 }
 
 // src/practice/supervisor.ts
+var WAIT_MS = 3e4;
 var resultPath = (stateDir2, examId) => join43(examDir(stateDir2, examId), "result.json");
 var roundTag = (round) => round === 1 ? "" : `-r${round}`;
 var ledgerPath = (stateDir2, examId, key, round = 1) => join43(examDir(stateDir2, examId), `receipts-${key}${roundTag(round)}.jsonl`);
@@ -20302,7 +20382,7 @@ function defaultRolloutBytes(env, homedir2, tool) {
     try {
       const file = tool === "claude-code" ? (await listClaudeFiles(claudeHome(env, homedir2), null)).files.find((entry) => entry.kind === "main" && entry.sessionId === threadId) : (await listCodexFiles(codexHome(env, homedir2), null)).files.find((entry) => entry.recordId === threadId && !entry.compressed);
       if (file === void 0) return null;
-      const body = await readFile18(file.path);
+      const body = await readFile(file.path);
       return { bytes: body.length, digest: createHash22("sha256").update(body).digest("hex") };
     } catch {
       return null;
@@ -20311,18 +20391,19 @@ function defaultRolloutBytes(env, homedir2, tool) {
 }
 var exists = async (path) => {
   try {
-    await lstat13(path);
+    await lstat(path);
     return true;
-  } catch {
+  } catch (error) {
+    if (isHeldError(error)) throw error;
     return false;
   }
 };
 var wasLaunched = (item2) => Boolean(item2.launchedAt || item2.deliveredAt || item2.threadId) || typeof item2.writerPid === "number" || item2.phase !== "registered" && item2.phase !== "pending";
 async function cancelAsked(deps, plan) {
-  if ((await loadExam(deps.stateDir, deps.examId))?.cancelRequestedAt) return true;
+  if (settled2(await readExam(deps.stateDir, deps.examId))?.cancelRequestedAt) return true;
   const groupId = plan.conditions.groupId;
   if (groupId === void 0) return false;
-  const group = await loadGroup(deps.stateDir, groupId).catch(() => null);
+  const group = await loadGroup(deps.stateDir, groupId);
   return group?.rows.some((row) => row.planId === plan.planId && row.status === "cancelled") ?? false;
 }
 var writerGone = (item2) => {
@@ -20338,12 +20419,11 @@ var writerMayRemain = (item2) => {
   return !writerGone(item2);
 };
 async function isMarked(dir, record) {
-  try {
-    const marker2 = JSON.parse(await readFile18(join43(dir, MARKER_DIR, "item.json"), "utf8"));
-    return marker2.examId === record.examId && marker2.item === record.key && marker2.itemToken === record.itemToken;
-  } catch {
-    return false;
-  }
+  const marker2 = await readRecord(join43(dir, MARKER_DIR, "item.json"), (value) => {
+    const mark = value;
+    return mark.examId === record.examId && mark.item === record.key && mark.itemToken === record.itemToken;
+  });
+  return settled2(marker2) !== null;
 }
 async function removeWorkspace(record, root, options = {}) {
   const path = record.workspace;
@@ -20352,29 +20432,32 @@ async function removeWorkspace(record, root, options = {}) {
   let real;
   let realRoot;
   try {
-    const info = await lstat13(path);
+    const info = await lstat(path);
     if (info.isSymbolicLink() || !info.isDirectory()) return;
-    real = await realpath10(path);
-    realRoot = await realpath10(root);
-  } catch {
+    real = await realpath(path);
+    realRoot = await realpath(root);
+  } catch (error) {
+    if (options.expired && !["ENOENT", "ENOTDIR"].includes(error.code ?? "")) throw error;
     return;
   }
   if (normalizePath(dirname15(real)) !== normalizePath(realRoot) || !basename10(real).startsWith(`aq-practice-${record.key}-`)) return;
   try {
-    const names2 = await readdir17(real);
-    if (names2.length > 0 && !await isMarked(real, record)) return;
-    for (const name of names2) if (name !== MARKER_DIR) await rm9(join43(real, name), { recursive: true, force: true });
-    await rm9(join43(real, MARKER_DIR), { recursive: true, force: true });
-    await rmdir4(real);
+    const names2 = await readdir(real);
+    if (names2.some((name) => name !== MARKER_DIR) && !await isMarked(real, record)) return;
+    await waitingUpTo(HELD_WAIT_MS, async () => {
+      for (const name of names2) if (name !== MARKER_DIR) await rm(join43(real, name), { recursive: true, force: true });
+      await rm(join43(real, MARKER_DIR), { recursive: true, force: true });
+      await rmdir(real);
+    });
   } catch (error) {
     if (options.expired) throw error;
   }
 }
 var isFinal = (phase) => phase === "frozen" || phase === "graded" || phase === "cancelled" || phase === "unmeasured" || phase === "unknown";
 async function deliveryTraces(deps, key, round) {
-  const origins = await readOrigins(deps.stateDir);
-  if (origins.broken.includes(deps.examId)) return true;
-  const entry = origins.records.find((record) => record.examId === deps.examId)?.entries.find((item2) => item2.item === key && (item2.round ?? 1) === round);
+  const origin = await readOrigin(deps.stateDir, deps.examId);
+  const entry = settled2(origin)?.entries.find((item2) => item2.item === key && (item2.round ?? 1) === round);
+  if (origin.status === "broken") return true;
   if (entry !== void 0 && (entry.threadId !== null || entry.endedAt !== null)) return true;
   return await exists(frozenPath(deps.stateDir, deps.examId, key, round)) || await exists(ledgerPath(deps.stateDir, deps.examId, key, round));
 }
@@ -20382,18 +20465,22 @@ async function cleanupFinished(deps, root, owned) {
   await owned();
   const items = await loadItems(deps.stateDir, deps.examId);
   for (const record of items) await removeWorkspace(record, root);
-  await rm9(join43(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true, force: true }).catch(() => void 0);
+  await waitingUpTo(HELD_WAIT_MS, () => rm(join43(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true, force: true })).catch(() => void 0);
 }
 async function reportProgress(deps) {
   try {
-    await deps.onProgress?.();
+    await waitingUpTo(HELD_WAIT_MS, async () => deps.onProgress?.());
   } catch {
   }
 }
-async function superviseExam(deps) {
+function superviseExam(deps) {
+  return waitingUpTo(deps.waitMs ?? WAIT_MS, () => supervise(deps));
+}
+async function supervise(deps) {
   const now = deps.now ?? Date.now;
   const iso3 = () => new Date(now()).toISOString();
-  if (await loadExam(deps.stateDir, deps.examId) === null) return { status: "missing" };
+  const first = await readExam(deps.stateDir, deps.examId);
+  if (first.status !== "ok") return { status: first.status === "broken" && first.code !== DAMAGED ? "storage_error" : "missing" };
   const lock = await takeFileLock(join43(examDir(deps.stateDir, deps.examId), "supervisor.lock"), { waitMs: 0 });
   if (lock === null) return { status: "busy" };
   const owned = async () => {
@@ -20405,17 +20492,19 @@ async function superviseExam(deps) {
   };
   const root = deps.tmpRoot ?? tmpdir6();
   try {
-    const exam = await loadExam(deps.stateDir, deps.examId);
+    const exam = settled2(await readExam(deps.stateDir, deps.examId));
     if (exam === null) return { status: "missing" };
     if (exam.phase === "done" || exam.phase === "cancelled" || exam.phase === "unmeasured") {
       await cleanupFinished(deps, root, owned);
       return { status: "finished" };
     }
-    const plan = await loadPlan(deps.stateDir, exam.planId);
+    const plan = settled2(await readPlan(deps.stateDir, exam.planId));
     if (plan === null || plan.fingerprint !== exam.planFingerprint) return { status: "broken" };
     const lang = plan.conditions.lang;
     const rounds = Array.from({ length: Math.max(1, Math.min(plan.conditions.runs, 2)) }, (_, index) => index + 1);
-    let result = await loadResult(deps.stateDir, deps.examId);
+    const saved = await readResult(deps.stateDir, deps.examId);
+    if (saved.status === "broken" && saved.code !== DAMAGED) return { status: "storage_error" };
+    let result = saved.status === "ok" ? saved.value : null;
     if (result === null) {
       await owned();
       if (await updateExam(deps.stateDir, deps.examId, (current) => ({ ...current, phase: current.phase === "reserved" ? "running" : current.phase })) === null) return { status: "storage_error" };
@@ -20424,8 +20513,9 @@ async function superviseExam(deps) {
       for (const round of rounds) {
         for (const key of ITEM_KEYS) {
           const slot = await readItemSlot(deps.stateDir, deps.examId, key, round);
-          if (slot.status === "ok" && isFinal(slot.item.phase)) {
-            if (!writerGone(slot.item)) stop ??= "writer_remains";
+          if (slot.status === "broken" && slot.code !== DAMAGED) return { status: "storage_error" };
+          if (slot.status === "ok" && isFinal(slot.value.phase)) {
+            if (!writerGone(slot.value)) stop ??= "writer_remains";
             continue;
           }
           if (slot.status === "broken") {
@@ -20433,24 +20523,24 @@ async function superviseExam(deps) {
             stop ??= "writer_remains";
             continue;
           }
-          const launched = slot.status === "ok" && wasLaunched(slot.item);
-          if (launched) {
-            const unknown = { ...slot.item, phase: "unknown", reason: "interrupted", updatedAt: iso3() };
+          if (slot.status === "ok" && wasLaunched(slot.value)) {
+            const unknown = { ...slot.value, phase: "unknown", reason: "interrupted", updatedAt: iso3() };
             await save(unknown);
             if (writerGone(unknown)) await removeWorkspace(unknown, root);
             else stop ??= "writer_remains";
             continue;
           }
           if (await deliveryTraces(deps, key, round)) {
-            await save({ ...slot.status === "ok" ? slot.item : { examId: deps.examId, key, round }, phase: "unknown", reason: "record_missing", updatedAt: iso3() });
+            await save({ ...slot.status === "ok" ? slot.value : { examId: deps.examId, key, round }, phase: "unknown", reason: "record_missing", updatedAt: iso3() });
             stop ??= "writer_remains";
             continue;
           }
-          if (slot.status === "ok") await removeWorkspace(slot.item, root);
+          if (slot.status === "ok") await removeWorkspace(slot.value, root);
           if (stop === null && await deps.currentFingerprint() !== exam.planFingerprint) stop = "conditions_changed";
           if (stop === null && await cancelAsked(deps, plan)) stop = "cancelled";
           if (stop !== null) {
-            await save({ examId: deps.examId, key, round, phase: stop === "cancelled" ? "cancelled" : "unmeasured", reason: stop, updatedAt: iso3() });
+            const place = slot.status === "ok" ? { workspace: slot.value.workspace, itemToken: slot.value.itemToken } : {};
+            await save({ examId: deps.examId, key, round, phase: stop === "cancelled" ? "cancelled" : "unmeasured", reason: stop, updatedAt: iso3(), ...place });
             continue;
           }
           const outcome2 = await runItem(deps, plan, exam.planFingerprint, key, round, variantOf(deps.examId, lang, round), root, iso3, owned);
@@ -20476,22 +20566,24 @@ async function superviseExam(deps) {
     return { status: outcome, result };
   } catch (error) {
     if (error instanceof SupervisorLost) return { status: "lost" };
+    if (error instanceof RecordUnread || isHeldError(error)) return { status: "storage_error" };
     throw error;
   } finally {
     await lock.release();
   }
 }
 async function gradeRound(deps, plan, rounds, root, iso3, owned) {
-  const before = await loadItems(deps.stateDir, deps.examId);
-  const writerRemains = before.some((item2) => !writerGone(item2));
+  const before = await readItems(deps.stateDir, deps.examId);
+  if (before.unread !== null) return null;
+  const writerRemains = before.items.some((item2) => !writerGone(item2));
   const stored = await loadExam(deps.stateDir, deps.examId);
-  const seed = writerRemains || stored?.hiddenSeed ? null : (deps.makeSeed ?? (() => randomBytes6(16).toString("hex")))();
+  const seed = writerRemains || stored?.hiddenSeed ? null : (deps.makeSeed ?? (() => randomBytes7(16).toString("hex")))();
   await owned();
   const current = await updateExam(deps.stateDir, deps.examId, (exam) => ({ ...exam, phase: "grading", hiddenSeed: exam.hiddenSeed ?? seed }));
   if (current === null || !writerRemains && !current.hiddenSeed) return null;
   await reportProgress(deps);
   const hiddenSeed = current.hiddenSeed ?? null;
-  const items = await loadItems(deps.stateDir, deps.examId);
+  const { items } = before;
   const lang = plan.conditions.lang;
   const grader = deps.grader ?? { prepare: prepareHidden, grade: gradeItem };
   const resultItems = [];
@@ -20565,11 +20657,10 @@ async function openGate(deps, expected) {
 }
 async function runItem(deps, plan, expected, key, round, variant, root, iso3, owned) {
   const spec = SUITE[key];
-  const itemToken = randomBytes6(12).toString("hex");
+  const itemToken = randomBytes7(12).toString("hex");
   const marker2 = `aq-exam-${itemToken}`;
   await owned();
-  const workspace = await createWorkspace({ key, variant, publicCommand: deps.publicCommand, marker: { examId: deps.examId, item: key, itemToken }, tmpRoot: root });
-  await owned();
+  const workspace = await workspacePlace(key, root);
   const tool = plan.conditions.tool;
   const sessionId = tool === "claude-code" ? randomUUID() : null;
   const usageBefore = tool === "claude-code" ? await (deps.usageSnapshot ?? (() => readUsageSnapshot(deps.env, deps.homedir)))() : void 0;
@@ -20587,6 +20678,7 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
   };
   await persist(record);
   const registered = record;
+  await createWorkspace({ key, variant, publicCommand: deps.publicCommand, marker: { examId: deps.examId, item: key, itemToken }, dir: workspace.dir });
   await deps.crashAt?.("registered", key);
   await reportProgress(deps);
   const gate = await openGate(deps, expected);
@@ -20622,6 +20714,7 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
   const solveMs = deps.budgets?.solveMs?.[key] ?? BUDGETS.solveMs[key];
   let timedOut = false;
   let prepareExpired = false;
+  let cancelSeen = false;
   let solveTimer = null;
   const prepareTimer = setTimeout(() => {
     prepareExpired = true;
@@ -20629,7 +20722,9 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
   }, prepareMs);
   const cancelPoll = setInterval(() => {
     void cancelAsked(deps, plan).then((asked) => {
-      if (asked) abort.abort();
+      if (!asked) return;
+      cancelSeen = true;
+      abort.abort();
     }).catch(() => void 0);
   }, deps.cancelPollMs ?? 1e3);
   let threadId = null;
@@ -20675,7 +20770,7 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
   await Promise.all(writes);
   await deps.crashAt?.("delivered", key);
   await owned();
-  const cancelled = await cancelAsked(deps, plan) && !timedOut;
+  const cancelled = await cancelAsked(deps, plan).catch(() => cancelSeen) && !timedOut;
   const runSummary = { outcome: timedOut ? "timeout" : run2.managed.outcome, exitCode: run2.managed.exit?.code ?? null, usage: run2.usage, brokenLines: run2.brokenLines, outputIncomplete: run2.managed.outputIncomplete, unreaped: run2.managed.unreaped, exited: run2.managed.exit !== null && !run2.managed.unreaped, ...tool === "claude-code" ? { inputBasis: "total" } : {} };
   const end = threadId === null ? null : await (deps.rolloutBytes ?? defaultRolloutBytes(deps.env, deps.homedir, tool))(threadId);
   await owned();
@@ -20702,7 +20797,7 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
     return run2.failed === "permission_mode_mismatch" ? "permission_mode_mismatch" : "unmeasured";
   }
   await owned();
-  await mkdir17(join43(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });
+  await mkdir(join43(examDir(deps.stateDir, deps.examId), "frozen"), { recursive: true });
   const frozen = await freezeSubmission({ workspace: workspace.dir, allowed: spec.allowedFiles, writerExited, dest: frozenPath(deps.stateDir, deps.examId, key, round), afterCopy: owned });
   if (frozen.status !== "frozen") {
     await persist({ ...record, phase: "unmeasured", reason: frozen.reason, updatedAt: iso3(), run: runSummary });
@@ -20713,8 +20808,9 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
   return "frozen";
 }
 async function sweepExpiredWorkspaces(stateDir2, examId, root) {
-  let blocked = null;
-  for (const record of await loadItems(stateDir2, examId)) await removeWorkspace(record, root, { expired: true }).catch((error) => blocked ??= error);
+  const { items, unread: unread4 } = await readItems(stateDir2, examId);
+  let blocked = unread4 === null ? null : new RecordUnread(unread4);
+  for (const record of items) await removeWorkspace(record, root, { expired: true }).catch((error) => blocked ??= error);
   return blocked;
 }
 var evidencePath = (stateDir2, examId) => join43(examDir(stateDir2, examId), "writers.json");
@@ -20723,24 +20819,24 @@ var isEvidence = (value) => {
   return typeof entry === "object" && entry !== null && ITEM_KEYS.includes(entry.key) && Number.isInteger(entry.round) && (entry.pid === null || Number.isInteger(entry.pid) && entry.pid > 0) && typeof entry.exited === "boolean" && typeof entry.unverified === "boolean";
 };
 async function writerEvidence(stateDir2, examId) {
-  try {
-    const kept = JSON.parse(await readFile18(evidencePath(stateDir2, examId), "utf8"));
-    return kept?.examId === examId && Array.isArray(kept.evidence) && kept.evidence.every(isEvidence) ? kept.evidence : null;
-  } catch (error) {
-    if (error.code !== "ENOENT") return null;
-  }
-  const exam = await loadExam(stateDir2, examId);
+  const kept = await readRecord(evidencePath(stateDir2, examId), (value) => {
+    const file = value;
+    return file.examId === examId && Array.isArray(file.evidence) && file.evidence.every(isEvidence);
+  });
+  if (kept.status !== "missing") return settled2(kept)?.evidence ?? null;
+  const exam = settled2(await readExam(stateDir2, examId));
   if (exam === null) return null;
   const plan = await loadPlan(stateDir2, exam.planId);
   const rounds = Math.max(1, Math.min(plan?.conditions.runs ?? 2, 2));
   const evidence = [];
   for (let round = 1; round <= rounds; round++) {
     for (const key of ITEM_KEYS) {
-      const slot = await readItemSlot(stateDir2, examId, key, round);
-      if (slot.status === "broken") return null;
-      if (slot.status !== "ok" || !writerMayRemain(slot.item)) continue;
-      const pid = slot.item.writerPid;
-      evidence.push({ key, round, pid: typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null, exited: slot.item.run?.exited === true, unverified: slot.item.writerUnverified === true });
+      const read = await readItemSlot(stateDir2, examId, key, round);
+      const item2 = settled2(read);
+      if (read.status === "broken") return null;
+      if (item2 === null || !writerMayRemain(item2)) continue;
+      const pid = item2.writerPid;
+      evidence.push({ key, round, pid: typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null, exited: item2.run?.exited === true, unverified: item2.writerUnverified === true });
     }
   }
   return evidence;
@@ -20751,7 +20847,7 @@ async function keepWriterEvidence(stateDir2, examId) {
 `);
 }
 async function writersState(stateDir2, examId) {
-  const evidence = await writerEvidence(stateDir2, examId);
+  const evidence = await writerEvidence(stateDir2, examId).catch(() => null);
   if (evidence === null) return "running";
   let children = false;
   for (const entry of evidence) {
@@ -20761,7 +20857,10 @@ async function writersState(stateDir2, examId) {
   return children ? "children_unverified" : "settled";
 }
 async function requestCancel(stateDir2, examId, at) {
-  if (await loadExam(stateDir2, examId) === null) return "missing";
+  if (settled2(await readExam(stateDir2, examId)) === null) {
+    const closed = await cancelReservation(stateDir2, examId, at);
+    return closed === "locked" ? "busy" : closed;
+  }
   let late = false;
   const updated = await updateExam(stateDir2, examId, (current) => {
     if (current.phase === "grading" || current.phase === "done" || current.phase === "cancelled" || current.phase === "unmeasured") {
@@ -20790,26 +20889,15 @@ function isResultFile(value, examId) {
     return typeof item2?.key === "string" && typeof item2.round === "number" && typeof item2.score === "object" && item2.score !== null && typeof item2.score.state === "string" && typeof evidence === "object" && evidence !== null && Array.isArray(evidence.cases) && Array.isArray(evidence.regression) && Array.isArray(evidence.publicOriginal) && Array.isArray(evidence.requiredReasons) && typeof evidence.publicEvidence === "string" && typeof report === "object" && report !== null && typeof report.present === "boolean" && Array.isArray(report.reasons);
   });
 }
-async function loadResult(stateDir2, examId) {
-  try {
-    const value = JSON.parse(await readFile18(resultPath(stateDir2, examId), "utf8"));
-    return isResultFile(value, examId) ? value : null;
-  } catch {
-    return null;
-  }
-}
+var readResult = (stateDir2, examId) => readRecord(resultPath(stateDir2, examId), (value) => isResultFile(value, examId));
 
 // src/practice/retention.ts
 var summaryPath = (stateDir2, examId) => join44(examDir(stateDir2, examId), "summary.json");
-async function loadSummary(stateDir2, examId) {
-  if (!isPracticeId(examId)) return null;
-  try {
-    const value = JSON.parse(await readFile19(summaryPath(stateDir2, examId), "utf8"));
-    return value?.examId === examId ? summaryFields(examId, value) : null;
-  } catch {
-    return null;
-  }
+async function readSummary(stateDir2, examId) {
+  const read = await readRecord(summaryPath(stateDir2, examId), (value) => value.examId === examId && summaryFields(examId, value) !== null);
+  return read.status === "ok" ? { status: "ok", value: summaryFields(examId, read.value) } : read;
 }
+var loadSummary = async (stateDir2, examId) => settled2(await readSummary(stateDir2, examId));
 var endedAt = (exam) => {
   if (ACTIVE_EXAM_PHASES.includes(exam.phase)) return null;
   const at = Date.parse(exam.finishedAt ?? exam.createdAt);
@@ -20822,55 +20910,80 @@ function retentionOf(exam, nowMs) {
 }
 var SUMMARY_FILES = ["exam.json", "summary.json", "writers.json"];
 async function summaryOf(stateDir2, exam) {
-  const result = await loadResult(stateDir2, exam.examId);
-  const tool = result?.examinee ?? (await loadPlan(stateDir2, exam.planId))?.conditions.tool ?? "codex";
+  const result = settled2(await readResult(stateDir2, exam.examId));
+  const tool = result?.examinee ?? settled2(await readPlan(stateDir2, exam.planId))?.conditions.tool ?? "codex";
   return summaryFields(exam.examId, { finishedAt: exam.finishedAt ?? exam.createdAt, tool, outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null });
 }
 var exists2 = async (path) => {
   try {
-    await lstat14(path);
+    await lstat(path);
     return true;
   } catch {
     return false;
   }
 };
-var RECORD_OF = { exams: "exam.json", groups: "group.json" };
-var add = (total, size) => {
-  total.files += size.files;
-  total.bytes += size.bytes;
-  total.links += size.links;
-};
-async function removeInside(path, keep, boundary, swept = null) {
-  const total = { files: 0, bytes: 0, links: 0 };
-  let blocked = swept;
-  for (const name of await readdir18(path)) {
-    if (keep.includes(name) || swept !== null && name === "items") continue;
+var Eraser = class {
+  constructor(boundary) {
+    this.boundary = boundary;
+  }
+  boundary;
+  total = { files: 0, bytes: 0, links: 0 };
+  blocked = null;
+  /** 지웠으면 참, 막혔으면 거짓이다 */
+  async remove(path) {
     try {
-      add(total, await removeTree(join44(path, name), boundary));
+      const size = await removeTree(path, this.boundary);
+      this.total.files += size.files;
+      this.total.bytes += size.bytes;
+      this.total.links += size.links;
+      return true;
     } catch (error) {
-      blocked ??= error;
+      this.blocked ??= error;
+      return false;
     }
   }
-  if (blocked !== null) throw blocked;
-  return total;
+  /** 폴더 안에서 남길 것(keep) 밖의 것을 지운다. 다 지웠으면 참이다. 폴더가 아닌 것(없는 것, 링크)의 안은 보지 않는다 */
+  async inside(path, keep) {
+    let clear = true;
+    try {
+      if (!await exists2(path) || !(await lstat(path)).isDirectory()) return true;
+      for (const name of await readdir(path)) if (!keep.includes(name)) clear = await this.remove(join44(path, name)) && clear;
+    } catch (error) {
+      this.blocked ??= error;
+      return false;
+    }
+    return clear;
+  }
+  /** 막힌 것이 있었으면 그 오류를 낸다 */
+  check() {
+    if (this.blocked !== null) throw this.blocked;
+  }
+};
+var supervisorLock = (stateDir2, examId) => join44(examDir(stateDir2, examId), "supervisor.lock");
+async function eraseInside(eraser, stateDir2, examId, tmpRoot) {
+  const swept = await sweepExpiredWorkspaces(stateDir2, examId, tmpRoot);
+  eraser.blocked ??= swept;
+  return await eraser.inside(examDir(stateDir2, examId), swept === null ? ["exam.json"] : ["exam.json", "items"]) && swept === null;
 }
-async function removeRecord(path, record, boundary, options = {}) {
-  const total = (await lstat14(path)).isDirectory() ? await removeInside(path, [record], boundary, options.swept) : { files: 0, bytes: 0, links: 0 };
-  for (const target of [...options.also ?? [], path]) add(total, await removeTree(target, boundary));
-  return total;
+async function takeLocks(stateDir2) {
+  const order = await takeReportLock(stateDir2);
+  if (order === null) return null;
+  let lock = null;
+  try {
+    lock = await takePracticeLock(stateDir2);
+  } finally {
+    if (lock === null) await order.release();
+  }
+  return lock === null ? null : { order, lock };
 }
 async function prunePractice(stateDir2, nowMs, options = {}) {
   const report = { status: "ok", detailsRemoved: [], examsRemoved: [], plansRemoved: 0, failed: [] };
   if (!await exists2(practiceDir(stateDir2))) return report;
-  const info = await lstat14(practiceDir(stateDir2));
+  const info = await lstat(practiceDir(stateDir2));
   if (info.isSymbolicLink() || !info.isDirectory()) return { ...report, status: "link" };
-  const order = await takeReportLock(stateDir2);
-  if (order === null) return { ...report, status: "locked" };
-  const lock = await takePracticeLock(stateDir2);
-  if (lock === null) {
-    await order.release();
-    return { ...report, status: "locked" };
-  }
+  const locks = await takeLocks(stateDir2);
+  if (locks === null) return { ...report, status: "locked" };
+  const { order, lock } = locks;
   const rewrites = [];
   const rewrite = async (id, path) => {
     rewrites.push({ id, path, publish: await options.prepareReport?.(id).catch(() => null) ?? null });
@@ -20879,43 +20992,84 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
     if (!report.failed.some((entry) => entry.name === name)) report.failed.push({ name, code: error.code ?? "unknown" });
   };
   const viewPath = (examId) => join44(practiceDir(stateDir2), "views", examId + ".html");
+  const tmpRoot = options.tmpRoot ?? tmpdir7();
   try {
     const boundary = await expectedRealDir(stateDir2);
     const index = await readPracticeIndex(stateDir2);
-    const keptPlans = /* @__PURE__ */ new Set();
+    if (index.listError !== null) throw new RecordUnread(index.listError);
+    const plans = new Map(index.plans.map((plan) => [plan.planId, plan]));
+    const planOf2 = new Map([...index.links].map(([planId, examId]) => [examId, planId]));
+    const hasPlan = (planId) => plans.has(planId) || index.unread.plans.has(planId);
+    const settledPlans = /* @__PURE__ */ new Set();
+    const eraseExam = async (examId, planId) => {
+      if (planId !== null) settledPlans.add(planId);
+      const eraser = new Eraser(boundary);
+      const planGone = planId === null || await eraser.remove(planPath(stateDir2, planId));
+      if (planGone && planId !== null) await eraser.remove(startLinkPath(stateDir2, planId));
+      const viewGone = await eraser.remove(viewPath(examId));
+      const clear = await eraseInside(eraser, stateDir2, examId, tmpRoot);
+      if (planGone && viewGone && clear) await eraser.remove(examDir(stateDir2, examId));
+      eraser.check();
+    };
     for (const exam of index.exams) {
-      const kept = retentionOf(exam, nowMs);
-      if (kept !== "gone") keptPlans.add(exam.planId);
+      const kept = !ACTIVE_EXAM_PHASES.includes(exam.phase) && !hasPlan(exam.planId) ? "gone" : retentionOf(exam, nowMs);
+      if (kept !== "gone") settledPlans.add(exam.planId);
       if (kept === "full") continue;
       const dir = examDir(stateDir2, exam.examId);
       try {
-        const swept = await sweepExpiredWorkspaces(stateDir2, exam.examId, options.tmpRoot ?? tmpdir7());
+        if (!await lock.held()) break;
         if (kept === "gone") {
-          if (!await lock.held()) break;
-          await removeRecord(dir, RECORD_OF.exams, boundary, { swept, also: [viewPath(exam.examId), startLinkPath(stateDir2, exam.planId)] });
+          await eraseExam(exam.examId, exam.planId);
           report.examsRemoved.push(exam.examId);
           continue;
         }
-        const details = (await readdir18(dir)).filter((name) => !SUMMARY_FILES.includes(name));
+        let held = await sweepExpiredWorkspaces(stateDir2, exam.examId, tmpRoot);
+        const details = (await readdir(dir)).filter((name) => !SUMMARY_FILES.includes(name));
         if (details.includes("result.json") || details.includes("items") || details.length > 0 && await exists2(summaryPath(stateDir2, exam.examId))) {
           const summary = await loadSummary(stateDir2, exam.examId) ?? await summaryOf(stateDir2, exam);
           if (!await lock.held()) break;
           if (summary !== null) await writeDurable(summaryPath(stateDir2, exam.examId), `${JSON.stringify(summary, null, 2)}
 `);
-          await keepWriterEvidence(stateDir2, exam.examId);
+          await keepWriterEvidence(stateDir2, exam.examId).catch((error) => held ??= error);
           if (exam.hiddenSeed) await saveExam(stateDir2, { ...exam, hiddenSeed: null });
-          await removeInside(dir, SUMMARY_FILES, boundary, swept);
+          const eraser = new Eraser(boundary);
+          eraser.blocked = held;
+          await eraser.inside(dir, held === null ? SUMMARY_FILES : [...SUMMARY_FILES, "items"]);
+          eraser.check();
           report.detailsRemoved.push(exam.examId);
         }
       } catch (error) {
-        keptPlans.add(exam.planId);
         fail(exam.examId, error);
+      }
+    }
+    for (const [examId, code] of index.unread.exams) {
+      const planId = planOf2.get(examId) ?? null;
+      const at = idTime(examId);
+      if (code === DAMAGED && nowMs >= at + SUMMARY_KEEP_MS && await lockHolder(supervisorLock(stateDir2, examId)) === "none") {
+        try {
+          if (!await lock.held()) break;
+          await eraseExam(examId, planId);
+          report.examsRemoved.push(examId);
+        } catch (error) {
+          fail(examId, error);
+        }
+        continue;
+      }
+      if (planId !== null) settledPlans.add(planId);
+      if (code !== DAMAGED && nowMs >= at + DETAIL_KEEP_MS) fail(examId, new RecordUnread(code));
+    }
+    for (const { examId, planId } of index.remains) {
+      try {
+        if (!await lock.held()) break;
+        if (await lockHolder(supervisorLock(stateDir2, examId)) === "none") await eraseExam(examId, planId);
+      } catch (error) {
+        fail(examId, error);
       }
     }
     const detailExpired = (exam) => retentionOf(exam, nowMs) !== "full";
     const originalExpired = (exam) => {
-      const retestOf = index.plans.find((plan) => plan.planId === exam.planId)?.conditions.retestOf ?? null;
-      if (retestOf === null) return false;
+      const retestOf = plans.get(exam.planId)?.conditions.retestOf ?? null;
+      if (retestOf === null || index.unread.exams.has(retestOf)) return false;
       const original = index.exams.find((other) => other.examId === retestOf);
       return original === void 0 || detailExpired(original);
     };
@@ -20923,30 +21077,48 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
       const path = viewPath(exam.examId);
       if ((detailExpired(exam) || originalExpired(exam)) && await exists2(path)) await rewrite(exam.examId, path);
     }
-    for (const group of await listGroups(stateDir2)) {
+    const { groups, lost, unread: unreadGroups } = await readGroups(stateDir2);
+    for (const group of groups) {
       const exams = index.exams.filter((exam) => group.rows.some((row) => row.planId === exam.planId));
       const expired = exams.some((exam) => detailExpired(exam) || originalExpired(exam));
-      const stale = nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS && exams.every((exam) => report.examsRemoved.includes(exam.examId));
+      const old = nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS || !group.rows.some((row) => hasPlan(row.planId) || hasPlan(row.initialPlanId));
+      const stale = old && exams.every((exam) => report.examsRemoved.includes(exam.examId)) && group.rows.every((row) => examUnread(index, row.planId) === null);
       if (!await lock.held()) break;
       try {
-        if (stale) await removeRecord(groupDir(stateDir2, group.groupId), RECORD_OF.groups, boundary);
-        else if (expired) await rewrite(group.groupId, groupReportPath(stateDir2, group.groupId));
+        if (stale) {
+          const eraser = new Eraser(boundary);
+          const path = groupDir(stateDir2, group.groupId);
+          if (await eraser.inside(path, ["group.json"])) await eraser.remove(path);
+          eraser.check();
+        } else if (expired) await rewrite(group.groupId, groupReportPath(stateDir2, group.groupId));
       } catch (error) {
         fail(group.groupId, error);
       }
     }
-    for (const plan of index.plans) {
-      if (keptPlans.has(plan.planId)) continue;
-      const created = Date.parse(plan.createdAt);
+    const groupTime = (groupId) => idTime(groupId.slice(2));
+    for (const groupId of lost) {
+      if (nowMs < groupTime(groupId) + SUMMARY_KEEP_MS || !await lock.held()) continue;
+      await removeTree(groupDir(stateDir2, groupId), boundary).catch((error) => fail(groupId, error));
+    }
+    for (const [groupId, code] of unreadGroups) if (nowMs >= groupTime(groupId) + DETAIL_KEEP_MS) fail(groupId, new RecordUnread(code));
+    for (const planId of [...plans.keys(), ...index.unread.plans.keys()]) {
+      if (settledPlans.has(planId)) continue;
+      const created = Date.parse(plans.get(planId)?.createdAt ?? "") || idTime(planId);
       if (!Number.isFinite(created) || nowMs < created + SUMMARY_KEEP_MS) continue;
       try {
         if (!await lock.held()) break;
-        await removeTree(startLinkPath(stateDir2, plan.planId), boundary);
-        await removeTree(planPath(stateDir2, plan.planId), boundary);
+        const linkCode = index.unread.links.get(planId);
+        if (linkCode !== void 0 && linkCode !== DAMAGED) throw new RecordUnread(linkCode);
+        await removeTree(planPath(stateDir2, planId), boundary);
+        await removeTree(startLinkPath(stateDir2, planId), boundary);
         report.plansRemoved++;
       } catch (error) {
-        fail(plan.planId, error);
+        fail(planId, error);
       }
+    }
+    for (const planId of [...index.links.keys(), ...index.unread.links.keys()]) {
+      if (hasPlan(planId) || settledPlans.has(planId) || !await lock.held()) continue;
+      await removeTree(startLinkPath(stateDir2, planId), boundary).catch((error) => fail(planId, error));
     }
     await lock.release();
     for (const { id, path, publish } of rewrites) {
@@ -20963,56 +21135,52 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
   }
   return report;
 }
+var ALL_ORDER = ["plans", "starts", "exams"];
 async function cleanAllPractice(stateDir2, options = {}) {
   const base = { files: 0, bytes: 0, limit: "past_exam_records_may_count_as_general" };
   const dir = practiceDir(stateDir2);
   if (!await exists2(dir)) return { ...base, status: "missing" };
-  const info = await lstat14(dir);
+  const info = await lstat(dir);
   if (info.isSymbolicLink() || !info.isDirectory()) return { ...base, status: "link" };
-  const order = await takeReportLock(stateDir2);
-  if (order === null) return { ...base, status: "locked" };
-  const lock = await takePracticeLock(stateDir2);
-  if (lock === null) {
-    await order.release();
-    return { ...base, status: "locked" };
-  }
+  const locks = await takeLocks(stateDir2);
+  if (locks === null) return { ...base, status: "locked" };
+  const { order, lock } = locks;
   try {
     const index = await readPracticeIndex(stateDir2);
+    if (index.listError !== null) throw new RecordUnread(index.listError);
     const active = activeExamId(index);
     if (active !== null) return { ...base, status: "active", id: active };
-    for (const name of await readdir18(join44(dir, "exams")).catch(() => [])) {
-      if (isPracticeId(name) && await loadExam(stateDir2, name) === null && await exists2(join44(examDir(stateDir2, name), "exam.json"))) return { ...base, status: "active" };
+    for (const [examId, code] of index.unread.exams) {
+      if (code !== DAMAGED || await lockHolder(supervisorLock(stateDir2, examId)) !== "none") return { ...base, status: "active" };
     }
     const boundary = await expectedRealDir(stateDir2);
-    const total = { files: 0, bytes: 0, links: 0 };
-    let blocked = null;
-    const attempt = async (work) => {
-      try {
-        add(total, await work());
-        return true;
-      } catch (error) {
-        blocked ??= error;
-        return false;
-      }
+    const eraser = new Eraser(boundary);
+    const planOf2 = new Map([...[...index.links].map(([planId, examId]) => [examId, planId]), ...index.exams.map((exam) => [exam.examId, exam.planId])]);
+    const stuck = /* @__PURE__ */ new Set();
+    const { groups } = await readGroups(stateDir2);
+    const attached = (name, child) => {
+      const id = child.replace(/\.(json|html)$/, "");
+      if (name === "starts") return stuck.has(id);
+      if (name === "groups") return groups.some((group) => group.groupId === id && group.rows.some((row) => stuck.has(row.planId)));
+      return stuck.has(planOf2.get(id) ?? "");
     };
-    const names2 = (await readdir18(dir)).filter((name) => !["lock", "lock.break", "report.lock", "report.lock.break"].includes(name));
-    for (const name of names2.sort((a, b) => Number(b === "starts") - Number(a === "starts"))) {
-      if (!await lock.held()) return { ...base, files: total.files, bytes: total.bytes, status: "locked" };
+    const rank2 = (name) => ALL_ORDER.includes(name) ? ALL_ORDER.indexOf(name) : ALL_ORDER.length;
+    const names2 = (await readdir(dir)).filter((name) => !["lock", "lock.break", "report.lock", "report.lock.break"].includes(name)).sort((a, b) => rank2(a) - rank2(b));
+    for (const name of names2) {
+      if (!await lock.held()) return { ...base, files: eraser.total.files, bytes: eraser.total.bytes, status: "locked" };
       const path = join44(dir, name);
       let clear = true;
-      if ((await lstat14(path)).isDirectory()) {
-        for (const child of await readdir18(path)) {
-          clear = await attempt(async () => {
-            const swept = name === "exams" ? await sweepExpiredWorkspaces(stateDir2, child, options.tmpRoot ?? tmpdir7()) : null;
-            return removeRecord(join44(path, child), RECORD_OF[name], boundary, { swept });
-          }) && clear;
-        }
+      for (const child of (await lstat(path)).isDirectory() ? await readdir(path) : []) {
+        const target = join44(path, child);
+        const inner = attached(name, child) ? false : name === "exams" ? await eraseInside(eraser, stateDir2, child, options.tmpRoot ?? tmpdir7()) : name === "groups" ? await eraser.inside(target, ["group.json"]) : true;
+        const gone = inner && await eraser.remove(target);
+        if (!gone && name === "plans") stuck.add(child.replace(/\.json$/, ""));
+        clear = gone && clear;
       }
-      if (clear) clear = await attempt(() => removeTree(path, boundary));
-      if (name === "starts" && !clear) break;
+      if (clear) await eraser.remove(path);
     }
-    if (blocked !== null) throw blocked;
-    return { ...base, files: total.files, bytes: total.bytes, status: "removed" };
+    eraser.check();
+    return { ...base, files: eraser.total.files, bytes: eraser.total.bytes, status: "removed" };
   } finally {
     await lock.release();
     await order.release();
@@ -21061,21 +21229,76 @@ var WINDOWS_SANDBOXES = ["elevated", "unelevated", "mxc"];
 var MODEL_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 var known5 = (value, list) => value === null ? null : list.includes(value) ? value : "other";
 var shown = (value, shape) => value === null ? null : shape.test(value) ? value : "other";
+async function seeExam(ctx, examId) {
+  if (!isPracticeId(examId)) return { state: "missing" };
+  const exam = settled2(await readExam(ctx.stateDir, examId)) ?? await findReservation(ctx.stateDir, examId);
+  if (exam === null || retentionOf(exam, ctx.nowMs()) === "gone") return { state: "missing" };
+  const active = ACTIVE_EXAM_PHASES.includes(exam.phase);
+  const read = await readPlan(ctx.stateDir, exam.planId);
+  const plan = settled2(read);
+  if (plan !== null && (!active || plan.fingerprint === exam.planFingerprint)) return { state: "ok", exam, plan, tool: plan.conditions.tool, runs: plan.conditions.runs };
+  if (active) return { state: "orphan", exam };
+  if (read.status === "missing") return { state: "missing" };
+  const result = settled2(await readResult(ctx.stateDir, examId));
+  const tool = result === null ? (await loadSummary(ctx.stateDir, examId))?.tool : result.examinee ?? "codex";
+  if (tool === void 0) throw new RecordUnread(DAMAGED);
+  return { state: "ok", exam, plan: null, tool, runs: result?.rounds.length ?? 1 };
+}
+var orphaned = (examId) => ({ status: "broken", examId, next: { cancel: `practice cancel ${examId}` } });
+var planLive = (ctx, plan) => !(ctx.nowMs() >= Date.parse(plan.createdAt) + SUMMARY_KEEP_MS);
+async function openPlan(ctx, planId) {
+  const plan = isPracticeId(planId) ? settled2(await readPlan(ctx.stateDir, planId)) : null;
+  if (plan === null) return null;
+  const index = await readPracticeIndex(ctx.stateDir);
+  const exam = index.exams.find((entry) => entry.planId === planId);
+  const code = examUnread(index, planId);
+  if (exam === void 0 && code !== null) throw new RecordUnread(code);
+  return (exam === void 0 ? planLive(ctx, plan) : retentionOf(exam, ctx.nowMs()) !== "gone") ? plan : null;
+}
 async function sourceProblem(ctx, examId) {
-  const original = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
-  const kept = original === null ? "gone" : retentionOf(original, ctx.nowMs());
-  if (original?.phase !== "done" || kept === "gone") return "retest_source_not_done";
-  if (kept === "summary") return "retest_source_expired";
-  if (await loadResult(ctx.stateDir, examId) !== null) return null;
+  const seen = await seeExam(ctx, examId);
+  if (seen.state !== "ok" || seen.exam.phase !== "done") return "retest_source_not_done";
+  if (retentionOf(seen.exam, ctx.nowMs()) === "summary") return "retest_source_expired";
+  if (settled2(await readResult(ctx.stateDir, examId)) !== null) return null;
   return await loadSummary(ctx.stateDir, examId) === null ? "retest_source_missing_result" : "retest_source_expired";
+}
+async function retestUsed(ctx, index, retestOf, except) {
+  const plans = new Map(index.plans.map((plan) => [plan.planId, plan]));
+  const planOf2 = new Map([...index.links].map(([planId, examId]) => [examId, planId]));
+  const original = index.exams.find((exam) => exam.examId === retestOf);
+  const others = [...index.exams.map((exam) => ({ examId: exam.examId, planId: exam.planId })), ...[...index.unread.exams.keys()].map((examId) => ({ examId, planId: planOf2.get(examId) ?? "" }))];
+  let unknown = index.listError;
+  for (const { examId, planId } of others) {
+    if (examId === retestOf || planId === except) continue;
+    const plan = plans.get(planId);
+    if (plan !== void 0) {
+      if (plan.conditions.retestOf === retestOf) return true;
+      continue;
+    }
+    const code = index.unread.plans.get(planId) ?? index.unread.exams.get(examId);
+    if (code === void 0) continue;
+    const result = await readResult(ctx.stateDir, examId);
+    if (result.status === "ok") {
+      if (result.value.retestOf === retestOf) return true;
+    } else if (idTime(examId) >= Date.parse(original?.finishedAt ?? "")) unknown ??= code;
+  }
+  if (unknown !== null) throw new RecordUnread(unknown);
+  return false;
 }
 async function retestBlocked(ctx, plan) {
   const { retestOf } = plan.conditions;
   if (retestOf === null) return null;
   const index = await readPracticeIndex(ctx.stateDir);
-  const siblings = new Set(index.plans.filter((other) => other.planId !== plan.planId && other.conditions.retestOf === retestOf).map((other) => other.planId));
-  if (index.exams.some((exam) => siblings.has(exam.planId))) return "retest_already_used";
-  return index.exams.some((exam) => exam.planId === plan.planId) ? null : sourceProblem(ctx, retestOf);
+  if (await retestUsed(ctx, index, retestOf, plan.planId)) return "retest_already_used";
+  if (index.exams.some((exam) => exam.planId === plan.planId)) return null;
+  const code = examUnread(index, plan.planId);
+  if (code !== null) throw new RecordUnread(code);
+  return sourceProblem(ctx, retestOf);
+}
+async function startProblem(ctx, plan) {
+  const cap = costCapEnforcement(plan.conditions.tool, plan.conditions.costCap);
+  if (cap === "unenforceable") return "cost_cap_unenforceable";
+  return cap === "unknown" ? "cost_cap_unknown" : retestBlocked(ctx, plan);
 }
 async function planOne(ctx, options) {
   const cap = parseCostCap(options.maxCost);
@@ -21085,14 +21308,12 @@ async function planOne(ctx, options) {
   if (options.retestOf !== null) {
     const problem = await sourceProblem(ctx, options.retestOf);
     if (problem !== null) return { status: problem };
-    const original = await loadExam(ctx.stateDir, options.retestOf);
-    const originalResult = await loadResult(ctx.stateDir, options.retestOf);
-    if (original === null || originalResult === null) return { status: "retest_source_missing_result" };
-    const originalPlan = await loadPlan(ctx.stateDir, original.planId);
-    if (originalPlan === null || originalPlan.conditions.retestOf !== null) return { status: "retest_source_is_retest" };
-    if (originalPlan.conditions.tool !== options.tool) return { status: "retest_tool_mismatch" };
-    const index = await readPracticeIndex(ctx.stateDir);
-    if (index.plans.some((plan) => plan.conditions.retestOf === options.retestOf && plan.supersededBy === null && index.exams.some((exam) => exam.planId === plan.planId))) return { status: "retest_already_used" };
+    const original = await seeExam(ctx, options.retestOf);
+    const originalResult = settled2(await readResult(ctx.stateDir, options.retestOf));
+    if (original.state !== "ok" || originalResult === null) return { status: "retest_source_missing_result" };
+    if (original.plan === null || original.plan.conditions.retestOf !== null) return { status: "retest_source_is_retest" };
+    if (original.tool !== options.tool) return { status: "retest_tool_mismatch" };
+    if (await retestUsed(ctx, await readPracticeIndex(ctx.stateDir), options.retestOf, null)) return { status: "retest_already_used" };
     legacyRetest = originalResult.examRulesVersion === LEGACY_EXAM_RULES_VERSION;
     if (!legacyRetest && originalResult.examRulesVersion !== EXAM_RULES_VERSION || originalResult.suiteVersion !== SUITE_VERSION) return { status: "retest_version_unsupported" };
     runs = 2;
@@ -21118,7 +21339,7 @@ async function planOne(ctx, options) {
 }
 async function runPracticePolicy(ctx, options) {
   if (!options.confirm) return { status: "confirm_required" };
-  const plan = isPracticeId(options.planId) ? await loadPlan(ctx.stateDir, options.planId) : null;
+  const plan = await openPlan(ctx, options.planId);
   if (plan === null) return { status: "missing" };
   if (plan.conditions.groupId !== options.groupId) return { status: "group_required" };
   if (options.groupId !== void 0 && !(await loadGroup(ctx.stateDir, options.groupId))?.rows.some((row) => row.initialPlanId === plan.planId && row.status !== "cancelled")) return { status: "group_cancelled" };
@@ -21130,7 +21351,7 @@ async function runPracticePolicy(ctx, options) {
   if (refused !== null) return { status: refused };
   const current = await currentFor(ctx, plan);
   const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
-  const policyCwd = await mkdtemp5(join45(ctx.tmpdir, "aq-practice-policy-"));
+  const policyCwd = await mkdtemp4(join45(ctx.tmpdir, "aq-practice-policy-"));
   try {
     const query = plan.conditions.tool === "claude-code" ? ctx.hooks.claudePolicyQuery ?? claudePolicyQuery({ env: ctx.environment.env, run: ctx.hooks.claudeRun }) : ctx.hooks.policyQuery ?? codexPolicyQuery({ env: ctx.environment.env, cwd: policyCwd, allowRules: facts.config.allowRules, platform: ctx.environment.platform, run: ctx.hooks.codexRun });
     const outcome = await runPolicyStep({ stateDir: ctx.stateDir, planId: plan.planId, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), query, clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, currentFingerprint: verify, notes: current.notes, blocked: current.blocked });
@@ -21138,7 +21359,7 @@ async function runPracticePolicy(ctx, options) {
     const next = await loadPlan(ctx.stateDir, outcome.planId);
     return { ...outcome, text: { consent: START_CONSENT[ctx.lang], notes: current.notes, dialog: next === null ? null : dialogRequest("start", next, ctx.lang, current.notes).body }, next: `practice start --plan ${outcome.planId} --confirm` };
   } finally {
-    await rm10(policyCwd, { recursive: true, force: true }).catch(() => void 0);
+    await rm(policyCwd, { recursive: true, force: true }).catch(() => void 0);
   }
 }
 var launchPath = (stateDir2, examId) => join45(examDir(stateDir2, examId), "launch.json");
@@ -21156,28 +21377,17 @@ function defaultLauncher(ctx) {
     });
   });
 }
-async function readLaunch(stateDir2, examId) {
-  try {
-    const launch = JSON.parse(await readFile20(launchPath(stateDir2, examId), "utf8"));
-    const at = typeof launch.at === "string" ? Date.parse(launch.at) : Number.NaN;
-    return Number.isFinite(at) ? { at, used: launch.used !== false } : null;
-  } catch {
-    return null;
-  }
-}
+var readLaunch = async (stateDir2, examId) => settled2(await readRecord(launchPath(stateDir2, examId), (value) => Number.isFinite(Date.parse(value.at)) && typeof value.used === "boolean"));
 async function launchState(ctx, examId) {
-  try {
-    const lock = JSON.parse(await readFile20(join45(examDir(ctx.stateDir, examId), "supervisor.lock"), "utf8"));
-    if (typeof lock.pid === "number" && isAlive(lock.pid)) return "running";
-  } catch {
-  }
+  if (await lockHolder(join45(examDir(ctx.stateDir, examId), "supervisor.lock")) !== "none") return "running";
   const launch = await readLaunch(ctx.stateDir, examId);
-  return launch !== null && !launch.used && ctx.nowMs() - launch.at < LAUNCH_PENDING_MS ? "pending" : "launched";
+  return launch !== null && !launch.used && ctx.nowMs() - Date.parse(launch.at) < LAUNCH_PENDING_MS ? "pending" : "launched";
 }
 async function supervisorStopped(ctx, exam) {
-  if (!ACTIVE_EXAM_PHASES.includes(exam.phase) || await launchState(ctx, exam.examId) !== "launched") return false;
-  const since = (await readLaunch(ctx.stateDir, exam.examId))?.at ?? Date.parse(exam.createdAt);
-  return ctx.nowMs() - since >= LAUNCH_PENDING_MS;
+  if (!ACTIVE_EXAM_PHASES.includes(exam.phase) || await launchState(ctx, exam.examId) !== "launched") return null;
+  const launch = await readLaunch(ctx.stateDir, exam.examId);
+  if (launch?.failed === true) return "launch_failed";
+  return ctx.nowMs() - Date.parse(launch?.at ?? exam.createdAt) >= LAUNCH_PENDING_MS ? "supervisor_stopped" : null;
 }
 function recoveryOf(exam, plan) {
   const group = plan?.conditions.groupId;
@@ -21191,35 +21401,45 @@ var safeCode = (error) => {
   return typeof code === "string" && SAFE_CODES.has(code) ? code : "unexpected";
 };
 async function ensureSupervisor(ctx, examId) {
-  const exam = await loadExam(ctx.stateDir, examId);
-  if (exam === null || !(exam.phase === "reserved" || exam.phase === "running" || exam.phase === "grading")) return { supervisor: "finished" };
+  const exam = settled2(await readExam(ctx.stateDir, examId));
+  if (exam === null || !ACTIVE_EXAM_PHASES.includes(exam.phase)) return { supervisor: "finished" };
   const gate = await takeFileLock(join45(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 0 });
-  const supervisor = gate === null ? "pending" : await launchState(ctx, examId);
+  if (gate === null) return { supervisor: "pending" };
   try {
+    const supervisor = await launchState(ctx, examId);
     if (supervisor === "launched") {
-      const token = randomBytes7(16).toString("hex");
+      const token = randomBytes8(16).toString("hex");
       await writeDurable(launchPath(ctx.stateDir, examId), JSON.stringify({ token, at: iso2(ctx), used: false }));
       try {
         await (ctx.hooks.launchSupervisor ?? defaultLauncher(ctx))(examId, token);
       } catch (error) {
-        await writeDurable(launchPath(ctx.stateDir, examId), JSON.stringify({ token: null, at: iso2(ctx), used: true })).catch(() => void 0);
+        await writeDurable(launchPath(ctx.stateDir, examId), JSON.stringify({ token: null, at: iso2(ctx), used: true, failed: true })).catch(() => void 0);
         return { failed: safeCode(error) };
       }
     }
+    return { supervisor };
   } finally {
-    await gate?.release();
+    await gate.release();
   }
-  return { supervisor };
 }
 async function settleCancel(ctx, examId) {
-  const launched = await ensureSupervisor(ctx, examId).catch((error) => ({ failed: safeCode(error) }));
-  if (!("failed" in launched)) return { state: "requested" };
-  const closed = await updateExam(ctx.stateDir, examId, (exam) => exam.phase === "reserved" && exam.cancelRequestedAt !== null ? { ...exam, phase: "cancelled", finishedAt: iso2(ctx), reason: "user_cancelled" } : exam);
+  let orphan = false;
+  const launch = async () => {
+    const exam = settled2(await readExam(ctx.stateDir, examId));
+    if (exam === null || !ACTIVE_EXAM_PHASES.includes(exam.phase) || await launchState(ctx, examId) === "running") return {};
+    orphan = (await seeExam(ctx, examId)).state === "orphan";
+    return orphan ? { failed: "unexpected" } : ensureSupervisor(ctx, examId);
+  };
+  const launched = await launch().catch((error) => ({ failed: safeCode(error) }));
+  if (!("failed" in launched)) return { state: "handed" };
+  const at = iso2(ctx);
+  const closable = (exam) => orphan ? ACTIVE_EXAM_PHASES.includes(exam.phase) : exam.phase === "reserved" && exam.cancelRequestedAt !== null;
+  const closed = await updateExam(ctx.stateDir, examId, (exam) => closable(exam) ? { ...exam, phase: "cancelled", cancelRequestedAt: exam.cancelRequestedAt ?? at, finishedAt: at, reason: "user_cancelled" } : exam);
   return closed?.phase === "cancelled" ? { state: "closed" } : { state: "launch_failed", code: launched.failed };
 }
 async function runPracticeStart(ctx, options) {
   if (!options.confirm) return { status: "confirm_required" };
-  const plan = isPracticeId(options.planId) ? await loadPlan(ctx.stateDir, options.planId) : null;
+  const plan = await openPlan(ctx, options.planId);
   if (plan === null) return { status: "missing" };
   if (plan.conditions.groupId !== options.groupId) return { status: "group_required" };
   const current = await currentFor(ctx, plan);
@@ -21249,22 +21469,11 @@ async function runPracticeStart(ctx, options) {
 }
 async function runPracticeSupervise(ctx, examId, token) {
   if (!isPracticeId(examId)) return { status: "invalid" };
-  let stored = null;
-  try {
-    stored = JSON.parse(await readFile20(launchPath(ctx.stateDir, examId), "utf8"));
-  } catch {
-    stored = null;
-  }
   const gate = await takeFileLock(join45(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 3e3 });
   if (gate === null) return { status: "busy" };
   try {
-    stored = JSON.parse(await readFile20(launchPath(ctx.stateDir, examId), "utf8"));
-  } catch {
-    stored = null;
-  }
-  try {
-    const issued = typeof stored?.at === "string" ? Date.parse(stored.at) : Number.NaN;
-    if (stored === null || typeof stored.token !== "string" || stored.token !== token || stored.used !== false || !Number.isFinite(issued) || ctx.nowMs() - issued > LAUNCH_TOKEN_MS) return { status: "not_authorized" };
+    const stored = await readLaunch(ctx.stateDir, examId);
+    if (stored === null || stored.token !== token || stored.used || ctx.nowMs() - Date.parse(stored.at) > LAUNCH_TOKEN_MS) return { status: "not_authorized" };
     await writeDurable(launchPath(ctx.stateDir, examId), JSON.stringify({ token: null, at: stored.at, used: true }));
   } finally {
     await gate.release();
@@ -21276,7 +21485,7 @@ async function runPracticeSupervise(ctx, examId, token) {
   const group = plan.conditions.groupId;
   const view = { ...ctx, lang: plan.conditions.lang };
   const refreshReport = async () => {
-    if (group === void 0 && !await lstat15(join45(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat14) => stat14.isFile(), () => false)) return;
+    if (group === void 0 && !await lstat11(join45(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat13) => stat13.isFile(), () => false)) return;
     await writeGroupReport(view, group ?? examId, false);
   };
   const outcome = await superviseExam({
@@ -21293,8 +21502,11 @@ async function runPracticeSupervise(ctx, examId, token) {
     onProgress: refreshReport
   });
   if (outcome.status === "done" || outcome.status === "cancelled") {
-    if (group !== void 0) await continueGroup(ctx, group, false);
-    await refreshReport().catch(() => void 0);
+    try {
+      if (group !== void 0) await continueGroup(ctx, group, false);
+    } finally {
+      await refreshReport().catch(() => void 0);
+    }
     return { status: outcome.status, tool: outcome.result.tool };
   }
   return outcome;
@@ -21321,59 +21533,69 @@ var ITEM_TEXT = {
 };
 var codeText = (value) => value === null ? null : typeof value === "string" && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : "other";
 async function shownItems(ctx, exam) {
-  const items = await loadItems(ctx.stateDir, exam.examId);
-  if (items.length > 0 && retentionOf(exam, ctx.nowMs()) === "full") return { items, expired: false };
-  return { items: [], expired: items.length > 0 || await loadSummary(ctx.stateDir, exam.examId) !== null };
+  const { items, unread: unread4 } = await readItems(ctx.stateDir, exam.examId);
+  if (retentionOf(exam, ctx.nowMs()) === "full") {
+    if (unread4 !== null) throw new RecordUnread(unread4);
+    if (items.length > 0) return { items, expired: false };
+  }
+  return { items: [], expired: items.length > 0 || unread4 !== null || await loadSummary(ctx.stateDir, exam.examId) !== null };
 }
 async function runPracticeStatus(ctx, examId) {
-  const exam = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
-  if (exam === null || retentionOf(exam, ctx.nowMs()) === "gone") return { status: "missing" };
+  const seen = await seeExam(ctx, examId);
+  if (seen.state === "missing") return { status: "missing" };
+  if (seen.state === "orphan") return orphaned(examId);
+  const { exam, plan, tool: examinee } = seen;
   const { items, expired } = await shownItems(ctx, exam);
-  const plan = await loadPlan(ctx.stateDir, exam.planId);
-  const total = 3 * (plan?.conditions.runs ?? 1);
-  const examinee = plan?.conditions.tool ?? "codex";
+  const total = 3 * seen.runs;
   const label = practiceToolName(examinee);
   const active = items.find((item2) => item2.phase === "registered" || item2.phase === "delivered") ?? null;
   const doneCount = items.filter((item2) => item2.phase !== "registered" && item2.phase !== "delivered" && item2.phase !== "pending").length;
   const position = Math.min(total, doneCount + (active === null ? 0 : 1));
   const working = active !== null && (active.phase === "delivered" || Boolean(active.deliveredAt));
-  const stopped = await supervisorStopped(ctx, exam);
+  const stopped = await supervisorStopped(ctx, exam) !== null;
   const text = expired ? `${label} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]} \xB7 ${ctx.lang === "ko" ? "\uC0C1\uC138 \uC131\uC801 \uB9CC\uB8CC" : "detailed results expired"}` : stopped ? `${label} \xB7 ${position}/${total} \xB7 ${ctx.lang === "ko" ? "\uAC10\uB3C5 \uD504\uB85C\uADF8\uB7A8 \uBA48\uCDA4" : "exam supervisor stopped"}` : active === null ? `${label} \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `${label} \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `${label} \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
   return { status: "ok", examId, ...examinee === "codex" ? {} : { examinee }, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item2) => ({ key: item2.key, round: item2.round ?? 1, phase: codeText(item2.phase), reason: codeText(item2.reason) })), text, ...stopped ? { next: recoveryOf(exam, plan) } : {} };
 }
 async function runPracticeCancel(ctx, examId) {
   if (!isPracticeId(examId)) return { status: "missing" };
   const status = await requestCancel(ctx.stateDir, examId, iso2(ctx));
+  if (status === "closed") return { status: "requested" };
   if (status !== "requested" && status !== "finished") return { status };
-  const settled2 = await settleCancel(ctx, examId);
-  return settled2.state === "launch_failed" ? { status: "launch_failed", examId, code: settled2.code, next: { retry: `practice cancel ${examId}` } } : { status };
+  const ended = await settleCancel(ctx, examId);
+  if (ended.state === "launch_failed") return { status: "launch_failed", examId, code: ended.code, next: { retry: `practice cancel ${examId}` } };
+  return { status: ended.state === "closed" ? "requested" : status };
 }
 async function runPracticeResult(ctx, examId) {
-  const exam = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
+  const seen = await seeExam(ctx, examId);
+  if (seen.state === "missing") return { status: "missing" };
+  if (seen.state === "orphan") return orphaned(examId);
+  const { exam, plan } = seen;
   const now = ctx.nowMs();
-  if (exam === null || retentionOf(exam, now) === "gone") return { status: "missing" };
-  const result = await loadResult(ctx.stateDir, examId);
-  if (result === null) {
+  const recovery = async () => await supervisorStopped(ctx, exam) === null ? {} : { next: recoveryOf(exam, plan) };
+  const result = settled2(await readResult(ctx.stateDir, examId));
+  const expiry = result === null ? null : expiryOf(result.finishedAt);
+  if (result === null || ACTIVE_EXAM_PHASES.includes(exam.phase) && !(Date.parse(expiry?.detailUntil ?? "") > now)) {
     const summary = await loadSummary(ctx.stateDir, examId) ?? ((await shownItems(ctx, exam)).expired ? await summaryOf(ctx.stateDir, exam) : null);
     const until = summary === null ? null : expiryOf(summary.finishedAt);
     if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { examId: summary.examId, finishedAt: summary.finishedAt, tool: summary.tool, outcome: summary.outcome, examRulesVersion: summary.examRulesVersion, suiteVersion: summary.suiteVersion, summaryUntil: until.summaryUntil } };
     if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportReason(exam.reason) };
     if (exam.phase === "done" || exam.phase === "cancelled") return { status: "missing_result", phase: exam.phase };
-    return { status: "in_progress", phase: exam.phase, ...await supervisorStopped(ctx, exam) ? { next: recoveryOf(exam, await loadPlan(ctx.stateDir, exam.planId)) } : {} };
+    return { status: "in_progress", phase: exam.phase, ...await recovery() };
   }
-  const expiry = expiryOf(result.finishedAt);
   if (expiry === null || Date.parse(expiry.summaryUntil) <= now) return { status: "missing" };
   if (Date.parse(expiry.detailUntil) <= now) {
     const summary = summaryFields(examId, { finishedAt: result.finishedAt, tool: result.examinee ?? "codex", outcome: result.outcome, examRulesVersion: result.examRulesVersion, suiteVersion: result.suiteVersion });
     return summary === null ? { status: "missing_result", phase: exam.phase } : { status: "expired", summary: { ...summary, summaryUntil: expiry.summaryUntil } };
   }
-  const original = result.retestOf === null ? null : await loadResult(ctx.stateDir, result.retestOf);
+  const original = result.retestOf === null ? null : settled2(await readResult(ctx.stateDir, result.retestOf));
   const originalLive = original !== null && (expiryOf(original.finishedAt)?.detailUntil ?? "") > new Date(now).toISOString() ? original : null;
+  let view;
   try {
-    return { status: "ok", view: resultView(result, ctx.lang, originalLive) };
+    view = resultView(result, ctx.lang, originalLive);
   } catch {
     return { status: "missing_result", phase: exam.phase };
   }
+  return { status: "ok", view, ...await recovery() };
 }
 async function usedTools(ctx) {
   const origins = await readOrigins(ctx.stateDir);
@@ -21396,8 +21618,8 @@ async function usedTools(ctx) {
 async function runPracticePlan(ctx, options) {
   let requested = options.tools;
   if (requested === null && options.retestOf !== null) {
-    const original = isPracticeId(options.retestOf) ? await loadExam(ctx.stateDir, options.retestOf) : null;
-    requested = (original === null ? null : await loadPlan(ctx.stateDir, original.planId))?.conditions.tool ?? "codex";
+    const original = await seeExam(ctx, options.retestOf);
+    requested = original.state === "ok" ? original.tool : "codex";
   }
   const auto = requested === null || requested === "auto" ? await usedTools(ctx) : null;
   const tools2 = auto?.tools ?? requested.split(",");
@@ -21419,8 +21641,9 @@ async function runPracticePlan(ctx, options) {
   }
   await createGroup(ctx.stateDir, { groupSchema: 1, groupId, lang: ctx.lang, createdAt: iso2(ctx), rows });
   const view = await writeGroupReport(ctx, groupId, false);
-  const startable = rows.some((row) => row.status === "planned");
-  return { status: startable ? "planned" : "unsupported", groupId, tools: plans, ...recommended, reportPath: view.reportPath, next: startable ? "practice policy --group " + groupId + " --confirm" : null };
+  const planned = rows.some((row) => row.status === "planned");
+  const startable = plans.some((plan) => plan.status === "planned" && plan.costCap.enforcement !== "unenforceable" && plan.costCap.enforcement !== "unknown");
+  return { status: planned ? "planned" : "unsupported", groupId, tools: plans, ...recommended, reportPath: view.reportPath, next: startable ? "practice policy --group " + groupId + " --confirm" : null };
 }
 async function changeGroupRow(ctx, groupId, row, change) {
   await updateGroupRows(ctx.stateDir, groupId, (rows) => rows.map(
@@ -21432,7 +21655,7 @@ async function earlierWriters(ctx, group, row, index) {
   for (const other of group.rows) {
     if (other.tool === row.tool) continue;
     const exam = index.exams.find((entry) => entry.planId === other.planId);
-    if (exam === void 0 && other.examId !== null) return "running";
+    if (exam === void 0 && (other.examId !== null || examUnread(index, other.planId) !== null)) return "running";
     if (exam === void 0 || ACTIVE_EXAM_PHASES.includes(exam.phase)) continue;
     const state = await writersState(ctx.stateDir, exam.examId);
     if (state === "running") return "running";
@@ -21440,6 +21663,11 @@ async function earlierWriters(ctx, group, row, index) {
   }
   return children ? "children_unverified" : "settled";
 }
+async function rowPlan(ctx, row) {
+  const plan = settled2(await readPlan(ctx.stateDir, row.planId)) ?? settled2(await readPlan(ctx.stateDir, row.initialPlanId));
+  return plan !== null && planLive(ctx, plan) ? plan : null;
+}
+var UNKNOWN_FOR_NOW = { reason: "state_unknown" };
 async function consentGroup(ctx, groupId, stage, confirm2, filter, acceptLeftovers = false) {
   if (!confirm2) return { status: "confirm_required" };
   if (await loadGroup(ctx.stateDir, groupId) === null) return { status: "missing" };
@@ -21452,21 +21680,28 @@ async function consentGroup(ctx, groupId, stage, confirm2, filter, acceptLeftove
       if (filter !== null && row.tool !== filter) continue;
       try {
         if (row.examId !== null || ["cancelled", "unsupported", "queued", "waiting_for_cleanup"].includes(row.status)) continue;
-        const policyChecked = (await loadPlan(ctx.stateDir, row.planId))?.conditions.policy.status === "checked";
+        const plan = await rowPlan(ctx, row);
+        const problem = plan === null ? null : await startProblem(ctx, plan);
+        if (problem !== null) {
+          await changeGroupRow(ctx, groupId, row, { status: problem, reason: null });
+          continue;
+        }
+        const policyChecked = plan?.conditions.policy.status === "checked";
+        const change = (result) => result.status === "broken" ? UNKNOWN_FOR_NOW : { status: result.status, reason: result.reason ?? null };
         if (stage === "policy" && !policyChecked) {
           const result = await runPracticePolicy(ctx, { planId: row.initialPlanId, groupId, confirm: confirm2 });
           if (result.status === "checked" && "planId" in result && typeof result.planId === "string") {
             await changeGroupRow(ctx, groupId, row, { status: "checked", reason: null, planId: result.planId });
           } else {
-            await changeGroupRow(ctx, groupId, row, { status: result.status, reason: "reason" in result ? result.reason ?? null : null });
+            await changeGroupRow(ctx, groupId, row, change(result));
           }
         }
         if (stage === "start" && policyChecked) {
           const result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm: confirm2, approveOnly: true });
-          await changeGroupRow(ctx, groupId, row, { status: result.status === "approved" ? "queued" : result.status, reason: "reason" in result ? result.reason ?? null : null });
+          await changeGroupRow(ctx, groupId, row, result.status === "approved" ? { status: "queued", reason: null } : change(result));
         }
       } catch (error) {
-        await changeGroupRow(ctx, groupId, row, { status: "error", reason: safeCode(error) }).catch(() => void 0);
+        await changeGroupRow(ctx, groupId, row, error instanceof RecordUnread ? UNKNOWN_FOR_NOW : { status: "error", reason: safeCode(error) }).catch(() => void 0);
       }
     }
     if (stage === "start") await continueGroup(ctx, groupId, true, acceptLeftovers ? filter : null);
@@ -21481,13 +21716,16 @@ async function continueGroup(ctx, groupId, manual, acceptFor = null) {
   const index = await readPracticeIndex(ctx.stateDir);
   for (const row of current.rows) {
     const exam = index.exams.find((entry) => entry.planId === row.planId);
-    const resumable = row.status === "waiting_for_cleanup" || row.status === "stale" && exam !== void 0;
-    if (row.status !== "queued" && row.status !== "started" && row.status !== "launch_failed" && !(manual && resumable)) continue;
+    if (!["queued", "started", "launch_failed"].includes(row.status) && !(manual && row.status === "waiting_for_cleanup")) continue;
     if (exam && !ACTIVE_EXAM_PHASES.includes(exam.phase)) {
-      await changeGroupRow(ctx, groupId, row, { status: exam.phase, examId: exam.examId });
+      await changeGroupRow(ctx, groupId, row, { status: exam.phase, examId: exam.examId, reason: exam.reason });
       continue;
     }
     if (exam === void 0) {
+      if (examUnread(index, row.planId) !== null) {
+        await changeGroupRow(ctx, groupId, row, UNKNOWN_FOR_NOW);
+        return;
+      }
       const writers = await earlierWriters(ctx, current, row, index);
       const accepted = writers === "settled" || manual && acceptFor === row.tool && writers === "children_unverified";
       if (!accepted) {
@@ -21499,12 +21737,17 @@ async function continueGroup(ctx, groupId, manual, acceptFor = null) {
     try {
       result = await runPracticeStart(ctx, { planId: row.planId, groupId, confirm: true, noDialog: true });
     } catch (error) {
-      await changeGroupRow(ctx, groupId, row, { status: "error", reason: safeCode(error) });
-      if ((await readPracticeIndex(ctx.stateDir)).exams.some((entry) => entry.planId === row.planId)) return;
+      if (error instanceof RecordUnread) {
+        await changeGroupRow(ctx, groupId, row, UNKNOWN_FOR_NOW);
+        return;
+      }
+      const reserved = (await readPracticeIndex(ctx.stateDir)).exams.find((entry) => entry.planId === row.planId);
+      await changeGroupRow(ctx, groupId, row, reserved === void 0 ? { status: "error", reason: safeCode(error) } : { status: "started", examId: reserved.examId, reason: "error" });
+      if (reserved !== void 0) return;
       continue;
     }
     if (result.status === "busy" || result.status === "locked" || result.status === "broken") {
-      await changeGroupRow(ctx, groupId, row, { reason: result.status === "busy" ? "other_exam_running" : result.status === "locked" ? "storage_busy" : "state_unknown" });
+      await changeGroupRow(ctx, groupId, row, result.status === "broken" ? UNKNOWN_FOR_NOW : { reason: result.status === "busy" ? "other_exam_running" : "storage_busy" });
       return;
     }
     if (result.status === "started" || result.status === "launch_failed") {
@@ -21512,7 +21755,8 @@ async function continueGroup(ctx, groupId, manual, acceptFor = null) {
       await changeGroupRow(ctx, groupId, row, { status: result.status, examId, reason: result.status === "launch_failed" ? "launch_failed" : null });
       return;
     }
-    await changeGroupRow(ctx, groupId, row, { status: result.status, reason: "reason" in result ? result.reason ?? null : null });
+    const reason = "reason" in result ? result.reason ?? null : null;
+    await changeGroupRow(ctx, groupId, row, exam === void 0 ? { status: result.status, reason } : { status: "started", examId: exam.examId, reason: reason ?? result.status });
   }
 }
 async function cancelGroup(ctx, groupId, tool, all) {
@@ -21523,18 +21767,20 @@ async function cancelGroup(ctx, groupId, tool, all) {
   const matches = (row) => (all || tool === null || row.tool === tool) && row.status !== "unsupported";
   const lock = await takePracticeLock(ctx.stateDir);
   if (lock === null) return { status: "locked" };
-  const at = iso2(ctx);
   const cancellations = [];
-  let grading = [];
   try {
     const index = await readPracticeIndex(ctx.stateDir);
-    grading = index.exams.filter((exam) => exam.phase === "grading" && group.rows.some((row) => matches(row) && row.planId === exam.planId)).map((exam) => exam.examId);
-    const finished = (row) => index.exams.some((exam) => exam.planId === row.planId && (exam.phase === "grading" || !ACTIVE_EXAM_PHASES.includes(exam.phase) && exam.phase !== "cancelled"));
+    const examOf = (row) => index.exams.find((exam) => exam.planId === row.planId);
+    const unknown = (row) => examOf(row) === void 0 && examUnread(index, row.planId) !== null;
+    const finished = (row) => {
+      const phase = examOf(row)?.phase;
+      return phase !== void 0 && phase !== "cancelled" && (phase === "grading" || !ACTIVE_EXAM_PHASES.includes(phase));
+    };
     if (!await lock.held()) return { status: "locked" };
-    const updated = await updateGroupRows(ctx.stateDir, groupId, (rows) => rows.map((row) => matches(row) && !finished(row) ? { ...row, status: "cancelled", reason: "user_cancelled" } : row));
+    const updated = await updateGroupRows(ctx.stateDir, groupId, (rows) => rows.map((row) => matches(row) && !finished(row) && !unknown(row) ? { ...row, status: "cancelled", reason: "user_cancelled" } : row));
     if (updated === null) return { status: "locked" };
-    for (const row of updated.rows.filter((entry) => matches(entry) && entry.status === "cancelled")) {
-      const outcome = await cancelPlanExamLocked(ctx.stateDir, row.planId, at, lock.held);
+    for (const row of updated.rows.filter(matches)) {
+      const outcome = unknown(row) ? { state: "broken", examId: row.examId ?? index.links.get(row.planId) ?? null } : await cancelPlanExamLocked(ctx.stateDir, row.planId, iso2(ctx), lock.held, examOf(row)?.examId);
       cancellations.push({ tool: row.tool, examId: outcome.examId, status: outcome.state });
     }
   } catch (error) {
@@ -21543,8 +21789,11 @@ async function cancelGroup(ctx, groupId, tool, all) {
   } finally {
     await lock.release();
   }
-  for (const entry of cancellations) if (entry.status === "requested" && entry.examId !== null) entry.status = (await settleCancel(ctx, entry.examId)).state;
-  for (const examId of grading) await ensureSupervisor(ctx, examId).catch(() => void 0);
+  for (const entry of cancellations) {
+    if (entry.examId === null || !["requested", "finished"].includes(entry.status)) continue;
+    const { state } = await settleCancel(ctx, entry.examId);
+    if (state !== "handed") entry.status = state;
+  }
   return { ...await writeGroupReport(ctx, groupId, false), cancellations };
 }
 async function writeGroupReport(ctx, groupId, open9) {
@@ -21573,44 +21822,55 @@ function nextFor(groupId, row, policyChecked) {
   const command2 = `practice ${policyChecked ? "start" : "policy"} --group ${groupId} --tool ${row.tool} --confirm`;
   return policyChecked && row.status === "waiting_for_cleanup" && row.reason === "writer_exit_unconfirmed" ? `${command2} --accept-leftovers` : command2;
 }
+var PASSING_REASONS = ["other_exam_running", "state_unknown", "storage_busy"];
 async function buildPracticeReport(ctx, id) {
-  const legacy = isPracticeId(id) ? await loadExam(ctx.stateDir, id) : null;
-  const legacyPlan = legacy === null ? null : await loadPlan(ctx.stateDir, legacy.planId);
-  const candidate = legacyPlan?.conditions.groupId ?? id;
+  const alone = isPracticeId(id) ? await seeExam(ctx, id) : null;
+  if (alone !== null && alone.state !== "ok") return null;
+  const candidate = alone?.plan?.conditions.groupId ?? id;
   const group = isGroupId(candidate) ? await loadGroup(ctx.stateDir, candidate) : null;
-  if (group === null && legacy === null) return null;
+  if (group === null && alone === null) return null;
   const groupId = group?.groupId ?? id;
   const index = await readPracticeIndex(ctx.stateDir);
-  const rows = group?.rows ?? [{ tool: legacyPlan?.conditions.tool ?? "codex", initialPlanId: legacy.planId, planId: legacy.planId, examId: legacy.examId, status: legacy.phase, reason: legacy.reason }];
+  const rows = group?.rows ?? [{ tool: alone.tool, initialPlanId: alone.exam.planId, planId: alone.exam.planId, examId: alone.exam.examId, status: alone.exam.phase, reason: alone.exam.reason }];
   const summaries = await Promise.all(rows.map(async (row) => {
-    const blank2 = { tool: row.tool, examId: null, phase: "unmeasured", reason: "record_unreadable", items: [], total: null, measured: null, of: null, expiry: null, usage: null, usageItems: null, progress: null, exitUnconfirmed: 0, next: null };
+    const blank2 = { tool: row.tool, examId: null, phase: "missing", reason: null, items: [], total: null, measured: null, of: null, expiry: null, usage: null, usageItems: null, progress: null, exitUnconfirmed: 0, next: null };
     try {
-      const exam = index.exams.find((entry) => entry.examId === row.examId && entry.planId === row.planId) ?? index.exams.find((entry) => entry.planId === row.planId);
-      const plan = await loadPlan(ctx.stateDir, row.planId);
-      const planless = plan === null && await loadPlan(ctx.stateDir, row.initialPlanId) === null;
-      const next = group === null ? null : nextFor(group.groupId, row, plan?.conditions.policy.status === "checked");
-      const gone = exam === void 0 ? row.examId !== null || ["done", "unmeasured"].includes(row.status) || planless && !FINAL_ROW_STATUSES.includes(row.status) : retentionOf(exam, ctx.nowMs()) === "gone";
-      if (gone) return { ...blank2, phase: "missing", reason: null };
-      if (exam === void 0) {
-        const waitingFor = row.reason === "other_exam_running" ? activeExamId(index, groupId) : null;
-        return { ...blank2, phase: reportCode(row.status), reason: reportReason(row.reason), next, ...waitingFor === null ? {} : { waitingFor } };
+      const own = index.exams.find((entry) => entry.examId === row.examId && entry.planId === row.planId) ?? index.exams.find((entry) => entry.planId === row.planId);
+      const unread4 = own === void 0 && group !== null ? examUnread(index, row.planId) : null;
+      if (unread4 !== null) throw new RecordUnread(unread4);
+      const seen = group === null ? alone : own === void 0 ? null : await seeExam(ctx, own.examId);
+      if (seen === null) {
+        const ended = FINAL_ROW_STATUSES.includes(row.status);
+        const plan = ended ? null : await rowPlan(ctx, row);
+        if (row.examId !== null || ["done", "unmeasured"].includes(row.status) || !ended && plan === null) return blank2;
+        const problem = plan === null ? null : await startProblem(ctx, plan).catch((error) => {
+          if (error instanceof RecordUnread) return "state_unknown";
+          throw error;
+        });
+        if (problem !== null && problem !== "state_unknown") return { ...blank2, phase: problem };
+        const waits = row.reason === "other_exam_running";
+        const waitingFor = waits ? activeExamId(index, groupId) : null;
+        const free = waits && ![...index.exams, ...index.reserved].some((entry) => ACTIVE_EXAM_PHASES.includes(entry.phase));
+        const reason2 = problem ?? (free ? null : reportReason(row.reason));
+        return { ...blank2, phase: reportCode(row.status), reason: reason2, next: nextFor(groupId, row, plan?.conditions.policy.status === "checked"), ...waitingFor === null ? {} : { waitingFor } };
       }
-      const examId = exam.examId;
-      const status = await runPracticeStatus(ctx, examId);
+      if (seen.state === "missing") return blank2;
+      const { exam } = seen;
+      const { examId } = exam;
+      if (seen.state === "orphan") return { ...blank2, examId, phase: "broken", next: `practice cancel ${groupId} --tool ${row.tool}` };
       const result = await runPracticeResult(ctx, examId);
       const { items, expired } = await shownItems(ctx, exam);
       const detail = result.status === "ok" && "view" in result ? result.view : null;
       const active = ACTIVE_EXAM_PHASES.includes(exam.phase);
-      const cancelling = active && "cancelRequestedAt" in status && status.cancelRequestedAt !== null;
-      const phase = result.status === "expired" ? "expired" : result.status === "missing" ? "missing" : cancelling ? "cancelling" : exam.phase;
+      const phase = result.status === "expired" ? "expired" : result.status === "missing" ? "missing" : active && exam.cancelRequestedAt !== null ? "cancelling" : exam.phase;
       const cancelledEmpty = result.status === "missing_result" && exam.phase === "cancelled" && items.length === 0;
       const stopped = await supervisorStopped(ctx, exam);
-      const recovery = recoveryOf(exam, plan);
-      const reason = stopped && row.status !== "launch_failed" ? row.status === "stale" ? "stale" : "supervisor_stopped" : cancelledEmpty ? "user_cancelled" : result.status === "missing_result" || result.status === "missing" ? "missing_result" : result.status === "unmeasured" && "reason" in result ? result.reason ?? null : row.reason;
+      const recovery = recoveryOf(exam, seen.plan);
+      const refused = row.status === "started" && row.reason !== null && !PASSING_REASONS.includes(row.reason) ? row.reason : null;
+      const reason = active ? stopped === null ? null : refused ?? stopped : cancelledEmpty ? "user_cancelled" : result.status === "missing_result" || result.status === "missing" ? "missing_result" : result.status === "unmeasured" && "reason" in result ? result.reason ?? null : exam.reason;
       const summaryExpiry = result.status === "expired" && "summary" in result && result.summary !== void 0 ? expiryOf(result.summary.finishedAt) : null;
-      const runs = Math.max(1, Math.min(plan?.conditions.runs ?? 1, 2));
       const done = items.filter((item2) => !["registered", "delivered", "pending"].includes(item2.phase)).length;
-      const stored = detail === null ? null : await loadResult(ctx.stateDir, examId);
+      const stored = detail === null ? null : settled2(await readResult(ctx.stateDir, examId));
       const observed2 = stored?.items.filter((item2) => item2.run?.usage).length ?? 0;
       const launched = items.filter((item2) => (Boolean(item2.launchedAt || item2.deliveredAt || item2.threadId) || typeof item2.writerPid === "number") && item2.run?.outcome !== "spawn_failed").length;
       const comparison = detail?.comparison ?? null;
@@ -21628,14 +21888,14 @@ async function buildPracticeReport(ctx, id) {
         expiry: detail?.expiry ?? summaryExpiry,
         usage: detail?.usage ?? null,
         usageItems: stored === null ? null : { observed: observed2, launched: Math.max(launched, observed2) },
-        progress: expired ? null : { done: Math.min(done, 3 * runs), total: 3 * runs },
+        progress: expired ? null : { done: Math.min(done, 3 * seen.runs), total: 3 * seen.runs },
         // 진행 중인 문항의 응시 프로그램은 아직 도는 것이 정상이라 끝난 회차만 센다
         exitUnconfirmed: active ? 0 : items.filter(writerMayRemain).length,
         // 진행 중인 회차는 감독자가 잇는다. 감독자를 띄우지 못했거나 끊긴 행만 명령을 보인다
-        next: stopped ? (row.status === "stale" ? void 0 : recovery.resume) ?? recovery.cancel : active && row.status === "launch_failed" ? next : null
+        next: stopped === null ? null : (row.reason === "stale" || row.status === "cancelled" ? void 0 : recovery.resume) ?? recovery.cancel
       };
     } catch {
-      return blank2;
+      return { ...blank2, phase: "record_unreadable" };
     }
   }));
   if (summaries.every((row) => row.phase === "missing")) return null;
@@ -21660,7 +21920,7 @@ async function publishPracticeReport(ctx, built, write) {
   const next = built.group && commands.length > 0 ? { next: commands } : {};
   try {
     if (!write) throw new Error("report_unwritten");
-    await mkdir18(dirname16(built.reportPath), { recursive: true });
+    await mkdir11(dirname16(built.reportPath), { recursive: true });
     await ctx.hooks?.beforeReportPublish?.();
     await writeDurable(built.reportPath, built.html);
   } catch {
@@ -21668,22 +21928,25 @@ async function publishPracticeReport(ctx, built, write) {
   }
   return { status: "ok", groupId, rows, reportPath: built.reportPath, ...next };
 }
+var laterUnread = (index, at) => [...index.unread.exams].some(([examId, code]) => code !== DAMAGED && idTime(examId) > Date.parse(at));
 async function practiceLink(ctx, save) {
   const index = await readPracticeIndex(ctx.stateDir);
+  const { groups, unread: unread4 } = await readGroups(ctx.stateDir);
+  if (index.listError !== null || unread4.size > 0) return null;
   const now = ctx.nowMs();
   const fresh = (createdAt) => now < Date.parse(createdAt) + SUMMARY_KEEP_MS;
   const groupOf = (planId) => index.plans.find((plan) => plan.planId === planId)?.conditions.groupId;
   const live = (exam) => fresh(exam.finishedAt ?? exam.createdAt);
   const candidates = [
     // 접수는 만든 지 90일 안이거나, 그 회차 가운데 요약 보관 기한(끝난 뒤 90일) 안의 것이 남았으면 후보다
-    ...(await listGroups(ctx.stateDir)).filter((group) => fresh(group.createdAt) || index.exams.some((exam) => groupOf(exam.planId) === group.groupId && live(exam))).map((group) => ({ id: group.groupId, at: group.createdAt })),
+    ...groups.filter((group) => fresh(group.createdAt) || index.exams.some((exam) => groupOf(exam.planId) === group.groupId && live(exam))).map((group) => ({ id: group.groupId, at: group.createdAt })),
     ...index.exams.filter((exam) => groupOf(exam.planId) === void 0 && live(exam)).map((exam) => ({ id: exam.examId, at: exam.createdAt }))
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : -1));
   if (candidates.length === 0) return null;
   const first = async () => {
     for (const candidate of candidates) {
       const built = await buildPracticeReport(ctx, candidate.id);
-      if (built !== null) return built;
+      if (built !== null) return laterUnread(index, candidate.at) ? null : built;
     }
     return null;
   };
@@ -21705,11 +21968,11 @@ async function practiceLink(ctx, save) {
     const href = built.group ? `../practice/groups/${encodeURIComponent(built.groupId)}/report.html` : `../practice/views/${encodeURIComponent(built.groupId)}.html`;
     try {
       if (order === null || !await order.held()) throw new Error("report_unwritten");
-      await mkdir18(dirname16(built.reportPath), { recursive: true });
+      await mkdir11(dirname16(built.reportPath), { recursive: true });
       await ctx.hooks?.beforeReportPublish?.();
       await writeDurable(built.reportPath, built.html);
     } catch {
-      const kept = await lstat15(built.reportPath).then((info) => info.isFile(), () => false);
+      const kept = await lstat11(built.reportPath).then((info) => info.isFile(), () => false);
       return kept ? { href, html: built.html } : null;
     }
     return { href, html: built.html };
@@ -21784,7 +22047,7 @@ async function runPractice(args, ctx) {
         const directory = join45(practiceDir(ctx.stateDir), "studio");
         const reportPath = join45(directory, "index.html");
         const art = await loadArt(assetsDirOf(ctx.entryFile), { tier: 4, unreadable: false, repairs: 0 });
-        await mkdir18(directory, { recursive: true });
+        await mkdir11(directory, { recursive: true });
         await writeDurable(reportPath, studioHtml(ctx.lang, art));
         const opened = args.open && await (ctx.hooks.openReport ?? openInBrowser)(reportPath, ctx.environment.platform);
         return { code: 0, body: { status: "ready", reportPath, opened } };
@@ -21805,21 +22068,30 @@ async function runPractice(args, ctx) {
         if (isGroupId(args.examId)) return { code: 0, body: await writeGroupReport(ctx, args.examId, args.open ?? false) };
         const body = await runPracticeResult(ctx, args.examId);
         if (!args.open) return { code: 0, body };
-        const view = await writeGroupReport(ctx, args.examId, true);
+        const view = await writeGroupReport(ctx, args.examId, true).catch((error) => {
+          if (error instanceof RecordUnread) return { reportPath: null, notice: "report_unwritten" };
+          throw error;
+        });
         return { code: 0, body: { ...body, reportPath: view.reportPath, opened: view.opened ?? false, ...view.notice === void 0 ? {} : { notice: view.notice } } };
       }
       case "supervise":
         return { code: 0, body: await runPracticeSupervise(ctx, args.examId, args.token) };
     }
   } catch (error) {
+    if (error instanceof RecordUnread) {
+      const id = "examId" in args ? args.examId : "planId" in args && args.group ? args.planId : null;
+      return { code: 0, body: { status: "broken", ...id === null ? {} : isGroupId(id) ? { groupId: id } : { examId: id }, reason: "record_unreadable" } };
+    }
     return { code: 1, body: { error: { code: safeCode(error) } } };
   }
 }
 async function latestPracticeResult(stateDir2, nowMs) {
   const index = await readPracticeIndex(stateDir2);
+  if (index.listError !== null) return null;
   const done = index.exams.filter((exam) => (exam.phase === "done" || exam.phase === "cancelled") && exam.finishedAt !== null).sort((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt) || (a.examId < b.examId ? 1 : -1));
   for (const exam of done) {
-    const result = await loadResult(stateDir2, exam.examId);
+    if ((await seeExam({ stateDir: stateDir2, nowMs: () => nowMs }, exam.examId)).state !== "ok") continue;
+    const result = settled2(await readResult(stateDir2, exam.examId));
     if (result === null) continue;
     try {
       resultView(result, "en");
@@ -21828,7 +22100,7 @@ async function latestPracticeResult(stateDir2, nowMs) {
     }
     const expiry = expiryOf(result.finishedAt);
     if (expiry === null || Date.parse(expiry.detailUntil) <= nowMs) continue;
-    return { examId: exam.examId, finishedAt: result.finishedAt };
+    return laterUnread(index, exam.createdAt) ? null : { examId: exam.examId, finishedAt: result.finishedAt };
   }
   return null;
 }
@@ -21898,7 +22170,7 @@ function runNoticeText(notice, lang) {
 }
 
 // src/commands/self.ts
-import { realpath as realpath11 } from "node:fs/promises";
+import { realpath as realpath7 } from "node:fs/promises";
 import { basename as basename11, dirname as dirname17 } from "node:path";
 var SELF_SKILL_NAMES = ["aq"];
 var SELF_PLUGIN_NAMES = ["chunsik-garage"];
@@ -21907,7 +22179,7 @@ async function selfIdentity(entryFile) {
   const skillRealPaths = [];
   if (basename11(entryFile) === BUNDLE_FILE && basename11(dirname17(entryFile)) === "scripts") {
     try {
-      skillRealPaths.push(normalizePath(await realpath11(dirname17(dirname17(entryFile)))));
+      skillRealPaths.push(normalizePath(await realpath7(dirname17(dirname17(entryFile)))));
     } catch {
     }
   }
@@ -21915,7 +22187,7 @@ async function selfIdentity(entryFile) {
 }
 
 // src/commands/checkup.ts
-var codeOf = (error) => error?.code ?? "unknown";
+var codeOf2 = (error) => error?.code ?? "unknown";
 function holdForPractice(evaluation) {
   return {
     ...evaluation,
@@ -21985,7 +22257,7 @@ async function runCheckup(options) {
       await appendHistory(options.stateDir, historyEntry(evaluation, options.clock.nowMs));
       saved = true;
     } catch (error) {
-      notices2.push({ kind: "save_failed", step, code: codeOf(error) });
+      notices2.push({ kind: "save_failed", step, code: codeOf2(error) });
     }
     if (saved) {
       for (const [what, prune] of [["reports", () => pruneReports(options.stateDir, KEEP_REPORTS, stamp)], ["cache", () => pruneCache(options.stateDir)]]) {
@@ -21993,7 +22265,7 @@ async function runCheckup(options) {
           const report = await prune();
           if (report.skipped !== null) notices2.push({ kind: "prune_skipped", what, link: report.skipped });
         } catch (error) {
-          notices2.push({ kind: "prune_failed", what, code: codeOf(error) });
+          notices2.push({ kind: "prune_failed", what, code: codeOf2(error) });
         }
       }
     }
@@ -22005,7 +22277,7 @@ async function runCheckup(options) {
     try {
       resultPath2 = await writeTempResult(options.tmpdir, stamp, result);
     } catch (error) {
-      notices2.push({ kind: "result_unwritten", code: codeOf(error) });
+      notices2.push({ kind: "result_unwritten", code: codeOf2(error) });
     }
   }
   const round = saved ? await historyCount(options.stateDir).catch(() => null) : null;
@@ -22019,7 +22291,7 @@ async function runCheckup(options) {
     try {
       reportPath = await writeReport(options.stateDir, stamp, reportHtml(view, art, practical?.href ?? null));
     } catch (error) {
-      notices2.push({ kind: "report_failed", code: codeOf(error) });
+      notices2.push({ kind: "report_failed", code: codeOf2(error) });
     }
   }
   if (reportPath === null) {
@@ -22028,7 +22300,7 @@ async function runCheckup(options) {
     try {
       reportPath = await writeTempReport(options.tmpdir, stamp, reportHtml(view, art, companion));
     } catch (error) {
-      notices2.push({ kind: "report_unwritten", code: codeOf(error) });
+      notices2.push({ kind: "report_unwritten", code: codeOf2(error) });
     }
   }
   if (reportPath !== null && options.open !== void 0 && !await options.open(reportPath)) notices2.push({ kind: "report_unopened" });
@@ -22174,7 +22446,7 @@ async function runIgnore(action, rule2, options) {
 }
 
 // src/commands/import.ts
-import { stat as stat11 } from "node:fs/promises";
+import { stat as stat10 } from "node:fs/promises";
 import { join as join48, resolve as resolve13 } from "node:path";
 var COPY5 = {
   en: {
@@ -22219,7 +22491,7 @@ async function runImportAdd(path, options) {
   const copy2 = COPY5[options.lang];
   const absolute = resolve13(path);
   try {
-    await stat11(absolute);
+    await stat10(absolute);
   } catch {
     throw failure4("not-found", `no file at ${absolute}`);
   }
@@ -22283,7 +22555,7 @@ async function runImportList(options) {
 }
 
 // src/commands/tune-plan.ts
-import { randomBytes as randomBytes8 } from "node:crypto";
+import { randomBytes as randomBytes9 } from "node:crypto";
 import { join as join49 } from "node:path";
 
 // src/tune/copy.ts
@@ -22515,7 +22787,7 @@ function verifyText(result, lang) {
 }
 
 // src/commands/tune-plan.ts
-var codeOf2 = (error) => error?.code ?? "unknown";
+var codeOf3 = (error) => error?.code ?? "unknown";
 async function judgeTune(options) {
   const opened = await openState(options.stateDir);
   const gathered = await gatherCheckupInput({
@@ -22556,12 +22828,12 @@ async function runTunePlan(options) {
   if (pending > 0) notices2.push({ kind: "unfinished_work", count: pending });
   let plan = { planId: null, ...base };
   if (options.save) {
-    const planId = planIdOf(options.clock.nowMs, options.random?.() ?? randomBytes8(3).toString("hex"));
+    const planId = planIdOf(options.clock.nowMs, options.random?.() ?? randomBytes9(3).toString("hex"));
     try {
       await writePlan(options.stateDir, { planId, ...base });
       plan = { planId, ...base };
     } catch (error) {
-      notices2.push({ kind: "plan_unsaved", code: codeOf2(error) });
+      notices2.push({ kind: "plan_unsaved", code: codeOf3(error) });
     }
   } else {
     notices2.push({ kind: "not_saved" });
@@ -22571,13 +22843,13 @@ async function runTunePlan(options) {
 }
 
 // src/commands/tune-run.ts
-import { randomBytes as randomBytes9 } from "node:crypto";
-import { readFile as readFile21 } from "node:fs/promises";
+import { randomBytes as randomBytes10 } from "node:crypto";
+import { readFile as readFile12 } from "node:fs/promises";
 import { join as join50 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
 // src/tune/engine.ts
-import { stat as stat12 } from "node:fs/promises";
+import { stat as stat11 } from "node:fs/promises";
 
 // src/tune/json-edit.ts
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
@@ -22865,7 +23137,7 @@ function tomlMeaningOk(original, candidate, ops) {
 
 // src/tune/engine.ts
 async function replaceSetting(path, data) {
-  const mode = await stat12(path).then(
+  const mode = await stat11(path).then(
     (info) => info.mode & 4095,
     () => void 0
   );
@@ -22978,7 +23250,7 @@ async function withLock2(options, body) {
 async function loadPlan2(stateDir2, planId) {
   if (!ID_PATTERN.test(planId)) return null;
   try {
-    const plan = JSON.parse(await readFile21(join50(stateDir2, PLANS_DIR, `${planId}.json`), "utf8"));
+    const plan = JSON.parse(await readFile12(join50(stateDir2, PLANS_DIR, `${planId}.json`), "utf8"));
     return plan !== null && plan.planId === planId && Array.isArray(plan.items) && Array.isArray(plan.files) ? plan : null;
   } catch {
     return null;
@@ -22987,7 +23259,7 @@ async function loadPlan2(stateDir2, planId) {
 var afterOf = (item2) => item2.key.kind === "json-list-add" ? { present: true } : { present: true, value: item2.next };
 var filesOf = (items) => [...new Set(items.map((item2) => item2.file))].map((path) => ({ path, items: items.filter((item2) => item2.file === path).map((item2) => item2.id), before: null, candidate: null }));
 var newWork = (options, kind, planId, of) => ({
-  workId: planIdOf(options.clock.nowMs, options.random?.() ?? randomBytes9(3).toString("hex")),
+  workId: planIdOf(options.clock.nowMs, options.random?.() ?? randomBytes10(3).toString("hex")),
   kind,
   planId,
   of,
@@ -23109,30 +23381,30 @@ async function runTuneVerify(options) {
 }
 
 // src/commands/clean.ts
-import { lstat as lstat16, readdir as readdir19, realpath as realpath12 } from "node:fs/promises";
+import { lstat as lstat12, readdir as readdir11, realpath as realpath8 } from "node:fs/promises";
 import { join as join51 } from "node:path";
 var isMissing7 = (error) => error?.code === "ENOENT";
 async function lstatOrNull(path) {
   try {
-    return await lstat16(path);
+    return await lstat12(path);
   } catch (error) {
     if (isMissing7(error)) return null;
     throw error;
   }
 }
 async function cleanReports(path, boundary) {
-  const names2 = (await readdir19(path)).sort();
+  const names2 = (await readdir11(path)).sort();
   const base = (name) => name.replace(/\.[^.]*$/, "");
   let latest = null;
   for (const name of names2) {
-    const info = await lstat16(join51(path, name));
+    const info = await lstat12(join51(path, name));
     if (info.isFile() && (latest === null || base(name) > latest)) latest = base(name);
   }
   const removed = { name: "reports", files: 0, bytes: 0 };
   const kept = { name: "reports", files: 0, bytes: 0 };
   for (const name of names2) {
     const full = join51(path, name);
-    const info = await lstat16(full);
+    const info = await lstat12(full);
     if (info.isFile() && base(name) === latest) {
       kept.files++;
       kept.bytes += info.size;
@@ -23187,7 +23459,7 @@ async function clean(dir, level, nowMs = Date.now()) {
   const dirInfo = await lstatOrNull(dir);
   if (dirInfo === null) return report;
   const boundary = await expectedRealDir(dir);
-  if (dirInfo.isSymbolicLink() || normalizePath(await realpath12(dir)) !== boundary) {
+  if (dirInfo.isSymbolicLink() || normalizePath(await realpath8(dir)) !== boundary) {
     report.link = true;
     return report;
   }
@@ -23202,7 +23474,7 @@ async function clean(dir, level, nowMs = Date.now()) {
 }
 
 // src/commands/doctor.ts
-import { mkdir as mkdir19, rm as rm11, stat as stat13, writeFile as writeFile11 } from "node:fs/promises";
+import { mkdir as mkdir12, rm as rm8, stat as stat12, writeFile as writeFile8 } from "node:fs/promises";
 import { join as join52 } from "node:path";
 import * as zlib3 from "node:zlib";
 function hasZstd() {
@@ -23211,9 +23483,9 @@ function hasZstd() {
 async function canWrite(dir) {
   const probe = join52(dir, `.write-probe-${process.pid}`);
   try {
-    await mkdir19(dir, { recursive: true });
-    await writeFile11(probe, "ok");
-    await rm11(probe, { force: true });
+    await mkdir12(dir, { recursive: true });
+    await writeFile8(probe, "ok");
+    await rm8(probe, { force: true });
     return true;
   } catch {
     return false;
@@ -23231,7 +23503,7 @@ async function doctor(input) {
   const exports = await Promise.all(
     web.entries.map(async (entry) => {
       try {
-        const info = await stat13(entry.path);
+        const info = await stat12(entry.path);
         return { tool: entry.tool, path: entry.path, exists: info.isFile() || info.isDirectory(), bytes: info.isFile() ? info.size : null };
       } catch {
         return { tool: entry.tool, path: entry.path, exists: false, bytes: null };
@@ -23256,14 +23528,14 @@ async function doctor(input) {
 }
 
 // src/commands/where.ts
-import { lstat as lstat17, readdir as readdir20 } from "node:fs/promises";
+import { lstat as lstat13, readdir as readdir12 } from "node:fs/promises";
 import { join as join53 } from "node:path";
 var isMissing8 = (error) => error?.code === "ENOENT";
 async function where(dir) {
   const report = { dir, exists: false, link: false, entries: [], files: 0, bytes: 0, others: [], noSaveResultsInOsTemp: true };
   let dirInfo;
   try {
-    dirInfo = await lstat17(dir);
+    dirInfo = await lstat13(dir);
   } catch (error) {
     if (!isMissing8(error)) throw error;
   }
@@ -23274,7 +23546,7 @@ async function where(dir) {
     const entry = { name: spec.name, kind: spec.kind, exists: false, link: false, files: 0, bytes: 0, removedBy: spec.removedBy, unreadable: false };
     if (inside2) {
       try {
-        const info = await lstat17(join53(dir, spec.name));
+        const info = await lstat13(join53(dir, spec.name));
         entry.exists = true;
         entry.link = info.isSymbolicLink();
         if (!entry.link) {
@@ -23292,7 +23564,7 @@ async function where(dir) {
   }
   if (inside2) {
     const known6 = new Set(STATE_ENTRIES.map((spec) => spec.name));
-    report.others = (await readdir20(dir)).filter((name) => !known6.has(name)).sort();
+    report.others = (await readdir12(dir)).filter((name) => !known6.has(name)).sort();
   }
   return report;
 }

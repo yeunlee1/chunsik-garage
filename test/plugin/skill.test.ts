@@ -359,7 +359,7 @@ describe("알림 표", () => {
     const known = new Set<string>([...RUN_NOTICE_KINDS, ...NOTICE_KINDS]);
     const practice = section("## 13. Practical exam (pilot)");
     for (const kind of kindsIn(body.replace(practice, ""))) expect([kind, known.has(kind)]).toEqual([kind, true]);
-    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "supervisor_stopped", "retest_already_used", "retest_version_unsupported", "retest_source_not_done", "retest_source_expired", "retest_source_missing_result", "retest_source_is_retest", "consent_required", "choose_tools", "report_unwritten"]);
+    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "supervisor_stopped", "retest_already_used", "retest_version_unsupported", "retest_source_not_done", "retest_source_expired", "retest_source_missing_result", "retest_source_is_retest", "consent_required", "choose_tools", "report_unwritten", "record_unreadable", "storage_error"]);
     for (const kind of kindsIn(practice)) expect([kind, practiceStatuses.has(kind)]).toEqual([kind, true]);
     expect(kindsIn(section("## 3. What to tell the user"))).toEqual(["score_withheld"]);
   });
@@ -378,6 +378,14 @@ describe("알림 표", () => {
     expect(practice).toMatch(/If a status or result has `next`, the exam stopped before it ended, .*only when the user chooses, run `next\.resume` .*`next\.cancel` to end the exam\./);
     expect(practice).toMatch(/`waitingFor` is the other exam a tool waits for; look at that one with the status command too/);
     expect(practice).toMatch(/`busy` means another exam on this PC has not ended, .*look at that exam \(`examId`\) with the status command/);
+  });
+
+  it("실전 안내는 저절로 도는 도구와 멈춘 도구를 가르고, 이미 끝난 회차를 돈다고 하지 않으며, 읽지 못한 기록으로 진행을 말하지 않게 한다", () => {
+    const practice = section("## 13. Practical exam (pilot)");
+    expect(practice).toMatch(/On `started`, .*; if `supervisor` is `finished`, that exam has already ended, so give its result \(step 4\) instead\./);
+    expect(practice).toMatch(/`phase` is `reserved`, `running`, `grading`, or `cancelling` has started\. Without a command it is going on by itself, so there is nothing to run\. With a command it stopped .*Any other tool that has neither a score nor a command, .*cannot go on with this plan;/);
+    expect(practice).toMatch(/`broken` means a saved record could not be read, .*never that the exam is running, finished, or gone, and offer to run the same command again in a moment\./);
+    expect(practice).toMatch(/In `cancellations`, .*`broken` means its records could not be read, so it was not cancelled;/);
   });
 
   it("결과 화면 줄의 표는 맞는 첫 행을 쓰고, 알림 종류가 조건인 행은 그 종류의 문장을 쓴다", () => {

@@ -7,13 +7,18 @@ import { stateDir } from "../../src/state/folder.ts";
 import { newState, saveState } from "../../src/state/state.ts";
 import {
   approvePlan,
+  cancelReservation,
   createPlan,
+  examDir,
+  findReservation,
   loadExam,
   loadItems,
   loadPlan,
   planFingerprint,
+  planPath,
   practiceDir,
   readPracticeIndex,
+  RecordUnread,
   saveItem,
   startExam,
   PRACTICE_ID,
@@ -21,9 +26,10 @@ import {
   supersedePlan,
   takePracticeLock,
   updateExam,
+  type PracticeIndex,
 } from "../../src/practice/state.ts";
 import { EXAM_RULES_VERSION, SUITE_VERSION, type PlanConditions } from "../../src/practice/types.ts";
-import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
+import { makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 let home: string;
 let dir: string;
@@ -59,9 +65,12 @@ async function approvedPlan(over: Partial<PlanConditions> = {}) {
   return plan;
 }
 
+/** 아무 기록도 없는 색인 */
+const EMPTY_INDEX: PracticeIndex = { plans: [], exams: [], unread: { plans: new Map(), exams: new Map(), links: new Map() }, links: new Map(), reserved: [], remains: [], listError: null };
+
 describe("옛 홈 그대로 열기", () => {
   it("상태 폴더가 없으면 읽기만 하고 아무것도 만들지 않는다", async () => {
-    expect(await readPracticeIndex(dir)).toEqual({ plans: [], exams: [] });
+    expect(await readPracticeIndex(dir)).toEqual(EMPTY_INDEX);
     expect(await loadPlan(dir, "2026-12-01T09-00-00-000Z-000001")).toBeNull();
     expect(await loadExam(dir, "2026-12-01T09-00-00-000Z-000001")).toBeNull();
     expect(existsSync(dir)).toBe(false);
@@ -69,7 +78,7 @@ describe("옛 홈 그대로 열기", () => {
 
   it("0.6.0 상태 파일만 있는 홈을 읽어도 2교시 파일이 생기지 않는다", async () => {
     await saveState(dir, newState());
-    expect(await readPracticeIndex(dir)).toEqual({ plans: [], exams: [] });
+    expect(await readPracticeIndex(dir)).toEqual(EMPTY_INDEX);
     expect(await readdir(dir)).toEqual(["state.json"]);
   });
 });
@@ -193,6 +202,76 @@ describe("시작", () => {
     expect(await loadPlan(dir, "../plans/x")).toBeNull();
     expect(await loadExam(dir, "a/../../b")).toBeNull();
     expect(existsSync(dir)).toBe(false);
+  });
+});
+
+describe("회차 기록이 없는 시작 연결", () => {
+  /** 시작한 뒤 회차 폴더를 지워 연결만 남긴다 */
+  const linkOnly = async () => {
+    const plan = await approvedPlan();
+    const request = { planId: plan.planId, fingerprint: plan.fingerprint };
+    const started = await startExam(dir, request, clock());
+    if (started.status !== "started") throw new Error("시작 실패");
+    await rm(examDir(dir, started.examId), { recursive: true });
+    return { examId: started.examId, planId: plan.planId, request };
+  };
+  const startOther = async () => {
+    const other = await approvedPlan({ lang: "en" });
+    return startExam(dir, { planId: other.planId, fingerprint: other.fingerprint }, clock());
+  };
+  const at = new Date(T0 + 1000).toISOString();
+
+  it("번호를 붙인 직후 끊긴 예약은 회차 번호로 찾아 취소로 닫고, 저장하다 만 임시 파일은 돈 흔적으로 보지 않는다", async () => {
+    const { examId, planId } = await linkOnly();
+    await put(join(examDir(dir, examId), "exam.json.1234.tmp"), "{");
+    expect(await findReservation(dir, examId)).toMatchObject({ examId, planId, phase: "reserved" });
+    const index = await readPracticeIndex(dir);
+    expect([index.exams, index.reserved.map((exam) => exam.examId), index.remains, index.links.get(planId)]).toEqual([[], [examId], [], examId]);
+    expect(await startOther()).toEqual({ status: "busy", examId });
+    expect(await cancelReservation(dir, examId, at)).toBe("closed");
+    expect(await loadExam(dir, examId)).toMatchObject({ phase: "cancelled", cancelRequestedAt: at, finishedAt: at, reason: "user_cancelled" });
+    expect(await findReservation(dir, examId)).toBeNull();
+    expect(await cancelReservation(dir, examId, at)).toBe("missing");
+    expect((await startOther()).status).toBe("started");
+  });
+
+  it("한 번 돈 회차의 연결만 남았으면(남은 파일이나 출처 등록) 승인이 남아 있어도 다시 시작하지 않고, 다른 시험도 막지 않는다", async () => {
+    for (const trace of ["items", "origin"] as const) {
+      const { examId, planId, request } = await linkOnly();
+      await put(trace === "items" ? join(examDir(dir, examId), "items", "ledger.json") : join(practiceDir(dir), "origins", `${examId}.json`), "{}");
+      expect(await findReservation(dir, examId)).toBeNull();
+      expect(await cancelReservation(dir, examId, at)).toBe("missing");
+      expect((await readPracticeIndex(dir)).remains).toContainEqual({ examId, planId });
+      expect(await startExam(dir, request, clock())).toEqual({ status: "missing" });
+      expect(existsSync(join(examDir(dir, examId), "exam.json"))).toBe(false);
+      const other = await startOther();
+      if (other.status !== "started") throw new Error(other.status);
+      await updateExam(dir, other.examId, (exam) => ({ ...exam, phase: "done", finishedAt: at }));
+    }
+  });
+
+  it("연결이나 계획, 회차 목록을 지금 읽지 못하면 예약이 없다고 하지 않고, 새 시험도 시작하지 않는다", async () => {
+    const { examId, planId, request } = await linkOnly();
+    const other = await approvedPlan({ lang: "en" });
+    const start = () => startExam(dir, { planId: other.planId, fingerprint: other.fingerprint }, clock());
+    const exams = join(practiceDir(dir), "exams");
+    for (const [path, kind, outcome] of [
+      [startLinkPath(dir, planId), "file", { status: "broken", examId: null }],
+      [planPath(dir, planId), "file", { status: "busy", examId }],
+      [exams, "dir", { status: "broken", examId: null }],
+    ] as const) {
+      const unseal = await seal(path, kind);
+      await expect(findReservation(dir, examId)).rejects.toThrow(RecordUnread);
+      await expect(cancelReservation(dir, examId, at)).rejects.toThrow(RecordUnread);
+      expect([path, await start()]).toEqual([path, outcome]);
+      await unseal();
+    }
+    // 내용이 깨진 것은 뒤에도 읽을 수 없으므로 예약이 없는 것이다
+    const text = await readFile(planPath(dir, planId), "utf8");
+    await writeFile(planPath(dir, planId), "{ broken");
+    expect(await findReservation(dir, examId)).toBeNull();
+    await writeFile(planPath(dir, planId), text);
+    expect(await startExam(dir, request, clock())).toEqual({ status: "started", examId, created: true });
   });
 });
 

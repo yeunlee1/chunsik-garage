@@ -359,7 +359,7 @@ describe("알림 표", () => {
     const known = new Set<string>([...RUN_NOTICE_KINDS, ...NOTICE_KINDS]);
     const practice = section("## 13. Practical exam (pilot)");
     for (const kind of kindsIn(body.replace(practice, ""))) expect([kind, known.has(kind)]).toEqual([kind, true]);
-    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "retest_already_used", "consent_required", "choose_tools", "report_unwritten"]);
+    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "retest_already_used", "retest_version_unsupported", "consent_required", "choose_tools", "report_unwritten"]);
     for (const kind of kindsIn(practice)) expect([kind, practiceStatuses.has(kind)]).toEqual([kind, true]);
     expect(kindsIn(section("## 3. What to tell the user"))).toEqual(["score_withheld"]);
   });

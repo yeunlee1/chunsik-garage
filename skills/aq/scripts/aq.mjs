@@ -20822,6 +20822,7 @@ async function planOne(ctx, options) {
     const index = await readPracticeIndex(ctx.stateDir);
     if (index.plans.some((plan) => plan.conditions.retestOf === options.retestOf && plan.supersededBy === null && index.exams.some((exam) => exam.planId === plan.planId))) return { status: "retest_already_used" };
     legacyRetest = originalResult.examRulesVersion === LEGACY_EXAM_RULES_VERSION;
+    if (!legacyRetest && originalResult.examRulesVersion !== EXAM_RULES_VERSION || originalResult.suiteVersion !== SUITE_VERSION) return { status: "retest_version_unsupported" };
     runs = 2;
   }
   const local = await makeLocalPlan(ctx.stateDir, ctx.environment, { lang: ctx.lang, runs, legacyRetest, costCap: cap, retestOf: options.retestOf, tool: options.tool, groupId: options.groupId }, { nowMs: ctx.nowMs() });

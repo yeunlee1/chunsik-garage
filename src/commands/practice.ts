@@ -21,7 +21,7 @@ import { expiryOf, resultView, summaryFields, SUMMARY_KEEP_MS } from "../practic
 import { loadSummary, prunePractice } from "../practice/retention.ts";
 import { cancelPlanExamLocked, type PlanCancel, type PracticeIndex, examDir, isPracticeId, loadExam, loadItems, loadPlan, planFingerprint, readPracticeIndex, takeFileLock, takePracticeLock, takeReportLock, practiceDir } from "../practice/state.ts";
 import { loadResult, requestCancel, superviseExam, writerMayRemain, writersState } from "../practice/supervisor.ts";
-import { ACTIVE_EXAM_PHASES, LEGACY_EXAM_RULES_VERSION, isPracticeTool, practiceToolName, type ExamRecord, type PlanRecord, type PracticeLang, type PracticeTool } from "../practice/types.ts";
+import { ACTIVE_EXAM_PHASES, EXAM_RULES_VERSION, LEGACY_EXAM_RULES_VERSION, SUITE_VERSION, isPracticeTool, practiceToolName, type ExamRecord, type PlanRecord, type PracticeLang, type PracticeTool } from "../practice/types.ts";
 import { isAlive, writeDurable } from "../tune/work.ts";
 
 /** 시험이 바꿔 끼우는 것. 주지 않으면 실제 확인창·실제 Codex·분리한 감독자 프로세스다 */
@@ -132,6 +132,8 @@ async function planOne(ctx: PracticeContext, options: { tool: PracticeTool; maxC
     if (index.plans.some((plan) => plan.conditions.retestOf === options.retestOf && plan.supersededBy === null && index.exams.some((exam) => exam.planId === plan.planId))) return { status: "retest_already_used" };
     // 한 번뿐인 재시험은 원시험의 실제 채점 버전을 따라야 세 점수를 비교할 수 있다.
     legacyRetest = originalResult.examRulesVersion === LEGACY_EXAM_RULES_VERSION;
+    // 이 버전이 채점하지 못하는 결과(더 새 버전이 남긴 것 따위)로는 견줄 수 없는 재시험이 된다. 한 번뿐인 기회를 쓰지 않게 계획부터 만들지 않는다
+    if ((!legacyRetest && originalResult.examRulesVersion !== EXAM_RULES_VERSION) || originalResult.suiteVersion !== SUITE_VERSION) return { status: "retest_version_unsupported" };
     runs = 2;
   }
   const local = await makeLocalPlan(ctx.stateDir, ctx.environment, { lang: ctx.lang, runs, legacyRetest, costCap: cap, retestOf: options.retestOf, tool: options.tool, groupId: options.groupId }, { nowMs: ctx.nowMs() });

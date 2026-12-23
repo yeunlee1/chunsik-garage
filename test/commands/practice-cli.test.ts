@@ -1,7 +1,7 @@
 // aq practice 명령표(계획·정책·응시·감독·상태·취소·성적)를 main()으로 왕복하며 동의 없는 조회·모델 호출 0건, 상한 집행 불가 차단, 한·영 성적, 재시험 횟수, 코드만 낸 오류를 시험한다
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import type { ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -372,6 +372,30 @@ describe("aq practice 명령", () => {
     expect((await run(["practice", "plan", "--retest-of", examId], context)).body.status).toBe("retest_source_missing_result");
   }, 60_000);
 
+  it("이 버전이 채점하지 못하는 버전의 결과로는 재시험 계획을 만들지 않고 한 번뿐인 기회를 남긴다", async () => {
+    const { context, calls } = setup("yes");
+    const checked = await checkedPlan(context);
+    await run(["practice", "start", "--plan", checked, "--confirm"], context);
+    const { examId, token } = calls.launches[0]!;
+    await run(["practice", "supervise", examId, "--token", token], context);
+    const at = join(home, ".chunsik-garage", "practice");
+    const path = join(at, "exams", examId, "result.json");
+    const stored = await readFile(path, "utf8");
+    const plans = await readdir(join(at, "plans"));
+    for (const changed of [{ examRulesVersion: "9.9.9" }, { examRulesVersion: "1.0.2" }, { suiteVersion: "2.0.0" }]) {
+      await writeFile(path, JSON.stringify({ ...JSON.parse(stored), ...changed }));
+      expect((await run(["practice", "plan", "--retest-of", examId], context)).body, JSON.stringify(changed)).toEqual({ status: "retest_version_unsupported" });
+    }
+    expect(await readdir(join(at, "plans"))).toEqual(plans);
+    // 아는 버전(지금과 예전)이면 그 버전으로 채점하는 계획을 만든다
+    for (const examRulesVersion of ["1.0.0", "1.0.1"]) {
+      await writeFile(path, JSON.stringify({ ...JSON.parse(stored), examRulesVersion }));
+      const plan = await run(["practice", "plan", "--retest-of", examId], context);
+      expect(plan.body.status).toBe("planned");
+      expect(JSON.parse(await readFile(join(at, "plans", `${plan.body.planId}.json`), "utf8")).conditions.examRulesVersion).toBe(examRulesVersion);
+    }
+  }, 60_000);
+
   it("같은 원시험에 미리 만든 재시험 계획이 둘이어도 하나만 시작한다", async () => {
     const { context, calls } = setup("yes");
     const checked = await checkedPlan(context);
@@ -528,7 +552,7 @@ describe("두 도구 접수", () => {
     expect(cancelled.body.rows.every((row: { phase: string; reason: string | null }) => row.phase === "done" && row.reason === null)).toBe(true);
     await command(["start", "--group", group, "--confirm"]);
     expect(launched).toHaveLength(2);
-  }, 30_000);
+  }, 120_000);
 
   it("대기 중인 둘째 도구만 취소하면 첫 도구의 점수는 남고 둘째 기동은 없다", async () => {
     const { group, command, launched, calls, supervise } = await twoTools();

@@ -6132,7 +6132,7 @@ function nextNames(previous, current) {
 }
 
 // src/version.ts
-var PROGRAM_VERSION = "0.7.0";
+var PROGRAM_VERSION = "0.8.0";
 
 // src/adapters/claude/observation.ts
 var CLAUDE_COVERAGE = {

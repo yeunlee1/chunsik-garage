@@ -109,7 +109,7 @@ const lines = async (path: string): Promise<any[]> =>
 describe("포장한 한 파일의 2교시", () => {
   it("포장물에는 시험 도우미·가짜 실행기가 없고, 빈 폴더에서 단독으로 버전과 한·영 계획을 낸다", () => {
     expect(files.some((file) => file.startsWith("test/") || file.includes("practice-codex") || file.includes("practice-preload"))).toBe(false);
-    expect(aq(["--version"]).text.trim()).toBe("0.7.0");
+    expect(aq(["--version"]).text.trim()).toBe("0.8.0");
     const ko = aq(["practice", "plan", "--lang", "ko"]);
     expect(ko.body).toMatchObject({ status: isWindows ? "planned" : "unsupported", runs: 1, load: { sessions: 3 } });
     if (isWindows) expect(ko.body.recommended).toEqual(["codex"]);

@@ -917,15 +917,24 @@ function maxVersion(values) {
 
 // src/core/metrics/setup.ts
 var MIN_GLOBAL_INSTRUCTION_BYTES = 200;
-var instructionKey = (file) => file.contentDigest ?? file.realPath ?? file.path;
-function uniqueContentBytes(files) {
-  const seen = /* @__PURE__ */ new Set();
+var COPIED_WORDS = 4;
+var wordsOf = (file) => file.words ?? [{ hash: file.realPath ?? file.path, bytes: file.contentBytes }];
+function wordRuns(words2) {
+  const places = Math.max(1, words2.length - COPIED_WORDS + 1);
+  return Array.from({ length: places }, (_, start) => words2.slice(start, start + COPIED_WORDS).map((word) => word.hash).join(" "));
+}
+function uniqueContentBytes(files, known6 = /* @__PURE__ */ new Set()) {
+  const before = /* @__PURE__ */ new Set();
   let sum2 = 0;
   for (const file of files) {
-    const key = instructionKey(file);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    sum2 += file.contentBytes;
+    const words2 = wordsOf(file);
+    const runs = wordRuns(words2);
+    const copied = /* @__PURE__ */ new Set();
+    for (const [start, run2] of runs.entries()) {
+      if (known6.has(run2) || before.has(run2)) for (let at = start; at < start + COPIED_WORDS; at++) copied.add(at);
+    }
+    for (const [at, word] of words2.entries()) if (!copied.has(at)) sum2 += word.bytes;
+    for (const run2 of runs) before.add(run2);
   }
   return sum2;
 }
@@ -972,10 +981,8 @@ function safeguardOf(tool) {
   return { tool: tool.tool, guardHook, permissionChecks: !bypass };
 }
 function projectBytesOf(tools2) {
-  const files = tools2.flatMap((tool) => tool.setup.globalInstructions.files);
-  const paths = new Set(files.flatMap((file) => file.realPath === null ? [] : [file.realPath]));
-  const keys = new Set(files.map(instructionKey));
-  return (set) => uniqueContentBytes(set.files.filter((file) => !file.sameAsGlobal && !(file.realPath !== null && paths.has(file.realPath)) && !keys.has(instructionKey(file))));
+  const global = new Set(tools2.flatMap((tool) => tool.setup.globalInstructions.files.flatMap((file) => wordRuns(wordsOf(file)))));
+  return (set) => uniqueContentBytes(set.files.filter((file) => !file.sameAsGlobal), global);
 }
 function responseShare(tools2, states2) {
   let total = 0;
@@ -1306,10 +1313,7 @@ function isSelfSkill(skill, ids, self) {
 var GEMINI_BUILTIN_SKILLS = ["antigravity-support", "skill-creator"];
 function usedSkillNamesOf(tool, cell) {
   if (tool.tool === "claude-code") {
-    return Object.keys(cell.skillSignals).filter((name) => {
-      const counts = cell.skillSignals[name];
-      return counts.injected > 0 || (counts.tool > 0 ? (cell.skillSuccesses[name] ?? 0) > 0 : counts.attribution > 0);
-    });
+    return Object.keys(cell.skillSignals).filter((name) => cell.skillSignals[name].injected > 0 || (cell.skillSuccesses[name] ?? 0) > 0);
   }
   if (tool.tool === "codex") return positiveNames(cell.skillReads);
   return Object.keys(cell.skillSignals).filter((name) => cell.skillSignals[name].tool > 0 && !GEMINI_BUILTIN_SKILLS.includes(name));
@@ -1342,6 +1346,11 @@ function hookVerdict(fingerprint, owners, ids, self, root) {
   return selfOwned ? "self" : "unknown";
 }
 var serverInScope = (server, root) => server.scope !== "claude-ai" && server.enabled && (server.projectRoot === null || server.projectRoot === root);
+function ownSuccesses(name, successes, names2) {
+  const longer = names2.filter((other) => other.startsWith(`${name}_`));
+  const next = longer.filter((other) => !longer.some((middle) => other.startsWith(`${middle}_`)));
+  return (successes[name] ?? 0) - next.reduce((sum2, other) => sum2 + (successes[other] ?? 0), 0);
+}
 function customUse(tools2, windows, self, lookup = () => null) {
   const score = new Set(windows.scoreDates);
   const days = { hooks: /* @__PURE__ */ new Set(), skills: /* @__PURE__ */ new Set(), mcp: /* @__PURE__ */ new Set() };
@@ -1361,6 +1370,7 @@ function customUse(tools2, windows, self, lookup = () => null) {
     for (const summary of summaries) {
       const root = lookup(summary.cwd)?.normRoot ?? null;
       const servers = tool.setup.mcpServers.filter((server) => serverInScope(server, root));
+      const serverNames = tool.tool !== "gemini" ? [] : [...new Set(tool.setup.mcpServers.filter((server) => server.projectRoot === null || root === null || server.projectRoot === root).flatMap((server) => server.recordNames))];
       for (const [date, cell] of Object.entries(summary.days)) {
         if (!score.has(date)) continue;
         if (tool.tool === "claude-code") {
@@ -1386,8 +1396,7 @@ function customUse(tools2, windows, self, lookup = () => null) {
         }
         if (clean2) days.skills.add(date);
         else if (mixed) ambiguousSkill.add(date);
-        const called = new Set(positiveNames(cell.mcpSuccesses));
-        if (called.size > 0 && servers.some((server) => anyIn(server.recordNames, called))) days.mcp.add(date);
+        if (servers.some((server) => server.recordNames.some((name) => ownSuccesses(name, cell.mcpSuccesses, serverNames) > 0))) days.mcp.add(date);
       }
     }
   }
@@ -2197,7 +2206,7 @@ var FIT_COPY = {
       fix: "Add instructions to projects you use often",
       problem: "Project instruction coverage is {value}, weighted by active days.",
       prescription: "In a project you use often, run /init to create a CLAUDE.md, then keep only what that project needs.",
-      method: "Each project counts from day one, weighted by days worked. Count up to 200 non-whitespace bytes of distinct project instructions, excluding copies of global files. Weight each tool by its days on that project. Omit tool-days with unreadable instructions.",
+      method: "Each project counts from day one, weighted by days worked. Count up to 200 non-whitespace bytes of project instructions. Text copied from global instructions (four or more words in a row) or repeated in another file does not count. Weight each tool by its days on that project. Omit tool-days with unreadable instructions.",
       evidence: "Projects meeting the full target {withInstructions} \xB7 projects measured {targets} \xB7 left out with unreadable instructions {unreadTargets}",
       unit: "%",
       reasons: {
@@ -2212,7 +2221,7 @@ var FIT_COPY = {
       fix: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uC9C0\uCE68 \uB450\uAE30",
       problem: "\uC791\uC5C5\uC77C \uC218\uB97C \uBC18\uC601\uD55C \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uCDA9\uC871\uB3C4\uB294 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C /init\uC73C\uB85C CLAUDE.md\uB97C \uB9CC\uB4E4\uACE0 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694.",
-      method: "\uCCAB\uB0A0\uBD80\uD130 \uD504\uB85C\uC81D\uD2B8\uB9C8\uB2E4 \uC77C\uD55C \uB0A0 \uC218\uB85C \uAC00\uC911\uD569\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68 \uC0AC\uBCF8\uACFC \uC911\uBCF5, \uACF5\uBC31\uC744 \uBE80 \uC804\uC6A9 \uC9C0\uCE68\uC744 200\uBC14\uC774\uD2B8\uAE4C\uC9C0 \uBD84\uB7C9\uC5D0 \uBE44\uB840\uD574 \uBC18\uC601\uD569\uB2C8\uB2E4. \uD55C \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC5EC\uB7EC \uB3C4\uAD6C\uB97C \uC37C\uB2E4\uBA74 \uB3C4\uAD6C\uB9C8\uB2E4 \uC791\uC5C5\uC77C \uC218\uB97C \uC149\uB2C8\uB2E4. \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uD310\uB2E8\uD560 \uC218 \uC5C6\uB294 \uB3C4\uAD6C\uC758 \uC791\uC5C5\uC77C\uC740 \uBE8D\uB2C8\uB2E4.",
+      method: "\uCCAB\uB0A0\uBD80\uD130 \uD504\uB85C\uC81D\uD2B8\uB9C8\uB2E4 \uC77C\uD55C \uB0A0 \uC218\uB85C \uAC00\uC911\uD569\uB2C8\uB2E4. \uACF5\uBC31\uC744 \uBE80 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 200\uBC14\uC774\uD2B8\uAE4C\uC9C0 \uBD84\uB7C9\uC5D0 \uBE44\uB840\uD574 \uBC18\uC601\uD569\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68\uACFC \uB124 \uB0B1\uB9D0 \uC774\uC0C1 \uC774\uC5B4\uC11C \uAC19\uC740 \uACF3\uACFC \uB2E4\uB978 \uD30C\uC77C\uC5D0 \uB418\uD480\uC774\uD55C \uACF3\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD55C \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC5EC\uB7EC \uB3C4\uAD6C\uB97C \uC37C\uB2E4\uBA74 \uB3C4\uAD6C\uB9C8\uB2E4 \uC791\uC5C5\uC77C \uC218\uB97C \uC149\uB2C8\uB2E4. \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uD310\uB2E8\uD560 \uC218 \uC5C6\uB294 \uB3C4\uAD6C\uC758 \uC791\uC5C5\uC77C\uC740 \uBE8D\uB2C8\uB2E4.",
       evidence: "\uC9C0\uCE68 \uAE30\uC900\uC744 \uCC44\uC6B4 \uD504\uB85C\uC81D\uD2B8 {withInstructions} \xB7 \uCE21\uC815\uD55C \uD504\uB85C\uC81D\uD2B8 {targets} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uD504\uB85C\uC81D\uD2B8 {unreadTargets}",
       unit: "%",
       reasons: {
@@ -2445,7 +2454,7 @@ var SETUP_COPY = {
       fix: "Write global instructions",
       problem: "Tools with global instructions account for {value} of measured responses.",
       prescription: "For Claude Code, write at least 200 bytes in CLAUDE.md in its config folder (~/.claude by default). A few lines on how you work and what to avoid are enough.",
-      method: "Share of responses from tools with global instructions (200 bytes or more of instruction text, not counting blank space). A tool whose instructions could not be read, with less than that confirmed, is left out.",
+      method: "Share of responses from tools with global instructions (200 bytes or more of instruction text, not counting blank space or text repeated in another file). A tool whose instructions could not be read, with less than that confirmed, is left out.",
       evidence: "Tools with global instructions {withInstructions} \xB7 tools measured {tools} \xB7 tools left out with unreadable instructions {unreadTools}",
       unit: "%",
       reasons: { no_data: NO_TOOL.en, unreadable: { text: "Global instruction files could not be read, so this was not measured." } }
@@ -2457,7 +2466,7 @@ var SETUP_COPY = {
       fix: "\uC804\uC5ED \uC9C0\uCE68 \uC4F0\uAE30",
       problem: "\uCE21\uC815\uD55C \uC751\uB2F5 \uC911 \uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBE44\uC911\uC740 {value}\uC785\uB2C8\uB2E4.",
       prescription: "Claude Code\uB294 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.claude)\uC758 CLAUDE.md\uC5D0 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC2B5\uB2C8\uB2E4. \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 \uBA87 \uC904 \uC801\uC73C\uBA74 \uB429\uB2C8\uB2E4.",
-      method: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uC751\uB2F5 \uBE44\uC728\uC785\uB2C8\uB2E4. \uACF5\uBC31\uACFC \uC911\uBCF5\uC744 \uBE80 \uAE00\uC774 200\uBC14\uC774\uD2B8 \uC774\uC0C1\uC774\uC5B4\uC57C \uD569\uB2C8\uB2E4. \uD655\uC778\uB41C \uC9C0\uCE68\uC774 \uBAA8\uC790\uB77C\uB294\uB370 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD55C \uB3C4\uAD6C\uB294 \uBE8D\uB2C8\uB2E4.",
+      method: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uC751\uB2F5 \uBE44\uC728\uC785\uB2C8\uB2E4. \uACF5\uBC31\uACFC \uB2E4\uB978 \uD30C\uC77C\uC5D0 \uB418\uD480\uC774\uD55C \uACF3\uC744 \uBE80 \uAE00\uC774 200\uBC14\uC774\uD2B8 \uC774\uC0C1\uC774\uC5B4\uC57C \uD569\uB2C8\uB2E4. \uD655\uC778\uB41C \uC9C0\uCE68\uC774 \uBAA8\uC790\uB77C\uB294\uB370 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD55C \uB3C4\uAD6C\uB294 \uBE8D\uB2C8\uB2E4.",
       evidence: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C {withInstructions} \xB7 \uC7B0 \uB3C4\uAD6C {tools} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uB3C4\uAD6C {unreadTools}",
       unit: "%",
       reasons: { no_data: NO_TOOL.ko, unreadable: { text: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." } }
@@ -2824,7 +2833,7 @@ var STAGE_CONDITION_COPY = {
     cli_days: { todo: "use the CLI tools on {need} or more days in 30 (now {current})" },
     intensity: { todo: "raise the CLI intensity to {need} (now {current})", unknown: "use the CLI tools enough to measure intensity" },
     global_instructions: { todo: "write global instructions (200 bytes or more, not counting blank space)", unknown: "make the global instruction files readable" },
-    project_instructions: { todo: "write project instructions in a project you work in (200 bytes or more, separate from the global file)", unknown: "make the project instruction files readable" },
+    project_instructions: { todo: "write project instructions in a project you work in (200 bytes or more, not counting blank space or text copied from the global file)", unknown: "make the project instruction files readable" },
     setup_days: { todo: "use the tools you set up on {need} or more days in 30 (now {current})", partial: "use the tools you set up on {need} or more days in 30 ({current} found; some records or settings could not be read)" },
     safeguards: { todo: "keep a safeguard in every tool (no bypass mode, no full access without approval)", unknown: "make every tool's safety settings readable" },
     all_axes: { todo: "use the tools enough for all four dimensions to be measured" }
@@ -2843,7 +2852,7 @@ var STAGE_CONDITION_COPY = {
     cli_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 CLI\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)" },
     intensity: { todo: "CLI \uAC15\uB3C4\uB97C {need} \uC774\uC0C1\uC73C\uB85C(\uC9C0\uAE08 {current})", unknown: "\uAC15\uB3C4\uB97C \uC7B4 \uB9CC\uD07C CLI \uC4F0\uAE30" },
     global_instructions: { todo: "\uC804\uC5ED \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
-    project_instructions: { todo: "\uC77C\uD558\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1, \uC804\uC5ED \uD30C\uC77C\uACFC \uB530\uB85C)", unknown: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
+    project_instructions: { todo: "\uC77C\uD558\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uACFC \uC804\uC5ED \uC9C0\uCE68\uC5D0\uC11C \uC62E\uAE34 \uAE00\uC744 \uBE7C\uACE0 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
     setup_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)", partial: "30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uCC3E\uC740 \uB0A0 {current}\uC77C, \uAE30\uB85D\uC774\uB098 \uC124\uC815\uC744 \uB2E4 \uC77D\uC9C0 \uBABB\uD568)" },
     safeguards: { todo: "\uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804\uC7A5\uCE58 \uB450\uAE30(\uAD8C\uD55C \uC6B0\uD68C \uBAA8\uB4DC, \uC2B9\uC778 \uC5C6\uB294 \uC804\uBA74 \uD5C8\uC6A9\uC744 \uC4F0\uC9C0 \uC54A\uAE30)", unknown: "\uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804 \uC124\uC815\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
     all_axes: { todo: "\uB124 \uAE30\uC900\uC744 \uBAA8\uB450 \uC7B4 \uB9CC\uD07C \uC4F0\uAE30" }
@@ -6347,6 +6356,7 @@ var NONE = -1;
 var SYNTHETIC = 1;
 var HAS_USAGE = 2;
 var LENGTH_STOP = 4;
+var SKILL_PROVEN = 8;
 var FIRST_CAPACITY = 1024;
 var ResponseTable = class {
   rows = /* @__PURE__ */ new Map();
@@ -6394,9 +6404,19 @@ var ResponseTable = class {
     const at = row * NAME_WIDTH + (column === "model" ? MODEL : EFFORT);
     if (value !== null && this.nameCells[at] === NONE) this.nameCells[at] = this.nameId(value);
   }
-  /** 마지막 값으로 바꾼다(귀속). */
-  setLast(row, column, value) {
-    if (value !== null) this.nameCells[row * NAME_WIDTH + (column === "skill" ? SKILL : SERVER)] = this.nameId(value);
+  /** 귀속된 스킬을 마지막 값으로 바꾼다. 같은 이름이 여러 줄에 있으면 근거인지는 첫 줄의 것을 쓴다. 뒷줄은 이 응답이 낸 새 호출 뒤에 올 수 있다 */
+  setSkill(row, value, proven) {
+    if (value === null) return;
+    const at = row * NAME_WIDTH + SKILL;
+    const id = this.nameId(value);
+    if (this.nameCells[at] === id) return;
+    this.nameCells[at] = id;
+    const flags = this.flagCells[row];
+    this.flagCells[row] = proven ? flags | SKILL_PROVEN : flags & ~SKILL_PROVEN;
+  }
+  /** 귀속된 MCP 서버를 마지막 값으로 바꾼다. */
+  setServer(row, value) {
+    if (value !== null) this.nameCells[row * NAME_WIDTH + SERVER] = this.nameId(value);
   }
   setUsage(row, usage2) {
     const base = row * USAGE_WIDTH;
@@ -6432,6 +6452,7 @@ var ResponseTable = class {
           thinking: this.usageCells[usage2 + 4]
         },
         skill: this.name(this.nameCells[names2 + SKILL]),
+        skillProven: (flags & SKILL_PROVEN) !== 0,
         mcpServer: this.name(this.nameCells[names2 + SERVER])
       };
     }
@@ -6452,7 +6473,7 @@ var ResponseTable = class {
 };
 
 // src/adapters/claude/parser.ts
-var CLAUDE_PARSER_VERSION = 7;
+var CLAUDE_PARSER_VERSION = 8;
 var COUNTED_TYPES = /* @__PURE__ */ new Set(["assistant", "user", "attachment", "system"]);
 var FIRST_RESPONSE_IDS = 20;
 var SHELL_TOOLS = /* @__PURE__ */ new Set(["Bash", "PowerShell"]);
@@ -6513,6 +6534,8 @@ var ClaudeSessionParser = class {
   toolNames = /* @__PURE__ */ new Map();
   /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 거절이 아닌 결과를 받은 것만 부른 것으로 센다(짝 7·8차) */
   pendingSkills = /* @__PURE__ */ new Map();
+  /** 마지막 Skill 도구 호출이 아직 성공하지 않은 스킬. 이때의 귀속은 쓴 근거가 아니다. 그 뒤의 성공, 슬래시 입력, 주입이 지운다. 날짜가 바뀌어도 이어진다 */
+  unprovenSkills = /* @__PURE__ */ new Set();
   pendingMcp = /* @__PURE__ */ new Map();
   pendingCommand = null;
   slashCommands = [];
@@ -6618,7 +6641,10 @@ var ClaudeSessionParser = class {
       if (response.effort !== null) bump(day3.efforts, response.effort);
       else day3.unknownEffort++;
       if (response.lengthStop) day3.lengthStops++;
-      if (response.skill !== null) this.skillSignal(day3, response.skill).attribution++;
+      if (response.skill !== null) {
+        this.skillSignal(day3, response.skill).attribution++;
+        if (response.skillProven) bump(day3.skillSuccesses, response.skill);
+      }
       if (response.mcpServer !== null) bump(day3.mcpAttributions, response.mcpServer);
     }
     return synthetic;
@@ -6697,8 +6723,9 @@ var ClaudeSessionParser = class {
       }
       const stop = str(message.stop_reason);
       if (stop !== null) this.responses.setStop(row, stop);
-      this.responses.setLast(row, "skill", str(line.attributionSkill));
-      this.responses.setLast(row, "mcpServer", str(line.attributionMcpServer));
+      const skill = str(line.attributionSkill);
+      this.responses.setSkill(row, skill, skill !== null && !this.unprovenSkills.has(skill));
+      this.responses.setServer(row, str(line.attributionMcpServer));
     }
     if (date === null || !Array.isArray(message.content)) return;
     for (const raw of message.content) {
@@ -6718,6 +6745,7 @@ var ClaudeSessionParser = class {
         if (skill !== null) {
           this.skillSignal(day3, skill).tool++;
           this.pendingSkills.set(blockId, { date, name: skill });
+          this.unprovenSkills.add(skill);
         }
       }
     }
@@ -6736,7 +6764,10 @@ var ClaudeSessionParser = class {
     this.toolResults(line, day3, denial);
     if (isInterruptMarker(line) && !afterUserRejection) day3.interruptedTurns++;
     const slash = slashCommandOf(line);
-    if (slash !== null) this.slashCommands.push({ name: slash, date });
+    if (slash !== null) {
+      this.slashCommands.push({ name: slash, date });
+      this.unprovenSkills.delete(slash);
+    }
     switch (verdict.kind) {
       case "human":
         this.resolvePending(false);
@@ -6771,7 +6802,10 @@ var ClaudeSessionParser = class {
       const success = ran && block?.is_error !== true;
       const skill = this.pendingSkills.get(id);
       this.pendingSkills.delete(id);
-      if (skill && success) bump(this.day(skill.date).skillSuccesses, skill.name);
+      if (skill && success) {
+        bump(this.day(skill.date).skillSuccesses, skill.name);
+        this.unprovenSkills.delete(skill.name);
+      }
       const pending = this.pendingMcp.get(id);
       this.pendingMcp.delete(id);
       if (!pending || !ran) return;
@@ -6880,7 +6914,9 @@ var ClaudeSessionParser = class {
     if (type === "invoked_skills") {
       for (const skill of Array.isArray(body.skills) ? body.skills : []) {
         const name = str(obj(skill)?.name);
-        if (name !== null) this.skillSignal(day3, name).injected++;
+        if (name === null) continue;
+        this.skillSignal(day3, name).injected++;
+        this.unprovenSkills.delete(name);
       }
       return;
     }
@@ -8212,8 +8248,13 @@ var REQUIRED_FIELDS = /* @__PURE__ */ new Map([
   ["prompt", ["prompt"]],
   ["agent", ["prompt"]]
 ]);
+var NO_OP_STATEMENT = /^(?:true|:|(?:cmd(?:\.exe)?\s+\/c\s+)?exit(?:\s+\/b)?(?:\s+0)?)?$/i;
 function isNoOp(handler) {
-  return handler.type === "command" && typeof handler.command === "string" && /^(?:true|:|(?:cmd(?:\.exe)?\s+\/c\s+)?exit(?:\s+\/b)?\s+0)\s*;?$/i.test(handler.command.trim());
+  const required = REQUIRED_FIELDS.get(handler.type) ?? [];
+  if (required.some((field) => handler[field].trim() === "")) return true;
+  if (handler.type !== "command") return false;
+  const statements2 = handler.command.split("\n").flatMap((line) => line.replace(/(^|\s)#.*$/, "").split(";"));
+  return statements2.every((statement) => NO_OP_STATEMENT.test(statement.trim()));
 }
 function isHandler(handler) {
   if (!isObject4(handler) || typeof handler.type !== "string") return false;
@@ -13646,6 +13687,8 @@ function linesForOverlap(text) {
   }
   return out;
 }
+var WORD = /[^\s\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]*|[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+/gu;
+var instructionWords = (text) => (text.match(WORD) ?? []).map((word) => ({ hash: fnv1a64(word), bytes: Buffer.byteLength(word, "utf8") }));
 async function markdownFilesUnder(dir) {
   const paths = [];
   const unreadableDirs = [];
@@ -13816,8 +13859,8 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
     }
     const same = info.realPath !== null && sameAsGlobal.has(info.realPath);
     const bytes = Buffer.byteLength(read.text, "utf8");
-    const content = read.text.replace(/\s/gu, "");
-    set.files.push({ path, realPath: info.realPath, bytes, contentBytes: Buffer.byteLength(content, "utf8"), contentDigest: fnv1a64(content), hasContent: /\S/u.test(read.text), sameAsGlobal: same });
+    const words2 = instructionWords(read.text);
+    set.files.push({ path, realPath: info.realPath, bytes, contentBytes: words2.reduce((sum2, word) => sum2 + word.bytes, 0), words: words2, hasContent: words2.length > 0, sameAsGlobal: same });
     set.bytes += bytes;
     const chars = countChars(read.text);
     set.chars.ascii += chars.ascii;

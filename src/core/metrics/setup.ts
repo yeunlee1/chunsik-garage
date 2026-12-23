@@ -2,7 +2,7 @@
 import { compareVersions, maxVersion, parseVersion, type Version } from "../../adapters/common/version.ts";
 import type { SessionSummary, ToolId } from "../../adapters/types.ts";
 import type { ShellGuard } from "../../scan/hooks.ts";
-import type { InstructionSet } from "../../scan/instructions.ts";
+import type { InstructionFile, InstructionSet, InstructionWord } from "../../scan/instructions.ts";
 import type { ClaudeHooksFacts, ClaudeSetupFacts, CodexSetupFacts, GeminiSetupFacts, SetupProblem } from "../../scan/types.ts";
 import { blank, countGate, scored, unmeasured, type Measurement } from "../measure.ts";
 import { sameInstall } from "../installs/same.ts";
@@ -24,26 +24,43 @@ export const MIN_GLOBAL_INSTRUCTION_BYTES = 200;
 /** 지침이 있는지. present는 확인된 있음, absent는 다 읽고 확인된 없음, unknown은 모자라는데 읽지 못한 파일이나 폴더가 있어 모르는 것이다(규칙 2.0.0) */
 export type InstructionPresence = "present" | "absent" | "unknown";
 
-/** 지침 파일 하나의 정체. 공백을 뺀 내용의 지문, 없으면 실제 경로, 그것도 없으면 경로다 */
-export const instructionKey = (file: InstructionSet["files"][number]): string => file.contentDigest ?? file.realPath ?? file.path;
+/**
+ * 이만큼 이어서 같은 낱말은 옮겨 적은 글로 본다. 사본의 낱말을 드문드문 바꿔도 바꾼 낱말만 새 글로 남고,
+ * 따로 쓴 지침끼리 우연히 겹치는 말은 거의 걸리지 않는 길이다
+ */
+const COPIED_WORDS = 4;
+
+/** 낱말을 모르는 파일은 통째로 한 낱말로 본다. 실제 경로가 같으면 같은 글이다 */
+const wordsOf = (file: InstructionFile): readonly InstructionWord[] => file.words ?? [{ hash: file.realPath ?? file.path, bytes: file.contentBytes }];
+
+/** 낱말 자리마다 거기서 이어지는 COPIED_WORDS개의 열쇠. 글이 그보다 짧으면 글 전체가 열쇠 하나다 */
+function wordRuns(words: readonly InstructionWord[]): string[] {
+  const places = Math.max(1, words.length - COPIED_WORDS + 1);
+  return Array.from({ length: places }, (_, start) => words.slice(start, start + COPIED_WORDS).map((word) => word.hash).join(" "));
+}
 
 /**
- * 파일들의 공백을 뺀 내용 바이트의 합. 같은 내용은 한 번만 더한다. 같은 파일을 연결 폴더나 하드 링크로 두 자리에서 읽어도, 복사해 두어도 한 번이다(짝 5차).
+ * 파일들의 공백을 뺀 내용 바이트의 합. known에 있는 글과 앞 파일에 이미 나온 글을 옮겨 적은 곳은 뺀다.
+ * 같은 파일을 연결 폴더나 하드 링크로 두 자리에서 읽어도, 복사하거나 조금 고쳐 두어도 되풀이한 곳은 한 번이다(짝 5차, 규칙 3.0.0).
  * 도구가 실제로 두 번 싣는 크기(지침의 무게, E 규칙)는 따로 보며 여기서 바꾸지 않는다
  */
-export function uniqueContentBytes(files: readonly InstructionSet["files"][number][]): number {
-  const seen = new Set<string>();
+export function uniqueContentBytes(files: readonly InstructionFile[], known: ReadonlySet<string> = new Set()): number {
+  const before = new Set<string>();
   let sum = 0;
   for (const file of files) {
-    const key = instructionKey(file);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    sum += file.contentBytes;
+    const words = wordsOf(file);
+    const runs = wordRuns(words);
+    const copied = new Set<number>();
+    for (const [start, run] of runs.entries()) {
+      if (known.has(run) || before.has(run)) for (let at = start; at < start + COPIED_WORDS; at++) copied.add(at);
+    }
+    for (const [at, word] of words.entries()) if (!copied.has(at)) sum += word.bytes;
+    for (const run of runs) before.add(run);
   }
   return sum;
 }
 
-/** 전역 지침의 상태. 파일마다 공백을 뺀 내용의 바이트를 더해(같은 내용은 한 번) 200 이상이면 있다. 공백만 있는 파일, 공백으로 채운 파일은 지침이 아니다(규칙 2.0.0, 짝 1~3·5차) */
+/** 전역 지침의 상태. 파일마다 공백을 뺀 내용의 바이트를 더해(여러 파일에 되풀이한 글은 한 번) 200 이상이면 있다. 공백만 있는 파일, 공백으로 채운 파일은 지침이 아니다(규칙 2.0.0, 짝 1~3·5차) */
 export function globalInstructionPresence(set: InstructionSet): InstructionPresence {
   if (uniqueContentBytes(set.files) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
   return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
@@ -120,13 +137,10 @@ function safeguardOf(tool: ToolSetup): ToolSafeguard {
   return { tool: tool.tool, guardHook, permissionChecks: !bypass };
 }
 
-/** 전역 지침과 같은 파일이나 복사본을 빼고 프로젝트 전용 내용만 센다. */
+/** 프로젝트에만 쓴 지침의 바이트. 어느 도구의 것이든 전역 지침을 옮겨 적은 곳은 뺀다 */
 export function projectBytesOf(tools: readonly ToolSetup[]): (set: InstructionSet) => number {
-  const files = tools.flatMap((tool) => tool.setup.globalInstructions.files);
-  const paths = new Set(files.flatMap((file) => file.realPath === null ? [] : [file.realPath]));
-  const keys = new Set(files.map(instructionKey));
-  return (set) => uniqueContentBytes(set.files.filter((file) =>
-    !file.sameAsGlobal && !(file.realPath !== null && paths.has(file.realPath)) && !keys.has(instructionKey(file))));
+  const global = new Set(tools.flatMap((tool) => tool.setup.globalInstructions.files.flatMap((file) => wordRuns(wordsOf(file)))));
+  return (set) => uniqueContentBytes(set.files.filter((file) => !file.sameAsGlobal), global);
 }
 
 /** 점검할 수 있는 도구의 응답 수로 가중한다. 설정만 따로 재는 경우 도구별 한 표다. */

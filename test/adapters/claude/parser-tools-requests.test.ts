@@ -1,6 +1,6 @@
 // 도구 호출·결과·오류·거절과 사람 요청 판별을 줄 해석에서 시험한다(설계 9.5, 21.1 반례)
 import { describe, expect, it } from "vitest";
-import { assistant, parseLines, toolResult, toolUse, user } from "../../helpers/claude-lines.ts";
+import { assistant, attachment, parseLines, toolResult, toolUse, user } from "../../helpers/claude-lines.ts";
 
 const D1 = "2026-11-11";
 const at = (second: number): string => `${D1}T10:00:${String(second).padStart(2, "0")}Z`;
@@ -65,6 +65,35 @@ describe("도구", () => {
     expect(days[0]!.skillSignals.review!.tool).toBe(1);
     expect(days[0]!.mcpSuccesses).toEqual({ ctx: 1 });
     expect(days[1]!.mcpSuccesses).toEqual({});
+  });
+  it("스킬 귀속은 그 스킬의 마지막 호출이 실패했거나 결과가 없으면 쓴 근거로 세지 않는다. 자정을 넘겨도 같고, 신호는 그대로 남긴다", () => {
+    const call = (id: string, time: string, skill: string) => assistant({ id: `call-${id}`, at: time, content: [toolUse(id, "Skill", { skill })] });
+    const reply = (id: string, time: string, skill: string) => assistant({ id: `reply-${id}`, at: time, skill });
+    const used = (...lines: string[]) => Object.fromEntries(Object.entries(parseLines(lines).days).map(([date, day]) => [date, day.skillSuccesses]));
+    const D0 = "2026-11-10";
+    const [before, result, after] = ["2026-11-10T23:59:57Z", "2026-11-10T23:59:58Z", "2026-11-11T00:00:02Z"];
+    expect(used(call("a", before, "fix"), user({ at: result, content: [toolResult("a", true)] }), reply("a", after, "fix"))).toEqual({ [D0]: {}, [D1]: {} });
+    expect(used(call("a", before, "fix"), reply("a", after, "fix"))).toEqual({ [D0]: {}, [D1]: {} });
+    expect(used(call("a", before, "fix"), user({ at: result, content: [toolResult("a", true)], extra: { toolDenialKind: "user-rejected" } }), reply("a", after, "fix"))).toEqual({ [D0]: {}, [D1]: {} });
+    // 성공한 호출 뒤의 귀속은 다음 날에도 그 스킬을 쓰는 중이다. 부른 기록이 이 파일에 없는 귀속도 인정한다
+    expect(used(call("a", before, "fix"), user({ at: result, content: [toolResult("a")] }), reply("a", after, "fix"))).toEqual({ [D0]: { fix: 1 }, [D1]: { fix: 1 } });
+    expect(used(reply("a", after, "fix"))).toEqual({ [D1]: { fix: 1 } });
+    // 다른 스킬의 실패는 상관없다
+    expect(used(call("a", before, "other"), user({ at: result, content: [toolResult("a", true)] }), reply("a", after, "fix"))).toEqual({ [D0]: {}, [D1]: { fix: 1 } });
+    const failed = parseLines([call("a", before, "fix"), user({ at: result, content: [toolResult("a", true)] }), reply("a", after, "fix")]);
+    expect([failed.days[D0]!.skillSignals.fix!.tool, failed.days[D1]!.skillSignals.fix!.attribution]).toEqual([1, 1]);
+  });
+  it("슬래시 입력이나 주입으로 쓴 스킬은 같은 날의 다른 호출이 실패해도 쓴 것이다", () => {
+    const call = (id: string, minute: number) => assistant({ id: `call-${id}`, at: at(minute), content: [toolUse(id, "Skill", { skill: "fix" })] });
+    const failure = (id: string, minute: number) => user({ at: at(minute), content: [toolResult(id, true)] });
+    const slash = (minute: number) => user({ at: at(minute), content: "<command-name>/fix</command-name>" });
+    const reply = (id: string, minute: number) => assistant({ id, at: at(minute), skill: "fix" });
+    expect(parseLines([slash(0), reply("m1", 1), call("a", 2), failure("a", 3)]).days[D1]!.skillSuccesses).toEqual({ fix: 1 });
+    expect(parseLines([call("a", 0), failure("a", 1), slash(2), reply("m1", 3)]).days[D1]!.skillSuccesses).toEqual({ fix: 1 });
+    expect(parseLines([call("a", 0), failure("a", 1), attachment(at(2), { type: "invoked_skills", skills: [{ name: "fix" }] }), reply("m1", 3)]).days[D1]!.skillSuccesses).toEqual({ fix: 1 });
+    // 응답이 스킬을 쓰는 중에 같은 스킬을 다시 불러도, 그 응답의 귀속은 앞서 쓴 것이다
+    const again = [slash(0), assistant({ id: "m1", at: at(1), skill: "fix" }), assistant({ id: "m1", at: at(1), skill: "fix", content: [toolUse("b", "Skill", { skill: "fix" })] }), assistant({ id: "m1", at: at(1), skill: "fix" }), failure("b", 2)];
+    expect(parseLines(again).days[D1]!.skillSuccesses).toEqual({ fix: 1 });
   });
   it("거절되거나 끊긴 MCP 호출은 서버에 닿지 않아 부른 서버로 세지 않는다. 결과가 온 호출만 센다(짝 7·8차)", () => {
     const s = parseLines([

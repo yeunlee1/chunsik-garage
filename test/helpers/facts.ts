@@ -1,5 +1,5 @@
 // 시험에서 셋팅 사실을 손으로 짓는 도구. 적지 않은 것은 "다 읽었고 아무것도 없다"의 값이다
-import { emptyInstructionSet, type InstructionFile, type InstructionSet } from "../../src/scan/instructions.ts";
+import { emptyInstructionSet, instructionWords, type InstructionFile, type InstructionSet } from "../../src/scan/instructions.ts";
 import type { CodexSafetyFact } from "../../src/scan/codex-settings.ts";
 import type { ClaudeSetupFacts, CodexPluginFact, CodexProjectFact, CodexSetupFacts, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
 
@@ -8,7 +8,13 @@ export const HOME = "/home/u/.claude";
 /** 내용이 있는 지침 파일 하나 */
 export function instructionFile(path: string, input: Partial<InstructionFile> = {}): InstructionFile {
   const bytes = input.bytes ?? 500;
-  return { path, realPath: path, bytes, contentBytes: input.contentBytes ?? (input.hasContent === false ? 0 : bytes), hasContent: true, sameAsGlobal: false, ...input, contentDigest: input.contentDigest ?? null };
+  return { path, realPath: path, bytes, contentBytes: input.contentBytes ?? (input.hasContent === false ? 0 : bytes), words: null, hasContent: true, sameAsGlobal: false, ...input };
+}
+
+/** 이 글이 든 지침 파일 하나. 실제로 읽었을 때와 같은 낱말을 싣는다 */
+export function instructionText(path: string, text: string): InstructionFile {
+  const words = instructionWords(text);
+  return instructionFile(path, { bytes: Buffer.byteLength(text), contentBytes: words.reduce((sum, word) => sum + word.bytes, 0), words, hasContent: words.length > 0 });
 }
 
 /** 지침 묶음. bytes를 적지 않으면 파일 크기의 합이다 */

@@ -6,6 +6,12 @@ import { normalizePath } from "../adapters/claude/locate.ts";
 import { fnv1a64 } from "../adapters/common/hash.ts";
 import { entryInfo, listDir, readText } from "./fs.ts";
 
+/** 낱말 하나의 지문(fnv1a64)과 UTF-8 바이트. 글은 남기지 않는다 */
+export interface InstructionWord {
+  hash: string;
+  bytes: number;
+}
+
 export interface InstructionFile {
   path: string;
   /** 링크를 푼 실제 경로(정규화). 전역과 프로젝트가 같은 파일인지 견줄 때 쓴다 */
@@ -14,10 +20,10 @@ export interface InstructionFile {
   /** 공백(줄바꿈·탭·BOM 같은 것)을 뺀 내용의 UTF-8 바이트. 전역 지침이 있는지(S1, 셋팅 단계)는 이 합으로 본다(규칙 2.0.0) */
   contentBytes: number;
   /**
-   * 공백을 뺀 내용의 지문(fnv1a64, 글은 남기지 않음). 같은 파일을 연결 폴더·하드 링크·복사로 여러 자리에서 읽어도 한 번만 세고, 전역과 같은 내용의 프로젝트 파일을 프로젝트 지침으로 세지 않는 데 쓴다(짝 5차).
-   * 시험의 손으로 만든 사실처럼 없으면 null이고, 그때는 실제 경로로 가른다
+   * 글의 낱말(차례대로). 같은 글을 연결 폴더·하드 링크·복사로 여러 자리에서 읽어도 한 번만 세고, 전역 지침을 옮겨 적은 곳을 프로젝트 지침으로 세지 않는 데 쓴다(짝 5차, 규칙 3.0.0).
+   * 시험의 손으로 만든 사실처럼 없으면 null이고, 그때는 파일을 통째로 실제 경로로 가른다
    */
-  contentDigest: string | null;
+  words: InstructionWord[] | null;
   /** 공백이 아닌 글자가 하나라도 있다. 0바이트 파일과 공백만 있는 파일은 거짓이다(설계 11.3 F3 「지침이 있다는 것」) */
   hasContent: boolean;
   /** 전역 지침과 같은 파일(링크이거나 실제 경로가 같음)이다. F4에서 견주지 않으므로 줄 지문에 넣지 않는다(설계 11.3 F4) */
@@ -86,6 +92,12 @@ export function linesForOverlap(text: string): string[] {
   }
   return out;
 }
+
+/** 띄어 쓰지 않는 글(중국어, 일본어)은 그 글의 문장부호 뒤에서도 낱말을 나눈다 */
+const WORD = /[^\s\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]*|[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+/gu;
+
+/** 공백으로 나눈 낱말의 지문과 바이트. 바이트의 합은 공백을 뺀 글의 바이트다 */
+export const instructionWords = (text: string): InstructionWord[] => (text.match(WORD) ?? []).map((word) => ({ hash: fnv1a64(word), bytes: Buffer.byteLength(word, "utf8") }));
 
 export interface FoundFiles {
   /** 찾은 파일(경로 차례) */
@@ -322,8 +334,8 @@ export async function readInstructionSet(
     }
     const same = info.realPath !== null && sameAsGlobal.has(info.realPath);
     const bytes = Buffer.byteLength(read.text, "utf8");
-    const content = read.text.replace(/\s/gu, "");
-    set.files.push({ path, realPath: info.realPath, bytes, contentBytes: Buffer.byteLength(content, "utf8"), contentDigest: fnv1a64(content), hasContent: /\S/u.test(read.text), sameAsGlobal: same });
+    const words = instructionWords(read.text);
+    set.files.push({ path, realPath: info.realPath, bytes, contentBytes: words.reduce((sum, word) => sum + word.bytes, 0), words, hasContent: words.length > 0, sameAsGlobal: same });
     set.bytes += bytes;
     const chars = countChars(read.text);
     set.chars.ascii += chars.ascii;

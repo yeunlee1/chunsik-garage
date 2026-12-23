@@ -8,7 +8,7 @@ import type { ToolSetup } from "../../src/core/metrics/setup.ts";
 import { projectLookup, projectUsage } from "../../src/core/projects.ts";
 import { toolTotals } from "../../src/core/totals.ts";
 import type { ClaudeSetupFacts, CodexProjectFact, CodexSetupFacts, ProjectFact } from "../../src/scan/types.ts";
-import { codexFacts, codexProject, facts, instructionFile, instructions, project, skill } from "../helpers/facts.ts";
+import { codexFacts, codexProject, facts, instructionFile, instructions, instructionText, project, skill } from "../helpers/facts.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
 const windows = makeWindows(Date.UTC(2026, 10, 13, 3, 0), "Asia/Seoul");
@@ -48,7 +48,31 @@ const codexGuide = (root: string, lineHashes: string[] = [], input: Partial<Code
 const written = (path: string, lineHashes: string[] = []) => instructions({ files: [instructionFile(path)], lineHashes });
 const withGuide = (root: string, input: Partial<ProjectFact> = {}): ProjectFact => project(root, { instructions: written(`${root}/CLAUDE.md`), ...input });
 
-describe("F3 자주 쓰는 프로젝트에 지침이 있다", () => {
+describe("F3 일한 프로젝트에 지침이 있다", () => {
+  it("전역 지침을 옮겨 적은 곳은 프로젝트 지침으로 세지 않는다. 사본에 글자나 줄을 더하거나 낱말을 드문드문 바꾸면 바꾼 만큼만 센다", () => {
+    const line = "Run the tests before committing. ".repeat(8);
+    const short = Array.from({ length: 24 }, (_, index) => `Test file ${index + 1}`).join("\n");
+    const long = "Read the whole file before you change it, keep every public name as it is, and tell the user which checks you ran and which ones you could not run on this computer today, with the exact command, its output, and the reason for each one that you left out of the report you send them.";
+    const share = (global: string, text: string): number | null => {
+      const projects = [project("/work/a", { instructions: instructions({ files: [instructionText("/work/a/CLAUDE.md", text)] }) })];
+      const measured = merged(tool({ projects, globalInstructions: instructions({ files: [instructionText("/home/u/.claude/CLAUDE.md", global)] }) }, at("/work/a", 3))).F3;
+      return measured.status === "scored" ? measured.value : null;
+    };
+    expect(share(line, line)).toBe(0);
+    expect(share(line, "x")).toBe(1 / 200);
+    expect(share(line, `${line}x`)).toBe(1 / 200);
+    expect(share(line, `x\n${line}`)).toBe(1 / 200);
+    expect(share(short, `${short}\nx`)).toBe(1 / 200);
+    // 한 문장을 통째로 옮기고 낱말 하나를 바꾸면 그 낱말만 남는다
+    expect(share(long, long.replace("public", "exported"))).toBe("exported".length / 200);
+    // 전역 지침에 없는 글을 200바이트 넘게 쓰면 옮겨 적은 글이 함께 있어도 만점이다
+    expect(share(line, `${line}\n${long}`)).toBe(1);
+    // 다른 도구의 전역 지침을 옮긴 것도 같다
+    const projects = [project("/work/a", { instructions: instructions({ files: [instructionText("/work/a/CLAUDE.md", `${long} x`)] }) })];
+    const codex = codexTool({ globalInstructions: instructions({ files: [instructionText("/home/u/.codex/AGENTS.md", long)] }) }, at("/work/b"));
+    expect(merged(tool({ projects }, at("/work/a", 3)), codex).F3).toMatchObject({ value: 1 / 200 });
+  });
+
   it("프로젝트 지침의 충족도를 일한 날 수로 평균한다", () => {
     const projects = [withGuide("/work/a"), project("/work/b"), withGuide("/work/c"), project("/work/rare")];
     const result = merged(tool({ projects }, [...at("/work/a", 3), ...at("/work/b", 4), ...at("/work/c", 5), ...at("/work/rare", 2)]));

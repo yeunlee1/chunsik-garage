@@ -5,6 +5,7 @@ import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import { makeWindows } from "../../src/adapters/common/dates.ts";
 import { CLAUDE_COVERAGE } from "../../src/adapters/claude/observation.ts";
 import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
+import { geminiMcpServerCandidates } from "../../src/adapters/gemini/parser.ts";
 import type { ToolSetup } from "../../src/core/metrics/setup.ts";
 import { projectUsage, projectLookup } from "../../src/core/projects.ts";
 import { cliDays, codexReadKey, codexSkillPlace, customUse, gateEfficiency, GEMINI_BUILTIN_SKILLS, instructionFacts, LEGACY_SHARED_HOOK, s6, safeguardFacts, stageOf, skillNameForm, useObservationComplete, type StageFacts } from "../../src/core/stage.ts";
@@ -13,7 +14,7 @@ import { stageConditionText } from "../../src/core/copy/next-grade.ts";
 import { globalInstructionPresence } from "../../src/core/metrics/setup.ts";
 import { toolTotals } from "../../src/core/totals.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts } from "../../src/scan/types.ts";
-import { codexFacts, codexProject, facts, instructionFile, instructions, mcpServer, project, skill } from "../helpers/facts.ts";
+import { codexFacts, codexProject, facts, instructionFile, instructions, instructionText, mcpServer, project, skill } from "../helpers/facts.ts";
 import { SELF } from "../helpers/ladder.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
@@ -39,7 +40,7 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     const sessions = [
       on("2026-11-09", { skillSignals: { helper: { slash: 1 } } }),
       on("2026-11-10", { skillSignals: { helper: { attribution: 1, tool: 1 } } }),
-      on("2026-11-11", { skillSignals: { helper: { attribution: 1 } } }),
+      on("2026-11-11", { skillSignals: { helper: { attribution: 1 } }, skillSuccesses: { helper: 1 } }),
       on("2026-11-12", { skillSignals: { helper: { injected: 1 } } }),
     ];
     expect(customUse([claude({ skills: [skill("helper")] }, sessions)], windows, SELF).days.skills).toEqual(["2026-11-11", "2026-11-12"]);
@@ -91,6 +92,29 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     expect(use.days.skills).toEqual(["2026-11-12"]);
     expect(use.ambiguousSkillDays).toBe(1);
     expect(GEMINI_BUILTIN_SKILLS).toEqual(["antigravity-support", "skill-creator"]);
+  });
+  it("Gemini CLI의 서버 이름이 다른 서버 이름의 앞부분이면 더 긴 이름에 맞는 성공을 그 서버의 것으로 본다. 꺼 둔 서버도 보고, 다른 프로젝트의 서버는 보지 않는다", () => {
+    const day = (date: string, ...tools: string[]): SummaryInput => {
+      const mcpSuccesses: Record<string, number> = {};
+      for (const name of tools) for (const server of geminiMcpServerCandidates(name)) mcpSuccesses[server] = (mcpSuccesses[server] ?? 0) + 1;
+      return { cwd: "/work/a", days: { [date]: { responses: 1, mcpSuccesses } } };
+    };
+    const sessions = [day("2026-11-10", "mcp_team_local_lookup"), day("2026-11-11", "mcp_team_local_lookup", "mcp_team_search"), day("2026-11-12", "mcp_team_local_dev_lookup")];
+    const lookup = (cwd: string | null) => (cwd === "/work/a" ? project("/work/a") : null);
+    const use = (servers: ReturnType<typeof mcpServer>[], at: typeof lookup = lookup) => customUse([{ setup: { tool: "gemini", setup: { skills: [], mcpServers: servers } } as unknown as ToolSetup, summaries: sessions.map((s) => summary({ tool: "gemini", ...s })) }], windows, SELF, at).days.mcp;
+    const team = mcpServer("team");
+    const off = (name: string, projectRoot: string | null = null) => mcpServer(name, { enabled: false, projectRoot, scope: projectRoot === null ? "user" : "project" });
+    expect(use([team])).toEqual(["2026-11-10", "2026-11-11", "2026-11-12"]);
+    expect(use([team, off("team_local")])).toEqual(["2026-11-11"]);
+    // 긴 이름이 겹겹이 있어도 한 번만 뺀다
+    expect(use([team, off("team_local"), off("team_local_dev")])).toEqual(["2026-11-11"]);
+    expect(use([team, mcpServer("team_local")])).toEqual(["2026-11-10", "2026-11-11", "2026-11-12"]);
+    expect(use([off("team"), mcpServer("team_local"), off("team_local_dev")])).toEqual(["2026-11-10", "2026-11-11"]);
+    // 다른 프로젝트의 서버는 이 세션에서 켤 수 없었다. 어느 프로젝트인지 모르는 세션이면 그 서버의 것일 수 있다
+    expect(use([team, off("team_local", "/work/b")])).toEqual(["2026-11-10", "2026-11-11", "2026-11-12"]);
+    expect(use([team, off("team_local", "/work/b")], () => null)).toEqual(["2026-11-11"]);
+    // 이름이 밑줄 자리에서 이어지지 않으면 다른 서버다
+    expect(use([mcpServer("team"), off("teamwork")])).toEqual(["2026-11-10", "2026-11-11", "2026-11-12"]);
   });
   it("프로젝트 설정의 훅과 프로젝트 범위의 MCP 서버는 그 프로젝트의 세션에서만 사용자가 맞춘 것으로 센다(짝 5차)", () => {
     const fp = (command: string) => hookFingerprint(command)!;
@@ -290,22 +314,34 @@ describe("쓴 날을 볼 수 있었는가(짝 5·6차)", () => {
   });
 });
 
+/** 서로 다른 지침 글 셋. 공백을 뺀 크기는 앞의 둘이 저마다 200바이트에 못 미치고 더하면 넘으며, 셋째는 혼자서 넘는다 */
+const GUIDE_A = "코드를 고친 뒤에는 늘 시험을 먼저 돌리고 통과한 결과를 눈으로 본 다음에 끝났다고 말한다. 실패하면 원인을 찾아 고친다.";
+const GUIDE_B = "커밋은 한 가지 목적만 담고 제목은 한국어로 짧게 쓴다. 관련 없는 파일은 넣지 않으며 올리기 전에 바뀐 줄을 모두 읽는다.";
+const GUIDE_C = "이 저장소는 결제 모듈이므로 금액은 정수로 다루고 환율 표는 매일 아침 새로 받는다. 화면 문구는 디자인 문서와 똑같이 맞추고, 시험 자료에는 실제 고객 이름과 카드 번호를 쓰지 않는다.";
+const contentBytesOf = (text: string): number => instructionText("/guide.md", text).contentBytes;
+
 describe("같은 지침을 여러 자리에서 읽어도 한 번이다(짝 5차)", () => {
   it("연결 폴더·하드 링크·복사로 같은 내용이 두 번 나와도 전역 지침의 크기는 한 번만 센다", () => {
-    const twice = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { contentBytes: 110, contentDigest: "d1" }), instructionFile("/home/u/.claude/rules/CLAUDE.md", { contentBytes: 110, contentDigest: "d1" })] });
-    expect(globalInstructionPresence(twice)).toBe("absent");
-    const two = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { contentBytes: 110, contentDigest: "d1" }), instructionFile("/home/u/.claude/rules/style.md", { contentBytes: 110, contentDigest: "d2" })] });
-    expect(globalInstructionPresence(two)).toBe("present");
+    const presence = (...texts: string[]) => globalInstructionPresence(instructions({ files: texts.map((text, index) => instructionText(`/home/u/.claude/rules/${index}.md`, text)) }));
+    expect(contentBytesOf(GUIDE_A)).toBeLessThan(200);
+    expect(contentBytesOf(GUIDE_A) + contentBytesOf(GUIDE_B)).toBeGreaterThanOrEqual(200);
+    expect(presence(GUIDE_A, GUIDE_A)).toBe("absent");
+    // 조금 고친 사본을 더해도 고친 낱말만 는다
+    expect(presence(GUIDE_A, `${GUIDE_A} 꼭`)).toBe("absent");
+    expect(presence(GUIDE_A, GUIDE_B)).toBe("present");
   });
   it("전역 지침과 같은 내용을 프로젝트 자리에 두어도(하드 링크·복사) 프로젝트 지침이 아니다", () => {
-    const global = instructions({ files: [instructionFile("/home/u/.codex/AGENTS.md", { contentBytes: 300, contentDigest: "g" })] });
-    const copied = instructions({ files: [instructionFile("/work/a/AGENTS.md", { contentBytes: 300, contentDigest: "g" })] });
-    const own = instructions({ files: [instructionFile("/work/a/AGENTS.md", { contentBytes: 300, contentDigest: "p" })] });
-    const facts = (projectInstructions: typeof copied) => {
+    const global = instructions({ files: [instructionText("/home/u/.codex/AGENTS.md", `${GUIDE_A}\n${GUIDE_B}`)] });
+    const facts = (text: string) => {
+      const projectInstructions = instructions({ files: [instructionText("/work/a/AGENTS.md", text)] });
       const tool = codex({ globalInstructions: global, projects: [codexProject("/work/a", { instructions: projectInstructions })] }, [{ tool: "codex", cwd: "/work/a", days: { "2026-11-10": { responses: 1 } } }]);
       const usage = projectUsage([{ tool: "codex", totals: tool.setup.totals }], projectLookup([project("/work/a")], { "/work/a": "/work/a" }));
       return instructionFacts([tool.setup], usage).project;
     };
-    expect([facts(copied), facts(own)]).toEqual(["absent", "present"]);
+    expect(facts(`${GUIDE_A}\n${GUIDE_B}`)).toBe("absent");
+    // 차례를 바꾸거나 낱말을 드문드문 바꾼 사본도 프로젝트 지침이 아니다
+    expect(facts(`${GUIDE_B}\n\n${GUIDE_A.replace("시험을", "검사를")} x`)).toBe("absent");
+    expect(contentBytesOf(GUIDE_C)).toBeGreaterThanOrEqual(200);
+    expect(facts(`${GUIDE_A}\n${GUIDE_C}`)).toBe("present");
   });
 });

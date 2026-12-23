@@ -57,10 +57,19 @@ const REQUIRED_FIELDS = new Map<string, readonly string[]>([
   ["agent", ["prompt"]],
 ]);
 
-/** 실행할 일이 없는 단독 명령만 거른다. 복합 명령은 추측하거나 실행하지 않는다. */
+/** 성공만 돌려주는 문장이거나 빈 문장이다(앞뒤 공백을 뗀 것) */
+const NO_OP_STATEMENT = /^(?:true|:|(?:cmd(?:\.exe)?\s+\/c\s+)?exit(?:\s+\/b)?(?:\s+0)?)?$/i;
+
+/**
+ * 실행할 일이 없는 처리기다. 종류마다 꼭 있어야 하는 값이 공백뿐이거나, 주석을 뺀 명령의 모든 문장이 비었거나 성공만 돌려준다.
+ * 도구가 싣기는 하지만(형식은 맞다) 막거나 하는 일이 없다. 다른 문장이 하나라도 있으면 뜻을 추측하거나 실행해 보지 않고 일이 있는 것으로 본다.
+ */
 function isNoOp(handler: Json): boolean {
-  return handler.type === "command" && typeof handler.command === "string" &&
-    /^(?:true|:|(?:cmd(?:\.exe)?\s+\/c\s+)?exit(?:\s+\/b)?\s+0)\s*;?$/i.test(handler.command.trim());
+  const required = REQUIRED_FIELDS.get(handler.type as string) ?? [];
+  if (required.some((field) => (handler[field] as string).trim() === "")) return true;
+  if (handler.type !== "command") return false;
+  const statements = (handler.command as string).split("\n").flatMap((line) => line.replace(/(^|\s)#.*$/, "").split(";"));
+  return statements.every((statement) => NO_OP_STATEMENT.test(statement.trim()));
 }
 
 /** 처리기로 읽히는가. type이 다섯 종류 가운데 하나이고 그 종류의 필수 값이 모두 빈 글자가 아닌 글자다 */

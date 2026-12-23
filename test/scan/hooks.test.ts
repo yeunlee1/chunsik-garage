@@ -11,6 +11,32 @@ it("성공만 반환하는 명령은 실제 작업이나 셸 실행 방지로 �
   expect(hookCommandStrings({ Stop: [{ hooks: [{ type: "command", command: "lint || true" }] }] })).toEqual(["lint || true"]);
 });
 
+it("필수 값이 공백뿐이거나 명령이 주석과 성공만 돌려주는 문장뿐인 처리기는 형식은 맞지만 셸 실행을 막는 훅이나 돌린 명령으로 세지 않는다", () => {
+  const blank = [
+    { type: "command", command: " " },
+    { type: "command", command: "\t\n " },
+    { type: "command", command: "# 나중에 채움\n  # node guard.mjs; exit 2" },
+    { type: "command", command: "#!/bin/sh\nexit 0" },
+    { type: "command", command: "exit 0; # 잠시 끔" },
+    { type: "command", command: "true ; :\nexit" },
+    { type: "http", url: "  " },
+    { type: "mcp_tool", server: "guard", tool: " " },
+    { type: "prompt", prompt: "\n" },
+    { type: "agent", prompt: " " },
+  ];
+  for (const handler of blank) {
+    const events = { PreToolUse: [{ matcher: "Bash", hooks: [handler] }] };
+    expect(hookFileEvents({ hooks: events }), JSON.stringify(handler)).toEqual(events);
+    expect(preToolUseGuards(events, "user", null), JSON.stringify(handler)).toEqual([{ source: "user", pluginId: null, coversShell: true, canBlock: false }]);
+    expect(hookCommandStrings(events), JSON.stringify(handler)).toEqual([]);
+  }
+  // 다른 문장이 하나라도 있거나 다른 종류의 값이 차 있으면 막을 수 있는 훅이다
+  const commands = ["# 확인\nnode guard.mjs", "#!/bin/sh\nexit 2", "exit 2 # 막음", "true; node guard.mjs", "true && node guard.mjs", "node guard.mjs #1", "echo '# 1; true'", "exit 01x"];
+  for (const handler of [...commands.map((command) => ({ type: "command", command })), { type: "http", url: "https://example.com/guard" }]) {
+    expect(preToolUseGuards({ PreToolUse: [{ matcher: "Bash", hooks: [handler] }] }, "user", null)[0]!.canBlock, JSON.stringify(handler)).toBe(true);
+  }
+});
+
 describe("매처", () => {
   it("Bash|PowerShell, ^(Bash|PowerShell)$, 매처 없음은 셋 다 셸 명령 도구에 맞는다", () => {
     for (const matcher of ["Bash|PowerShell", "^(Bash|PowerShell)$", undefined, "", "*"]) {

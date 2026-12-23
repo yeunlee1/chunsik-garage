@@ -88,6 +88,7 @@ export interface DayCell {
   mcpCalls: Record<string, number>;
   /** 설정 사용 점수 전용 성공 건수. 정비가 보는 호출·실패 이력은 별도로 보존한다. */
   mcpSuccesses: Record<string, number>;
+  /** Claude Code에서 썼다고 확인된 스킬의 건수. 성공한 Skill 도구 호출과, 그 스킬의 마지막 호출이 실패로 끝나지 않은 응답의 귀속이다 */
   skillSuccesses: Record<string, number>;
   hookSuccesses: Record<string, number>;
   mcpAttributions: Record<string, number>;

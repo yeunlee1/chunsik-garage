@@ -56,7 +56,7 @@ export function geminiMcpServerKey(toolName: string): string | null {
 
 /**
  * MCP 도구 이름이 가리킬 수 있는 서버 이름 모두. 도구 이름은 mcp_<서버>_<도구>인데 서버 이름에도 밑줄이 있을 수 있어, 밑줄로 자른 앞부분(도구 마디를 남긴 것)을 다 낸다.
- * mcp_team_local_lookup은 team과 team_local이다. 셋팅의 서버 이름을 통째로 맞추면 team_local 서버와 team_host 서버를 가른다(짝 5차). 서버 이름이 다른 서버 이름의 앞부분이면 여전히 가르지 못한다
+ * mcp_team_local_lookup은 team과 team_local이다. 셋팅의 서버 이름을 통째로 맞추면 team_local 서버와 team_host 서버를 가른다(짝 5차). 서버 이름이 다른 서버 이름의 앞부분이면(team과 team_local) 평가가 설정에 있는 더 긴 이름의 것으로 본다(core/stage.ts의 ownSuccesses)
  */
 export function geminiMcpServerCandidates(toolName: string): string[] {
   if (!toolName.startsWith(MCP_PREFIX)) return [];

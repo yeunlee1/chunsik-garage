@@ -9,6 +9,7 @@ import {
   globalInstructionPaths,
   importsOf,
   importTarget,
+  instructionWords,
   lineHash,
   linesForOverlap,
   markdownFilesUnder,
@@ -57,7 +58,7 @@ describe("readInstructionSet", () => {
     const global = await readInstructionSet([join(root, "global", "CLAUDE.md")]);
     const project = await readInstructionSet([join(root, "proj", ".claude", "CLAUDE.md")], [], realPaths(global.set));
     expect(project.set.files).toEqual([
-      { path: join(root, "proj", ".claude", "CLAUDE.md"), realPath: normalizePath(join(root, "global", "CLAUDE.md")), bytes: Buffer.byteLength(line), contentBytes: Buffer.byteLength(line.replace(/\s/gu, "")), contentDigest: fnv1a64(line.replace(/\s/gu, "")), hasContent: true, sameAsGlobal: true },
+      { path: join(root, "proj", ".claude", "CLAUDE.md"), realPath: normalizePath(join(root, "global", "CLAUDE.md")), bytes: Buffer.byteLength(line), contentBytes: Buffer.byteLength(line.replace(/\s/gu, "")), words: line.split(" ").map((word) => ({ hash: fnv1a64(word), bytes: Buffer.byteLength(word) })), hasContent: true, sameAsGlobal: true },
     ]);
     expect(project.set.lineHashes).toEqual([]);
     expect(global.set.lineHashes).toEqual([lineHash(line)]);
@@ -71,6 +72,16 @@ describe("readInstructionSet", () => {
       [join(root, "korean.md"), Buffer.byteLength("가 나\n다"), 9],
       [join(root, "padded.md"), 200, 1],
     ]);
+  });
+
+  it("글은 공백에서 낱말로 나누고, 띄어 쓰지 않는 글은 그 글의 문장부호 뒤에서도 나눈다. 낱말의 바이트를 더하면 공백을 뺀 글의 바이트다", () => {
+    const sizes = (text: string) => instructionWords(text).map((word) => word.bytes);
+    expect(sizes("Run  the\ttests.\r\n\n 가나 다 ")).toEqual([3, 3, 6, 6, 3]);
+    expect(sizes("\u3042\u3044\u3001\u3046\u3048\u3002\u304a")).toEqual([9, 9, 3]);
+    expect(sizes(" \ufeff\n")).toEqual([]);
+    for (const text of ["- `npm test`를 돌린다.\n\n| a | b |", "\u3042\u3001\u3002\u3002 x\uff01", "\ud83d\ude00 끝"]) {
+      expect(sizes(text).reduce((sum, bytes) => sum + bytes, 0), text).toBe(Buffer.byteLength(text.replace(/\s/gu, "")));
+    }
   });
 
   it("공백이 아닌 글자가 하나라도 있어야 내용이 있는 파일이다(설계 11.3 F3 「지침이 있다는 것」)", async () => {

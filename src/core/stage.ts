@@ -4,7 +4,6 @@ import type { DayCell, SessionSummary } from "../adapters/types.ts";
 import type { FileStatus, HookCommandOwner, McpFact, SkillFact } from "../scan/types.ts";
 import type { SelfIdentity } from "./installs/candidates.ts";
 import { fingerprint64 } from "./fingerprint.ts";
-import { anyIn } from "./installs/signals.ts";
 import { scored, unmeasured, type Measurement } from "./measure.ts";
 import { toolProjects } from "./metrics/fit.ts";
 import { globalInstructionPresence, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
@@ -85,11 +84,8 @@ export const GEMINI_BUILTIN_SKILLS: readonly string[] = ["antigravity-support", 
  */
 function usedSkillNamesOf(tool: ToolSetup, cell: DayCell): string[] {
   if (tool.tool === "claude-code") {
-    return Object.keys(cell.skillSignals).filter((name) => {
-      const counts = cell.skillSignals[name]!;
-      // 호출이 보이면 그 결과를 우선한다. 응답의 귀속 표지만으로 실패를 성공으로 바꾸지 않는다.
-      return counts.injected > 0 || (counts.tool > 0 ? (cell.skillSuccesses[name] ?? 0) > 0 : counts.attribution > 0);
-    });
+    // 주입됐거나, 호출이 성공했거나, 실패한 호출 뒤가 아닌 응답의 귀속이 있어야 쓴 것이다(adapters/claude/parser.ts). 슬래시 입력만으로는 실제로 돌았는지 모른다
+    return Object.keys(cell.skillSignals).filter((name) => cell.skillSignals[name]!.injected > 0 || (cell.skillSuccesses[name] ?? 0) > 0);
   }
   if (tool.tool === "codex") return positiveNames(cell.skillReads);
   return Object.keys(cell.skillSignals).filter((name) => cell.skillSignals[name]!.tool > 0 && !GEMINI_BUILTIN_SKILLS.includes(name));
@@ -157,6 +153,17 @@ function hookVerdict(fingerprint: string, owners: ReadonlyMap<string, HookComman
 const serverInScope = (server: McpFact, root: string | null): boolean => server.scope !== "claude-ai" && server.enabled && (server.projectRoot === null || server.projectRoot === root);
 
 /**
+ * 이 이름의 서버가 답한 성공의 수. Gemini CLI의 도구 이름(mcp_<서버>_<도구>)은 서버 이름이 어디서 끝나는지 알려 주지 않아, 기록에는 서버 이름이 될 수 있는 앞부분마다 수가 있다(adapters/gemini/parser.ts).
+ * 설정에 있는 더 긴 이름과도 맞는 성공은 그 서버의 것으로 보고 뺀다. 꺼 둔 서버도 전에 켜 두고 썼을 수 있어 names에 넣는다. 설정에서 지운 서버의 이름은 알 수 없어 가르지 못한다
+ */
+function ownSuccesses(name: string, successes: Readonly<Record<string, number>>, names: readonly string[]): number {
+  const longer = names.filter((other) => other.startsWith(`${name}_`));
+  // 한 성공에 맞는 긴 이름이 여럿이면 그 가운데 가장 짧은 이름의 수에 모두 들어 있다. 한 번만 뺀다
+  const next = longer.filter((other) => !longer.some((middle) => other.startsWith(`${middle}_`)));
+  return (successes[name] ?? 0) - next.reduce((sum, other) => sum + (successes[other] ?? 0), 0);
+}
+
+/**
  * 점수에 넣는 셋팅 도구들의 기록에서 사용자가 맞춘 도구를 실제로 쓴 날을 모은다. 주 세션과 하위 세션을 합친다.
  * lookup은 세션의 작업 폴더를 프로젝트에 잇는다. 프로젝트 범위의 훅·MCP 서버를 그 프로젝트의 세션에서만 세는 데 쓴다(짝 5차)
  */
@@ -184,6 +191,8 @@ export function customUse(
     for (const summary of summaries) {
       const root = lookup(summary.cwd)?.normRoot ?? null;
       const servers = tool.setup.mcpServers.filter((server) => serverInScope(server, root));
+      // 이 세션에서 켤 수 있었던 서버의 이름. 어느 프로젝트의 세션인지 모르면 모두 본다
+      const serverNames = tool.tool !== "gemini" ? [] : [...new Set(tool.setup.mcpServers.filter((server) => server.projectRoot === null || root === null || server.projectRoot === root).flatMap((server) => server.recordNames))];
       for (const [date, cell] of Object.entries(summary.days)) {
         if (!score.has(date)) continue;
         if (tool.tool === "claude-code") {
@@ -210,8 +219,7 @@ export function customUse(
         }
         if (clean) days.skills.add(date);
         else if (mixed) ambiguousSkill.add(date);
-        const called = new Set(positiveNames(cell.mcpSuccesses));
-        if (called.size > 0 && servers.some((server) => anyIn(server.recordNames, called))) days.mcp.add(date);
+        if (servers.some((server) => server.recordNames.some((name) => ownSuccesses(name, cell.mcpSuccesses, serverNames) > 0))) days.mcp.add(date);
       }
     }
   }

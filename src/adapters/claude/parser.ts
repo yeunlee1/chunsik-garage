@@ -23,7 +23,7 @@ import { ResponseTable } from "./responses.ts";
 
 /** 해석 버전. 캐시 열쇠에 들어가, 읽기나 해석이 바뀌어 예전 버전이 넣은 캐시가 틀릴 수 있으면 올린다(설계 9.4).
  *  2: 1~4단계의 줄 읽기는 읽는 동안 줄었다 되돌아온 파일을 온전하다고 보아, 앞부분만 읽은 요약을 온전한 파일의 열쇠로 넣을 수 있었다(5단계 1부 계획 리뷰 17차) */
-export const CLAUDE_PARSER_VERSION = 7;
+export const CLAUDE_PARSER_VERSION = 8;
 
 /** 숫자를 세는 종류. 그 밖의 종류는 풀리는지와 날짜만 본다(설계 9.4) */
 const COUNTED_TYPES: ReadonlySet<string> = new Set(["assistant", "user", "attachment", "system"]);
@@ -110,6 +110,8 @@ export class ClaudeSessionParser {
   private readonly toolNames = new Map<string, string>();
   /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 거절이 아닌 결과를 받은 것만 부른 것으로 센다(짝 7·8차) */
   private readonly pendingSkills = new Map<string, { date: LocalDate; name: string }>();
+  /** 마지막 Skill 도구 호출이 아직 성공하지 않은 스킬. 이때의 귀속은 쓴 근거가 아니다. 그 뒤의 성공, 슬래시 입력, 주입이 지운다. 날짜가 바뀌어도 이어진다 */
+  private readonly unprovenSkills = new Set<string>();
   private readonly pendingMcp = new Map<string, { date: LocalDate; server: string }>();
   private pendingCommand: { date: LocalDate; mode: string | null } | null = null;
   private readonly slashCommands: Array<{ name: string; date: LocalDate }> = [];
@@ -222,7 +224,10 @@ export class ClaudeSessionParser {
       if (response.effort !== null) bump(day.efforts, response.effort);
       else day.unknownEffort++;
       if (response.lengthStop) day.lengthStops++;
-      if (response.skill !== null) this.skillSignal(day, response.skill).attribution++;
+      if (response.skill !== null) {
+        this.skillSignal(day, response.skill).attribution++;
+        if (response.skillProven) bump(day.skillSuccesses, response.skill);
+      }
       if (response.mcpServer !== null) bump(day.mcpAttributions, response.mcpServer);
     }
     return synthetic;
@@ -308,8 +313,9 @@ export class ClaudeSessionParser {
       }
       const stop = str(message.stop_reason);
       if (stop !== null) this.responses.setStop(row, stop);
-      this.responses.setLast(row, "skill", str(line.attributionSkill));
-      this.responses.setLast(row, "mcpServer", str(line.attributionMcpServer));
+      const skill = str(line.attributionSkill);
+      this.responses.setSkill(row, skill, skill !== null && !this.unprovenSkills.has(skill));
+      this.responses.setServer(row, str(line.attributionMcpServer));
     }
     if (date === null || !Array.isArray(message.content)) return;
     for (const raw of message.content) {
@@ -330,6 +336,7 @@ export class ClaudeSessionParser {
         if (skill !== null) {
           this.skillSignal(day, skill).tool++;
           this.pendingSkills.set(blockId, { date, name: skill });
+          this.unprovenSkills.add(skill);
         }
       }
     }
@@ -349,7 +356,10 @@ export class ClaudeSessionParser {
     this.toolResults(line, day, denial);
     if (isInterruptMarker(line) && !afterUserRejection) day.interruptedTurns++;
     const slash = slashCommandOf(line);
-    if (slash !== null) this.slashCommands.push({ name: slash, date });
+    if (slash !== null) {
+      this.slashCommands.push({ name: slash, date });
+      this.unprovenSkills.delete(slash);
+    }
     switch (verdict.kind) {
       case "human":
         this.resolvePending(false);
@@ -386,7 +396,10 @@ export class ClaudeSessionParser {
       const success = ran && block?.is_error !== true;
       const skill = this.pendingSkills.get(id);
       this.pendingSkills.delete(id);
-      if (skill && success) bump(this.day(skill.date).skillSuccesses, skill.name);
+      if (skill && success) {
+        bump(this.day(skill.date).skillSuccesses, skill.name);
+        this.unprovenSkills.delete(skill.name);
+      }
       const pending = this.pendingMcp.get(id);
       this.pendingMcp.delete(id);
       if (!pending || !ran) return;
@@ -500,7 +513,9 @@ export class ClaudeSessionParser {
     if (type === "invoked_skills") {
       for (const skill of Array.isArray(body.skills) ? body.skills : []) {
         const name = str(obj(skill)?.name);
-        if (name !== null) this.skillSignal(day, name).injected++;
+        if (name === null) continue;
+        this.skillSignal(day, name).injected++;
+        this.unprovenSkills.delete(name);
       }
       return;
     }

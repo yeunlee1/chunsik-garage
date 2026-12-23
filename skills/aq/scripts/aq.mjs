@@ -653,6 +653,7 @@ function codexCandidates(tool, servers) {
 }
 var unseenPlugins = (setup) => [...setup.plugins.filter((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.hooksUnreadable)).map((plugin) => plugin.id), ...setup.pluginsWithoutInstall];
 var unnamedSkills = (setup) => setup.skills.filter((skill) => skill.nameUnreadable || !skill.readable);
+var tiedToOthers = (plugins, plugin) => plugins.some((other) => other !== plugin && (other.id === plugin.id || other.enabled && (other.dependencies ?? []).includes(plugin.entryName)));
 function candidatesOf(tool, skills, servers, day3, self) {
   if (tool.tool === "codex") return codexCandidates(tool, servers);
   if (tool.tool === "gemini") return [];
@@ -682,12 +683,11 @@ function candidatesOf(tool, skills, servers, day3, self) {
     const uncounted2 = new Set(setup.unreadableSkillPlaces.plugins);
     const usageStale2 = (plugin) => setup.claudeJson === "ok" && !plugin.usageUndated && (plugin.usageLastUsedMs === null || msOlderThan(day3, plugin.usageLastUsedMs, RECENT_USE_DAYS));
     for (const plugin of enabledPlugins) {
-      const sameId = setup.plugins.filter((other) => other.id === plugin.id);
-      if (sameId.length !== 1 || plugin.scopes.length !== 1 || plugin.scopes[0] !== "user") continue;
+      if (plugin.scopes.length !== 1 || plugin.scopes[0] !== "user" || tiedToOthers(setup.plugins, plugin)) continue;
       if (!plugin.exists || !plugin.compositionKnown || plugin.managedFixed || plugin.mcpUnreadable || uncounted2.has(plugin.id)) continue;
       if (self.pluginNames.includes(plugin.entryName) || self.pluginNames.includes(plugin.name)) continue;
       if (plugin.components.some((component) => component !== "skills") || plugin.unknownEntries.length > 0 || !usageStale2(plugin)) continue;
-      if (enabledPlugins.some((other) => other.id !== plugin.id && (other.dependencies === null || other.dependencies.includes(plugin.entryName)))) continue;
+      if (enabledPlugins.some((other) => other.dependencies === null)) continue;
       const own = skills.bundles.filter((bundle) => bundle.positions.some((skill) => skill.pluginId === plugin.id));
       if (own.length === 0 || !own.every(confirmed) || own.some(isSelfBundle)) continue;
       a2.add(plugin.id);
@@ -22866,7 +22866,7 @@ async function runImportList(options) {
 
 // src/commands/tune-plan.ts
 import { randomBytes as randomBytes9 } from "node:crypto";
-import { join as join51 } from "node:path";
+import { join as join52 } from "node:path";
 
 // src/tune/folders.ts
 import { isAbsolute as isAbsolute8, join as join49 } from "node:path";
@@ -22906,6 +22906,9 @@ async function knownFolders({ stateDir: stateDir2, env, homedir: homedir2 }) {
   return { folders: [...new Set(folders)], unread: missed.map((path) => ({ tool: "claude-code", path })) };
 }
 
+// src/tune/impact.ts
+import { join as join51 } from "node:path";
+
 // src/tune/unread.ts
 import { join as join50 } from "node:path";
 var at = (status, path) => unread(status) ? [path] : [];
@@ -22932,16 +22935,24 @@ function codexUnread(facts, known6) {
 }
 
 // src/tune/impact.ts
-function countEverywhere(items, { facts: { claude, codex } }) {
+function seeEverywhere(items, { facts: { claude, codex } }) {
   const bundles = bundlePositions(claude.skills).map((positions) => ({ positions }));
   const servers = { "claude-code": claude.mcpServers, codex: codex.mcpServers };
-  return items.map((item2) => item2.unit === "A2" ? item2 : { ...item2, impact: impactOf(item2, { bundles, servers: servers[item2.unit === "A4" ? "codex" : "claude-code"].map((server) => ({ server })) }) });
+  const tied = (target) => claude.plugins.some((plugin) => plugin.id === target && plugin.scopes.includes("user") && tiedToOthers(claude.plugins, plugin));
+  return items.map((item2) => {
+    if (item2.unit === "A2") return item2.blocked !== "on-elsewhere" && tied(item2.target) ? { ...item2, blocked: "tied-elsewhere" } : item2;
+    return { ...item2, impact: impactOf(item2, { bundles, servers: servers[item2.unit === "A4" ? "codex" : "claude-code"].map((server) => ({ server })) }) };
+  });
 }
 function uncounted(items, { facts: { claude, codex }, claudeJson, unplaced }) {
   const has = (unit) => items.some((item2) => item2.unit === unit);
-  const { json, roots, settings, servers, skillDirs, skills, skillNames } = claudeUnread(claude, claudeJson);
-  const places = has("A1") || has("A3") ? [...json, ...roots, ...unplaced.map(({ path }) => path)] : [];
+  const { json, roots, settings, servers, skillDirs, skills, skillNames, manifests } = claudeUnread(claude, claudeJson);
+  const places = has("A1") || has("A2") || has("A3") ? [...json, ...roots, ...unplaced.map(({ path }) => path)] : [];
   if (has("A1")) places.push(...skillDirs, ...skills, ...skillNames);
+  if (has("A2")) {
+    const unknown = claude.plugins.filter((plugin) => plugin.enabled && plugin.dependencies === null);
+    places.push(...skillDirs, ...skills, ...settings, ...manifests, ...unknown.map(({ manifest, installPath }) => unread(manifest) ? join51(installPath, ".claude-plugin", "plugin.json") : installPath));
+  }
   if (has("A3")) places.push(...settings, ...servers);
   if (has("A4")) places.push(...codexUnread(codex, claude.projects).projects);
   return [...new Set(places)];
@@ -22967,6 +22978,7 @@ var TUNE_COPY = {
     undo: "After applying, you can undo this with aq tune undo.",
     blocked: {
       "on-elsewhere": "Your user settings already have this value, but another setting turns it back on, so it is not changed automatically.",
+      "tied-elsewhere": "Turning this off can also turn off or break a plugin in another project (one with the same install ID, or one that depends on this plugin), so it is not changed automatically.",
       "unverified-version": "This {tool} version is outside the range this tool has verified, so it is not changed automatically.",
       "file-missing": "The settings file does not exist, so it is not changed automatically.",
       "file-unreadable": "The settings file could not be read now, so it is not changed automatically.",
@@ -22982,6 +22994,7 @@ var TUNE_COPY = {
       apply: "Change it yourself as described above.",
       unreadable: "Plan again in a moment, or change it yourself as described above.",
       elsewhere: "Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.",
+      tied: "If you still want it off, change it yourself as described above.",
       undo: "Change it back yourself to the value before the apply."
     },
     notices: {
@@ -23016,6 +23029,7 @@ var TUNE_COPY = {
     undo: "\uC801\uC6A9\uD55C \uB4A4 aq tune undo\uB85C \uB418\uB3CC\uB9B4 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
     blocked: {
       "on-elsewhere": "\uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0\uB294 \uC774\uBBF8 \uC774 \uAC12\uC774 \uC788\uB294\uB370 \uB2E4\uB978 \uC124\uC815\uC774 \uB2E4\uC2DC \uCF1C\uACE0 \uC788\uC5B4 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      "tied-elsewhere": "\uC774 \uD50C\uB7EC\uADF8\uC778\uC744 \uB044\uBA74 \uB2E4\uB978 \uD504\uB85C\uC81D\uD2B8\uC758 \uD50C\uB7EC\uADF8\uC778(\uC124\uCE58 ID\uAC00 \uAC19\uC740 \uAC83\uC774\uB098 \uC774 \uD50C\uB7EC\uADF8\uC778\uC5D0 \uAE30\uB300\uB294 \uAC83)\uB3C4 \uAEBC\uC9C0\uAC70\uB098 \uB3CC\uC9C0 \uC54A\uC744 \uC218 \uC788\uC5B4 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       "unverified-version": "{tool}\uC758 \uBC84\uC804\uC774 \uC774 \uB3C4\uAD6C\uAC00 \uD655\uC778\uD55C \uBC94\uC704 \uBC16\uC774\uB77C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       "file-missing": "\uC124\uC815 \uD30C\uC77C\uC774 \uC5C6\uC5B4 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       "file-unreadable": "\uC124\uC815 \uD30C\uC77C\uC744 \uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD574 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
@@ -23031,6 +23045,7 @@ var TUNE_COPY = {
       apply: "\uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
       unreadable: "\uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uACC4\uD68D\uD558\uAC70\uB098, \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
       elsewhere: "\uB2E4\uC2DC \uCF20 \uACF3\uC5D0\uC11C \uC9C1\uC811 \uB044\uC138\uC694. \uB300\uAC1C \uD504\uB85C\uC81D\uD2B8\uC758 .claude/settings.json\uC774\uB098 .claude/settings.local.json\uC785\uB2C8\uB2E4.",
+      tied: "\uADF8\uB798\uB3C4 \uB044\uB824\uBA74 \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
       undo: "\uC801\uC6A9\uD558\uAE30 \uC804 \uAC12\uC73C\uB85C \uC9C1\uC811 \uB418\uB3CC\uB9AC\uC138\uC694."
     },
     notices: {
@@ -23075,7 +23090,7 @@ function keyText(key) {
       return /^[A-Za-z0-9_-]+$/.test(key.table) ? key.table : tomlString(key.table);
   }
 }
-var BY_HAND = { "file-unreadable": "unreadable", "on-elsewhere": "elsewhere" };
+var BY_HAND = { "file-unreadable": "unreadable", "on-elsewhere": "elsewhere", "tied-elsewhere": "tied" };
 function blockedText(block, key, tool, kind, lang) {
   const { blocked, byHand } = TUNE_COPY[lang];
   const parent = key.kind === "toml-table-key" ? "mcp_servers" : key.parent;
@@ -23302,7 +23317,7 @@ async function gatherTune(options, known6) {
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.cache ? join51(options.stateDir, "cache") : null,
+    cacheDir: options.cache ? join52(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
@@ -23344,14 +23359,14 @@ function gapsOf(judged, { env, homedir: homedir2, stateDir: stateDir2 }) {
   };
   const gaps = [];
   const add = (units, notice) => void (units.length > 0 && gaps.push({ units: Object.fromEntries(units.map((unit) => [unit, "all"])), notice }));
-  if (judged.stateBroken) add(["A1", "A2", "A3", "A4"], { kind: "state_broken", path: join51(stateDir2, STATE_FILE) });
+  if (judged.stateBroken) add(["A1", "A2", "A3", "A4"], { kind: "state_broken", path: join52(stateDir2, STATE_FILE) });
   for (const [tool, units] of [["claude-code", ["A1", "A2", "A3"]], ["codex", ["A4"]]]) {
     const why = (reason) => units.filter((unit) => unjudged(judged, tool, RULE_OF[unit]) === reason);
     add(why("setup"), { kind: "setup_unread", tool, paths: setupPaths[tool] });
     if (tool === "claude-code" && judged.evaluation.tools.some((item2) => item2.tool === tool && item2.scored)) {
       const unnamed = unnamedSkills(claude);
       const holding = unnamed.flatMap(({ pluginId }) => pluginId === null ? [] : [pluginId]);
-      if (unnamed.length > 0) gaps.push({ units: { A1: "all", A2: holding }, notice: { kind: "skills_unnamed", tool, paths: unnamed.map(({ path }) => join51(path, "SKILL.md")) } });
+      if (unnamed.length > 0) gaps.push({ units: { A1: "all", A2: holding }, notice: { kind: "skills_unnamed", tool, paths: unnamed.map(({ path }) => join52(path, "SKILL.md")) } });
       const unseen = unseenPlugins(claude);
       const uncountable = claude.plugins.filter((plugin) => plugin.enabled && claude.unreadableSkillPlaces.plugins.includes(plugin.id)).map((plugin) => plugin.id);
       const notice = { kind: "plugins_unread", tool, plugins: [.../* @__PURE__ */ new Set([...unseen, ...uncountable])].sort() };
@@ -23378,7 +23393,7 @@ async function runTunePlan(options) {
   let { items } = judged;
   if (items.length > 0) {
     const seen = await everywhere(options, judged);
-    items = countEverywhere(items, seen);
+    items = seeEverywhere(items, seen);
     const paths = uncounted(items, seen);
     if (paths.length > 0) notices2.push({ kind: "impact_unread", paths });
   }
@@ -23405,7 +23420,7 @@ async function runTunePlan(options) {
 // src/commands/tune-run.ts
 import { randomBytes as randomBytes10 } from "node:crypto";
 import { realpath as realpath8 } from "node:fs/promises";
-import { dirname as dirname18, join as join52 } from "node:path";
+import { dirname as dirname18, join as join53 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
 // src/tune/engine.ts
@@ -23843,7 +23858,7 @@ function stillOn(item2, kept, seen) {
 var failure5 = (code, message) => Object.assign(new Error(message), { code });
 async function withLock2(options, body) {
   const lock = await takeLock(options.stateDir, options.alive);
-  if (lock === null) throw failure5("locked", `another tune run holds the lock: ${join52(options.stateDir, LOCK_FILE)}`);
+  if (lock === null) throw failure5("locked", `another tune run holds the lock: ${join53(options.stateDir, LOCK_FILE)}`);
   try {
     return await body();
   } finally {
@@ -23852,7 +23867,7 @@ async function withLock2(options, body) {
 }
 async function loadPlan2(stateDir2, planId) {
   if (!ID_PATTERN.test(planId)) return null;
-  const text = await readText(join52(stateDir2, PLANS_DIR, `${planId}.json`));
+  const text = await readText(join53(stateDir2, PLANS_DIR, `${planId}.json`));
   try {
     const plan = JSON.parse(text ?? "null");
     return plan !== null && plan.planId === planId && Array.isArray(plan.items) && Array.isArray(plan.files) ? plan : null;
@@ -23899,7 +23914,9 @@ async function runTuneApply(options) {
     const unknown = options.itemIds.filter((id) => !plan.items.some((item2) => item2.id === id));
     if (unknown.length > 0) throw failure5("item-not-in-plan", `not in the plan: ${unknown.join(", ")}`);
     const judged = await judgeTune({ ...options, cache: true });
-    const { items: fresh, attributionUnknown } = judged;
+    const { attributionUnknown } = judged;
+    const plugins = judged.items.some(({ id, unit }) => unit === "A2" && options.itemIds.includes(id));
+    const fresh = plugins ? seeEverywhere(judged.items, await everywhere(options, judged)) : judged.items;
     const gaps = gapsOf(judged, options);
     const work = newWork(options, "apply", plan.planId, null);
     for (const id of options.itemIds) {
@@ -24014,7 +24031,7 @@ async function runTuneVerify(options) {
 
 // src/commands/clean.ts
 import { lstat as lstat11, readdir as readdir11, realpath as realpath9 } from "node:fs/promises";
-import { join as join53 } from "node:path";
+import { join as join54 } from "node:path";
 var TURNED = [REPORTS_DIR, HISTORY_FILE, STATE_FILE, TURN_FILE, BADGE_FILE, WEB_EXPORTS_FILE];
 var PRACTICE = "practice";
 var codeOf4 = (error) => error?.code ?? "unknown";
@@ -24032,12 +24049,12 @@ async function cleanReports(path, boundary) {
   let latest = null;
   for (const name of names2) {
     const stamp = stampOf(name);
-    if (stamp !== null && (latest === null || stamp > latest) && (await lstat11(join53(path, name))).isFile()) latest = stamp;
+    if (stamp !== null && (latest === null || stamp > latest) && (await lstat11(join54(path, name))).isFile()) latest = stamp;
   }
   const removed = { name: "reports", files: 0, bytes: 0 };
   const kept = { name: "reports", files: 0, bytes: 0 };
   for (const name of names2) {
-    const full = join53(path, name);
+    const full = join54(path, name);
     const info = await lstat11(full);
     if (latest !== null && stampOf(name) === latest && info.isFile()) {
       kept.files++;
@@ -24051,8 +24068,8 @@ async function cleanReports(path, boundary) {
   return { removed, kept };
 }
 async function cleanEntry(dir, boundary, spec, level, report, options) {
-  const path = join53(dir, spec.name);
-  const left = async () => (await leftovers(dir)).filter(({ of }) => of === spec.name).map(({ name }) => join53(dir, name));
+  const path = join54(dir, spec.name);
+  const left = async () => (await leftovers(dir)).filter(({ of }) => of === spec.name).map(({ name }) => join54(dir, name));
   const info = await lstatOrNull(path);
   if (info === null && (await left()).length === 0) return;
   const link2 = info?.isSymbolicLink() ?? false;
@@ -24135,13 +24152,13 @@ async function clean(dir, level, options) {
 
 // src/commands/doctor.ts
 import { mkdir as mkdir12, rm as rm5, stat as stat12, writeFile as writeFile5 } from "node:fs/promises";
-import { join as join54 } from "node:path";
+import { join as join55 } from "node:path";
 import * as zlib3 from "node:zlib";
 function hasZstd() {
   return typeof zlib3.createZstdDecompress === "function";
 }
 async function canWrite(dir) {
-  const probe = join54(dir, `.write-probe-${process.pid}`);
+  const probe = join55(dir, `.write-probe-${process.pid}`);
   try {
     await mkdir12(dir, { recursive: true });
     await writeFile5(probe, "ok");
@@ -24189,7 +24206,7 @@ async function doctor(input) {
 
 // src/commands/where.ts
 import { lstat as lstat12, readdir as readdir12 } from "node:fs/promises";
-import { join as join55 } from "node:path";
+import { join as join56 } from "node:path";
 var isMissing8 = (error) => error?.code === "ENOENT";
 async function where(dir) {
   const report = { dir, exists: false, link: false, entries: [], files: 0, bytes: 0, others: [], noSaveResultsInOsTemp: true };
@@ -24206,8 +24223,8 @@ async function where(dir) {
   for (const spec of STATE_ENTRIES) {
     const entry = { name: spec.name, kind: spec.kind, exists: false, link: false, files: 0, bytes: 0, removedBy: spec.removedBy, unreadable: false };
     if (inside2) {
-      const own = join55(dir, spec.name);
-      const mine = left.filter(({ of }) => of === spec.name).map(({ name }) => join55(dir, name));
+      const own = join56(dir, spec.name);
+      const mine = left.filter(({ of }) => of === spec.name).map(({ name }) => join56(dir, name));
       entry.exists = mine.length > 0;
       try {
         entry.link = (await lstat12(own)).isSymbolicLink();

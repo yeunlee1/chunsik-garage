@@ -13,7 +13,7 @@ import { scanCodexSetup } from "../scan/codex.ts";
 import { openReadable } from "../state/next-state.ts";
 import { STATE_FILE } from "../state/state.ts";
 import { knownFolders } from "../tune/folders.ts";
-import { countEverywhere, uncounted } from "../tune/impact.ts";
+import { seeEverywhere, uncounted } from "../tune/impact.ts";
 import { fingerprintOf, readTarget, targetPath, tuneItem, type TargetRead, type TuneItem } from "../tune/items.ts";
 import { tuneItemText, tuneNoticeText, type TuneItemText } from "../tune/copy.ts";
 import { planIdOf, versionVerified, writePlan, type TunePlan, type TuneRunNotice } from "../tune/plan.ts";
@@ -179,8 +179,8 @@ export function gapsOf(judged: Judged, { env, homedir, stateDir }: Pick<JudgeOpt
   return gaps;
 }
 
-/** 지금 알 수 있는 프로젝트 모두의 셋팅. 후보를 고른 셋팅은 최근에 쓴 프로젝트의 것이라, 함께 꺼지는 것은 여기에서 센다 */
-async function everywhere(options: TunePlanOptions, judged: Judged): Promise<Seen> {
+/** 지금 알 수 있는 프로젝트 모두의 셋팅. 후보를 고른 셋팅은 최근에 쓴 프로젝트의 것이라, 함께 꺼지는 것은 여기에서 본다 */
+export async function everywhere(options: Omit<JudgeOptions, "cache">, judged: Judged): Promise<Seen> {
   const known = await knownFolders(options);
   const { env, homedir, tmpdir, platform, managedDir } = options;
   // 수만 세므로 정의의 지문에 섞는 무작위 값은 쓰지 않는다
@@ -199,7 +199,7 @@ export async function runTunePlan(options: TunePlanOptions): Promise<TunePlanOut
   let { items } = judged;
   if (items.length > 0) {
     const seen = await everywhere(options, judged);
-    items = countEverywhere(items, seen);
+    items = seeEverywhere(items, seen);
     const paths = uncounted(items, seen);
     if (paths.length > 0) notices.push({ kind: "impact_unread", paths });
   }

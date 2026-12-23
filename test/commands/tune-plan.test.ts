@@ -168,7 +168,7 @@ describe("네 단위의 후보가 모두 있는 홈", () => {
     await checkup(LATER - 20 * DAY);
   });
 
-  describe("함께 꺼지는 수", () => {
+  describe("함께 꺼지는 것", () => {
     // 최근에 쓰지 않아 점검의 프로젝트 목록에 없는 프로젝트 넷. 같은 이름의 스킬이나 서버가 있다
     beforeEach(async () => {
       for (const name of ["opened", "listed", "trusted", "saved"]) await put(work(name, ".git", "HEAD"), "ref: refs/heads/main\n");
@@ -185,7 +185,11 @@ describe("네 단위의 후보가 모두 있는 홈", () => {
       // 앞선 정비가 알던 작업 폴더다
       await put(join(stateDir, FOLDERS_FILE), JSON.stringify({ folders: [work("saved")] }));
       await put(work("saved", ".claude", "skills", "idle", "SKILL.md"), skillMd("idle"));
+      await put(manifest(), '{"name":"other"}');
+      await put(work("saved", ".claude", "skills", "pack-main", "commands", "go.md"), "해 줘\n");
     });
+    /** 최근에 쓰지 않은 프로젝트의 스킬 폴더에 둔 플러그인. 폴더의 이름은 이름이 아니다 */
+    const manifest = () => work("saved", ".claude", "skills", "pack-main", ".claude-plugin", "plugin.json");
     const impacts = async () => {
       const { plan: planned, run } = await plan();
       return [Object.fromEntries(planned.items.map((item) => [item.id, item.impact])), run.notices];
@@ -197,20 +201,44 @@ describe("네 단위의 후보가 모두 있는 홈", () => {
       [A4]: { unit: "A4", projects: 1 },
     };
 
-    it("후보를 고른 최근 프로젝트만이 아니라 지금 알 수 있는 프로젝트 모두에서 센다", async () => {
+    it("수는 후보를 고른 최근 프로젝트만이 아니라 지금 알 수 있는 프로젝트 모두에서 센다", async () => {
       expect(await impacts()).toEqual([ALL, []]);
       // 저장한 계획에도 그 수가 든다
       const { plan: planned } = await plan();
       expect(JSON.parse(await readFile(join(stateDir, "tune", "plans", `${planned.planId}.json`), "utf8"))).toEqual(planned);
     });
 
-    it("세지 못한 곳이 있으면 더 많을 수 있다고 그 자리를 알린다. 읽을 수 있게 되면 알림 없이 다시 센다", async () => {
+    it("끄면 다른 프로젝트의 플러그인까지 영향을 받는 플러그인은 까닭과 함께 막는다. 설치 ID가 같은 것과 이것에 기대는 켜진 것이다", async () => {
+      const tied = async () => {
+        const { plan: planned, run } = await plan();
+        return [planned.items.map((item) => item.blocked), run.notices];
+      };
+      const [FREE, TIED] = [[[null, null, null, null], []], [[null, "tied-elsewhere", null, null], []]];
+      await put(manifest(), '{"name":"user","dependencies":["other"]}');
+      expect(await tied()).toEqual(FREE);
+      await put(manifest(), '{"name":"user","dependencies":["pack"]}');
+      expect(await tied()).toEqual(TIED);
+      const project = work("saved", ".claude", "settings.json");
+      await put(project, '{"enabledPlugins":{"user@skills-dir":false}}');
+      expect(await tied()).toEqual(FREE);
+      await rm(project);
+      await put(manifest(), '{"name":"pack"}');
+      expect(await tied()).toEqual(TIED);
+      // 직접 끄라고 하는 다른 까닭이 함께 있어도 이것을 말한다
+      await put(settings, `\uFEFF${await readFile(settings, "utf8")}`);
+      const { plan: planned, run } = await plan();
+      expect(planned.items.map((item) => item.blocked)).toEqual(["byte-order-mark", "tied-elsewhere", "byte-order-mark", null]);
+      expect(run.text.items[A2]).toMatchObject({ blocked: "Turning this off can also turn off or break a plugin in another project (one with the same install ID, or one that depends on this plugin), so it is not changed automatically. If you still want it off, change it yourself as described above.", undo: null });
+    });
+
+    it("보지 못한 곳이 있으면 함께 꺼지는 것이 더 있을 수 있다고 그 자리를 알린다. 읽을 수 있게 되면 알림 없이 다시 본다", async () => {
       const places: [string, string, object][] = [
         [work("opened", ".claude", "skills", "idle", "SKILL.md"), "---\nname: >\n  idle\n---\n", {}],
         [work("opened", ".mcp.json"), "{", { [A3]: { unit: "A3", sameName: { local: 1, project: 0, claudeAi: 0 } } }],
         [work("opened", ".claude", "settings.json"), "{", { [A3]: { unit: "A3", sameName: { local: 1, project: 0, claudeAi: 0 } } }],
         [work("trusted", ".codex", "config.toml"), "[", { [A4]: { unit: "A4", projects: 0 } }],
         [join(stateDir, FOLDERS_FILE), "{", { [A1]: { unit: "A1", skills: { user: 1, project: 1, plugin: 0 } } }],
+        [manifest(), "{", {}],
       ];
       for (const [path, broken, less] of places) {
         const text = await readFile(path, "utf8");
@@ -262,7 +290,10 @@ describe("네 단위의 후보가 모두 있는 홈", () => {
       expect(await ids(), path).toEqual([left, [{ kind: "skills_unnamed", tool: "claude-code", paths: [path] }]]);
       const open = await seal(path);
       const { plan: planned, run } = await plan();
-      expect([planned.items.map((item) => item.id), run.text.notices], path).toEqual([left, [`Claude Code: the names of some skills could not be read (${path}), so unused skills, or a plugin that has one of them, may be missing from this plan. Check that each SKILL.md can be read and its front matter has a plain "name: value" line, then plan again.`]]);
+      const missing = `Claude Code: the names of some skills could not be read (${path}), so unused skills, or a plugin that has one of them, may be missing from this plan. Check that each SKILL.md can be read and its front matter has a plain "name: value" line, then plan again.`;
+      // 읽지 못한 폴더는 스킬이 아니라 다른 플러그인일 수도 있다
+      const more = `Some records or setup could not be read (${path}), so more may be turned off together than the numbers above.`;
+      expect([planned.items.map((item) => item.id), run.text.notices], path).toEqual([left, left.length === 3 ? [missing, more] : [missing]]);
       await open();
       await put(path, skillMd("tidy"));
     }

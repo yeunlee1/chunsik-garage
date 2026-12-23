@@ -18,7 +18,7 @@ interface TuneCopy {
   /** 자동으로 고칠 수 없는 까닭. 그 뒤에 byHand를 잇는다 */
   blocked: Record<TuneBlock, string>;
   /** 직접 고치는 법. 바꾸는 법은 계획에 적혀 있지만, 되돌리기에서 그대로 하라고 하면 다시 끄라는 말이 된다 */
-  byHand: { apply: string; unreadable: string; elsewhere: string; undo: string };
+  byHand: { apply: string; unreadable: string; elsewhere: string; tied: string; undo: string };
   notices: Record<TuneRunNotice["kind"], string>;
   /** 읽지 못한 것의 경로나 이름을 앞의 몇 개만 적고 나머지를 세는 말 */
   morePaths: string;
@@ -43,6 +43,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
     undo: "After applying, you can undo this with aq tune undo.",
     blocked: {
       "on-elsewhere": "Your user settings already have this value, but another setting turns it back on, so it is not changed automatically.",
+      "tied-elsewhere": "Turning this off can also turn off or break a plugin in another project (one with the same install ID, or one that depends on this plugin), so it is not changed automatically.",
       "unverified-version": "This {tool} version is outside the range this tool has verified, so it is not changed automatically.",
       "file-missing": "The settings file does not exist, so it is not changed automatically.",
       "file-unreadable": "The settings file could not be read now, so it is not changed automatically.",
@@ -58,6 +59,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       apply: "Change it yourself as described above.",
       unreadable: "Plan again in a moment, or change it yourself as described above.",
       elsewhere: "Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.",
+      tied: "If you still want it off, change it yourself as described above.",
       undo: "Change it back yourself to the value before the apply.",
     },
     notices: {
@@ -92,6 +94,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
     undo: "적용한 뒤 aq tune undo로 되돌릴 수 있습니다.",
     blocked: {
       "on-elsewhere": "사용자 설정에는 이미 이 값이 있는데 다른 설정이 다시 켜고 있어 자동으로 고치지 않습니다.",
+      "tied-elsewhere": "이 플러그인을 끄면 다른 프로젝트의 플러그인(설치 ID가 같은 것이나 이 플러그인에 기대는 것)도 꺼지거나 돌지 않을 수 있어 자동으로 고치지 않습니다.",
       "unverified-version": "{tool}의 버전이 이 도구가 확인한 범위 밖이라 자동으로 고치지 않습니다.",
       "file-missing": "설정 파일이 없어 자동으로 고치지 않습니다.",
       "file-unreadable": "설정 파일을 지금 읽지 못해 자동으로 고치지 않습니다.",
@@ -107,6 +110,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       apply: "위에 적은 대로 직접 바꾸세요.",
       unreadable: "잠시 뒤 다시 계획하거나, 위에 적은 대로 직접 바꾸세요.",
       elsewhere: "다시 켠 곳에서 직접 끄세요. 대개 프로젝트의 .claude/settings.json이나 .claude/settings.local.json입니다.",
+      tied: "그래도 끄려면 위에 적은 대로 직접 바꾸세요.",
       undo: "적용하기 전 값으로 직접 되돌리세요.",
     },
     notices: {
@@ -171,7 +175,7 @@ function keyText(key: TuneKey): string {
 }
 
 /** 위에 적은 대로 바꾸라는 말이 맞지 않는 까닭과 그때의 직접 고치는 법 */
-const BY_HAND: Partial<Record<TuneBlock, Exclude<keyof TuneCopy["byHand"], "undo">>> = { "file-unreadable": "unreadable", "on-elsewhere": "elsewhere" };
+const BY_HAND: Partial<Record<TuneBlock, Exclude<keyof TuneCopy["byHand"], "undo">>> = { "file-unreadable": "unreadable", "on-elsewhere": "elsewhere", "tied-elsewhere": "tied" };
 
 /** 자동으로 고칠 수 없는 까닭의 문장. 계획 항목과 작업 기록의 거절된 항목이 같이 쓴다 */
 function blockedText(block: TuneBlock, key: TuneKey, tool: TuneItem["tool"], kind: TuneWork["kind"], lang: Lang): string {

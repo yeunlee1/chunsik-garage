@@ -58,6 +58,13 @@ export const unseenPlugins = (setup: ClaudeSetupFacts): string[] => [...setup.pl
 /** 이름을 모르는 스킬(SKILL.md를 읽지 못했거나 머리말의 이름을 정할 수 없다). 그 이름이 끄는 이름과 같을 수 있어, 하나라도 있으면 스킬을 끄는 후보를 내지 않는다. 범위와 켜짐을 가리지 않는다 */
 export const unnamedSkills = (setup: ClaudeSetupFacts): SkillFact[] => setup.skills.filter((skill) => skill.nameUnreadable || !skill.readable);
 
+/**
+ * 이 플러그인을 끄면 함께 꺼지거나 기댈 곳을 잃는 다른 설치가 있다. 설치 ID가 같으면 어느 프로젝트의 것이든 같은 열쇠로 켜지고 꺼진다.
+ * 기대는지 모르는 것(dependencies가 null)은 들지 않는다. 정비의 계획과 적용은 최근에 쓰지 않은 프로젝트의 것까지 넣어 다시 본다(짝 11차)
+ */
+export const tiedToOthers = (plugins: readonly PluginFact[], plugin: PluginFact): boolean =>
+  plugins.some((other) => other !== plugin && (other.id === plugin.id || (other.enabled && (other.dependencies ?? []).includes(plugin.entryName))));
+
 export function candidatesOf(tool: ToolSetup, skills: SkillJudgement, servers: ServerJudgement, day: EvalDay, self: SelfIdentity): Candidate[] {
   // Codex는 서버 끄기만 낸다. 스킬은 사용을 기록하지 않아 안 쓴 것이 확인되지 않고, 플러그인과 플러그인의 서버는 정비하지 않는다(「6단계 계획 전 결정」 4번)
   if (tool.tool === "codex") return codexCandidates(tool, servers);
@@ -102,15 +109,14 @@ export function candidatesOf(tool: ToolSetup, skills: SkillJudgement, servers: S
     const uncounted = new Set(setup.unreadableSkillPlaces.plugins);
     const usageStale = (plugin: PluginFact): boolean => setup.claudeJson === "ok" && !plugin.usageUndated && (plugin.usageLastUsedMs === null || msOlderThan(day, plugin.usageLastUsedMs, RECENT_USE_DAYS));
     for (const plugin of enabledPlugins) {
-      // 사용자 범위로만 깐 플러그인만 낸다. 같은 ID가 프로젝트에도 있으면 같은 열쇠로 켜지고 꺼져서 프로젝트의 것까지 꺼진다
-      const sameId = setup.plugins.filter((other) => other.id === plugin.id);
-      if (sameId.length !== 1 || plugin.scopes.length !== 1 || plugin.scopes[0] !== "user") continue;
+      // 사용자 범위로만 깐 플러그인만 낸다. 같은 ID가 프로젝트에도 있으면 같은 열쇠로 켜지고 꺼져서 프로젝트의 것까지 꺼진다. ⑤ 켜져 있는 다른 플러그인이 기대지 않는다
+      if (plugin.scopes.length !== 1 || plugin.scopes[0] !== "user" || tiedToOthers(setup.plugins, plugin)) continue;
       if (!plugin.exists || !plugin.compositionKnown || plugin.managedFixed || plugin.mcpUnreadable || uncounted.has(plugin.id)) continue;
       if (self.pluginNames.includes(plugin.entryName) || self.pluginNames.includes(plugin.name)) continue;
       // ② 스킬 말고는 아무것도 들어 있지 않다. ③ 알아보지 못한 구성 요소가 없다. ④ 도구의 집계가 없거나 30일 넘게 전이다
       if (plugin.components.some((component) => component !== "skills") || plugin.unknownEntries.length > 0 || !usageStale(plugin)) continue;
-      // ⑤ 켜져 있는 다른 플러그인이 기대지 않는다. 기대는지 알 수 없으면 후보가 아니다(구성을 모르는 켜진 플러그인은 위에서 이미 걸렀다)
-      if (enabledPlugins.some((other) => other.id !== plugin.id && (other.dependencies === null || other.dependencies.includes(plugin.entryName)))) continue;
+      // 기대는지 알 수 없으면 후보가 아니다(구성을 모르는 켜진 플러그인은 위에서 이미 걸렀다)
+      if (enabledPlugins.some((other) => other.dependencies === null)) continue;
       // ① 스킬이 하나 이상이고 모두 안 쓴 것이 확인됨이다. 묶음으로 센다
       const own = skills.bundles.filter((bundle) => bundle.positions.some((skill) => skill.pluginId === plugin.id));
       if (own.length === 0 || !own.every(confirmed) || own.some(isSelfBundle)) continue;

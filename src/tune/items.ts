@@ -25,9 +25,9 @@ export type TuneImpact =
 
 /**
  * 자동으로 고칠 수 없는 까닭(16.3 검사표의 앞 두 줄과 16.2 끝의 버전). value-shape는 지금 값이 그 단위가 받는 꼴이 아닌 것이고, 그 값은 계획에 싣지 않는다.
- * on-elsewhere는 사용자 설정에 이미 그 값이 있는데 다른 설정이 다시 켠 것이다
+ * on-elsewhere는 사용자 설정에 이미 그 값이 있는데 다른 설정이 다시 켠 것이고, tied-elsewhere는 끄면 다른 프로젝트의 플러그인까지 꺼지거나 기댈 곳을 잃는 것이다(impact.ts가 정한다)
  */
-export type TuneBlock = "on-elsewhere" | "unverified-version" | "file-missing" | "file-unreadable" | "not-regular" | "byte-order-mark" | "not-json-object" | "parent-shape" | "value-shape" | "not-toml" | "table-shape";
+export type TuneBlock = "on-elsewhere" | "tied-elsewhere" | "unverified-version" | "file-missing" | "file-unreadable" | "not-regular" | "byte-order-mark" | "not-json-object" | "parent-shape" | "value-shape" | "not-toml" | "table-shape";
 
 export interface TuneItem {
   id: string;

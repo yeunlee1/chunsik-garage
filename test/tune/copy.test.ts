@@ -21,7 +21,7 @@ const item = (input: Partial<TuneItem> = {}): TuneItem => ({
   blocked: null,
   ...input,
 });
-const BLOCKS: TuneBlock[] = ["on-elsewhere", "unverified-version", "file-missing", "file-unreadable", "not-regular", "byte-order-mark", "not-json-object", "parent-shape", "value-shape", "not-toml", "table-shape"];
+const BLOCKS: TuneBlock[] = ["on-elsewhere", "tied-elsewhere", "unverified-version", "file-missing", "file-unreadable", "not-regular", "byte-order-mark", "not-json-object", "parent-shape", "value-shape", "not-toml", "table-shape"];
 
 describe("항목의 문장", () => {
   it("스킬 끄기는 무엇을, 어디를, 영향 범위, 되돌리는 법을 말한다. 지금 값이 없으면 정하지 않았다고 적는다", () => {
@@ -56,11 +56,15 @@ describe("항목의 문장", () => {
     expect(tuneItemText(item({ blocked: "parent-shape" }), "en").blocked).toBe("skillOverrides in the settings file is not in the expected shape, so it is not changed automatically. Change it yourself as described above.");
   });
 
-  it("이미 꺼 둔 것은 같은 값을 다시 쓰라고 하지 않고 다시 켠 곳을 말한다", () => {
+  it("이미 꺼 둔 것은 같은 값을 다시 쓰라고 하지 않고 다시 켠 곳을, 다른 플러그인까지 영향을 받는 것은 그 영향을 말한다", () => {
     const blocked = (block: TuneBlock) => [tuneItemText(item({ blocked: block }), "ko").blocked, tuneItemText(item({ blocked: block }), "en").blocked];
     expect(blocked("on-elsewhere")).toEqual([
       "사용자 설정에는 이미 이 값이 있는데 다른 설정이 다시 켜고 있어 자동으로 고치지 않습니다. 다시 켠 곳에서 직접 끄세요. 대개 프로젝트의 .claude/settings.json이나 .claude/settings.local.json입니다.",
       "Your user settings already have this value, but another setting turns it back on, so it is not changed automatically. Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.",
+    ]);
+    expect(blocked("tied-elsewhere")).toEqual([
+      "이 플러그인을 끄면 다른 프로젝트의 플러그인(설치 ID가 같은 것이나 이 플러그인에 기대는 것)도 꺼지거나 돌지 않을 수 있어 자동으로 고치지 않습니다. 그래도 끄려면 위에 적은 대로 직접 바꾸세요.",
+      "Turning this off can also turn off or break a plugin in another project (one with the same install ID, or one that depends on this plugin), so it is not changed automatically. If you still want it off, change it yourself as described above.",
     ]);
   });
 

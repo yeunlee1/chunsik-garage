@@ -10,12 +10,13 @@ import { readText } from "../state/held.ts";
 import { verifyText, workItemText, workNoticeText, type WorkNotice } from "../tune/copy.ts";
 import { replaceSetting, runFiles, trySave, type EngineIo, type EngineNotice } from "../tune/engine.ts";
 import { knownFolders, rememberFolders } from "../tune/folders.ts";
+import { seeEverywhere } from "../tune/impact.ts";
 import { readTarget, sameSlot, slotOf, type Slot, type SlotUnknown, type TuneItem } from "../tune/items.ts";
 import { PLANS_DIR, planIdOf, type TunePlan } from "../tune/plan.ts";
 import { stillOn, type StillOn } from "../tune/still-on.ts";
 import { ID_PATTERN, isReverted, isUndoable, LOCK_FILE, loadWork, reconcileWorks, saveWork, takeLock, unfinished, workIds, type TuneWork, type WorkFile, type WorkItem } from "../tune/work.ts";
 import { PROGRAM_VERSION } from "../version.ts";
-import { gapsOf, gatherTune, hides, judgeTune, type TunePlanOptions } from "./tune-plan.ts";
+import { everywhere, gapsOf, gatherTune, hides, judgeTune, type TunePlanOptions } from "./tune-plan.ts";
 
 export type TuneRunOptions = Omit<TunePlanOptions, "save"> & {
   /** 시험이 파일 읽기·쓰기와 끼어듦 자리를 바꿔 끼운다 */
@@ -119,7 +120,10 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
     const unknown = options.itemIds.filter((id) => !plan.items.some((item) => item.id === id));
     if (unknown.length > 0) throw failure("item-not-in-plan", `not in the plan: ${unknown.join(", ")}`);
     const judged = await judgeTune({ ...options, cache: true });
-    const { items: fresh, attributionUnknown } = judged;
+    const { attributionUnknown } = judged;
+    // 끄면 다른 프로젝트의 플러그인까지 영향을 받는지도 다시 본다. 계획한 뒤에 생겼을 수 있다
+    const plugins = judged.items.some(({ id, unit }) => unit === "A2" && options.itemIds.includes(id));
+    const fresh = plugins ? seeEverywhere(judged.items, await everywhere(options, judged)) : judged.items;
     const gaps = gapsOf(judged, options);
     const work = newWork(options, "apply", plan.planId, null);
     for (const id of options.itemIds) {

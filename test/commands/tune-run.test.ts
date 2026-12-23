@@ -820,6 +820,23 @@ describe("스킬과 플러그인을 끈 정비", () => {
     expect(await again(SKILL, ITEM)).toEqual(["written", "written"]);
   });
 
+  it("계획한 뒤 끄면 다른 프로젝트의 플러그인까지 영향을 받게 된 플러그인은 바꾸지 않고 그 까닭을 말한다. 함께 고른 스킬은 바꾼다", async () => {
+    const { planId, items } = await plan();
+    expect(items.find((item) => item.id === PLUGIN)).toMatchObject({ blocked: null });
+    const again = async (...itemIds: string[]) => (await runTuneApply({ ...run({ ...at(LATER), random }), planId: planId!, itemIds })).work.items.map((item) => item.reason ?? item.state);
+    // 응답이 없어 점검의 프로젝트 목록에 들지 않는 곳이다
+    const manifest = join(folders()[1], ".claude", "skills", "pack-main", ".claude-plugin", "plugin.json");
+    for (const text of ['{"name":"pack"}', '{"name":"user","dependencies":["pack"]}']) {
+      await put(manifest, text);
+      expect(await again(PLUGIN), text).toEqual(["tied-elsewhere"]);
+      expect(await readFile(settings, "utf8")).toBe(ORIGINAL);
+    }
+    expect(await again(SKILL, PLUGIN)).toEqual(["written", "tied-elsewhere"]);
+    await put(settings, ORIGINAL);
+    await put(manifest, '{"name":"user","dependencies":["other"]}');
+    expect(await again(PLUGIN)).toEqual(["written"]);
+  });
+
   it("항목마다 다른 까닭을 도구 하나의 알림으로 묶고, 겹치는 경로는 한 번만 적는다", async () => {
     const { workId } = (await apply([SKILL, PLUGIN])).work;
     const verify = async () => (await runTuneVerify({ ...run(at(LATER)), workId })).run;

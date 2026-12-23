@@ -6,8 +6,9 @@ import type { ProjectFact } from "../../scan/types.ts";
 import { scored, unmeasured, type Measurement } from "../measure.ts";
 import type { ProjectUsage } from "../projects.ts";
 import { projectSettingsUnread, unread } from "../readability.ts";
-import { settleScore } from "../score.ts";
-import { MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type ToolSetup } from "./setup.ts";
+import { RULES } from "../rules.ts";
+import { ruleScore, settleScore } from "../score.ts";
+import { globalsRead, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type ToolSetup } from "./setup.ts";
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -82,53 +83,60 @@ export interface WorstOverlap {
 }
 
 function hasInstructionFiles(set: InstructionSet): boolean {
-  return set.files.length > 0 || set.unreadable.length > 0 || set.unreadableDirs.length > 0;
+  return set.files.length > 0 || instructionsUnread(set);
 }
 /** 깃 저장소가 아니어도 프로젝트 지침이나 프로젝트 쪽 설정이 이미 있는 폴더는 프로젝트로 다루는 폴더다 */
 const treatedAsProject = (project: ProjectFact): boolean => hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings;
 
-function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Measurement; missing: MissingInstructions[] } {
-  const byId = new Map<string, Map<string, ToolProject>>(tools.map((tool) => [tool.tool, new Map(toolProjects(tool).map((project) => [project.normRoot, project]))]));
-  const missing: MissingInstructions[] = [];
-  const projectBytes = projectBytesOf(tools);
-  let days = 0;
-  let coveredDays = 0;
-  let targets = 0;
-  let unreadTargets = 0;
-  for (const use of usage.projects) {
-    const { project } = use;
-    if (use.dayCount < 1 || !scanned(project)) continue;
-    if (project.kind !== "git" && !treatedAsProject(project) && ![...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)) continue;
-    // 같은 프로젝트에서 다른 도구를 하루 썼다고 모든 날을 그 도구 기준으로 재지 않는다.
-    // 도구마다 실제 작업일 수로 가중하고, 읽지 못해 판단할 수 없는 도구의 날은 뺀다.
-    const without: ToolId[] = [];
-    let measured = false;
-    for (const [tool, dates] of Object.entries(use.days) as [ToolId, readonly LocalDate[]][]) {
-      const set = byId.get(tool)?.get(project.normRoot)?.instructions;
-      const share = set ? Math.min(1, projectBytes(set) / MIN_GLOBAL_INSTRUCTION_BYTES) : 0;
-      if (share < 1 && set && instructionsUnread(set)) continue;
-      measured = true;
-      days += dates.length;
-      coveredDays += dates.length * share;
-      if (share < 1) without.push(tool);
-    }
-    if (!measured) {
-      unreadTargets++;
-      continue;
-    }
-    targets++;
-    if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without, days: new Set(without.flatMap((tool) => use.days[tool]!)).size });
-  }
-  // 고칠 차례가 보이게 지침 없이 많이 일한 프로젝트부터 둔다
-  missing.sort((a, b) => b.days - a.days || byText(a.normRoot, b.normRoot));
-  const withInstructions = targets - missing.length;
-  const evidence = { targets, withInstructions, unreadTargets };
-  // 대상이 없는 것은 기록이 모자란 것이 아니라 해당하지 않는 것이다(설계 11.4 「F3과 I4」)
-  if (targets === 0 && unreadTargets > 0) return { measurement: unmeasured("unreadable", evidence), missing };
-  return { measurement: targets === 0 ? unmeasured("not_applicable", evidence) : scored(coveredDays / days, evidence), missing };
+/** 한 프로젝트에서 한 도구로 일한 몫. share는 그 도구가 읽는 전용 지침의 충족도(0에서 1)다 */
+interface WorkShare {
+  project: ProjectFact;
+  tool: ToolId;
+  dates: readonly LocalDate[];
+  share: number;
+}
+const workDays = (shares: readonly WorkShare[]): number => shares.reduce((sum, { dates }) => sum + dates.length, 0);
+/** 작업일 수로 가중한 충족도 */
+const coverageOf = (shares: readonly WorkShare[]): number => shares.reduce((sum, { dates, share }) => sum + dates.length * share, 0) / workDays(shares);
+
+/**
+ * 판단할 수 있는 몫. 전역 지침을 다 읽지 못했으면 프로젝트의 글이 그것을 옮겨 적은 것일 수 있어 글이 있는 몫을 뺀다. 모두 전용 글로 쳐도 0점이면 0점이 확실하므로 빼지 않는다.
+ * 뺀 날이 남은 날보다 많으면 지침이 없는 몫만으로 실제보다 낮게 재게 되므로 하나도 판단하지 않는다(짝 14차)
+ */
+function judgedShares(shares: readonly WorkShare[], globalsWereRead: boolean): readonly WorkShare[] {
+  const { zeroAt, fullAt } = RULES.find((spec) => spec.id === "F3")!;
+  if (globalsWereRead || settleScore(ruleScore(coverageOf(shares), zeroAt, fullAt)) === 0) return shares;
+  const blank = shares.filter(({ share }) => share === 0);
+  return workDays(shares) <= 2 * workDays(blank) ? blank : [];
 }
 
-const instructionsUnread = (set: InstructionSet): boolean => set.unreadable.length > 0 || set.unreadableDirs.length > 0;
+function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Measurement; missing: MissingInstructions[] } {
+  const byId = new Map<string, Map<string, ToolProject>>(tools.map((tool) => [tool.tool, new Map(toolProjects(tool).map((project) => [project.normRoot, project]))]));
+  const projectBytes = projectBytesOf(tools);
+  const uses = usage.projects.filter(
+    ({ project, dayCount }) => dayCount >= 1 && scanned(project) && (project.kind === "git" || treatedAsProject(project) || [...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)),
+  );
+  // 같은 프로젝트에서 다른 도구를 하루 썼다고 모든 날을 그 도구 기준으로 재지 않는다. 도구마다 실제 작업일 수로 가중하고, 지침을 읽지 못해 판단할 수 없는 도구의 날은 뺀다
+  const shares = uses.flatMap(({ project, days }) =>
+    (Object.entries(days) as [ToolId, readonly LocalDate[]][]).flatMap(([tool, dates]): WorkShare[] => {
+      const set = byId.get(tool)?.get(project.normRoot)?.instructions;
+      const share = set ? Math.min(1, projectBytes(set) / MIN_GLOBAL_INSTRUCTION_BYTES) : 0;
+      return share < 1 && set && instructionsUnread(set) ? [] : [{ project, tool, dates, share }];
+    }),
+  );
+  const judged = judgedShares(shares, globalsRead(tools));
+  const targets = new Set(judged.map(({ project }) => project)).size;
+  const missing = uses.flatMap(({ project }): MissingInstructions[] => {
+    const without = judged.filter((work) => work.project === project && work.share < 1);
+    return without.length === 0 ? [] : [{ normRoot: project.normRoot, name: project.name, tools: without.map(({ tool }) => tool), days: new Set(without.flatMap(({ dates }) => dates)).size }];
+  });
+  // 고칠 차례가 보이게 지침 없이 많이 일한 프로젝트부터 둔다
+  missing.sort((a, b) => b.days - a.days || byText(a.normRoot, b.normRoot));
+  const evidence = { targets, withInstructions: targets - missing.length, unreadTargets: uses.length - targets };
+  // 대상이 없는 것은 기록이 모자란 것이 아니라 해당하지 않는 것이다(설계 11.4 「F3과 I4」)
+  if (targets === 0) return { measurement: unmeasured(uses.length > 0 ? "unreadable" : "not_applicable", evidence), missing };
+  return { measurement: scored(coverageOf(judged), evidence), missing };
+}
 
 function f4(tools: readonly ToolSetup[], names: ReadonlyMap<string, string>): { measurement: Measurement; worst: WorstOverlap | null } {
   let unreadable = false;

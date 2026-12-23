@@ -1042,9 +1042,10 @@ function uniqueContentBytes(files, known6 = /* @__PURE__ */ new Set()) {
   }
   return sum2;
 }
+var instructionsUnread = (set) => set.unreadable.length > 0 || set.unreadableDirs.length > 0;
 function globalInstructionPresence(set) {
   if (uniqueContentBytes(set.files) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
-  return set.unreadable.length > 0 || set.unreadableDirs.length > 0 ? "unknown" : "absent";
+  return instructionsUnread(set) ? "unknown" : "absent";
 }
 var PROJECT_BYPASS_IGNORED_FROM = [2, 1, 257];
 function highestMainVersion(summaries) {
@@ -1085,6 +1086,7 @@ function safeguardOf(tool) {
   const bypass = mode === "bypass" || old && setup.projects.some((project) => project.bypassInProject || project.bypassInLocal);
   return { tool: tool.tool, guardHook, permissionChecks: !bypass };
 }
+var globalsRead = (tools2) => !tools2.some((tool) => instructionsUnread(tool.setup.globalInstructions));
 function projectBytesOf(tools2) {
   const global = new Set(tools2.flatMap((tool) => tool.setup.globalInstructions.files.flatMap((file) => wordRuns(wordsOf(file)))));
   return (set) => uniqueContentBytes(set.files.filter((file) => !file.sameAsGlobal), global);
@@ -1175,46 +1177,41 @@ function projectsToName(missing, score) {
   return { named: named2, rest: missing.length - named2.length };
 }
 function hasInstructionFiles(set) {
-  return set.files.length > 0 || set.unreadable.length > 0 || set.unreadableDirs.length > 0;
+  return set.files.length > 0 || instructionsUnread(set);
 }
 var treatedAsProject = (project) => hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings;
+var workDays = (shares) => shares.reduce((sum2, { dates }) => sum2 + dates.length, 0);
+var coverageOf = (shares) => shares.reduce((sum2, { dates, share: share2 }) => sum2 + dates.length * share2, 0) / workDays(shares);
+function judgedShares(shares, globalsWereRead) {
+  const { zeroAt, fullAt } = RULES.find((spec) => spec.id === "F3");
+  if (globalsWereRead || settleScore(ruleScore(coverageOf(shares), zeroAt, fullAt)) === 0) return shares;
+  const blank2 = shares.filter(({ share: share2 }) => share2 === 0);
+  return workDays(shares) <= 2 * workDays(blank2) ? blank2 : [];
+}
 function f3(tools2, usage2) {
   const byId = new Map(tools2.map((tool) => [tool.tool, new Map(toolProjects(tool).map((project) => [project.normRoot, project]))]));
-  const missing = [];
   const projectBytes = projectBytesOf(tools2);
-  let days = 0;
-  let coveredDays = 0;
-  let targets = 0;
-  let unreadTargets = 0;
-  for (const use of usage2.projects) {
-    const { project } = use;
-    if (use.dayCount < 1 || !scanned(project)) continue;
-    if (project.kind !== "git" && !treatedAsProject(project) && ![...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)) continue;
-    const without = [];
-    let measured2 = false;
-    for (const [tool, dates] of Object.entries(use.days)) {
+  const uses = usage2.projects.filter(
+    ({ project, dayCount }) => dayCount >= 1 && scanned(project) && (project.kind === "git" || treatedAsProject(project) || [...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true))
+  );
+  const shares = uses.flatMap(
+    ({ project, days }) => Object.entries(days).flatMap(([tool, dates]) => {
       const set = byId.get(tool)?.get(project.normRoot)?.instructions;
       const share2 = set ? Math.min(1, projectBytes(set) / MIN_GLOBAL_INSTRUCTION_BYTES) : 0;
-      if (share2 < 1 && set && instructionsUnread(set)) continue;
-      measured2 = true;
-      days += dates.length;
-      coveredDays += dates.length * share2;
-      if (share2 < 1) without.push(tool);
-    }
-    if (!measured2) {
-      unreadTargets++;
-      continue;
-    }
-    targets++;
-    if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without, days: new Set(without.flatMap((tool) => use.days[tool])).size });
-  }
+      return share2 < 1 && set && instructionsUnread(set) ? [] : [{ project, tool, dates, share: share2 }];
+    })
+  );
+  const judged = judgedShares(shares, globalsRead(tools2));
+  const targets = new Set(judged.map(({ project }) => project)).size;
+  const missing = uses.flatMap(({ project }) => {
+    const without = judged.filter((work) => work.project === project && work.share < 1);
+    return without.length === 0 ? [] : [{ normRoot: project.normRoot, name: project.name, tools: without.map(({ tool }) => tool), days: new Set(without.flatMap(({ dates }) => dates)).size }];
+  });
   missing.sort((a, b) => b.days - a.days || byText5(a.normRoot, b.normRoot));
-  const withInstructions = targets - missing.length;
-  const evidence = { targets, withInstructions, unreadTargets };
-  if (targets === 0 && unreadTargets > 0) return { measurement: unmeasured("unreadable", evidence), missing };
-  return { measurement: targets === 0 ? unmeasured("not_applicable", evidence) : scored(coveredDays / days, evidence), missing };
+  const evidence = { targets, withInstructions: targets - missing.length, unreadTargets: uses.length - targets };
+  if (targets === 0) return { measurement: unmeasured(uses.length > 0 ? "unreadable" : "not_applicable", evidence), missing };
+  return { measurement: scored(coverageOf(judged), evidence), missing };
 }
-var instructionsUnread = (set) => set.unreadable.length > 0 || set.unreadableDirs.length > 0;
 function f4(tools2, names2) {
   let unreadable = false;
   let globalLines = 0;
@@ -1583,17 +1580,18 @@ function instructionFacts(tools2, usage2) {
   const states2 = [];
   const projectBytes = projectBytesOf(tools2);
   for (const tool of tools2) {
-    const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
+    const projects = new Map(toolProjects(tool).map((project2) => [project2.normRoot, project2]));
     for (const use of usage2.projects) {
       if (!(tool.tool in use.sessions)) continue;
-      const project = projects.get(use.project.normRoot);
-      if (project !== void 0) {
-        const set = project.instructions;
-        states2.push(projectBytes(set) >= MIN_GLOBAL_INSTRUCTION_BYTES ? "present" : set.unreadable.length || set.unreadableDirs.length ? "unknown" : "absent");
+      const project2 = projects.get(use.project.normRoot);
+      if (project2 !== void 0) {
+        const set = project2.instructions;
+        states2.push(projectBytes(set) >= MIN_GLOBAL_INSTRUCTION_BYTES ? "present" : instructionsUnread(set) ? "unknown" : "absent");
       }
     }
   }
-  return { global, project: mergePresence(states2) };
+  const project = mergePresence(states2);
+  return { global, project: project === "present" && !globalsRead(tools2) ? "unknown" : project, any: mergePresence([global, project]) };
 }
 var atLeast = (id, current, need) => ({ id, met: current !== null && current >= need, unknown: current === null, current, need });
 var flag = (id, met, unknown = false) => ({ id, met, unknown: !met && unknown, current: null, need: null });
@@ -1621,8 +1619,8 @@ function ceilingAt(stage, facts) {
   return Math.min(CEILINGS[stage], bySetup, ...byGates);
 }
 function stageOf(facts) {
-  const instructed = facts.instructions.global === "present" || facts.instructions.project === "present";
-  const instructionsUnknown = !instructed && (facts.instructions.global === "unknown" || facts.instructions.project === "unknown");
+  const instructed = facts.instructions.any === "present";
+  const instructionsUnknown = facts.instructions.any === "unknown";
   const useIncomplete = !facts.useComplete;
   const gateNeeds = (target) => gateValues(facts).map(([id, value, start, full]) => {
     const condition = atLeast(id, value, needFor(target, start, full));
@@ -2369,12 +2367,12 @@ var FIT_COPY = {
         codex: "Open a project you use often in Codex, run /init to create an AGENTS.md, then keep only what that project needs. If the project has an AGENTS.override.md, write it there instead, because Codex skips AGENTS.md. Codex does not load project instructions if the project is marked untrusted or project_doc_max_bytes is 0 in its settings.",
         gemini: "Open a project you use often in Gemini CLI, run /init to create a GEMINI.md, then keep only what that project needs. Gemini CLI does not load instructions from a folder you do not trust."
       },
-      method: "Each project counts from day one, weighted by days worked. Count up to 200 non-whitespace bytes of project instructions. Text copied from global instructions (four or more words in a row) or repeated in another file does not count. Weight each tool by its days on that project. Omit tool-days with unreadable instructions.",
+      method: "Each project counts from day one, weighted by days worked. Count up to 200 non-whitespace bytes of project instructions. Text copied from global instructions (four or more words in a row) or repeated in another file does not count. Weight each tool by its days on that project. Omit tool-days that cannot be judged because global or project instructions could not be read.",
       evidence: "Projects meeting the full target {withInstructions} \xB7 projects measured {targets} \xB7 left out with unreadable instructions {unreadTargets}",
       unit: "%",
       reasons: {
         not_applicable: { text: "No target project was worked in in the scoring window. Folders that are gone or not treated as projects are not targets." },
-        unreadable: { text: "The instruction files of the projects you worked in could not be read, so this was not measured." }
+        unreadable: { text: "Global instructions or the instruction files of the projects you worked in could not be read, so this was not measured." }
       }
     },
     ko: {
@@ -2389,12 +2387,12 @@ var FIT_COPY = {
         codex: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uB97C Codex\uB85C \uC5F4\uACE0 /init\uC73C\uB85C AGENTS.md\uB97C \uB9CC\uB4E0 \uB4A4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694. \uD504\uB85C\uC81D\uD2B8\uC5D0 AGENTS.override.md\uAC00 \uC788\uC73C\uBA74 Codex\uAC00 AGENTS.md\uB97C \uBCF4\uC9C0 \uC54A\uC73C\uB2C8 \uADF8 \uD30C\uC77C\uC5D0 \uC801\uC73C\uC138\uC694. \uC2E0\uB8B0\uD558\uC9C0 \uC54A\uB294\uB2E4\uACE0 \uC815\uD55C \uD504\uB85C\uC81D\uD2B8\uC774\uAC70\uB098 \uC124\uC815\uC758 project_doc_max_bytes\uAC00 0\uC774\uBA74 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 \uC2E3\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
         gemini: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uB97C Gemini CLI\uB85C \uC5F4\uACE0 /init\uC73C\uB85C GEMINI.md\uB97C \uB9CC\uB4E0 \uB4A4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694. \uC2E0\uB8B0\uD558\uC9C0 \uC54A\uC740 \uD3F4\uB354\uC758 \uC9C0\uCE68\uC740 \uC2E3\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4."
       },
-      method: "\uCCAB\uB0A0\uBD80\uD130 \uD504\uB85C\uC81D\uD2B8\uB9C8\uB2E4 \uC77C\uD55C \uB0A0 \uC218\uB85C \uAC00\uC911\uD569\uB2C8\uB2E4. \uACF5\uBC31\uC744 \uBE80 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 200\uBC14\uC774\uD2B8\uAE4C\uC9C0 \uBD84\uB7C9\uC5D0 \uBE44\uB840\uD574 \uBC18\uC601\uD569\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68\uACFC \uB124 \uB0B1\uB9D0 \uC774\uC0C1 \uC774\uC5B4\uC11C \uAC19\uC740 \uACF3\uACFC \uB2E4\uB978 \uD30C\uC77C\uC5D0 \uB418\uD480\uC774\uD55C \uACF3\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD55C \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC5EC\uB7EC \uB3C4\uAD6C\uB97C \uC37C\uB2E4\uBA74 \uB3C4\uAD6C\uB9C8\uB2E4 \uC791\uC5C5\uC77C \uC218\uB97C \uC149\uB2C8\uB2E4. \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uD310\uB2E8\uD560 \uC218 \uC5C6\uB294 \uB3C4\uAD6C\uC758 \uC791\uC5C5\uC77C\uC740 \uBE8D\uB2C8\uB2E4.",
+      method: "\uCCAB\uB0A0\uBD80\uD130 \uD504\uB85C\uC81D\uD2B8\uB9C8\uB2E4 \uC77C\uD55C \uB0A0 \uC218\uB85C \uAC00\uC911\uD569\uB2C8\uB2E4. \uACF5\uBC31\uC744 \uBE80 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 200\uBC14\uC774\uD2B8\uAE4C\uC9C0 \uBD84\uB7C9\uC5D0 \uBE44\uB840\uD574 \uBC18\uC601\uD569\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68\uACFC \uB124 \uB0B1\uB9D0 \uC774\uC0C1 \uC774\uC5B4\uC11C \uAC19\uC740 \uACF3\uACFC \uB2E4\uB978 \uD30C\uC77C\uC5D0 \uB418\uD480\uC774\uD55C \uACF3\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD55C \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC5EC\uB7EC \uB3C4\uAD6C\uB97C \uC37C\uB2E4\uBA74 \uB3C4\uAD6C\uB9C8\uB2E4 \uC791\uC5C5\uC77C \uC218\uB97C \uC149\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68\uC774\uB098 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uD310\uB2E8\uD560 \uC218 \uC5C6\uB294 \uC791\uC5C5\uC77C\uC740 \uBE8D\uB2C8\uB2E4.",
       evidence: "\uC9C0\uCE68 \uAE30\uC900\uC744 \uCC44\uC6B4 \uD504\uB85C\uC81D\uD2B8 {withInstructions} \xB7 \uCE21\uC815\uD55C \uD504\uB85C\uC81D\uD2B8 {targets} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uD504\uB85C\uC81D\uD2B8 {unreadTargets}",
       unit: "%",
       reasons: {
         not_applicable: { text: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC77C\uD55C \uB300\uC0C1 \uD504\uB85C\uC81D\uD2B8\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. \uC791\uC5C5 \uD3F4\uB354\uAC00 \uC9C0\uAE08 \uC5C6\uAC70\uB098 \uD504\uB85C\uC81D\uD2B8\uB85C \uBCF4\uC9C0 \uC54A\uB294 \uD3F4\uB354\uB294 \uB300\uC0C1\uC5D0\uC11C \uBE8D\uB2C8\uB2E4." },
-        unreadable: { text: "\uC77C\uD55C \uD504\uB85C\uC81D\uD2B8\uC758 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." }
+        unreadable: { text: "\uC804\uC5ED \uC9C0\uCE68\uC774\uB098 \uC77C\uD55C \uD504\uB85C\uC81D\uD2B8\uC758 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." }
       }
     }
   },
@@ -3028,7 +3026,7 @@ var STAGE_CONDITION_COPY = {
     cli_days: { todo: "use the CLI tools on {need} or more days in 30 (now {current})" },
     intensity: { todo: "raise the CLI intensity to {need} (now {current})", unknown: "use the CLI tools enough to measure intensity" },
     global_instructions: { todo: "write global instructions (200 bytes or more, not counting blank space)", unknown: "make the global instruction files readable" },
-    project_instructions: { todo: "write project instructions in a project you work in (200 bytes or more, not counting blank space or text copied from the global file)", unknown: "make the project instruction files readable" },
+    project_instructions: { todo: "write project instructions in a project you work in (200 bytes or more, not counting blank space or text copied from the global file)", unknown: "make all the instruction files readable" },
     setup_days: { todo: "use the tools you set up on {need} or more days in 30 (now {current})", partial: "use the tools you set up on {need} or more days in 30 ({current} found; some records or settings could not be read)" },
     safeguards: { todo: "keep a safeguard in every tool (no bypass mode, no full access without approval)", unknown: "make every tool's safety settings readable" },
     all_axes: { todo: "use the tools enough for all four dimensions to be measured" }
@@ -3047,7 +3045,7 @@ var STAGE_CONDITION_COPY = {
     cli_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 CLI\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)" },
     intensity: { todo: "CLI \uAC15\uB3C4\uB97C {need} \uC774\uC0C1\uC73C\uB85C(\uC9C0\uAE08 {current})", unknown: "\uAC15\uB3C4\uB97C \uC7B4 \uB9CC\uD07C CLI \uC4F0\uAE30" },
     global_instructions: { todo: "\uC804\uC5ED \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
-    project_instructions: { todo: "\uC77C\uD558\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uACFC \uC804\uC5ED \uC9C0\uCE68\uC5D0\uC11C \uC62E\uAE34 \uAE00\uC744 \uBE7C\uACE0 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
+    project_instructions: { todo: "\uC77C\uD558\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uACFC \uC804\uC5ED \uC9C0\uCE68\uC5D0\uC11C \uC62E\uAE34 \uAE00\uC744 \uBE7C\uACE0 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC804\uC5ED \uC9C0\uCE68\uACFC \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uBAA8\uB450 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
     setup_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)", partial: "30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uCC3E\uC740 \uB0A0 {current}\uC77C, \uAE30\uB85D\uC774\uB098 \uC124\uC815\uC744 \uB2E4 \uC77D\uC9C0 \uBABB\uD568)" },
     safeguards: { todo: "\uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804\uC7A5\uCE58 \uB450\uAE30(\uAD8C\uD55C \uC6B0\uD68C \uBAA8\uB4DC, \uC2B9\uC778 \uC5C6\uB294 \uC804\uBA74 \uD5C8\uC6A9\uC744 \uC4F0\uC9C0 \uC54A\uAE30)", unknown: "\uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804 \uC124\uC815\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
     all_axes: { todo: "\uB124 \uAE30\uC900\uC744 \uBAA8\uB450 \uC7B4 \uB9CC\uD07C \uC4F0\uAE30" }

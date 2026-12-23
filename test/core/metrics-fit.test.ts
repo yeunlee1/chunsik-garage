@@ -109,6 +109,32 @@ describe("F3 일한 프로젝트에 지침이 있다", () => {
     expect(merged(tool({ projects: unread }, at("/work/a", 3))).F3).toEqual({ status: "unmeasured", reason: "unreadable", evidence: { targets: 0, withInstructions: 0, unreadTargets: 1 } });
     expect(merged().F3).toMatchObject({ status: "unmeasured", reason: "not_applicable" });
   });
+  it("전역 지침을 다 읽지 못했으면 프로젝트의 글이 그것을 옮겨 적은 것인지 가릴 수 없어 글이 있는 날을 뺀다. 뺀 날이 더 많으면 재지 않는다(짝 14차)", () => {
+    const projects = [withGuide("/work/a"), project("/work/b")];
+    const sessions = [...at("/work/a", 3), ...at("/work/b", 1)];
+    const file = instructions({ unreadable: ["/home/u/.claude/CLAUDE.md"] });
+    const folder = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md")], unreadableDirs: ["/home/u/.claude/rules"] });
+    const unread = { F3: { status: "unmeasured", reason: "unreadable", evidence: { targets: 0, withInstructions: 0, unreadTargets: 2 } }, missingInstructions: [] };
+    expect(merged(tool({ projects }, sessions))).toMatchObject({ F3: { status: "scored", value: 3 / 4 }, missingInstructions: [{ normRoot: "/work/b" }] });
+    for (const globalInstructions of [file, folder]) expect(merged(tool({ projects, globalInstructions }, sessions))).toMatchObject(unread);
+    // 다른 도구의 전역 지침을 옮겨 적은 글일 수도 있다
+    const codexUnread = instructions({ unreadable: ["/home/u/.codex/AGENTS.md"] });
+    expect(merged(tool({ projects }, sessions), codexTool({ globalInstructions: codexUnread }))).toMatchObject(unread);
+    // 지침 없이 일한 날이 절반은 되면 그날만으로 잰다. 뺀 프로젝트는 읽지 못한 것으로 센다
+    const measured = (guided: number, blank: number) => merged(tool({ projects, globalInstructions: file }, [...at("/work/a", guided), ...at("/work/b", blank)]));
+    expect(measured(3, 3)).toMatchObject({ F3: { status: "scored", value: 0, evidence: { targets: 1, withInstructions: 0, unreadTargets: 1 } }, missingInstructions: [{ normRoot: "/work/b", days: 3 }] });
+    expect(measured(4, 3)).toMatchObject(unread);
+    // 한 프로젝트에서도 도구마다 가른다. Codex의 글은 읽지 못한 전역 지침을 옮겨 적은 것일 수 있고, Claude Code의 지침은 없는 것이 확실하다
+    const both = merged(tool({ projects: [project("/work/a")] }, at("/work/a", 3)), codexTool({ globalInstructions: codexUnread, projects: [codexGuide("/work/a")] }, at("/work/a", 3)));
+    expect(both).toMatchObject({ F3: { status: "scored", value: 0, evidence: { targets: 1, withInstructions: 0, unreadTargets: 0 } }, missingInstructions: [{ normRoot: "/work/a", tools: ["claude-code"], days: 3 }] });
+  });
+  it("전역 지침을 읽지 못했어도 모두 전용 글로 쳐서 0점이면 0점이 확실하다. 글이 아예 없어도 같다(짝 14차)", () => {
+    const globalInstructions = instructions({ unreadable: ["/home/u/.claude/CLAUDE.md"] });
+    const share = (bytes: number) => merged(tool({ projects: [bytes === 0 ? project("/work/a") : project("/work/a", { instructions: instructions({ files: [instructionFile("/work/a/CLAUDE.md", { bytes, contentBytes: bytes })] }) })], globalInstructions }, at("/work/a", 3)));
+    for (const bytes of [0, 6, 40]) expect(share(bytes), String(bytes)).toMatchObject({ F3: { status: "scored", value: expect.closeTo(bytes / 200, 12), evidence: { targets: 1, withInstructions: 0, unreadTargets: 0 } }, missingInstructions: [{ normRoot: "/work/a" }] });
+    // 0점보다 높을 수 있으면 얼마인지 모른다
+    expect(share(41)).toMatchObject({ F3: { status: "unmeasured", reason: "unreadable" }, missingInstructions: [] });
+  });
   it("짧은 지침은 분량만큼 센다. 빈 파일은 세지 않고, 읽지 못한 파일뿐인 프로젝트는 모름이라 대상에서 뺀다", () => {
     const empty = instructions({ files: [instructionFile("/work/a/CLAUDE.md", { bytes: 3, hasContent: false })] });
     const unreadable = instructions({ unreadable: ["/work/b/CLAUDE.md"] });

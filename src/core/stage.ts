@@ -6,7 +6,7 @@ import type { SelfIdentity } from "./installs/candidates.ts";
 import { fingerprint64 } from "./fingerprint.ts";
 import { scored, unmeasured, type Measurement } from "./measure.ts";
 import { toolProjects } from "./metrics/fit.ts";
-import { globalInstructionPresence, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
+import { globalInstructionPresence, globalsRead, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
 import type { ProjectLookup, ProjectUsage } from "./projects.ts";
 import type { ToolTotals } from "./totals.ts";
 import type { ToolCoverage } from "../adapters/types.ts";
@@ -333,8 +333,10 @@ const mergePresence = (states: readonly InstructionPresence[]): InstructionPrese
 
 export interface InstructionFacts {
   global: InstructionPresence;
-  /** 점수 구간에 CLI 주 세션이 있었던 프로젝트 가운데 하나라도 그 프로젝트에서 일한 도구의 프로젝트 지침이 있으면 있음 */
+  /** 점수 구간에 CLI 주 세션이 있었던 프로젝트 가운데 하나라도 그 프로젝트에서 일한 도구의 프로젝트 지침이 있으면 있음. 전역 지침을 다 읽지 못했으면 그 글이 전역 지침을 옮겨 적은 것인지 몰라 모름이다(짝 14차) */
   project: InstructionPresence;
+  /** 전역이든 프로젝트든 지침이 있는지. 프로젝트의 글이 읽지 못한 전역 지침을 옮겨 적은 것이면 전역 지침이 있는 것이라, 그때도 있음이다 */
+  any: InstructionPresence;
 }
 
 export function instructionFacts(tools: readonly ToolSetup[], usage: ProjectUsage): InstructionFacts {
@@ -348,11 +350,12 @@ export function instructionFacts(tools: readonly ToolSetup[], usage: ProjectUsag
       const project = projects.get(use.project.normRoot);
       if (project !== undefined) {
         const set = project.instructions;
-        states.push(projectBytes(set) >= MIN_GLOBAL_INSTRUCTION_BYTES ? "present" : set.unreadable.length || set.unreadableDirs.length ? "unknown" : "absent");
+        states.push(projectBytes(set) >= MIN_GLOBAL_INSTRUCTION_BYTES ? "present" : instructionsUnread(set) ? "unknown" : "absent");
       }
     }
   }
-  return { global, project: mergePresence(states) };
+  const project = mergePresence(states);
+  return { global, project: project === "present" && !globalsRead(tools) ? "unknown" : project, any: mergePresence([global, project]) };
 }
 
 export type StageConditionId =
@@ -446,8 +449,8 @@ export function ceilingAt(stage: Stage, facts: StageFacts): number {
 }
 
 export function stageOf(facts: StageFacts): StageResult {
-  const instructed = facts.instructions.global === "present" || facts.instructions.project === "present";
-  const instructionsUnknown = !instructed && (facts.instructions.global === "unknown" || facts.instructions.project === "unknown");
+  const instructed = facts.instructions.any === "present";
+  const instructionsUnknown = facts.instructions.any === "unknown";
   const useIncomplete = !facts.useComplete;
   // 64~100점은 설정 사용일, 79~100점은 관측량과 관문 점수에 따라 선형으로 올린다.
   // 각 단계 진입 조건도 똑같은 식을 거꾸로 풀어 구한다.

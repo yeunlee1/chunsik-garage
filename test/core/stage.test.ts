@@ -252,13 +252,24 @@ describe("지침 사실", () => {
     const global = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 300, contentBytes: 300, realPath: "/store/guide.md" })] });
     const same = instructions({ files: [instructionFile("/work/a/CLAUDE.md", { bytes: 300, contentBytes: 300, realPath: "/store/guide.md", sameAsGlobal: false })] });
     const tool = claude({ globalInstructions: global, projects: [project("/work/a", { instructions: same })] }, [{ cwd: "/work/a", days: { "2026-11-10": { responses: 1 } } }]).setup;
-    expect(instructionFacts([tool], usageOf([tool], ["/work/a"]))).toEqual({ global: "present", project: "absent" });
+    expect(instructionFacts([tool], usageOf([tool], ["/work/a"]))).toEqual({ global: "present", project: "absent", any: "present" });
   });
   it("프로젝트 지침도 공백을 뺀 글이 200바이트 이상이어야 하고, 읽지 못한 것만 있으면 모름이다", () => {
     const small = instructions({ files: [instructionFile("/work/a/CLAUDE.md", { bytes: 150, contentBytes: 150 })] });
     const unread = instructions({ unreadable: ["/work/b/CLAUDE.md"] });
     const tool = claude({ projects: [project("/work/a", { instructions: small }), project("/work/b", { instructions: unread })] }, [{ cwd: "/work/a", days: { "2026-11-10": { responses: 1 } } }, { cwd: "/work/b", days: { "2026-11-11": { responses: 1 } } }]).setup;
-    expect(instructionFacts([tool], usageOf([tool], ["/work/a", "/work/b"]))).toEqual({ global: "absent", project: "unknown" });
+    expect(instructionFacts([tool], usageOf([tool], ["/work/a", "/work/b"]))).toEqual({ global: "absent", project: "unknown", any: "unknown" });
+  });
+  it("전역 지침을 다 읽지 못했으면 프로젝트의 글이 그것을 옮겨 적은 것일 수 있어 프로젝트 지침은 모름이다. 어느 쪽이든 지침은 있다(짝 14차)", () => {
+    const guide = (path: string) => instructionFile(path, { bytes: 300, contentBytes: 300 });
+    const factsOf = (globalInstructions: ReturnType<typeof instructions>, projectFiles = [guide("/work/a/CLAUDE.md")]) => {
+      const tool = claude({ globalInstructions, projects: [project("/work/a", { instructions: instructions({ files: projectFiles }) })] }, [{ cwd: "/work/a", days: { "2026-11-10": { responses: 1 } } }]).setup;
+      return instructionFacts([tool], usageOf([tool], ["/work/a"]));
+    };
+    expect(factsOf(instructions({ unreadable: ["/home/u/.claude/CLAUDE.md"] }))).toEqual({ global: "unknown", project: "unknown", any: "present" });
+    expect(factsOf(instructions({ files: [guide("/home/u/.claude/CLAUDE.md")], unreadableDirs: ["/home/u/.claude/rules"] }))).toEqual({ global: "present", project: "unknown", any: "present" });
+    expect(factsOf(instructions({ unreadable: ["/home/u/.claude/CLAUDE.md"] }), [])).toEqual({ global: "unknown", project: "absent", any: "unknown" });
+    expect(factsOf(instructions())).toEqual({ global: "absent", project: "present", any: "present" });
   });
 });
 
@@ -280,7 +291,7 @@ describe("안전장치, 관문 효율, CLI 사용일", () => {
 });
 
 describe("단계", () => {
-  const FULL: StageFacts = { instructions: { global: "present", project: "present" }, steadyKinds: 2, setupDays: 20, useComplete: true, cliDays: 20, cliRequests: 400, gateResults: 200, gateEfficiency: 95, gateEfficiencyMissing: [], gateIntensity: 90, safeguardsConfirmed: true, safeguardsUnknown: false, allAxesMeasured: true };
+  const FULL: StageFacts = { instructions: { global: "present", project: "present", any: "present" }, steadyKinds: 2, setupDays: 20, useComplete: true, cliDays: 20, cliRequests: 400, gateResults: 200, gateEfficiency: 95, gateEfficiencyMissing: [], gateIntensity: 90, safeguardsConfirmed: true, safeguardsUnknown: false, allAxesMeasured: true };
   it("각 수치 조건과 실제 천장이 모든 경계에서 일치한다", () => {
     for (const [key, id, full] of [
       ["setupDays", "setup_days", 12], ["cliDays", "cli_days", 12], ["cliRequests", "cli_requests", 100],
@@ -303,7 +314,7 @@ describe("단계", () => {
   });
   it("앞 단계의 조건을 모두 채워야 다음 단계다", () => {
     expect([
-      stageOf({ ...FULL, instructions: { global: "absent", project: "absent" }, steadyKinds: 0 }).stage,
+      stageOf({ ...FULL, instructions: { global: "absent", project: "absent", any: "absent" }, steadyKinds: 0 }).stage,
       stageOf({ ...FULL, steadyKinds: 0 }).stage,
       stageOf({ ...FULL, cliDays: 6 }).stage,
       stageOf({ ...FULL, setupDays: 8 }).stage,
@@ -313,9 +324,13 @@ describe("단계", () => {
     ]).toEqual([0, 1, 2, 3, 4, 2]);
   });
   it("모르는 것은 채운 것이 아니라 모름으로 적는다", () => {
-    const result = stageOf({ ...FULL, instructions: { global: "unknown", project: "absent" }, steadyKinds: 0 });
+    const result = stageOf({ ...FULL, instructions: { global: "unknown", project: "absent", any: "unknown" }, steadyKinds: 0 });
     expect(result.stage).toBe(0);
     expect(result.conditions[1]).toEqual([{ id: "instructions_or_tool", met: false, unknown: true, current: null, need: null }]);
+    // 프로젝트의 글이 읽지 못한 전역 지침을 옮겨 적은 것일 수 있을 때. 지침이 있다는 단계까지는 그대로이고 4단계의 조건만 모름이다(짝 14차)
+    const copied = stageOf({ ...FULL, instructions: { global: "present", project: "unknown", any: "present" } });
+    expect(copied.stage).toBe(3);
+    expect(copied.conditions[4].filter((condition) => !condition.met).map((condition) => stageConditionText(condition, "ko"))).toEqual(["전역 지침과 프로젝트 지침 파일을 모두 읽을 수 있게 하기"]);
   });
   it("쓴 날을 다 보지 못했으면 못 채운 셋팅 사용 조건은 0이 아니라 찾은 만큼만 센 모름이다. 채운 조건과 다른 조건은 그대로다(짝 5차)", () => {
     const partial = stageOf({ ...FULL, steadyKinds: 0, setupDays: 3, useComplete: false });
@@ -323,7 +338,7 @@ describe("단계", () => {
     expect(partial.conditions[2][1]).toEqual({ id: "steady_tool", met: false, unknown: true, partial: true, current: 0, need: 1 });
     expect(partial.conditions[4][2]).toEqual({ id: "setup_days", met: false, unknown: true, partial: true, current: 3, need: 9 });
     expect(stageOf({ ...FULL, useComplete: false }).conditions[2][1]).toEqual({ id: "steady_tool", met: true, unknown: false, current: 2, need: 1 });
-    const none = stageOf({ ...FULL, instructions: { global: "absent", project: "absent" }, steadyKinds: 0, useComplete: false });
+    const none = stageOf({ ...FULL, instructions: { global: "absent", project: "absent", any: "absent" }, steadyKinds: 0, useComplete: false });
     expect(none.conditions[1]).toEqual([{ id: "instructions_or_tool", met: false, unknown: true, partial: true, current: null, need: null }]);
     expect(stageConditionText(none.conditions[1][0]!, "ko")).toBe("지침 파일을 만들거나, 직접 맞춘 도구를 이틀 이상 쓰기(기록이나 설정을 다 읽지 못해 쓴 날을 다 세지 못함)");
   });

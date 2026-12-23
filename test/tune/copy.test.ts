@@ -142,6 +142,11 @@ describe("실행 알림의 문장", () => {
     expect(plan(4, "en")).toBe("Codex: some setup is missing or could not be read (/a, /b, /c and 1 more), so unused ones may be missing from this plan. Plan again once it can be read.");
     expect(verify(5, "ko")).toBe("Gemini CLI의 기록이나 셋팅 가운데 읽지 못한 것이 있어(/a, /b, /c 외 2개) 다른 설정 층에서도 꺼져 있는지 보지 못했습니다. 읽을 수 있게 되면 다시 확인하세요.");
     expect(verify(1, "en")).toBe("Gemini CLI: some records or setup could not be read (/a), so whether another settings layer turns it back on was not checked. Check again once they can be read.");
+    expect(tuneNoticeText({ kind: "skills_unnamed", tool: "claude-code", paths: paths.slice(0, 1) }, "ko")).toBe("Claude Code의 스킬 가운데 이름을 읽지 못한 것이 있어(/a) 안 쓰는 스킬이 이 계획에서 빠졌을 수 있습니다. 그 SKILL.md를 읽을 수 있고 머리말이 `name: 이름` 꼴인지 보고 다시 계획하세요.");
+    expect(tuneNoticeText({ kind: "plugins_unread", tool: "claude-code", plugins: ["a@m", "b@m", "c@m", "d@m"] }, "ko")).toBe("Claude Code에서 켜져 있는 플러그인 가운데 다 확인하지 못한 것이 있어(a@m, b@m, c@m 외 1개) 안 쓰는 스킬이나 플러그인이 이 계획에서 빠졌을 수 있습니다. 다시 계획해도 같으면 점검 결과에서 까닭을 보세요.");
+    expect(tuneNoticeText({ kind: "state_broken", path: "/s/state.json" }, "ko")).toBe("상태 파일이 깨져(/s/state.json) 설치를 지켜본 기록 없이 계획했습니다. 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 점검하면 상태 파일을 새로 시작하고, 지켜본 기록은 처음부터 다시 쌓입니다.");
+    expect(tuneNoticeText({ kind: "impact_unread", paths: paths.slice(0, 2) }, "ko")).toBe("읽지 못한 기록이나 셋팅이 있어(/a, /b) 함께 꺼지는 것이 위에 적은 수보다 많을 수 있습니다.");
+    expect(tuneNoticeText({ kind: "impact_unread", paths }, "en")).toContain("(/a, /b, /c and 2 more)");
     expect(tuneNoticeText({ kind: "unjudged", tool: "claude-code" }, "ko")).toBe("Claude Code의 기록 가운데 다 읽지 못한 것이 있어 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 무엇인지는 점검 결과에 나옵니다.");
   });
 });

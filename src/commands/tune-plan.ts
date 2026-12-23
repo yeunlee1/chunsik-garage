@@ -7,10 +7,17 @@ import type { EvalClock } from "../collect/claude.ts";
 import type { Lang } from "../core/copy/lang.ts";
 import { evaluate, setupTools, type Evaluation, type EvaluationInput } from "../core/evaluate.ts";
 import { highestMainVersion } from "../core/metrics/setup.ts";
+import { unnamedSkills, unseenPlugins } from "../core/installs/candidates.ts";
+import { scanClaudeSetup } from "../scan/claude.ts";
+import { scanCodexSetup } from "../scan/codex.ts";
 import { openReadable } from "../state/next-state.ts";
+import { STATE_FILE } from "../state/state.ts";
+import { knownFolders } from "../tune/folders.ts";
+import { countEverywhere, uncounted } from "../tune/impact.ts";
 import { fingerprintOf, readTarget, targetPath, tuneItem, type TargetRead, type TuneItem } from "../tune/items.ts";
 import { tuneItemText, tuneNoticeText, type TuneItemText } from "../tune/copy.ts";
 import { planIdOf, versionVerified, writePlan, type TunePlan, type TuneRunNotice } from "../tune/plan.ts";
+import type { Seen, ToolPath } from "../tune/still-on.ts";
 import { claudeUnread, codexUnread } from "../tune/unread.ts";
 import { listWorks, unfinished } from "../tune/work.ts";
 import { PROGRAM_VERSION } from "../version.ts";
@@ -56,12 +63,18 @@ export interface Judged {
   facts: CheckupInput["facts"];
   /** 2교시 시험 기록의 귀속이 불명이면 후보를 적용하지 않는다 */
   attributionUnknown: boolean;
-  /** 기록에서 안 작업 폴더 모두. 적용이 작업 기록에 남긴다 */
+  /** 상태 파일이 깨져 설치를 지켜본 기록 없이 판정했다 */
+  stateBroken: boolean;
+  /** 기록에서 안 작업 폴더 모두 */
   folders: string[];
+  /** 읽지 못해 어느 작업 폴더의 것인지 모르는 기록 */
+  unplaced: ToolPath[];
 }
 
+type Unit = TuneItem["unit"];
+
 /** 정비가 끄는 단위마다 안 쓰는지를 판정하는 규칙 */
-export const RULE_OF: Record<TuneItem["unit"], "E5" | "E6"> = { A1: "E5", A2: "E5", A3: "E6", A4: "E6" };
+const RULE_OF: Record<Unit, "E5" | "E6"> = { A1: "E5", A2: "E5", A3: "E6", A4: "E6" };
 
 /**
  * 그 도구에서 안 쓰는 것을 판정하지 못한 까닭. 셋팅을 읽지 못했으면 setup, 기록을 다 읽지 못했으면 records다. 이때는 후보가 없어도 안 쓰는 것이 없는 것이 아니다.
@@ -75,12 +88,12 @@ export function unjudged(judged: Pick<Judged, "evaluation" | "input">, tool: Too
   return complete === undefined || complete[rule === "E5" ? "skills" : "mcp"] ? null : "records";
 }
 
-/** 정비의 재료를 점검과 같게 모은다. knownFolders는 확인만 준다(CheckupInputOptions) */
-export async function gatherTune(options: JudgeOptions, knownFolders?: readonly string[]): Promise<CheckupInput> {
+/** 정비의 재료를 점검과 같게 모은다. known은 확인만 준다(CheckupInputOptions의 knownFolders) */
+export async function gatherTune(options: JudgeOptions, known?: readonly string[]): Promise<CheckupInput & Pick<Judged, "stateBroken">> {
   // 판정에 쓰는 지난 상태(무작위 값과 관측 기록)는 읽기만 한다. 계획은 상태와 관측 기록을 고치지 않는다(1부 결정 5번).
   // 지금 읽지 못한 것이면 후보에서 MCP 서버가 빠지므로 판정하지 않는다
   const opened = await openReadable(options.stateDir);
-  return gatherCheckupInput({
+  const gathered = await gatherCheckupInput({
     env: options.env,
     homedir: options.homedir,
     tmpdir: options.tmpdir,
@@ -92,8 +105,9 @@ export async function gatherTune(options: JudgeOptions, knownFolders?: readonly 
     self: await selfIdentity(options.entryFile),
     ...(options.managedDir === undefined ? {} : { managedDir: options.managedDir }),
     stateDir: options.stateDir,
-    ...(knownFolders === undefined ? {} : { knownFolders }),
+    ...(known === undefined ? {} : { knownFolders: known }),
   });
+  return { ...gathered, stateBroken: opened.broken };
 }
 
 /** 정비 후보를 계획 항목으로 짓는다. 계획과, 적용이 다시 하는 판정이 같이 쓴다(「6단계 계획 전 결정」 6번) */
@@ -114,33 +128,71 @@ export async function judgeTune(options: JudgeOptions): Promise<Judged> {
     const context = { home, bundles: judged.skills, servers: judged.servers, versionOk: versionVerified(candidate.tool, highestMainVersion(input.summaries)) };
     items.push(tuneItem(candidate, context, reads.get(path)!));
   }
-  return { items, reads, evaluation, input: gathered.input, facts: gathered.facts, attributionUnknown: gathered.practice.attribution === "unknown", folders: gathered.folders };
+  const { input, facts, folders, unplaced, stateBroken } = gathered;
+  return { items, reads, evaluation, input, facts, attributionUnknown: gathered.practice.attribution === "unknown", stateBroken, folders, unplaced };
 }
 
-/** 안 쓰는 것을 판정하지 못하게 한, 지금 읽지 못한 셋팅 파일과 폴더 */
-function unreadSetup({ claude, codex }: CheckupInput["facts"], tool: "claude-code" | "codex", { env, homedir }: Pick<TunePlanOptions, "env" | "homedir">): string[] {
-  if (tool === "codex") return Object.values(codexUnread(codex, claude.projects)).flat();
+/**
+ * 안 쓰는 것이 후보에서 빠졌을 수 있는 까닭과, 그 까닭이 걸리는 단위. 하나라도 있으면 빠진 것을 쓴다거나 끌 것이 없다고 하지 않는다.
+ * 계획은 그 알림을 내고, 적용은 빠진 항목을 확인하지 못한 것으로 적는다(설계 16.5)
+ */
+export function gapsOf(judged: Judged, { env, homedir, stateDir }: Pick<JudgeOptions, "env" | "homedir" | "stateDir">): { units: readonly Unit[]; notice: TuneRunNotice }[] {
+  const { claude, codex } = judged.facts;
   const claudeJson = claudeJsonPath(env, homedir);
-  // 도구의 집계가 든 전역 파일은 없는 것도 스킬의 판정을 막는다(설계 11.3)
-  return [...Object.values(claudeUnread(claude, claudeJson)).flat(), ...(claude.claudeJson === "missing" ? [claudeJson] : [])];
+  const { global, settings, skillDirs, plugins, json, servers } = claudeUnread(claude, claudeJson);
+  const setupPaths = {
+    // 도구의 집계가 든 전역 파일은 없는 것도 스킬의 판정을 막는다(설계 11.3)
+    "claude-code": [global, settings, skillDirs, plugins, json, servers, claude.claudeJson === "missing" ? [claudeJson] : []].flat(),
+    codex: Object.values(codexUnread(codex, claude.projects)).flat(),
+  };
+  const gaps: { units: readonly Unit[]; notice: TuneRunNotice }[] = [];
+  const add = (units: readonly Unit[], notice: TuneRunNotice): void => void (units.length > 0 && gaps.push({ units, notice }));
+  if (judged.stateBroken) add(["A1", "A2", "A3", "A4"], { kind: "state_broken", path: join(stateDir, STATE_FILE) });
+  for (const [tool, units] of [["claude-code", ["A1", "A2", "A3"]], ["codex", ["A4"]]] as const) {
+    const why = (reason: "setup" | "records"): Unit[] => units.filter((unit) => unjudged(judged, tool, RULE_OF[unit]) === reason);
+    add(why("setup"), { kind: "setup_unread", tool, paths: setupPaths[tool] });
+    // 쓰지 않아 점수에 넣지 않은 도구에서는 고를 것이 없다
+    if (tool === "claude-code" && judged.evaluation.tools.some((item) => item.tool === tool && item.scored)) {
+      const unnamed = unnamedSkills(claude).map(({ path }) => join(path, "SKILL.md"));
+      if (unnamed.length > 0) add(["A1"], { kind: "skills_unnamed", tool, paths: unnamed });
+      const unseen = unseenPlugins(claude);
+      // 스킬 폴더를 읽지 못한 플러그인은 그 스킬을 세지 못해 그 플러그인만 고르지 않는다
+      const uncountable = claude.plugins.filter((plugin) => plugin.enabled && claude.unreadableSkillPlaces.plugins.includes(plugin.id)).map((plugin) => plugin.id);
+      const names = [...new Set([...unseen, ...uncountable])].sort();
+      if (names.length > 0) add(unseen.length > 0 ? ["A1", "A2"] : ["A2"], { kind: "plugins_unread", tool, plugins: names });
+    }
+    add(why("records"), { kind: "unjudged", tool });
+  }
+  return gaps;
+}
+
+/** 지금 알 수 있는 프로젝트 모두의 셋팅. 후보를 고른 셋팅은 최근에 쓴 프로젝트의 것이라, 함께 꺼지는 것은 여기에서 센다 */
+async function everywhere(options: TunePlanOptions, judged: Judged): Promise<Seen> {
+  const known = await knownFolders(options);
+  const { env, homedir, tmpdir, platform, managedDir } = options;
+  // 수만 세므로 정의의 지문에 섞는 무작위 값은 쓰지 않는다
+  const input = { env, homedir, tmpdir, platform, cwds: [...new Set([...judged.folders, ...known.folders])].sort(), salt: "" };
+  // 기록에서만 이름을 안 claude.ai 연결은 넘기지 않는다. 같은 이름의 연결이 켜져 있으면 그 서버를 원래 고르지 않는다(candidatesOf의 A3)
+  const claude = await scanClaudeSetup({ ...input, claudeAiNames: [], ...(managedDir === undefined ? {} : { managedDir }) });
+  const codex = await scanCodexSetup({ ...input, everyProject: true });
+  return { facts: { claude, codex }, claudeJson: claudeJsonPath(env, homedir), unplaced: [...known.unread, ...judged.unplaced] };
 }
 
 export async function runTunePlan(options: TunePlanOptions): Promise<TunePlanOutcome> {
   const now = options.now ?? Date.now;
   const started = now();
   const judged = await judgeTune({ ...options, cache: options.save });
-  const { items, reads } = judged;
-  const files = [...reads].map(([path, read]) => ({ path, status: read.status, fingerprint: read.status === "ok" ? fingerprintOf(read.bytes) : null, items: items.filter((item) => item.file === path).map((item) => item.id) }));
+  const notices: TuneRunNotice[] = judged.attributionUnknown ? [{ kind: "practice_unknown" }] : gapsOf(judged, options).map((gap) => gap.notice);
+  let { items } = judged;
+  if (items.length > 0) {
+    const seen = await everywhere(options, judged);
+    items = countEverywhere(items, seen);
+    const paths = uncounted(items, seen);
+    if (paths.length > 0) notices.push({ kind: "impact_unread", paths });
+  }
+  const files = [...judged.reads].map(([path, read]) => ({ path, status: read.status, fingerprint: read.status === "ok" ? fingerprintOf(read.bytes) : null, items: items.filter((item) => item.file === path).map((item) => item.id) }));
   const base = { createdAt: new Date(options.clock.nowMs).toISOString(), appVersion: PROGRAM_VERSION, items, files };
 
-  const notices: TuneRunNotice[] = [];
-  if (judged.attributionUnknown) notices.push({ kind: "practice_unknown" });
-  else
-    for (const [tool, rules] of [["claude-code", ["E5", "E6"]], ["codex", ["E6"]]] as const) {
-      const why = rules.map((rule) => unjudged(judged, tool, rule));
-      if (why.includes("setup")) notices.push({ kind: "setup_unread", tool, paths: unreadSetup(judged.facts, tool, options) });
-      if (why.includes("records")) notices.push({ kind: "unjudged", tool });
-    }
   // 끝나지 않은 작업은 잠금을 잡는 적용이 먼저 맞춘다. 계획은 맞추지 않고 알리기만 한다(2부 결정 9번)
   const pending = (await listWorks(options.stateDir)).filter(unfinished).length;
   if (pending > 0) notices.push({ kind: "unfinished_work", count: pending });

@@ -4,9 +4,13 @@ import { mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runCheckup, type CheckupOptions } from "../../src/commands/checkup.ts";
-import { runTunePlan, unjudged, type TunePlanOptions } from "../../src/commands/tune-plan.ts";
+import { normalizePath } from "../../src/adapters/claude/locate.ts";
+import { gapsOf, runTunePlan, unjudged, type TunePlanOptions } from "../../src/commands/tune-plan.ts";
+import type { ClaudeSetupFacts } from "../../src/scan/types.ts";
 import { resultStamp } from "../../src/state/reports.ts";
+import { FOLDERS_FILE } from "../../src/tune/folders.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
+import { codexFacts, facts, plugin, skill } from "../helpers/facts.ts";
 import { makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 const NOW = Date.parse("2026-11-12T03:00:00Z");
@@ -128,6 +132,162 @@ describe("판정하지 못했을 때의 계획", () => {
   });
 });
 
+describe("네 단위의 후보가 모두 있는 홈", () => {
+  // 스킬은 폴더를 만든 지 14일이 넘어야 후보가 된다. 시험이 방금 만든 폴더라 시계를 먼 뒤에 둔다
+  const LATER = Date.parse("2040-11-12T03:00:00Z");
+  const [A1, A2, A3, A4] = ["A1:claude-code:idle", "A2:claude-code:pack@skills-dir", "A3:claude-code:idle-db", "A4:codex:idle-cx"] as const;
+  const skills = () => join(home, ".claude", "skills");
+  const work = (name: string, ...rest: string[]): string => join(root, "work", name, ...rest);
+  const globalFile = () => join(home, ".claude.json");
+  const codexConfig = () => join(home, ".codex", "config.toml");
+  const skillMd = (name: string): string => `---\nname: ${name}\ndescription: 안 쓰는 스킬\n---\n본문\n`;
+  const servers = (command: string): string => JSON.stringify({ mcpServers: { "idle-db": { command } } });
+  const trusted = (...names: string[]): string => names.map((name) => `[projects.${JSON.stringify(work(name))}]\ntrust_level = "trusted"\n`).join("");
+  const plan = () => runTunePlan(options({ clock: { nowMs: LATER, timeZone: "Asia/Seoul" } }));
+  const ids = async () => {
+    const { plan: planned, run } = await plan();
+    return [planned.items.map((item) => item.id), run.notices];
+  };
+  const record = async (path: string, lines: string[]): Promise<void> => {
+    await put(path, `${lines.join("\n")}\n`);
+    await utimes(path, (LATER - DAY) / 1000, (LATER - DAY) / 1000);
+  };
+
+  beforeEach(async () => {
+    await put(join(skills(), "idle", "SKILL.md"), skillMd("idle"));
+    await put(join(skills(), "pack", ".claude-plugin", "plugin.json"), '{"name":"pack"}');
+    await put(join(skills(), "pack", "skills", "tidy", "SKILL.md"), skillMd("tidy"));
+    await put(codexConfig(), `[mcp_servers.idle-cx]\ncommand = "one"\n${trusted("proj")}`);
+    const at = new Date(LATER - DAY).toISOString();
+    await record(join(home, ".claude", "projects", "p-proj", "s3.jsonl"), [user({ at, content: "고쳐 줘", origin: "human", extra: { cwd: proj } }), assistant({ id: "s3-a", at, cwd: proj, usage: { input: 10, output: 5 } })]);
+    const id = "019a0000-0000-7000-8000-000000000002";
+    const usage = { input_tokens: 100, cached_input_tokens: 60, output_tokens: 1, total_tokens: 101 };
+    const lines = [["session_meta", { id, cwd: proj, cli_version: "0.166.0", thread_source: "user" }], ["token_usage_record", { response_id: "r2", usage, thread_token_usage: usage }]];
+    await record(join(home, ".codex", "sessions", "2040", "11", "11", `rollout-2040-11-11T12-00-00-${id}.jsonl`), lines.map(([type, payload]) => JSON.stringify({ timestamp: at, type, payload })));
+    await checkup(LATER - 20 * DAY);
+  });
+
+  describe("함께 꺼지는 수", () => {
+    // 최근에 쓰지 않아 점검의 프로젝트 목록에 없는 프로젝트 넷. 같은 이름의 스킬이나 서버가 있다
+    beforeEach(async () => {
+      for (const name of ["opened", "listed", "trusted", "saved"]) await put(work(name, ".git", "HEAD"), "ref: refs/heads/main\n");
+      // 열어만 보고 응답이 없는 세션이 있다
+      await record(join(home, ".claude", "projects", "p-opened", "s4.jsonl"), [user({ at: new Date(LATER - DAY).toISOString(), content: "열어만 봤다", origin: "human", extra: { cwd: work("opened") } })]);
+      await put(work("opened", ".claude", "skills", "idle", "SKILL.md"), skillMd("idle"));
+      await put(work("opened", ".mcp.json"), servers("project-db"));
+      await put(work("opened", ".claude", "settings.json"), '{"enableAllProjectMcpServers":true}');
+      // Claude Code의 전역 파일에만 있다
+      await put(globalFile(), JSON.stringify({ mcpServers: { "idle-db": { command: "db-server", env: { TOKEN: "secret-value" } } }, projects: { [work("listed")]: { mcpServers: { "idle-db": { command: "local-db" } } } } }));
+      // Codex의 사용자 설정이 신뢰한다. 켜짐은 적지 않았다
+      await put(codexConfig(), `[mcp_servers.idle-cx]\ncommand = "one"\n${trusted("proj", "trusted")}`);
+      await put(work("trusted", ".codex", "config.toml"), '[mcp_servers.idle-cx]\nargs = ["--specific"]\n');
+      // 앞선 정비가 알던 작업 폴더다
+      await put(join(stateDir, FOLDERS_FILE), JSON.stringify({ folders: [work("saved")] }));
+      await put(work("saved", ".claude", "skills", "idle", "SKILL.md"), skillMd("idle"));
+    });
+    const impacts = async () => {
+      const { plan: planned, run } = await plan();
+      return [Object.fromEntries(planned.items.map((item) => [item.id, item.impact])), run.notices];
+    };
+    const ALL = {
+      [A1]: { unit: "A1", skills: { user: 1, project: 2, plugin: 0 } },
+      [A2]: { unit: "A2", skills: 1 },
+      [A3]: { unit: "A3", sameName: { local: 1, project: 1, claudeAi: 0 } },
+      [A4]: { unit: "A4", projects: 1 },
+    };
+
+    it("후보를 고른 최근 프로젝트만이 아니라 지금 알 수 있는 프로젝트 모두에서 센다", async () => {
+      expect(await impacts()).toEqual([ALL, []]);
+      // 저장한 계획에도 그 수가 든다
+      const { plan: planned } = await plan();
+      expect(JSON.parse(await readFile(join(stateDir, "tune", "plans", `${planned.planId}.json`), "utf8"))).toEqual(planned);
+    });
+
+    it("세지 못한 곳이 있으면 더 많을 수 있다고 그 자리를 알린다. 읽을 수 있게 되면 알림 없이 다시 센다", async () => {
+      const places: [string, string, object][] = [
+        [work("opened", ".claude", "skills", "idle", "SKILL.md"), "---\nname: >\n  idle\n---\n", {}],
+        [work("opened", ".mcp.json"), "{", { [A3]: { unit: "A3", sameName: { local: 1, project: 0, claudeAi: 0 } } }],
+        [work("opened", ".claude", "settings.json"), "{", { [A3]: { unit: "A3", sameName: { local: 1, project: 0, claudeAi: 0 } } }],
+        [work("trusted", ".codex", "config.toml"), "[", { [A4]: { unit: "A4", projects: 0 } }],
+        [join(stateDir, FOLDERS_FILE), "{", { [A1]: { unit: "A1", skills: { user: 1, project: 1, plugin: 0 } } }],
+      ];
+      for (const [path, broken, less] of places) {
+        const text = await readFile(path, "utf8");
+        await put(path, broken);
+        // Codex만 아는 프로젝트는 정규화한 경로로 적는다
+        expect(await impacts(), path).toEqual([{ ...ALL, ...less }, [{ kind: "impact_unread", paths: [path.endsWith(".toml") ? join(normalizePath(work("trusted")), ".codex", "config.toml") : path] }]]);
+        await put(path, text);
+      }
+      // 지금 쓰지 않는 자리의 전역 파일과, 어느 작업 폴더의 것인지 모르는 기록
+      const other = join(home, ".claude", ".claude.json");
+      await put(other, "{");
+      const lost = join(home, ".codex", "sessions", "2040", "11", "11", "rollout-2040-11-11T13-00-00-019a0000-0000-7000-8000-000000000003.jsonl");
+      await record(lost, ["{깨진 줄"]);
+      const { run } = await plan();
+      expect(run.notices).toEqual([{ kind: "unjudged", tool: "codex" }, { kind: "impact_unread", paths: [other, lost] }]);
+      expect(run.text.notices[1]).toBe(`Some records or setup could not be read (${other}, ${lost}), so more may be turned off together than the numbers above.`);
+      for (const path of [other, lost]) await rm(path);
+      expect(await impacts()).toEqual([ALL, []]);
+    });
+  });
+
+  it("막는 것이 없으면 네 단위가 모두 나오고 알림이 없다", async () => {
+    expect(await ids()).toEqual([[A1, A2, A3, A4], []]);
+  });
+
+  it("이름을 모르는 스킬이 하나라도 있으면 스킬을 고르지 않는다. 어느 SKILL.md인지 알린다", async () => {
+    const places = [[join(skills(), "other", "SKILL.md"), [A2, A3, A4]], [join(proj, ".claude", "skills", "other", "SKILL.md"), [A2, A3, A4]], [join(skills(), "pack", "skills", "tidy", "SKILL.md"), [A3, A4]]] as const;
+    for (const [path, left] of places) {
+      await put(path, "---\nname: >\n  other\n---\n");
+      expect(await ids(), path).toEqual([left, [{ kind: "skills_unnamed", tool: "claude-code", paths: [path] }]]);
+      const open = await seal(path);
+      const { plan: planned, run } = await plan();
+      expect([planned.items.map((item) => item.id), run.text.notices], path).toEqual([left, [`Claude Code: the names of some skills could not be read (${path}), so unused skills may be missing from this plan. Check that each SKILL.md can be read and its front matter has a plain "name: value" line, then plan again.`]]);
+      await open();
+      await put(path, skillMd("tidy"));
+    }
+  });
+
+  it("켜진 플러그인을 다 보지 못했으면 스킬과 플러그인을 고르지 않는다. 어느 플러그인인지 알린다", async () => {
+    const unread = (...plugins: string[]) => [{ kind: "plugins_unread", tool: "claude-code", plugins }];
+    const folder = join(skills(), "pack");
+    // 매니페스트, 훅
+    for (const [path, broken] of [[join(folder, ".claude-plugin", "plugin.json"), "{"], [join(folder, "hooks", "hooks.json"), "{"]] as const) {
+      await put(path, broken);
+      expect(await ids(), path).toEqual([[A3, A4], unread("pack@skills-dir")]);
+      await rm(path);
+      if (path.endsWith("plugin.json")) await put(path, '{"name":"pack"}');
+    }
+    await rm(join(folder, "hooks"), { recursive: true });
+    // 설정은 켰는데 설치 기록이 없다. 프로젝트의 설정이어도 같다
+    await put(join(proj, ".claude", "settings.json"), '{"enabledPlugins":{"gone@market":true}}');
+    const { run } = await plan();
+    expect(run.notices).toEqual(unread("gone@market"));
+    expect(run.text.notices).toEqual(["Claude Code: some enabled plugins could not be fully inspected (gone@market), so unused skills or plugins may be missing from this plan. If this comes up again when you plan again, see the checkup report for why."]);
+    // 서버가 든 플러그인은 스킬만 든 것이 아니라서 원래 고르지 않는다. 그 서버를 읽지 못한 것은 알리지 않는다
+    await put(join(proj, ".claude", "settings.json"), "{}");
+    await put(join(folder, ".mcp.json"), "{");
+    expect(await ids()).toEqual([[A1, A3, A4], []]);
+  });
+
+  it("쓰지 않는 도구의 플러그인과 스킬은 알리지 않는다. 고를 것이 없다", async () => {
+    await put(join(skills(), "other", "SKILL.md"), "---\nname: >\n  other\n---\n");
+    await put(settings, '{"enabledPlugins":{"gone@market":true}}');
+    await rm(join(home, ".claude", "projects"), { recursive: true });
+    expect(await ids()).toEqual([[A4], []]);
+  });
+
+  it("상태 파일이 깨졌으면 지켜본 기록이 없어 고르지 못한다. 그렇다고 알린다. 상태 파일이 없는 것은 첫 사용이라 알리지 않는다", async () => {
+    const state = join(stateDir, "state.json");
+    await put(state, "{");
+    const { plan: planned, run } = await plan();
+    expect([planned.items, run.notices]).toEqual([[], [{ kind: "state_broken", path: state }]]);
+    expect(run.text.notices).toEqual([`The state file is broken (${state}), so this plan was made without the record of watched installs and unused ones may be missing from it. A checkup starts a new state file, and that record builds up again from the start.`]);
+    await rm(state);
+    expect(await ids()).toEqual([[], []]);
+  });
+});
+
 describe("안 쓰는 것을 판정하지 못한 까닭", () => {
   type JudgedArg = Parameters<typeof unjudged>[0];
   it("셋팅을 읽지 못한 것과 기록을 다 읽지 못한 것을 가른다. 판정했거나 볼 기록이 없는 도구는 null이다", () => {
@@ -143,6 +303,30 @@ describe("안 쓰는 것을 판정하지 못한 까닭", () => {
     expect(why({ scored: false, complete: false })).toEqual(["records", "records"]);
     expect(why({ scored: false })).toEqual([null, null]);
     expect(unjudged(judged({}), "codex", "E6")).toBeNull();
+  });
+});
+
+describe("후보가 빠졌을 수 있는 까닭과 그것이 걸리는 단위", () => {
+  const gaps = (claude: Partial<ClaudeSetupFacts>, { stateBroken = false, scored = true } = {}) =>
+    gapsOf({ facts: { claude: facts(claude), codex: codexFacts() }, evaluation: { findings: [], tools: [{ tool: "claude-code", scored }] }, input: { tools: [] }, stateBroken } as unknown as Parameters<typeof gapsOf>[0], { env: {}, homedir: "/home/u", stateDir: "/home/u/.chunsik-garage" }).map(({ units, notice }) => [
+      units.join(),
+      notice.kind,
+      "plugins" in notice ? notice.plugins : null,
+    ]);
+
+  it("다 보지 못한 켜진 플러그인은 스킬과 플러그인에, 스킬 폴더를 읽지 못한 플러그인은 플러그인에만 걸린다. 꺼 둔 것은 상관없다", () => {
+    const places = (...plugins: string[]) => ({ user: false, projects: [], plugins });
+    const unknown = { compositionKnown: false, hooksUnreadable: true };
+    expect(gaps({ plugins: [plugin("a@m"), plugin("b@m", { mcpUnreadable: true })] })).toEqual([]);
+    expect(gaps({ plugins: [plugin("a@m", { enabled: false, ...unknown }), plugin("b@m", { enabled: false })], unreadableSkillPlaces: places("b@m") })).toEqual([]);
+    expect(gaps({ plugins: [plugin("a@m"), plugin("b@m")], unreadableSkillPlaces: places("b@m") })).toEqual([["A2", "plugins_unread", ["b@m"]]]);
+    expect(gaps({ plugins: [plugin("c@m", unknown), plugin("b@m", { hooksUnreadable: true })], pluginsWithoutInstall: ["a@m"], unreadableSkillPlaces: places("b@m") })).toEqual([["A1,A2", "plugins_unread", ["a@m", "b@m", "c@m"]]]);
+  });
+
+  it("이름을 모르는 스킬은 스킬에만, 깨진 상태 파일은 네 단위에 걸린다. 쓰지 않는 도구의 플러그인과 스킬은 상관없다", () => {
+    const unnamed = { skills: [skill("odd", { nameUnreadable: true })], pluginsWithoutInstall: ["a@m"] };
+    expect(gaps(unnamed, { stateBroken: true })).toEqual([["A1,A2,A3,A4", "state_broken", null], ["A1", "skills_unnamed", null], ["A1,A2", "plugins_unread", ["a@m"]]]);
+    expect(gaps(unnamed, { scored: false })).toEqual([]);
   });
 });
 

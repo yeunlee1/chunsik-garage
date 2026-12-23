@@ -651,13 +651,13 @@ function codexCandidates(tool, servers) {
   }
   return make(tool, "A4", "E6", a4);
 }
+var unseenPlugins = (setup) => [...setup.plugins.filter((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.hooksUnreadable)).map((plugin) => plugin.id), ...setup.pluginsWithoutInstall];
+var unnamedSkills = (setup) => setup.skills.filter((skill) => skill.nameUnreadable || !skill.readable);
 function candidatesOf(tool, skills, servers, day3, self) {
   if (tool.tool === "codex") return codexCandidates(tool, servers);
   if (tool.tool === "gemini") return [];
   const { setup } = tool;
   const enabledPlugins = setup.plugins.filter((plugin) => plugin.enabled);
-  const unknownPlugin = enabledPlugins.some((plugin) => !plugin.compositionKnown) || setup.pluginsWithoutInstall.length > 0;
-  const hooksUnseen = unknownPlugin || enabledPlugins.some((plugin) => plugin.hooksUnreadable);
   const selfPaths = new Set(self.skillRealPaths);
   const selfPlugins = new Set(setup.plugins.filter((plugin) => self.pluginNames.includes(plugin.entryName) || self.pluginNames.includes(plugin.name)).map((plugin) => plugin.id));
   const isSelfBundle = (bundle) => bundle.positions.some(
@@ -665,12 +665,11 @@ function candidatesOf(tool, skills, servers, day3, self) {
   );
   const turnedOffBy = (target) => skills.bundles.filter((bundle) => bundle.positions.some((position) => position.recordNames.includes(target)));
   const confirmed = (bundle) => bundle.verdict === "unused" && bundle.excluded === null;
-  const namesUnknown = setup.skills.some((skill) => skill.nameUnreadable || !skill.readable);
   const a1 = /* @__PURE__ */ new Set();
   const a2 = /* @__PURE__ */ new Set();
   const a3 = /* @__PURE__ */ new Set();
-  if (!hooksUnseen) {
-    if (!namesUnknown) {
+  if (unseenPlugins(setup).length === 0) {
+    if (unnamedSkills(setup).length === 0) {
       for (const bundle of skills.bundles) {
         if (!bundle.enabled || !confirmed(bundle)) continue;
         for (const skill of bundle.positions) {
@@ -680,12 +679,12 @@ function candidatesOf(tool, skills, servers, day3, self) {
         }
       }
     }
-    const uncounted = new Set(setup.unreadableSkillPlaces.plugins);
+    const uncounted2 = new Set(setup.unreadableSkillPlaces.plugins);
     const usageStale2 = (plugin) => setup.claudeJson === "ok" && !plugin.usageUndated && (plugin.usageLastUsedMs === null || msOlderThan(day3, plugin.usageLastUsedMs, RECENT_USE_DAYS));
     for (const plugin of enabledPlugins) {
       const sameId = setup.plugins.filter((other) => other.id === plugin.id);
       if (sameId.length !== 1 || plugin.scopes.length !== 1 || plugin.scopes[0] !== "user") continue;
-      if (!plugin.exists || !plugin.compositionKnown || plugin.managedFixed || plugin.mcpUnreadable || uncounted.has(plugin.id)) continue;
+      if (!plugin.exists || !plugin.compositionKnown || plugin.managedFixed || plugin.mcpUnreadable || uncounted2.has(plugin.id)) continue;
       if (self.pluginNames.includes(plugin.entryName) || self.pluginNames.includes(plugin.name)) continue;
       if (plugin.components.some((component) => component !== "skills") || plugin.unknownEntries.length > 0 || !usageStale2(plugin)) continue;
       if (enabledPlugins.some((other) => other.id !== plugin.id && (other.dependencies === null || other.dependencies.includes(plugin.entryName)))) continue;
@@ -967,21 +966,24 @@ function skillsUnread(tool) {
   const places = setup.unreadableSkillPlaces;
   return setup.claudeJson !== "ok" || places.user || places.projects.length > 0 || unread(setup.pluginsFile) || enablementUnread(setup);
 }
-function judgeSkills(tool, context) {
-  if (tool.coverage.skillUsage === "unsupported" || tool.tool === "codex" || tool.tool === "gemini") return { measurement: unmeasured("unsupported", blank(BLANK_INSTALL_EVIDENCE)), bundles: [] };
-  const { setup } = tool;
-  if (skillsUnread(tool)) return { measurement: unmeasured("unreadable", blank(BLANK_INSTALL_EVIDENCE)), bundles: [] };
-  const uncounted = new Set(setup.unreadableSkillPlaces.plugins);
+function bundlePositions(skills) {
   const grouped = /* @__PURE__ */ new Map();
-  for (const skill of [...setup.skills].sort(byPosition)) {
+  for (const skill of [...skills].sort(byPosition)) {
     const key = skill.realPath ?? `\0${skill.installKey}`;
     const positions = grouped.get(key);
     if (positions === void 0) grouped.set(key, [skill]);
     else positions.push(skill);
   }
+  return [...grouped.values()];
+}
+function judgeSkills(tool, context) {
+  if (tool.coverage.skillUsage === "unsupported" || tool.tool === "codex" || tool.tool === "gemini") return { measurement: unmeasured("unsupported", blank(BLANK_INSTALL_EVIDENCE)), bundles: [] };
+  const { setup } = tool;
+  if (skillsUnread(tool)) return { measurement: unmeasured("unreadable", blank(BLANK_INSTALL_EVIDENCE)), bundles: [] };
+  const uncounted2 = new Set(setup.unreadableSkillPlaces.plugins);
   const bundles = [];
-  for (const positions of grouped.values()) {
-    const fromUnreadPlugin = positions.some((skill) => skill.pluginId !== null && uncounted.has(skill.pluginId));
+  for (const positions of bundlePositions(setup.skills)) {
+    const fromUnreadPlugin = positions.some((skill) => skill.pluginId !== null && uncounted2.has(skill.pluginId));
     const excluded = fromUnreadPlugin ? "plugin_unread" : positions.some((skill) => skill.hookProvided) ? "hook_provided" : null;
     const verdicts = positions.map((skill) => skillVerdict(skill, setup.claudeJson, context));
     const verdict = excluded !== null ? "unknown" : verdicts.includes("used") ? "used" : verdicts.every((v) => v === "unused") ? "unused" : "unknown";
@@ -3482,13 +3484,13 @@ function codexSetupNotices(setup, projects) {
     if (whole || targets.length > 0) notices2.push({ kind: "setup_unreadable", tool: "codex", what, targets: sortedUnique(targets) });
   }
   const enabledIds = new Set(setup.plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.id));
-  const uncounted = [
+  const uncounted2 = [
     // 설정으로 켰는데 놓인 곳이나 매니페스트를 읽지 못했거나 Agent Plugins 형식이라 구성을 모르는 것(설계 「5단계 2부 계획 전 결정」 8번)
     ["composition_unknown", setup.plugins.filter((plugin) => plugin.configured && !plugin.compositionKnown).map((plugin) => plugin.id)],
     ["skills_unreadable", setup.unreadableSkillPlaces.plugins.filter((id) => enabledIds.has(id))],
     ["mcp_unreadable", setup.plugins.filter((plugin) => plugin.enabled && plugin.mcpUnreadable).map((plugin) => plugin.id)]
   ];
-  for (const [why, plugins] of uncounted) {
+  for (const [why, plugins] of uncounted2) {
     if (plugins.length > 0) notices2.push({ kind: "plugins_uncounted", tool: "codex", why, plugins: sortedUnique(plugins) });
   }
   notices2.push(...unscoredProblems("codex", setup.problems));
@@ -3545,7 +3547,7 @@ function setupNotices(input, evaluation, run2) {
     }
     const enabled = setup.plugins.filter((plugin) => plugin.enabled);
     const enabledIds = new Set(enabled.map((plugin) => plugin.id));
-    const uncounted = [
+    const uncounted2 = [
       // 놓인 곳이 지금 없는 플러그인도 구성을 모른다. 2부는 이런 플러그인이 켜져 있으면 스킬 끄기와 서버 막기 후보를 막는다
       ["composition_unknown", enabled.filter((plugin) => !plugin.compositionKnown).map((plugin) => plugin.id)],
       ["not_installed", setup.pluginsWithoutInstall],
@@ -3553,7 +3555,7 @@ function setupNotices(input, evaluation, run2) {
       ["mcp_unreadable", enabled.filter((plugin) => plugin.compositionKnown && plugin.mcpUnreadable).map((plugin) => plugin.id)],
       ["hooks_unreadable", enabled.filter((plugin) => plugin.compositionKnown && plugin.hooksUnreadable).map((plugin) => plugin.id)]
     ];
-    for (const [why, plugins] of uncounted) {
+    for (const [why, plugins] of uncounted2) {
       if (plugins.length > 0) notices2.push({ kind: "plugins_uncounted", tool: id, why, plugins: sortedUnique(plugins) });
     }
     notices2.push(...unscoredProblems(id, setup.problems));
@@ -22856,7 +22858,83 @@ async function runImportList(options) {
 
 // src/commands/tune-plan.ts
 import { randomBytes as randomBytes9 } from "node:crypto";
+import { join as join51 } from "node:path";
+
+// src/tune/folders.ts
+import { isAbsolute as isAbsolute8, join as join49 } from "node:path";
+var FOLDERS_FILE = join49(TUNE_DIR, "folders.json");
+async function savedFolders(stateDir2) {
+  const text = await readText(join49(stateDir2, FOLDERS_FILE));
+  if (text === null) return [];
+  try {
+    const value = JSON.parse(text);
+    const folders = isObject5(value) ? value.folders : null;
+    return Array.isArray(folders) && folders.every((path) => typeof path === "string") ? folders : null;
+  } catch {
+    return null;
+  }
+}
+async function rememberFolders(stateDir2, found) {
+  const saved = await savedFolders(stateDir2);
+  if (saved === null || found.every((path) => saved.includes(path))) return;
+  const folders = [.../* @__PURE__ */ new Set([...saved, ...found])].sort();
+  await orBusy(async () => {
+    await mkdir(join49(stateDir2, TUNE_DIR), { recursive: true });
+    await writeDurable(join49(stateDir2, FOLDERS_FILE), `${JSON.stringify({ folders }, null, 2)}
+`);
+  });
+}
+async function knownFolders({ stateDir: stateDir2, env, homedir: homedir2 }) {
+  const saved = await savedFolders(stateDir2);
+  const folders = [...saved ?? []];
+  const missed = saved === null ? [join49(stateDir2, FOLDERS_FILE)] : [];
+  for (const path of new Set([homedir2, claudeHome(env, homedir2)].map((dir) => join49(dir, ".claude.json")))) {
+    const { status, projects } = await readClaudeJson(path);
+    if (unread(status)) missed.push(path);
+    folders.push(...projects.map(({ key }) => key).filter((key) => isAbsolute8(key)));
+  }
+  return { folders: [...new Set(folders)], unread: missed.map((path) => ({ tool: "claude-code", path })) };
+}
+
+// src/tune/unread.ts
 import { join as join50 } from "node:path";
+var at = (status, path) => unread(status) ? [path] : [];
+var rootOf = (projects, normRoot) => projects.find((project) => project.normRoot === normRoot)?.root ?? normRoot;
+function claudeUnread(facts, claudeJson) {
+  const { home, projects, unreadableSkillPlaces: places } = facts;
+  const files = (of) => facts.skills.filter(of).map(({ path }) => join50(path, "SKILL.md"));
+  return {
+    global: [...at(facts.settings.user, join50(home, "settings.json")), ...facts.settings.managedParts.flatMap((part) => at(part.status, part.path))],
+    settings: projects.flatMap(({ root, settingsStatus, localSettingsStatus }) => [...at(settingsStatus, join50(root, ".claude", "settings.json")), ...at(localSettingsStatus, join50(root, ".claude", "settings.local.json"))]),
+    skillDirs: [...places.user ? [join50(home, "skills")] : [], ...places.projects.map((normRoot) => join50(rootOf(projects, normRoot), ".claude", "skills"))],
+    plugins: at(facts.pluginsFile, join50(home, "plugins", "installed_plugins.json")),
+    json: at(facts.claudeJson, claudeJson),
+    servers: projects.flatMap(({ root, mcpJsonStatus }) => at(mcpJsonStatus, join50(root, ".mcp.json"))),
+    skills: files((skill) => skill.scope !== "plugin" && !skill.readable),
+    skillNames: files((skill) => skill.scope !== "plugin" && skill.readable && skill.nameUnreadable),
+    manifests: facts.plugins.flatMap(({ id, installPath, manifest }) => id.endsWith(`@${SKILLS_DIR}`) ? at(manifest, join50(installPath, ".claude-plugin", "plugin.json")) : [])
+  };
+}
+function codexUnread(facts, known6) {
+  const trusted = facts.projects.filter((project) => project.trust === "trusted");
+  return { global: at(facts.config, join50(facts.home, "config.toml")), projects: trusted.flatMap(({ configStatus, normRoot }) => at(configStatus, join50(rootOf(known6, normRoot), ".codex", "config.toml"))) };
+}
+
+// src/tune/impact.ts
+function countEverywhere(items, { facts: { claude, codex } }) {
+  const bundles = bundlePositions(claude.skills).map((positions) => ({ positions }));
+  const servers = { "claude-code": claude.mcpServers, codex: codex.mcpServers };
+  return items.map((item2) => item2.unit === "A2" ? item2 : { ...item2, impact: impactOf(item2, { bundles, servers: servers[item2.unit === "A4" ? "codex" : "claude-code"].map((server) => ({ server })) }) });
+}
+function uncounted(items, { facts: { claude, codex }, claudeJson, unplaced }) {
+  const has = (unit) => items.some((item2) => item2.unit === unit);
+  const { json, settings, servers, skillDirs, skills, skillNames } = claudeUnread(claude, claudeJson);
+  const places = has("A1") || has("A3") ? [...json, ...unplaced.map(({ path }) => path)] : [];
+  if (has("A1")) places.push(...skillDirs, ...skills, ...skillNames);
+  if (has("A3")) places.push(...settings, ...servers);
+  if (has("A4")) places.push(...codexUnread(codex, claude.projects).projects);
+  return [...new Set(places)];
+}
 
 // src/tune/copy.ts
 var TUNE_COPY = {
@@ -22898,8 +22976,12 @@ var TUNE_COPY = {
       plan_unsaved: "The plan could not be written to the state folder ({code}), so it cannot be applied.",
       unfinished_work: "There {count:is|are} {count} unfinished tune {count:run|runs}. The next apply reconciles {count:it|them} with the files first.",
       setup_unread: "{tool}: some setup is missing or could not be read ({paths}), so unused ones may be missing from this plan. Plan again once it can be read.",
+      skills_unnamed: '{tool}: the names of some skills could not be read ({paths}), so unused skills may be missing from this plan. Check that each SKILL.md can be read and its front matter has a plain "name: value" line, then plan again.',
+      plugins_unread: "{tool}: some enabled plugins could not be fully inspected ({plugins}), so unused skills or plugins may be missing from this plan. If this comes up again when you plan again, see the checkup report for why.",
       unjudged: "{tool}: some records could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.",
-      practice_unknown: "Practical exam records could not be told apart from your usual use, so nothing was picked to turn off. Plan again after the exam records are sorted out."
+      state_broken: "The state file is broken ({path}), so this plan was made without the record of watched installs and unused ones may be missing from it. A checkup starts a new state file, and that record builds up again from the start.",
+      practice_unknown: "Practical exam records could not be told apart from your usual use, so nothing was picked to turn off. Plan again after the exam records are sorted out.",
+      impact_unread: "Some records or setup could not be read ({paths}), so more may be turned off together than the numbers above."
     },
     morePaths: "and {count} more"
   },
@@ -22941,8 +23023,12 @@ var TUNE_COPY = {
       plan_unsaved: "\uC0C1\uD0DC \uD3F4\uB354\uC5D0 \uACC4\uD68D\uC744 \uC4F0\uC9C0 \uBABB\uD574({code}) \uC801\uC6A9\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.",
       unfinished_work: "\uB05D\uB098\uC9C0 \uC54A\uC740 \uC815\uBE44 \uC791\uC5C5\uC774 {count}\uAC1C \uC788\uC2B5\uB2C8\uB2E4. \uB2E4\uC74C \uC801\uC6A9 \uB54C \uBA3C\uC800 \uC2E4\uC81C \uD30C\uC77C\uB85C \uB9DE\uCDA5\uB2C8\uB2E4.",
       setup_unread: "{tool}\uC758 \uC14B\uD305 \uAC00\uC6B4\uB370 \uC5C6\uAC70\uB098 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4({paths}) \uC548 \uC4F0\uB294 \uAC83\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC77D\uC744 \uC218 \uC788\uAC8C \uB418\uBA74 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
+      skills_unnamed: "{tool}\uC758 \uC2A4\uD0AC \uAC00\uC6B4\uB370 \uC774\uB984\uC744 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4({paths}) \uC548 \uC4F0\uB294 \uC2A4\uD0AC\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uADF8 SKILL.md\uB97C \uC77D\uC744 \uC218 \uC788\uACE0 \uBA38\uB9AC\uB9D0\uC774 `name: \uC774\uB984` \uAF34\uC778\uC9C0 \uBCF4\uACE0 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
+      plugins_unread: "{tool}\uC5D0\uC11C \uCF1C\uC838 \uC788\uB294 \uD50C\uB7EC\uADF8\uC778 \uAC00\uC6B4\uB370 \uB2E4 \uD655\uC778\uD558\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4({plugins}) \uC548 \uC4F0\uB294 \uC2A4\uD0AC\uC774\uB098 \uD50C\uB7EC\uADF8\uC778\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD574\uB3C4 \uAC19\uC73C\uBA74 \uC810\uAC80 \uACB0\uACFC\uC5D0\uC11C \uAE4C\uB2ED\uC744 \uBCF4\uC138\uC694.",
       unjudged: "{tool}\uC758 \uAE30\uB85D \uAC00\uC6B4\uB370 \uB2E4 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uC548 \uC4F0\uB294 \uAC83\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uBB34\uC5C7\uC778\uC9C0\uB294 \uC810\uAC80 \uACB0\uACFC\uC5D0 \uB098\uC635\uB2C8\uB2E4.",
-      practice_unknown: "\uC2E4\uC804 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uD3C9\uC18C \uC0AC\uC6A9\uC744 \uAC00\uB974\uC9C0 \uBABB\uD574 \uB04C \uAC83\uC744 \uACE0\uB974\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC2DC\uD5D8 \uAE30\uB85D\uC774 \uC815\uB9AC\uB41C \uB4A4 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694."
+      state_broken: "\uC0C1\uD0DC \uD30C\uC77C\uC774 \uAE68\uC838({path}) \uC124\uCE58\uB97C \uC9C0\uCF1C\uBCF8 \uAE30\uB85D \uC5C6\uC774 \uACC4\uD68D\uD588\uC2B5\uB2C8\uB2E4. \uC548 \uC4F0\uB294 \uAC83\uC774 \uC774 \uACC4\uD68D\uC5D0\uC11C \uBE60\uC84C\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC810\uAC80\uD558\uBA74 \uC0C1\uD0DC \uD30C\uC77C\uC744 \uC0C8\uB85C \uC2DC\uC791\uD558\uACE0, \uC9C0\uCF1C\uBCF8 \uAE30\uB85D\uC740 \uCC98\uC74C\uBD80\uD130 \uB2E4\uC2DC \uC313\uC785\uB2C8\uB2E4.",
+      practice_unknown: "\uC2E4\uC804 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uD3C9\uC18C \uC0AC\uC6A9\uC744 \uAC00\uB974\uC9C0 \uBABB\uD574 \uB04C \uAC83\uC744 \uACE0\uB974\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC2DC\uD5D8 \uAE30\uB85D\uC774 \uC815\uB9AC\uB41C \uB4A4 \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
+      impact_unread: "\uC77D\uC9C0 \uBABB\uD55C \uAE30\uB85D\uC774\uB098 \uC14B\uD305\uC774 \uC788\uC5B4({paths}) \uD568\uAED8 \uAEBC\uC9C0\uB294 \uAC83\uC774 \uC704\uC5D0 \uC801\uC740 \uC218\uBCF4\uB2E4 \uB9CE\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4."
     },
     morePaths: "\uC678 {count}\uAC1C"
   }
@@ -23004,7 +23090,14 @@ function tuneNoticeText(notice, lang) {
     case "practice_unknown":
       return lines2[notice.kind];
     case "setup_unread":
-      return fill(lines2.setup_unread, { tool: TOOL_NAMES[notice.tool][lang], paths: pathList(notice.paths, lang) });
+    case "skills_unnamed":
+      return fill(lines2[notice.kind], { tool: TOOL_NAMES[notice.tool][lang], paths: pathList(notice.paths, lang) });
+    case "plugins_unread":
+      return fill(lines2.plugins_unread, { tool: TOOL_NAMES[notice.tool][lang], plugins: pathList(notice.plugins, lang) });
+    case "impact_unread":
+      return fill(lines2.impact_unread, { paths: pathList(notice.paths, lang) });
+    case "state_broken":
+      return fill(lines2.state_broken, { path: notice.path });
     case "unjudged":
       return fill(lines2.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
     case "plan_unsaved":
@@ -23025,7 +23118,7 @@ var WORK_COPY = {
     changedAfterWrite: "Another program wrote a different value right after the undo. Look at the current value and decide yourself.",
     notApplied: {
       "no-longer-candidate": "Not changed because it is no longer a candidate when judged again. Plan again.",
-      "not-judged": "Not changed because some records or setup could not be read now, so whether it is still unused was not checked. Apply it again in a moment.",
+      "not-judged": "Not changed because some records or setup could not be read now, so whether it is still unused was not checked. Apply it again in a moment. If this comes up again, plan again to see why.",
       unreadable: "Not changed because the settings file could not be read now. Try again in a moment.",
       "record-unsaved": "Not changed because the tune-up record could not be saved first. Try again in a moment.",
       "plan-differs": "Not changed because the place or value differs from the plan now. Plan again.",
@@ -23084,7 +23177,7 @@ var WORK_COPY = {
     changedAfterWrite: "\uB418\uB3CC\uB9B0 \uBC14\uB85C \uB4A4\uC5D0 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC774 \uB2E4\uB978 \uAC12\uC744 \uC37C\uC2B5\uB2C8\uB2E4. \uC9C0\uAE08 \uAC12\uC744 \uBCF4\uACE0 \uC9C1\uC811 \uC815\uD558\uC138\uC694.",
     notApplied: {
       "no-longer-candidate": "\uB2E4\uC2DC \uD310\uC815\uD558\uB2C8 \uB354\uB294 \uD6C4\uBCF4\uAC00 \uC544\uB2C8\uC5B4\uC11C \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
-      "not-judged": "\uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD55C \uAE30\uB85D\uC774\uB098 \uC14B\uD305\uC774 \uC788\uC5B4 \uC5EC\uC804\uD788 \uC548 \uC4F0\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uC801\uC6A9\uD558\uC138\uC694.",
+      "not-judged": "\uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD55C \uAE30\uB85D\uC774\uB098 \uC14B\uD305\uC774 \uC788\uC5B4 \uC5EC\uC804\uD788 \uC548 \uC4F0\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uC801\uC6A9\uD558\uACE0, \uADF8\uB798\uB3C4 \uAC19\uC73C\uBA74 \uB2E4\uC2DC \uACC4\uD68D\uD574 \uAE4C\uB2ED\uC744 \uBCF4\uC138\uC694.",
       unreadable: "\uC124\uC815 \uD30C\uC77C\uC744 \uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD558\uC138\uC694.",
       "record-unsaved": "\uC791\uC5C5 \uAE30\uB85D\uC744 \uBA3C\uC800 \uC800\uC7A5\uD558\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uD558\uC138\uC694.",
       "plan-differs": "\uACC4\uD68D\uD55C \uB4A4 \uBC14\uAFC0 \uC790\uB9AC\uB098 \uAC12\uC774 \uB2EC\uB77C\uC838 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
@@ -23176,30 +23269,6 @@ function verifyText(result, lang) {
   return result.stillOn ? copy2.still : copy2.ok;
 }
 
-// src/tune/unread.ts
-import { join as join49 } from "node:path";
-var at = (status, path) => unread(status) ? [path] : [];
-var rootOf = (projects, normRoot) => projects.find((project) => project.normRoot === normRoot)?.root ?? normRoot;
-function claudeUnread(facts, claudeJson) {
-  const { home, projects, unreadableSkillPlaces: places } = facts;
-  const files = (of) => facts.skills.filter(of).map(({ path }) => join49(path, "SKILL.md"));
-  return {
-    global: [...at(facts.settings.user, join49(home, "settings.json")), ...facts.settings.managedParts.flatMap((part) => at(part.status, part.path))],
-    settings: projects.flatMap(({ root, settingsStatus, localSettingsStatus }) => [...at(settingsStatus, join49(root, ".claude", "settings.json")), ...at(localSettingsStatus, join49(root, ".claude", "settings.local.json"))]),
-    skillDirs: [...places.user ? [join49(home, "skills")] : [], ...places.projects.map((normRoot) => join49(rootOf(projects, normRoot), ".claude", "skills"))],
-    plugins: at(facts.pluginsFile, join49(home, "plugins", "installed_plugins.json")),
-    json: at(facts.claudeJson, claudeJson),
-    servers: projects.flatMap(({ root, mcpJsonStatus }) => at(mcpJsonStatus, join49(root, ".mcp.json"))),
-    skills: files((skill) => skill.scope !== "plugin" && !skill.readable),
-    skillNames: files((skill) => skill.scope !== "plugin" && skill.readable && skill.nameUnreadable),
-    manifests: facts.plugins.flatMap(({ id, installPath, manifest }) => id.endsWith(`@${SKILLS_DIR}`) ? at(manifest, join49(installPath, ".claude-plugin", "plugin.json")) : [])
-  };
-}
-function codexUnread(facts, known6) {
-  const trusted = facts.projects.filter((project) => project.trust === "trusted");
-  return { global: at(facts.config, join49(facts.home, "config.toml")), projects: trusted.flatMap(({ configStatus, normRoot }) => at(configStatus, join49(rootOf(known6, normRoot), ".codex", "config.toml"))) };
-}
-
 // src/commands/tune-plan.ts
 var codeOf3 = (error) => error?.code ?? "unknown";
 var RULE_OF = { A1: "E5", A2: "E5", A3: "E6", A4: "E6" };
@@ -23209,22 +23278,23 @@ function unjudged(judged, tool, rule2) {
   const complete = judged.input.tools.find((item2) => item2.tool === tool)?.complete;
   return complete === void 0 || complete[rule2 === "E5" ? "skills" : "mcp"] ? null : "records";
 }
-async function gatherTune(options, knownFolders2) {
+async function gatherTune(options, known6) {
   const opened = await openReadable(options.stateDir);
-  return gatherCheckupInput({
+  const gathered = await gatherCheckupInput({
     env: options.env,
     homedir: options.homedir,
     tmpdir: options.tmpdir,
     platform: options.platform,
     clock: options.clock,
-    cacheDir: options.cache ? join50(options.stateDir, "cache") : null,
+    cacheDir: options.cache ? join51(options.stateDir, "cache") : null,
     rescan: options.rescan,
     state: opened.state,
     self: await selfIdentity(options.entryFile),
     ...options.managedDir === void 0 ? {} : { managedDir: options.managedDir },
     stateDir: options.stateDir,
-    ...knownFolders2 === void 0 ? {} : { knownFolders: knownFolders2 }
+    ...known6 === void 0 ? {} : { knownFolders: known6 }
   });
+  return { ...gathered, stateBroken: opened.broken };
 }
 async function judgeTune(options) {
   const gathered = await gatherTune(options);
@@ -23232,36 +23302,66 @@ async function judgeTune(options) {
   const reads = /* @__PURE__ */ new Map();
   const items = [];
   for (const candidate of gathered.practice.attribution === "clean" ? evaluation.candidates : []) {
-    const input = setupTools(gathered.input.tools).find((tool) => tool.tool === candidate.tool);
+    const input2 = setupTools(gathered.input.tools).find((tool) => tool.tool === candidate.tool);
     const judged = evaluation.tools.find((tool) => tool.tool === candidate.tool);
-    const home = input.setup.home;
+    const home = input2.setup.home;
     const path = targetPath(candidate, home);
     if (!reads.has(path)) reads.set(path, await readTarget(path));
-    const context = { home, bundles: judged.skills, servers: judged.servers, versionOk: versionVerified(candidate.tool, highestMainVersion(input.summaries)) };
+    const context = { home, bundles: judged.skills, servers: judged.servers, versionOk: versionVerified(candidate.tool, highestMainVersion(input2.summaries)) };
     items.push(tuneItem(candidate, context, reads.get(path)));
   }
-  return { items, reads, evaluation, input: gathered.input, facts: gathered.facts, attributionUnknown: gathered.practice.attribution === "unknown", folders: gathered.folders };
+  const { input, facts, folders, unplaced, stateBroken } = gathered;
+  return { items, reads, evaluation, input, facts, attributionUnknown: gathered.practice.attribution === "unknown", stateBroken, folders, unplaced };
 }
-function unreadSetup({ claude, codex }, tool, { env, homedir: homedir2 }) {
-  if (tool === "codex") return Object.values(codexUnread(codex, claude.projects)).flat();
+function gapsOf(judged, { env, homedir: homedir2, stateDir: stateDir2 }) {
+  const { claude, codex } = judged.facts;
   const claudeJson = claudeJsonPath(env, homedir2);
-  return [...Object.values(claudeUnread(claude, claudeJson)).flat(), ...claude.claudeJson === "missing" ? [claudeJson] : []];
+  const { global, settings, skillDirs, plugins, json, servers } = claudeUnread(claude, claudeJson);
+  const setupPaths = {
+    // 도구의 집계가 든 전역 파일은 없는 것도 스킬의 판정을 막는다(설계 11.3)
+    "claude-code": [global, settings, skillDirs, plugins, json, servers, claude.claudeJson === "missing" ? [claudeJson] : []].flat(),
+    codex: Object.values(codexUnread(codex, claude.projects)).flat()
+  };
+  const gaps = [];
+  const add = (units, notice) => void (units.length > 0 && gaps.push({ units, notice }));
+  if (judged.stateBroken) add(["A1", "A2", "A3", "A4"], { kind: "state_broken", path: join51(stateDir2, STATE_FILE) });
+  for (const [tool, units] of [["claude-code", ["A1", "A2", "A3"]], ["codex", ["A4"]]]) {
+    const why = (reason) => units.filter((unit) => unjudged(judged, tool, RULE_OF[unit]) === reason);
+    add(why("setup"), { kind: "setup_unread", tool, paths: setupPaths[tool] });
+    if (tool === "claude-code" && judged.evaluation.tools.some((item2) => item2.tool === tool && item2.scored)) {
+      const unnamed = unnamedSkills(claude).map(({ path }) => join51(path, "SKILL.md"));
+      if (unnamed.length > 0) add(["A1"], { kind: "skills_unnamed", tool, paths: unnamed });
+      const unseen = unseenPlugins(claude);
+      const uncountable = claude.plugins.filter((plugin) => plugin.enabled && claude.unreadableSkillPlaces.plugins.includes(plugin.id)).map((plugin) => plugin.id);
+      const names2 = [.../* @__PURE__ */ new Set([...unseen, ...uncountable])].sort();
+      if (names2.length > 0) add(unseen.length > 0 ? ["A1", "A2"] : ["A2"], { kind: "plugins_unread", tool, plugins: names2 });
+    }
+    add(why("records"), { kind: "unjudged", tool });
+  }
+  return gaps;
+}
+async function everywhere(options, judged) {
+  const known6 = await knownFolders(options);
+  const { env, homedir: homedir2, tmpdir: tmpdir9, platform, managedDir } = options;
+  const input = { env, homedir: homedir2, tmpdir: tmpdir9, platform, cwds: [.../* @__PURE__ */ new Set([...judged.folders, ...known6.folders])].sort(), salt: "" };
+  const claude = await scanClaudeSetup({ ...input, claudeAiNames: [], ...managedDir === void 0 ? {} : { managedDir } });
+  const codex = await scanCodexSetup({ ...input, everyProject: true });
+  return { facts: { claude, codex }, claudeJson: claudeJsonPath(env, homedir2), unplaced: [...known6.unread, ...judged.unplaced] };
 }
 async function runTunePlan(options) {
   const now = options.now ?? Date.now;
   const started = now();
   const judged = await judgeTune({ ...options, cache: options.save });
-  const { items, reads } = judged;
-  const files = [...reads].map(([path, read]) => ({ path, status: read.status, fingerprint: read.status === "ok" ? fingerprintOf(read.bytes) : null, items: items.filter((item2) => item2.file === path).map((item2) => item2.id) }));
+  const notices2 = judged.attributionUnknown ? [{ kind: "practice_unknown" }] : gapsOf(judged, options).map((gap) => gap.notice);
+  let { items } = judged;
+  if (items.length > 0) {
+    const seen = await everywhere(options, judged);
+    items = countEverywhere(items, seen);
+    const paths = uncounted(items, seen);
+    if (paths.length > 0) notices2.push({ kind: "impact_unread", paths });
+  }
+  const files = [...judged.reads].map(([path, read]) => ({ path, status: read.status, fingerprint: read.status === "ok" ? fingerprintOf(read.bytes) : null, items: items.filter((item2) => item2.file === path).map((item2) => item2.id) }));
   const base = { createdAt: new Date(options.clock.nowMs).toISOString(), appVersion: PROGRAM_VERSION, items, files };
-  const notices2 = [];
-  if (judged.attributionUnknown) notices2.push({ kind: "practice_unknown" });
-  else
-    for (const [tool, rules] of [["claude-code", ["E5", "E6"]], ["codex", ["E6"]]]) {
-      const why = rules.map((rule2) => unjudged(judged, tool, rule2));
-      if (why.includes("setup")) notices2.push({ kind: "setup_unread", tool, paths: unreadSetup(judged.facts, tool, options) });
-      if (why.includes("records")) notices2.push({ kind: "unjudged", tool });
-    }
   const pending = (await listWorks(options.stateDir)).filter(unfinished).length;
   if (pending > 0) notices2.push({ kind: "unfinished_work", count: pending });
   let plan = { planId: null, ...base };
@@ -23690,42 +23790,6 @@ async function runFiles(work, io, planned) {
   return notices2;
 }
 
-// src/tune/folders.ts
-import { isAbsolute as isAbsolute8, join as join51 } from "node:path";
-var FOLDERS_FILE = join51(TUNE_DIR, "folders.json");
-async function savedFolders(stateDir2) {
-  const text = await readText(join51(stateDir2, FOLDERS_FILE));
-  if (text === null) return [];
-  try {
-    const value = JSON.parse(text);
-    const folders = isObject5(value) ? value.folders : null;
-    return Array.isArray(folders) && folders.every((path) => typeof path === "string") ? folders : null;
-  } catch {
-    return null;
-  }
-}
-async function rememberFolders(stateDir2, found) {
-  const saved = await savedFolders(stateDir2);
-  if (saved === null || found.every((path) => saved.includes(path))) return;
-  const folders = [.../* @__PURE__ */ new Set([...saved, ...found])].sort();
-  await orBusy(async () => {
-    await mkdir(join51(stateDir2, TUNE_DIR), { recursive: true });
-    await writeDurable(join51(stateDir2, FOLDERS_FILE), `${JSON.stringify({ folders }, null, 2)}
-`);
-  });
-}
-async function knownFolders({ stateDir: stateDir2, env, homedir: homedir2 }) {
-  const saved = await savedFolders(stateDir2);
-  const folders = [...saved ?? []];
-  const missed = saved === null ? [join51(stateDir2, FOLDERS_FILE)] : [];
-  for (const path of new Set([homedir2, claudeHome(env, homedir2)].map((dir) => join51(dir, ".claude.json")))) {
-    const { status, projects } = await readClaudeJson(path);
-    if (unread(status)) missed.push(path);
-    folders.push(...projects.map(({ key }) => key).filter((key) => isAbsolute8(key)));
-  }
-  return { folders: [...new Set(folders)], unread: missed.map((path) => ({ tool: "claude-code", path })) };
-}
-
 // src/tune/still-on.ts
 function look({ unit, target }, { facts, claudeJson, unplaced }) {
   const { claude, codex } = facts;
@@ -23814,6 +23878,7 @@ async function runTuneApply(options) {
     if (unknown.length > 0) throw failure5("item-not-in-plan", `not in the plan: ${unknown.join(", ")}`);
     const judged = await judgeTune({ ...options, cache: true });
     const { items: fresh, attributionUnknown } = judged;
+    const gaps = gapsOf(judged, options);
     const work = newWork(options, "apply", plan.planId, null);
     for (const id of options.itemIds) {
       const planned = plan.items.find((item2) => item2.id === id);
@@ -23822,7 +23887,7 @@ async function runTuneApply(options) {
       let state = "planned";
       let reason = null;
       if (attributionUnknown) [state, reason] = ["rejected", "practice-attribution-unknown"];
-      else if (now === void 0) [state, reason] = ["not_applied", unjudged(judged, planned.tool, RULE_OF[planned.unit]) === null ? "no-longer-candidate" : "not-judged"];
+      else if (now === void 0) [state, reason] = ["not_applied", gaps.some(({ units }) => units.includes(planned.unit)) ? "not-judged" : "no-longer-candidate"];
       else if (now.blocked !== null) [state, reason] = ["rejected", now.blocked];
       else if (now.file !== planned.file || !isDeepStrictEqual4(now.key, planned.key) || !isDeepStrictEqual4(now.next, planned.next)) [state, reason] = ["not_applied", "plan-differs"];
       work.items.push({ id, unit: base.unit, tool: base.tool, target: base.target, file: base.file, key: base.key, before: "current" in base ? { present: true, value: base.current } : { present: false }, after: afterOf(base), state, reason });

@@ -15,7 +15,7 @@ import { PLANS_DIR, planIdOf, type TunePlan } from "../tune/plan.ts";
 import { stillOn, type StillOn } from "../tune/still-on.ts";
 import { ID_PATTERN, isReverted, isUndoable, LOCK_FILE, loadWork, reconcileWorks, saveWork, takeLock, unfinished, workIds, type TuneWork, type WorkFile, type WorkItem } from "../tune/work.ts";
 import { PROGRAM_VERSION } from "../version.ts";
-import { gatherTune, judgeTune, RULE_OF, unjudged, type TunePlanOptions } from "./tune-plan.ts";
+import { gapsOf, gatherTune, judgeTune, type TunePlanOptions } from "./tune-plan.ts";
 
 export type TuneRunOptions = Omit<TunePlanOptions, "save"> & {
   /** 시험이 파일 읽기·쓰기와 끼어듦 자리를 바꿔 끼운다 */
@@ -117,6 +117,7 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
     if (unknown.length > 0) throw failure("item-not-in-plan", `not in the plan: ${unknown.join(", ")}`);
     const judged = await judgeTune({ ...options, cache: true });
     const { items: fresh, attributionUnknown } = judged;
+    const gaps = gapsOf(judged, options);
     const work = newWork(options, "apply", plan.planId, null);
     for (const id of options.itemIds) {
       const planned = plan.items.find((item) => item.id === id)!;
@@ -126,7 +127,7 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
       let state: WorkItem["state"] = "planned";
       let reason: string | null = null;
       if (attributionUnknown) [state, reason] = ["rejected", "practice-attribution-unknown"];
-      else if (now === undefined) [state, reason] = ["not_applied", unjudged(judged, planned.tool, RULE_OF[planned.unit]) === null ? "no-longer-candidate" : "not-judged"];
+      else if (now === undefined) [state, reason] = ["not_applied", gaps.some(({ units }) => units.includes(planned.unit)) ? "not-judged" : "no-longer-candidate"];
       else if (now.blocked !== null) [state, reason] = ["rejected", now.blocked];
       else if (now.file !== planned.file || !isDeepStrictEqual(now.key, planned.key) || !isDeepStrictEqual(now.next, planned.next)) [state, reason] = ["not_applied", "plan-differs"];
       work.items.push({ id, unit: base.unit, tool: base.tool, target: base.target, file: base.file, key: base.key, before: "current" in base ? { present: true, value: base.current } : { present: false }, after: afterOf(base), state, reason });

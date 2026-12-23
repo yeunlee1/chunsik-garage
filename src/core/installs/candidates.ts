@@ -1,6 +1,6 @@
 // 정비 후보를 낸다. A1 스킬 끄기, A2 플러그인 끄기, A3 서버 막기, A4 서버 끄기(Codex)다. 판정만으로 내지 않고 꺼도 되는지를 따로 본다. 적용은 하지 않는다(순수 함수, 설계 16.1, 16.2, 「6단계 1부 계획 전 결정」 3번)
 import type { ToolId } from "../../adapters/types.ts";
-import type { PluginFact } from "../../scan/types.ts";
+import type { ClaudeSetupFacts, PluginFact, SkillFact } from "../../scan/types.ts";
 import type { ToolSetup } from "../metrics/setup.ts";
 import { RECENT_USE_DAYS, msOlderThan, type EvalDay } from "./age.ts";
 import type { ServerJudgement } from "./servers.ts";
@@ -49,6 +49,15 @@ function codexCandidates(tool: ToolSetup, servers: ServerJudgement): Candidate[]
   return make(tool, "A4", "E6", a4);
 }
 
+/**
+ * 켜져 있는데 무엇이 들었는지나 그 훅을 볼 수 없는 플러그인의 ID. 설정에 켜 두었는데 설치 기록에 없는 플러그인도 구성을 모르는 플러그인이다.
+ * 그 훅이 어느 스킬의 경로를 가리키는지 몰라, 하나라도 있으면 스킬이나 플러그인을 끄는 후보를 내지 않는다
+ */
+export const unseenPlugins = (setup: ClaudeSetupFacts): string[] => [...setup.plugins.filter((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.hooksUnreadable)).map((plugin) => plugin.id), ...setup.pluginsWithoutInstall];
+
+/** 이름을 모르는 스킬(SKILL.md를 읽지 못했거나 머리말의 이름을 정할 수 없다). 그 이름이 끄는 이름과 같을 수 있어, 하나라도 있으면 스킬을 끄는 후보를 내지 않는다. 범위와 켜짐을 가리지 않는다 */
+export const unnamedSkills = (setup: ClaudeSetupFacts): SkillFact[] => setup.skills.filter((skill) => skill.nameUnreadable || !skill.readable);
+
 export function candidatesOf(tool: ToolSetup, skills: SkillJudgement, servers: ServerJudgement, day: EvalDay, self: SelfIdentity): Candidate[] {
   // Codex는 서버 끄기만 낸다. 스킬은 사용을 기록하지 않아 안 쓴 것이 확인되지 않고, 플러그인과 플러그인의 서버는 정비하지 않는다(「6단계 계획 전 결정」 4번)
   if (tool.tool === "codex") return codexCandidates(tool, servers);
@@ -56,10 +65,6 @@ export function candidatesOf(tool: ToolSetup, skills: SkillJudgement, servers: S
   if (tool.tool === "gemini") return [];
   const { setup } = tool;
   const enabledPlugins = setup.plugins.filter((plugin) => plugin.enabled);
-  // 설정에 켜 두었는데 설치 기록에 없는 플러그인도 구성을 모르는 플러그인이다
-  const unknownPlugin = enabledPlugins.some((plugin) => !plugin.compositionKnown) || setup.pluginsWithoutInstall.length > 0;
-  // 훅을 볼 수 없는 켜진 플러그인이 있으면 그 훅이 어느 스킬의 경로를 가리키는지 모른다. 스킬을 끄는 후보를 내지 않는다
-  const hooksUnseen = unknownPlugin || enabledPlugins.some((plugin) => plugin.hooksUnreadable);
   const selfPaths = new Set(self.skillRealPaths);
   const selfPlugins = new Set(setup.plugins.filter((plugin) => self.pluginNames.includes(plugin.entryName) || self.pluginNames.includes(plugin.name)).map((plugin) => plugin.id));
   /** 이 도구 자신의 스킬이 든 묶음. 위치 가운데 하나라도 실제 경로, 이름 꼴(폴더 이름과 머리말 이름), 플러그인으로 이 도구의 것이면 그렇다 */
@@ -74,16 +79,14 @@ export function candidatesOf(tool: ToolSetup, skills: SkillJudgement, servers: S
    */
   const turnedOffBy = (target: string): SkillBundle[] => skills.bundles.filter((bundle) => bundle.positions.some((position) => position.recordNames.includes(target)));
   const confirmed = (bundle: SkillBundle): boolean => bundle.verdict === "unused" && bundle.excluded === null;
-  // 머리말의 이름을 모르는 스킬이 있으면 그 이름이 끄는 이름과 같을 수 있다. 같이 꺼지는 것을 다 알 수 없다. 범위와 켜짐을 가리지 않는다
-  const namesUnknown = setup.skills.some((skill) => skill.nameUnreadable || !skill.readable);
 
   const a1 = new Set<string>();
   const a2 = new Set<string>();
   const a3 = new Set<string>();
 
-  if (!hooksUnseen) {
+  if (unseenPlugins(setup).length === 0) {
     // A1. 사용자 범위 위치의 이름으로 끈다. 이름으로 듣는 설정이라 같이 꺼지는 스킬이 모두 안 쓴 것이 확인됨이어야 하고, 그 가운데 이 도구 자신이 없어야 한다
-    if (!namesUnknown) {
+    if (unnamedSkills(setup).length === 0) {
       for (const bundle of skills.bundles) {
         if (!bundle.enabled || !confirmed(bundle)) continue;
         for (const skill of bundle.positions) {

@@ -278,7 +278,8 @@ function nextOf(candidate: Candidate): TuneItem["next"] {
   }
 }
 
-function impactOf(candidate: Candidate, context: ItemContext): TuneImpact {
+/** 이 항목이 함께 끄는 것의 수 */
+export function impactOf(candidate: Pick<Candidate, "unit" | "target">, context: Pick<ItemContext, "bundles" | "servers">): TuneImpact {
   const { target } = candidate;
   switch (candidate.unit) {
     case "A1": {

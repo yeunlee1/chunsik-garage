@@ -44,12 +44,19 @@ export interface TunePlan {
   files: TunePlanFile[];
 }
 
-/** 계획의 실행 알림. 저장하지 않은 계획과 저장하지 못한 계획은 적용할 수 없다. setup_unread(셋팅을 읽지 못함), unjudged(기록을 다 읽지 못함), practice_unknown은 안 쓰는 것을 다 판정하지 못한 것이라, 항목이 없어도 끌 것이 없는 것이 아니다 */
+/**
+ * 계획의 실행 알림. 저장하지 않은 계획과 저장하지 못한 계획은 적용할 수 없다.
+ * setup_unread(셋팅을 읽지 못함), skills_unnamed(이름을 모르는 스킬), plugins_unread(다 보지 못한 플러그인), unjudged(기록을 다 읽지 못함), state_broken(지켜본 기록이 없음), practice_unknown은 안 쓰는 것을 다 판정하지 못한 것이라, 항목이 없어도 끌 것이 없는 것이 아니다.
+ * impact_unread는 함께 꺼지는 것을 다 세지 못한 것이다
+ */
 export type TuneRunNotice =
   | { kind: "not_saved" }
   | { kind: "plan_unsaved"; code: string }
   | { kind: "unfinished_work"; count: number }
-  | { kind: "setup_unread"; tool: ToolId; paths: string[] }
+  | { kind: "setup_unread" | "skills_unnamed"; tool: ToolId; paths: string[] }
+  | { kind: "plugins_unread"; tool: ToolId; plugins: string[] }
+  | { kind: "state_broken"; path: string }
+  | { kind: "impact_unread"; paths: string[] }
   | { kind: "unjudged"; tool: ToolId }
   | { kind: "practice_unknown" };
 

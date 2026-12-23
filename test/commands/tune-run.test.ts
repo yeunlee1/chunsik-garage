@@ -169,7 +169,7 @@ describe("셋팅을 지금 읽지 못할 때", () => {
     const open = await sealed();
     const refused = await runTuneApply({ ...run(), planId, itemIds: [ITEM] });
     expect(refused.work.items.map((item) => [item.state, item.reason])).toEqual([["not_applied", "not-judged"]]);
-    expect(refused.run.text).toEqual({ items: { [ITEM]: "지금 읽지 못한 기록이나 셋팅이 있어 여전히 안 쓰는지 확인하지 못해 바꾸지 않았습니다. 잠시 뒤 다시 적용하세요." }, notices: [] });
+    expect(refused.run.text).toEqual({ items: { [ITEM]: "지금 읽지 못한 기록이나 셋팅이 있어 여전히 안 쓰는지 확인하지 못해 바꾸지 않았습니다. 잠시 뒤 다시 적용하고, 그래도 같으면 다시 계획해 까닭을 보세요." }, notices: [] });
     expect(await readFile(settings, "utf8")).toBe(ORIGINAL);
     await open();
     expect((await runTuneApply({ ...run({ random: () => "000002" }), planId, itemIds: [ITEM] })).work.items[0]!.state).toBe("written");
@@ -742,6 +742,30 @@ describe("스킬과 플러그인을 끈 정비", () => {
     await put(renamed, "---\nname: other\n---\n");
     await put(join(project, "settings.json"), "{}");
     expect(await verify()).toEqual([false, false]);
+  });
+
+  it("계획한 뒤 다 판정하지 못하게 돼 빠진 항목은 더는 후보가 아니라고 하지 않는다. 풀리면 같은 계획으로 적용된다", async () => {
+    const { planId } = await plan();
+    const again = async (...itemIds: string[]) => (await runTuneApply({ ...run({ ...at(LATER), random }), planId: planId!, itemIds })).work.items.map((item) => item.reason ?? item.state);
+    const manifest = join(skills(), "pack", ".claude-plugin", "plugin.json");
+    // 구성을 모르는 플러그인은 스킬과 플러그인에 걸리고, 서버와는 상관없다
+    await put(manifest, "{");
+    expect(await again(SKILL, PLUGIN)).toEqual(["not-judged", "not-judged"]);
+    await put(manifest, '{"name":"pack"}');
+    // 이름을 모르는 스킬은 플러그인과 상관없다. 그 사이 쓴 플러그인은 더는 후보가 아니다
+    await put(join(skills(), "odd", "SKILL.md"), "---\nname: >\n  odd\n---\n");
+    const used = { type: "tool_use", id: "t1", name: "Skill", input: { skill: "pack:tidy" } };
+    const time = "2040-11-11T02:00:00Z";
+    await record(join(home, ".claude", "projects", "p-proj", "s10.jsonl"), `${[user({ at: time, content: "정리해 줘", origin: "human", extra: { cwd: folders()[0] } }), assistant({ id: "a-10", at: time, cwd: folders()[0], usage: { input: 10, output: 5 }, content: [used] })].join("\n")}\n`, LATER - DAY);
+    expect(await again(SKILL, PLUGIN)).toEqual(["not-judged", "no-longer-candidate"]);
+    await rm(join(skills(), "odd"), { recursive: true });
+    // 상태 파일이 깨지면 네 단위 모두 지켜본 기록이 없다
+    const state = join(stateDir, "state.json");
+    const text = await readFile(state, "utf8");
+    await put(state, "{");
+    expect(await again(SKILL, ITEM)).toEqual(["not-judged", "not-judged"]);
+    await put(state, text);
+    expect(await again(SKILL, ITEM)).toEqual(["written", "written"]);
   });
 
   it("항목마다 다른 까닭을 도구 하나의 알림으로 묶고, 겹치는 경로는 한 번만 적는다", async () => {

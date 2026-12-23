@@ -20,7 +20,7 @@ interface TuneCopy {
   /** 직접 고치는 법. 바꾸는 법은 계획에 적혀 있지만, 되돌리기에서 그대로 하라고 하면 다시 끄라는 말이 된다 */
   byHand: { apply: string; unreadable: string; undo: string };
   notices: Record<TuneRunNotice["kind"], string>;
-  /** 읽지 못한 파일과 폴더의 경로를 앞의 몇 개만 적고 나머지를 세는 말 */
+  /** 읽지 못한 것의 경로나 이름을 앞의 몇 개만 적고 나머지를 세는 말 */
   morePaths: string;
 }
 
@@ -63,8 +63,12 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       plan_unsaved: "The plan could not be written to the state folder ({code}), so it cannot be applied.",
       unfinished_work: "There {count:is|are} {count} unfinished tune {count:run|runs}. The next apply reconciles {count:it|them} with the files first.",
       setup_unread: "{tool}: some setup is missing or could not be read ({paths}), so unused ones may be missing from this plan. Plan again once it can be read.",
+      skills_unnamed: '{tool}: the names of some skills could not be read ({paths}), so unused skills may be missing from this plan. Check that each SKILL.md can be read and its front matter has a plain "name: value" line, then plan again.',
+      plugins_unread: "{tool}: some enabled plugins could not be fully inspected ({plugins}), so unused skills or plugins may be missing from this plan. If this comes up again when you plan again, see the checkup report for why.",
       unjudged: "{tool}: some records could not be read in full, so unused ones may be missing from this plan. The checkup report shows what was not read.",
+      state_broken: "The state file is broken ({path}), so this plan was made without the record of watched installs and unused ones may be missing from it. A checkup starts a new state file, and that record builds up again from the start.",
       practice_unknown: "Practical exam records could not be told apart from your usual use, so nothing was picked to turn off. Plan again after the exam records are sorted out.",
+      impact_unread: "Some records or setup could not be read ({paths}), so more may be turned off together than the numbers above.",
     },
     morePaths: "and {count} more",
   },
@@ -106,8 +110,12 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       plan_unsaved: "상태 폴더에 계획을 쓰지 못해({code}) 적용할 수 없습니다.",
       unfinished_work: "끝나지 않은 정비 작업이 {count}개 있습니다. 다음 적용 때 먼저 실제 파일로 맞춥니다.",
       setup_unread: "{tool}의 셋팅 가운데 없거나 읽지 못한 것이 있어({paths}) 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 읽을 수 있게 되면 다시 계획하세요.",
+      skills_unnamed: "{tool}의 스킬 가운데 이름을 읽지 못한 것이 있어({paths}) 안 쓰는 스킬이 이 계획에서 빠졌을 수 있습니다. 그 SKILL.md를 읽을 수 있고 머리말이 `name: 이름` 꼴인지 보고 다시 계획하세요.",
+      plugins_unread: "{tool}에서 켜져 있는 플러그인 가운데 다 확인하지 못한 것이 있어({plugins}) 안 쓰는 스킬이나 플러그인이 이 계획에서 빠졌을 수 있습니다. 다시 계획해도 같으면 점검 결과에서 까닭을 보세요.",
       unjudged: "{tool}의 기록 가운데 다 읽지 못한 것이 있어 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 무엇인지는 점검 결과에 나옵니다.",
+      state_broken: "상태 파일이 깨져({path}) 설치를 지켜본 기록 없이 계획했습니다. 안 쓰는 것이 이 계획에서 빠졌을 수 있습니다. 점검하면 상태 파일을 새로 시작하고, 지켜본 기록은 처음부터 다시 쌓입니다.",
       practice_unknown: "실전 시험 기록과 평소 사용을 가르지 못해 끌 것을 고르지 않았습니다. 시험 기록이 정리된 뒤 다시 계획하세요.",
+      impact_unread: "읽지 못한 기록이나 셋팅이 있어({paths}) 함께 꺼지는 것이 위에 적은 수보다 많을 수 있습니다.",
     },
     morePaths: "외 {count}개",
   },
@@ -195,7 +203,14 @@ export function tuneNoticeText(notice: TuneRunNotice, lang: Lang): string {
     case "practice_unknown":
       return lines[notice.kind];
     case "setup_unread":
-      return fill(lines.setup_unread, { tool: TOOL_NAMES[notice.tool][lang], paths: pathList(notice.paths, lang) });
+    case "skills_unnamed":
+      return fill(lines[notice.kind], { tool: TOOL_NAMES[notice.tool][lang], paths: pathList(notice.paths, lang) });
+    case "plugins_unread":
+      return fill(lines.plugins_unread, { tool: TOOL_NAMES[notice.tool][lang], plugins: pathList(notice.plugins, lang) });
+    case "impact_unread":
+      return fill(lines.impact_unread, { paths: pathList(notice.paths, lang) });
+    case "state_broken":
+      return fill(lines.state_broken, { path: notice.path });
     case "unjudged":
       return fill(lines.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
     case "plan_unsaved":
@@ -254,7 +269,7 @@ export const WORK_COPY: Texts<WorkCopy> = {
     changedAfterWrite: "Another program wrote a different value right after the undo. Look at the current value and decide yourself.",
     notApplied: {
       "no-longer-candidate": "Not changed because it is no longer a candidate when judged again. Plan again.",
-      "not-judged": "Not changed because some records or setup could not be read now, so whether it is still unused was not checked. Apply it again in a moment.",
+      "not-judged": "Not changed because some records or setup could not be read now, so whether it is still unused was not checked. Apply it again in a moment. If this comes up again, plan again to see why.",
       unreadable: "Not changed because the settings file could not be read now. Try again in a moment.",
       "record-unsaved": "Not changed because the tune-up record could not be saved first. Try again in a moment.",
       "plan-differs": "Not changed because the place or value differs from the plan now. Plan again.",
@@ -313,7 +328,7 @@ export const WORK_COPY: Texts<WorkCopy> = {
     changedAfterWrite: "되돌린 바로 뒤에 다른 프로그램이 다른 값을 썼습니다. 지금 값을 보고 직접 정하세요.",
     notApplied: {
       "no-longer-candidate": "다시 판정하니 더는 후보가 아니어서 바꾸지 않았습니다. 다시 계획하세요.",
-      "not-judged": "지금 읽지 못한 기록이나 셋팅이 있어 여전히 안 쓰는지 확인하지 못해 바꾸지 않았습니다. 잠시 뒤 다시 적용하세요.",
+      "not-judged": "지금 읽지 못한 기록이나 셋팅이 있어 여전히 안 쓰는지 확인하지 못해 바꾸지 않았습니다. 잠시 뒤 다시 적용하고, 그래도 같으면 다시 계획해 까닭을 보세요.",
       unreadable: "설정 파일을 지금 읽지 못해 바꾸지 않았습니다. 잠시 뒤 다시 하세요.",
       "record-unsaved": "작업 기록을 먼저 저장하지 못해 바꾸지 않았습니다. 잠시 뒤 다시 하세요.",
       "plan-differs": "계획한 뒤 바꿀 자리나 값이 달라져 바꾸지 않았습니다. 다시 계획하세요.",

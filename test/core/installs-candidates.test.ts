@@ -121,6 +121,7 @@ describe("A1 스킬 끄기", () => {
   });
   it.each([
     ["구성을 모르는 플러그인", { plugins: [plugin("x@m", { compositionKnown: false, hooksUnreadable: true, mcpUnreadable: true })] }],
+    ["구성만 모른다고 적힌 플러그인", { plugins: [plugin("x@m", { compositionKnown: false })] }],
     ["훅 정의를 읽지 못한 플러그인", { plugins: [plugin("x@m", { hooksUnreadable: true })] }],
     ["설정에 켜 두었는데 설치 기록에 없는 플러그인", { pluginsWithoutInstall: ["ghost@m"] }],
   ] as [string, Partial<ClaudeSetupFacts>][])("훅을 볼 수 없는 켜진 플러그인이 있으면 스킬을 끄는 후보를 내지 않는다. 판정은 그대로다: %s", (_name, setup) => {

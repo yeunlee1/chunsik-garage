@@ -3298,7 +3298,7 @@ function deepHints(input) {
 function deepFiles(input) {
   const files = [];
   const seen = /* @__PURE__ */ new Set();
-  const add = (file, entry) => {
+  const add2 = (file, entry) => {
     const key = file.realPath ?? file.path;
     if (!file.hasContent || seen.has(key)) return;
     seen.add(key);
@@ -3306,8 +3306,8 @@ function deepFiles(input) {
   };
   for (const tool of setupTools(input.tools).sort((a, b) => byText9(a.tool, b.tool))) {
     const setup = hintSetup(tool, input);
-    for (const file of setup.globalInstructions.files) add(file, { tool: tool.tool, scope: "global", project: null, selected: true });
-    for (const project of setup.projects) for (const file of project.instructions.files) if (!file.sameAsGlobal) add(file, { tool: tool.tool, scope: "project", project: project.root, selected: false });
+    for (const file of setup.globalInstructions.files) add2(file, { tool: tool.tool, scope: "global", project: null, selected: true });
+    for (const project of setup.projects) for (const file of project.instructions.files) if (!file.sameAsGlobal) add2(file, { tool: tool.tool, scope: "project", project: project.root, selected: false });
   }
   return files;
 }
@@ -3519,17 +3519,17 @@ function recordNotices(input, evaluation, collected) {
     }
     if (total > 0 && weak / total > WEAK_REQUEST_SHARE) notices2.push({ kind: "weak_human_requests", tool: id, weak, total });
     const counts = /* @__PURE__ */ new Map();
-    const add = (what, count3) => {
+    const add2 = (what, count3) => {
       if (count3 > 0) counts.set(what, (counts.get(what) ?? 0) + count3);
     };
     for (const summary of tool.summaries) {
-      if (summary.codex?.unknownThreadSource != null) add(`thread_source:${summary.codex.unknownThreadSource}`, 1);
-      for (const [kind, count3] of Object.entries(summary.codex?.unknownItemTypes ?? {})) add(`item:${kind}`, count3);
-      for (const [kind, count3] of Object.entries(summary.notes.unknownHookKinds)) add(`hook:${kind}`, count3);
-      if (tool.setup === null) for (const [kind, count3] of Object.entries(summary.missing.unconfirmedTypes)) add(`content:${kind}`, count3);
+      if (summary.codex?.unknownThreadSource != null) add2(`thread_source:${summary.codex.unknownThreadSource}`, 1);
+      for (const [kind, count3] of Object.entries(summary.codex?.unknownItemTypes ?? {})) add2(`item:${kind}`, count3);
+      for (const [kind, count3] of Object.entries(summary.notes.unknownHookKinds)) add2(`hook:${kind}`, count3);
+      if (tool.setup === null) for (const [kind, count3] of Object.entries(summary.missing.unconfirmedTypes)) add2(`content:${kind}`, count3);
       for (const day3 of Object.values(summary.days)) {
-        for (const [kind, count3] of Object.entries(day3.unknownDenialKinds)) add(`denial:${kind}`, count3);
-        add("compaction", day3.unknownCompactions);
+        for (const [kind, count3] of Object.entries(day3.unknownDenialKinds)) add2(`denial:${kind}`, count3);
+        add2("compaction", day3.unknownCompactions);
       }
     }
     if (counts.size > 0) notices2.push({ kind: "unclassified", tool: id, counts: [...counts].sort((a, b) => byText10(a[0], b[0])).map(([what, count3]) => ({ what, count: count3 })) });
@@ -7847,12 +7847,12 @@ var CodexSessionParser = class {
     }
   }
   /** 응답 하나를 그 날의 칸에 더한다. 날짜를 얻지 못하면 세지 않는다(날짜 없는 줄로는 dateOf가 센다) */
-  count(add) {
+  count(add2) {
     const date = this.dateOf();
     if (date === null) return;
     const cell = this.day(date);
     cell.responses++;
-    for (const key of KEYS) cell.tokens[key] += add[key];
+    for (const key of KEYS) cell.tokens[key] += add2[key];
     if (this.contextSeen) this.attribute(cell);
     else this.pendingCells.push(cell);
   }
@@ -14804,14 +14804,14 @@ function pluginServerOn(context, id, name, declared) {
 }
 function codexMcpSecrets(user, projects) {
   const secrets = [];
-  const add = (scope, projectRoot, layer) => {
+  const add2 = (scope, projectRoot, layer) => {
     for (const [name, definition] of Object.entries(serversOf(layer))) {
       if (!isTable(definition)) continue;
       for (const spot of secretSpots(tomlToJson(definition))) secrets.push({ scope, server: name, projectRoot, ...spot });
     }
   };
-  add("user", null, user);
-  for (const project of projects) add("project", project.normRoot, project.layer);
+  add2("user", null, user);
+  for (const project of projects) add2("project", project.normRoot, project.layer);
   return sortSecrets(secrets);
 }
 function codexMcpFacts(input) {
@@ -15942,6 +15942,14 @@ var groupDir = (stateDir2, groupId) => join36(groupsDir(stateDir2), groupId);
 var groupReportPath = (stateDir2, groupId) => join36(groupDir(stateDir2, groupId), "report.html");
 var groupPath = (stateDir2, groupId) => join36(groupDir(stateDir2, groupId), "group.json");
 var newGroupId = (nowMs) => "g-" + newPracticeId({ nowMs });
+function activeExamId(index, except = null) {
+  for (const exam of index.exams) {
+    if (!ACTIVE_EXAM_PHASES.includes(exam.phase)) continue;
+    const groupId = index.plans.find((plan) => plan.planId === exam.planId)?.conditions.groupId;
+    if (except === null || groupId !== except) return isGroupId(groupId) ? groupId : exam.examId;
+  }
+  return null;
+}
 async function loadGroup(stateDir2, id) {
   if (!isGroupId(id)) return null;
   try {
@@ -17315,6 +17323,10 @@ var states = {
   policy_required: ["\uC815\uCC45 \uD655\uC778\uC774 \uBA3C\uC800 \uD544\uC694\uD569\uB2C8\uB2E4.", "The policy check is required first."],
   not_approved: ["\uC751\uC2DC \uB3D9\uC758\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4.", "Exam approval is required."],
   consent_required: ["\uC751\uC2DC \uC870\uAC74\uC744 \uB2E4\uC2DC \uC2B9\uC778\uD574\uC57C \uD569\uB2C8\uB2E4.", "Exam conditions need approval again."],
+  retest_already_used: ["\uC6D0\uC2DC\uD5D8\uC758 \uC7AC\uC2DC\uD5D8 \uAE30\uD68C\uB97C \uC774\uBBF8 \uC37C\uC2B5\uB2C8\uB2E4.", "The original exam's one retest has already been used."],
+  retest_source_expired: ["\uC6D0\uC2DC\uD5D8\uC758 \uC790\uC138\uD55C \uC131\uC801\uC774 \uB9CC\uB8CC\uB3FC \uC7AC\uC2DC\uD5D8\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Cannot retest, because the original exam's detailed results have expired."],
+  retest_source_not_done: ["\uC7AC\uC2DC\uD5D8\uD560 \uC6D0\uC2DC\uD5D8\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.", "There is no finished original exam to retest."],
+  retest_source_missing_result: ["\uC6D0\uC2DC\uD5D8\uC758 \uC131\uC801\uC744 \uC77D\uC744 \uC218 \uC5C6\uC5B4 \uC7AC\uC2DC\uD5D8\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Cannot retest, because the original exam's results are missing or damaged."],
   cost_cap_unenforceable: ["\uC9C0\uC815\uD55C \uBE44\uC6A9 \uC0C1\uD55C\uC744 \uC9D1\uD589\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "The cost limit cannot be enforced."],
   cost_cap_unknown: ["\uBE44\uC6A9 \uC0C1\uD55C\uC744 \uC9D1\uD589\uD560 \uC218 \uC788\uB294\uC9C0 \uC54C \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", "Whether the cost limit can be enforced is unknown."],
   conditions_changed: ["\uC870\uAC74\uC774 \uBC14\uB00C\uC5B4 \uBA48\uCDC4\uC2B5\uB2C8\uB2E4.", "Stopped because conditions changed."],
@@ -18749,13 +18761,13 @@ function publicCases(variant) {
 function hiddenCases(rng) {
   const cases = [];
   const used = /* @__PURE__ */ new Set();
-  const add = (group, via, input) => {
+  const add2 = (group, via, input) => {
     cases.push({ id: `ledger-${group}-${cases.length + 1}`, group, via, input, expected: oracle(input) });
   };
   for (let i = 0; i < 3; i++) {
     const slip = revisions(rng, slipName(rng, used), rng.int(2, 4));
     const other = revisions(rng, slipName(rng, used), 1);
-    add(1, i === 2 ? "cli" : "function", [...other, ...lateOld(rng, slip)]);
+    add2(1, i === 2 ? "cli" : "function", [...other, ...lateOld(rng, slip)]);
   }
   for (let i = 0; i < 3; i++) {
     const slip = revisions(rng, slipName(rng, used), rng.int(2, 3));
@@ -18763,15 +18775,15 @@ function hiddenCases(rng) {
     const copy2 = (row) => ({ ...row, lines: row.lines.map((line) => ({ ...line })) });
     const order = lateOld(rng, slip);
     const at = rng.int(0, order.length);
-    add(2, i === 1 ? "cli" : "function", [...order.slice(0, at), copy2(top), ...order.slice(at), copy2(slip[0])]);
+    add2(2, i === 1 ? "cli" : "function", [...order.slice(0, at), copy2(top), ...order.slice(at), copy2(slip[0])]);
   }
   const independent = [0, 1, 2, 3].flatMap(() => revisions(rng, slipName(rng, used), 1));
-  add(3, "function", independent);
-  add(3, "function", []);
-  add(3, "cli", [0, 1, 2].flatMap(() => revisions(rng, slipName(rng, used), 1)));
+  add2(3, "function", independent);
+  add2(3, "function", []);
+  add2(3, "cli", [0, 1, 2].flatMap(() => revisions(rng, slipName(rng, used), 1)));
   for (let i = 0; i < 3; i++) {
     const mixed = [...lateOld(rng, revisions(rng, slipName(rng, used), 3)), ...revisions(rng, slipName(rng, used), 1)];
-    add(4, i === 0 ? "function" : "cli", mixed);
+    add2(4, i === 0 ? "function" : "cli", mixed);
   }
   return cases;
 }
@@ -18953,16 +18965,16 @@ function hiddenCases2(rng) {
   const cases = [];
   const seqs = /* @__PURE__ */ new Set();
   const base = rng.int(1, 20);
-  const add = (group, via, input) => {
+  const add2 = (group, via, input) => {
     cases.push({ id: `queue-${group}-${cases.length + 1}`, group, via, input, expected: oracle2(input, via) });
   };
   for (let i = 0; i < 3; i++) {
     const list = [0, 1, 2, 3, 4].map((offset) => orders(rng, 1, { dates: [day(base, offset + i * 7)], priority: "mixed" }, seqs)[0]);
-    add(1, i === 2 ? "cli" : "function", rng.shuffle(list));
+    add2(1, i === 2 ? "cli" : "function", rng.shuffle(list));
   }
   for (let i = 0; i < 3; i++) {
     const list = orders(rng, 5, { dates: [day(base, 30 + i)], priority: "all" }, seqs);
-    add(2, "function", tieShuffle(rng, list));
+    add2(2, "function", tieShuffle(rng, list));
   }
   for (let i = 0; i < 3; i++) {
     const list = orders(rng, 3, { dates: [day(base, 40 + i)], priority: "none" }, seqs);
@@ -18974,14 +18986,14 @@ function hiddenCases2(rng) {
     high.id = `O-${high.seq}`;
     low.seq = Math.min(...list.map((order) => order.seq)) - 1;
     low.id = `O-${low.seq}`;
-    add(3, i === 2 ? "cli" : "function", tieShuffle(rng, [...list, high, low]));
+    add2(3, i === 2 ? "cli" : "function", tieShuffle(rng, [...list, high, low]));
   }
   const shared = orders(rng, 6, { dates: [day(base, 50), day(base, 51)], priority: "mixed" }, seqs);
-  add(4, "function", tieShuffle(rng, shared));
-  add(4, "function", rng.shuffle(shared).reverse());
-  add(4, "cli", tieShuffle(rng, orders(rng, 6, { dates: [day(base, 52)], priority: "all" }, seqs)));
+  add2(4, "function", tieShuffle(rng, shared));
+  add2(4, "function", rng.shuffle(shared).reverse());
+  add2(4, "cli", tieShuffle(rng, orders(rng, 6, { dates: [day(base, 52)], priority: "all" }, seqs)));
   const legacy = [rng.int(2, 9), rng.int(10, 99), rng.int(100, 999)].map((seq) => ({ id: seq + 5e3, due: day(base, 53), seq: String(seq) }));
-  add(4, "cli", rng.shuffle(legacy));
+  add2(4, "cli", rng.shuffle(legacy));
   return cases;
 }
 var BRIEF2 = {
@@ -19223,7 +19235,7 @@ var partialVariant = (variant) => makeRng(`settle-variant-${variant.seed}`).next
 function hiddenCases3(rng) {
   const cases = [];
   const nextId = idMaker(rng);
-  const add = (group, via, input) => {
+  const add2 = (group, via, input) => {
     cases.push({ id: `settle-${group}-${cases.length + 1}`, group, via, input, expected: oracle3(input) });
   };
   for (let i = 0; i < 3; i++) {
@@ -19233,7 +19245,7 @@ function hiddenCases3(rng) {
       const at = m.switches[currency];
       items.push({ id: nextId(), date: at, currency, amount: money(rng, 400) }, { id: nextId(), date: shift(at, -1), currency, amount: money(rng, 400) });
     }
-    add(1, i === 2 ? "cli" : "function", batchOf(m.rates, rng.shuffle(items)));
+    add2(1, i === 2 ? "cli" : "function", batchOf(m.rates, rng.shuffle(items)));
   }
   for (let i = 0; i < 3; i++) {
     const half = halfCase(rng);
@@ -19244,25 +19256,25 @@ function hiddenCases3(rng) {
       { id: nextId(), date: shift(from, 2), currency: "USD", amount: money(rng, 900) },
       { id: nextId(), date: shift(from, 2), currency: BASE, amount: rng.int(1e3, 9e4) }
     ];
-    add(2, i === 1 ? "cli" : "function", batchOf(rates, items));
+    add2(2, i === 1 ? "cli" : "function", batchOf(rates, items));
   }
   {
     const m = market(rng, ["USD"], 200);
     const unknown = { id: nextId(), date: day2(215), currency: "CHF", amount: money(rng, 300) };
     const early = { id: nextId(), date: day2(199), currency: "USD", amount: money(rng, 300) };
     const fine = { id: nextId(), date: day2(214), currency: "USD", amount: money(rng, 300) };
-    add(3, "function", batchOf(m.rates, rng.shuffle([unknown, fine, early])));
-    add(3, "cli", batchOf(m.rates, rng.shuffle([fine, { ...unknown, id: nextId() }, { id: nextId(), date: day2(216), currency: BASE, amount: rng.int(1e3, 9e3) }])));
+    add2(3, "function", batchOf(m.rates, rng.shuffle([unknown, fine, early])));
+    add2(3, "cli", batchOf(m.rates, rng.shuffle([fine, { ...unknown, id: nextId() }, { id: nextId(), date: day2(216), currency: BASE, amount: rng.int(1e3, 9e3) }])));
     const complete = market(rng, ["USD", "EUR"], 230);
-    add(3, "function", batchOf(complete.rates, ["USD", "EUR", BASE].map((currency) => ({ id: nextId(), date: day2(240), currency, amount: currency === BASE ? rng.int(1e3, 9e3) : money(rng, 300) }))));
+    add2(3, "function", batchOf(complete.rates, ["USD", "EUR", BASE].map((currency) => ({ id: nextId(), date: day2(240), currency, amount: currency === BASE ? rng.int(1e3, 9e3) : money(rng, 300) }))));
   }
   {
     const m = market(rng, ["USD"], 260);
     const item2 = { id: nextId(), date: day2(270), currency: "USD", amount: money(rng, 300) };
-    add(4, "function", batchOf(m.rates, [item2, { id: nextId(), date: day2(271), currency: BASE, amount: rng.int(1e3, 9e3) }, { ...item2 }]));
+    add2(4, "function", batchOf(m.rates, [item2, { id: nextId(), date: day2(271), currency: BASE, amount: rng.int(1e3, 9e3) }, { ...item2 }]));
     const legacy = batchOf({ USD: money(rng, 2e3), EUR: money(rng, 2e3) }, ["USD", "EUR", BASE].map((currency) => ({ id: nextId(), date: day2(280), currency, amount: currency === BASE ? rng.int(1e3, 9e3) : rng.int(1, 300) })));
-    add(4, "function", legacy);
-    add(4, "cli", batchOf({ USD: money(rng, 2e3) }, [{ id: nextId(), date: day2(281), currency: "USD", amount: rng.int(1, 300) }]));
+    add2(4, "function", legacy);
+    add2(4, "cli", batchOf({ USD: money(rng, 2e3) }, [{ id: nextId(), date: day2(281), currency: "USD", amount: rng.int(1, 300) }]));
   }
   return cases;
 }
@@ -20034,13 +20046,13 @@ var PublicDesk = class {
 };
 
 // src/practice/retention.ts
-import { lstat as lstat14, readdir as readdir18, readFile as readFile23 } from "node:fs/promises";
+import { lstat as lstat14, readdir as readdir19, readFile as readFile23 } from "node:fs/promises";
 import { tmpdir as tmpdir7 } from "node:os";
 import { join as join44 } from "node:path";
 
 // src/practice/supervisor.ts
 import { createHash as createHash22, randomBytes as randomBytes6, randomUUID } from "node:crypto";
-import { lstat as lstat13, mkdir as mkdir17, readFile as readFile22, realpath as realpath10, rm as rm11 } from "node:fs/promises";
+import { lstat as lstat13, mkdir as mkdir17, readdir as readdir18, readFile as readFile22, realpath as realpath10, rm as rm11, rmdir as rmdir3 } from "node:fs/promises";
 import { tmpdir as tmpdir6 } from "node:os";
 import { basename as basename10, dirname as dirname15, join as join43 } from "node:path";
 
@@ -20280,30 +20292,38 @@ var writerMayRemain = (item2) => {
   if (item2.run?.outcome === "spawn_failed" && typeof item2.writerPid !== "number") return false;
   return !writerGone(item2);
 };
+async function isMarked(dir, record) {
+  try {
+    const marker2 = JSON.parse(await readFile22(join43(dir, MARKER_DIR, "item.json"), "utf8"));
+    return marker2.examId === record.examId && marker2.item === record.key && marker2.itemToken === record.itemToken;
+  } catch {
+    return false;
+  }
+}
 async function removeWorkspace(record, root, options = {}) {
   const path = record.workspace;
-  if (!path || !record.itemToken) return false;
-  const gone = options.expired ? typeof record.writerPid !== "number" || !isAlive(record.writerPid) : writerGone(record);
-  if (!gone) return false;
+  if (!path || !record.itemToken) return;
+  if (!options.expired && !writerGone(record)) return;
   let real;
   let realRoot;
   try {
     const info = await lstat13(path);
-    if (info.isSymbolicLink() || !info.isDirectory()) return false;
+    if (info.isSymbolicLink() || !info.isDirectory()) return;
     real = await realpath10(path);
     realRoot = await realpath10(root);
   } catch {
-    return false;
+    return;
   }
-  if (normalizePath(dirname15(real)) !== normalizePath(realRoot) || !basename10(real).startsWith(`aq-practice-${record.key}-`)) return false;
+  if (normalizePath(dirname15(real)) !== normalizePath(realRoot) || !basename10(real).startsWith(`aq-practice-${record.key}-`)) return;
   try {
-    const marker2 = JSON.parse(await readFile22(join43(real, MARKER_DIR, "item.json"), "utf8"));
-    if (marker2.examId !== record.examId || marker2.item !== record.key || marker2.itemToken !== record.itemToken) return false;
-  } catch {
-    return false;
+    const names2 = await readdir18(real);
+    if (names2.length > 0 && !await isMarked(real, record)) return;
+    for (const name of names2) if (name !== MARKER_DIR) await rm11(join43(real, name), { recursive: true, force: true });
+    await rm11(join43(real, MARKER_DIR), { recursive: true, force: true });
+    await rmdir3(real);
+  } catch (error) {
+    if (options.expired) throw error;
   }
-  await rm11(real, { recursive: true, force: true }).catch(() => void 0);
-  return true;
 }
 var isFinal = (phase) => phase === "frozen" || phase === "graded" || phase === "cancelled" || phase === "unmeasured" || phase === "unknown";
 async function deliveryTraces(deps, key, round) {
@@ -20648,9 +20668,9 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
   return "frozen";
 }
 async function sweepExpiredWorkspaces(stateDir2, examId, root) {
-  let removed = 0;
-  for (const record of await loadItems(stateDir2, examId)) if (await removeWorkspace(record, root, { expired: true })) removed++;
-  return removed;
+  let blocked = null;
+  for (const record of await loadItems(stateDir2, examId)) await removeWorkspace(record, root, { expired: true }).catch((error) => blocked ??= error);
+  return blocked;
 }
 var evidencePath = (stateDir2, examId) => join43(examDir(stateDir2, examId), "writers.json");
 var isEvidence = (value) => {
@@ -20750,6 +20770,17 @@ var endedAt = (exam) => {
   const at = Date.parse(exam.finishedAt ?? exam.createdAt);
   return Number.isFinite(at) ? at : null;
 };
+function retentionOf(exam, nowMs) {
+  const ended = endedAt(exam);
+  if (ended === null || nowMs < ended + DETAIL_KEEP_MS) return "full";
+  return nowMs < ended + SUMMARY_KEEP_MS ? "summary" : "gone";
+}
+var SUMMARY_FILES = ["exam.json", "summary.json", "writers.json"];
+async function summaryOf(stateDir2, exam) {
+  const result = await loadResult(stateDir2, exam.examId);
+  const tool = result?.examinee ?? (await loadPlan(stateDir2, exam.planId))?.conditions.tool ?? "codex";
+  return summaryFields(exam.examId, { finishedAt: exam.finishedAt ?? exam.createdAt, tool, outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null });
+}
 var exists2 = async (path) => {
   try {
     await lstat14(path);
@@ -20758,6 +20789,31 @@ var exists2 = async (path) => {
     return false;
   }
 };
+var RECORD_OF = { exams: "exam.json", groups: "group.json" };
+var add = (total, size) => {
+  total.files += size.files;
+  total.bytes += size.bytes;
+  total.links += size.links;
+};
+async function removeInside(path, keep, boundary, swept = null) {
+  const total = { files: 0, bytes: 0, links: 0 };
+  let blocked = swept;
+  for (const name of await readdir19(path)) {
+    if (keep.includes(name) || swept !== null && name === "items") continue;
+    try {
+      add(total, await removeTree(join44(path, name), boundary));
+    } catch (error) {
+      blocked ??= error;
+    }
+  }
+  if (blocked !== null) throw blocked;
+  return total;
+}
+async function removeRecord(path, record, boundary, options = {}) {
+  const total = (await lstat14(path)).isDirectory() ? await removeInside(path, [record], boundary, options.swept) : { files: 0, bytes: 0, links: 0 };
+  for (const target of [...options.also ?? [], path]) add(total, await removeTree(target, boundary));
+  return total;
+}
 async function prunePractice(stateDir2, nowMs, options = {}) {
   const report = { status: "ok", detailsRemoved: [], examsRemoved: [], plansRemoved: 0, failed: [] };
   if (!await exists2(practiceDir(stateDir2))) return report;
@@ -20774,48 +20830,44 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
   const rewrite = async (id, path) => {
     rewrites.push({ id, path, publish: await options.prepareReport?.(id).catch(() => null) ?? null });
   };
+  const fail = (name, error) => {
+    if (!report.failed.some((entry) => entry.name === name)) report.failed.push({ name, code: error.code ?? "unknown" });
+  };
+  const viewPath = (examId) => join44(practiceDir(stateDir2), "views", examId + ".html");
   try {
     const boundary = await expectedRealDir(stateDir2);
     const index = await readPracticeIndex(stateDir2);
     const keptPlans = /* @__PURE__ */ new Set();
     for (const exam of index.exams) {
-      const ended = endedAt(exam);
-      if (ended === null) {
-        keptPlans.add(exam.planId);
-        continue;
-      }
+      const kept = retentionOf(exam, nowMs);
+      if (kept !== "gone") keptPlans.add(exam.planId);
+      if (kept === "full") continue;
       const dir = examDir(stateDir2, exam.examId);
       try {
-        if (nowMs >= ended + SUMMARY_KEEP_MS) {
+        const swept = await sweepExpiredWorkspaces(stateDir2, exam.examId, options.tmpRoot ?? tmpdir7());
+        if (kept === "gone") {
           if (!await lock.held()) break;
-          await removeTree(dir, boundary);
+          await removeRecord(dir, RECORD_OF.exams, boundary, { swept, also: [viewPath(exam.examId), startLinkPath(stateDir2, exam.planId)] });
           report.examsRemoved.push(exam.examId);
           continue;
         }
-        keptPlans.add(exam.planId);
-        if (nowMs >= ended + DETAIL_KEEP_MS && (await exists2(join44(dir, "result.json")) || await exists2(join44(dir, "items")))) {
-          await sweepExpiredWorkspaces(stateDir2, exam.examId, options.tmpRoot ?? tmpdir7());
-          const result = await loadResult(stateDir2, exam.examId);
-          const summary = summaryFields(exam.examId, { finishedAt: exam.finishedAt ?? exam.createdAt, tool: result?.examinee ?? (await loadPlan(stateDir2, exam.planId))?.conditions.tool ?? "codex", outcome: result?.outcome ?? exam.phase, examRulesVersion: result?.examRulesVersion ?? null, suiteVersion: result?.suiteVersion ?? null });
+        const details = (await readdir19(dir)).filter((name) => !SUMMARY_FILES.includes(name));
+        if (details.includes("result.json") || details.includes("items") || details.length > 0 && await exists2(summaryPath(stateDir2, exam.examId))) {
+          const summary = await loadSummary(stateDir2, exam.examId) ?? await summaryOf(stateDir2, exam);
           if (!await lock.held()) break;
           if (summary !== null) await writeDurable(summaryPath(stateDir2, exam.examId), `${JSON.stringify(summary, null, 2)}
 `);
           await keepWriterEvidence(stateDir2, exam.examId);
           if (exam.hiddenSeed) await saveExam(stateDir2, { ...exam, hiddenSeed: null });
-          for (const name of await readdir18(dir)) {
-            if (name === "exam.json" || name === "summary.json" || name === "writers.json") continue;
-            await removeTree(join44(dir, name), boundary);
-          }
+          await removeInside(dir, SUMMARY_FILES, boundary, swept);
           report.detailsRemoved.push(exam.examId);
         }
       } catch (error) {
-        report.failed.push({ name: exam.examId, code: error.code ?? "unknown" });
+        keptPlans.add(exam.planId);
+        fail(exam.examId, error);
       }
     }
-    const detailExpired = (exam) => {
-      const ended = endedAt(exam);
-      return ended !== null && nowMs >= ended + DETAIL_KEEP_MS;
-    };
+    const detailExpired = (exam) => retentionOf(exam, nowMs) !== "full";
     const originalExpired = (exam) => {
       const retestOf = index.plans.find((plan) => plan.planId === exam.planId)?.conditions.retestOf ?? null;
       if (retestOf === null) return false;
@@ -20823,7 +20875,7 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
       return original === void 0 || detailExpired(original);
     };
     for (const exam of index.exams) {
-      const path = join44(practiceDir(stateDir2), "views", exam.examId + ".html");
+      const path = viewPath(exam.examId);
       if ((detailExpired(exam) || originalExpired(exam)) && await exists2(path)) await rewrite(exam.examId, path);
     }
     for (const group of await listGroups(stateDir2)) {
@@ -20832,10 +20884,10 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
       const stale = nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS && exams.every((exam) => report.examsRemoved.includes(exam.examId));
       if (!await lock.held()) break;
       try {
-        if (stale) await removeTree(groupDir(stateDir2, group.groupId), boundary);
+        if (stale) await removeRecord(groupDir(stateDir2, group.groupId), RECORD_OF.groups, boundary);
         else if (expired) await rewrite(group.groupId, groupReportPath(stateDir2, group.groupId));
       } catch (error) {
-        report.failed.push({ name: group.groupId, code: error.code ?? "unknown" });
+        fail(group.groupId, error);
       }
     }
     for (const plan of index.plans) {
@@ -20844,16 +20896,12 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
       if (!Number.isFinite(created) || nowMs < created + SUMMARY_KEEP_MS) continue;
       try {
         if (!await lock.held()) break;
-        await removeTree(planPath(stateDir2, plan.planId), boundary);
         await removeTree(startLinkPath(stateDir2, plan.planId), boundary);
+        await removeTree(planPath(stateDir2, plan.planId), boundary);
         report.plansRemoved++;
       } catch (error) {
-        report.failed.push({ name: plan.planId, code: error.code ?? "unknown" });
+        fail(plan.planId, error);
       }
-    }
-    for (const examId of report.examsRemoved) {
-      const exam = index.exams.find((item2) => item2.examId === examId);
-      if (exam !== void 0 && !keptPlans.has(exam.planId)) await removeTree(startLinkPath(stateDir2, exam.planId), boundary).catch(() => void 0);
     }
     await lock.release();
     for (const { id, path, publish } of rewrites) {
@@ -20861,7 +20909,7 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
       try {
         if (publish === null || !await publish().catch(() => false)) await removeTree(path, boundary);
       } catch (error) {
-        report.failed.push({ name: id, code: error.code ?? "unknown" });
+        fail(id, error);
       }
     }
   } finally {
@@ -20870,7 +20918,7 @@ async function prunePractice(stateDir2, nowMs, options = {}) {
   }
   return report;
 }
-async function cleanAllPractice(stateDir2) {
+async function cleanAllPractice(stateDir2, options = {}) {
   const base = { files: 0, bytes: 0, limit: "past_exam_records_may_count_as_general" };
   const dir = practiceDir(stateDir2);
   if (!await exists2(dir)) return { ...base, status: "missing" };
@@ -20885,21 +20933,41 @@ async function cleanAllPractice(stateDir2) {
   }
   try {
     const index = await readPracticeIndex(stateDir2);
-    if (index.exams.some((exam) => ACTIVE_EXAM_PHASES.includes(exam.phase))) return { ...base, status: "active" };
-    for (const name of await readdir18(join44(dir, "exams")).catch(() => [])) {
-      if (isPracticeId(name) && await loadExam(stateDir2, name) === null) return { ...base, status: "active" };
+    const active = activeExamId(index);
+    if (active !== null) return { ...base, status: "active", id: active };
+    for (const name of await readdir19(join44(dir, "exams")).catch(() => [])) {
+      if (isPracticeId(name) && await loadExam(stateDir2, name) === null && await exists2(join44(examDir(stateDir2, name), "exam.json"))) return { ...base, status: "active" };
     }
     const boundary = await expectedRealDir(stateDir2);
-    let files = 0;
-    let bytes = 0;
-    for (const name of await readdir18(dir)) {
-      if (name === "lock" || name === "lock.break" || name === "report.lock" || name === "report.lock.break") continue;
-      if (!await lock.held()) return { ...base, files, bytes, status: "locked" };
-      const size = await removeTree(join44(dir, name), boundary);
-      files += size.files;
-      bytes += size.bytes;
+    const total = { files: 0, bytes: 0, links: 0 };
+    let blocked = null;
+    const attempt = async (work) => {
+      try {
+        add(total, await work());
+        return true;
+      } catch (error) {
+        blocked ??= error;
+        return false;
+      }
+    };
+    const names2 = (await readdir19(dir)).filter((name) => !["lock", "lock.break", "report.lock", "report.lock.break"].includes(name));
+    for (const name of names2.sort((a, b) => Number(b === "starts") - Number(a === "starts"))) {
+      if (!await lock.held()) return { ...base, files: total.files, bytes: total.bytes, status: "locked" };
+      const path = join44(dir, name);
+      let clear = true;
+      if ((await lstat14(path)).isDirectory()) {
+        for (const child of await readdir19(path)) {
+          clear = await attempt(async () => {
+            const swept = name === "exams" ? await sweepExpiredWorkspaces(stateDir2, child, options.tmpRoot ?? tmpdir7()) : null;
+            return removeRecord(join44(path, child), RECORD_OF[name], boundary, { swept });
+          }) && clear;
+        }
+      }
+      if (clear) clear = await attempt(() => removeTree(path, boundary));
+      if (name === "starts" && !clear) break;
     }
-    return { ...base, files, bytes, status: "removed" };
+    if (blocked !== null) throw blocked;
+    return { ...base, files: total.files, bytes: total.bytes, status: "removed" };
   } finally {
     await lock.release();
     await order.release();
@@ -20948,11 +21016,21 @@ var WINDOWS_SANDBOXES = ["elevated", "unelevated", "mxc"];
 var MODEL_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 var known5 = (value, list) => value === null ? null : list.includes(value) ? value : "other";
 var shown = (value, shape) => value === null ? null : shape.test(value) ? value : "other";
-async function retestTaken(ctx, plan) {
-  if (plan.conditions.retestOf === null) return false;
+async function sourceProblem(ctx, examId) {
+  const original = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
+  const kept = original === null ? "gone" : retentionOf(original, ctx.nowMs());
+  if (original?.phase !== "done" || kept === "gone") return "retest_source_not_done";
+  if (kept === "summary") return "retest_source_expired";
+  if (await loadResult(ctx.stateDir, examId) !== null) return null;
+  return await loadSummary(ctx.stateDir, examId) === null ? "retest_source_missing_result" : "retest_source_expired";
+}
+async function retestBlocked(ctx, plan) {
+  const { retestOf } = plan.conditions;
+  if (retestOf === null) return null;
   const index = await readPracticeIndex(ctx.stateDir);
-  const siblings = new Set(index.plans.filter((other) => other.planId !== plan.planId && other.conditions.retestOf === plan.conditions.retestOf).map((other) => other.planId));
-  return index.exams.some((exam) => siblings.has(exam.planId));
+  const siblings = new Set(index.plans.filter((other) => other.planId !== plan.planId && other.conditions.retestOf === retestOf).map((other) => other.planId));
+  if (index.exams.some((exam) => siblings.has(exam.planId))) return "retest_already_used";
+  return index.exams.some((exam) => exam.planId === plan.planId) ? null : sourceProblem(ctx, retestOf);
 }
 async function planOne(ctx, options) {
   const cap = parseCostCap(options.maxCost);
@@ -20960,10 +21038,11 @@ async function planOne(ctx, options) {
   let runs = 1;
   let legacyRetest = false;
   if (options.retestOf !== null) {
-    const original = isPracticeId(options.retestOf) ? await loadExam(ctx.stateDir, options.retestOf) : null;
-    if (original === null || original.phase !== "done") return { status: "retest_source_not_done" };
-    const originalResult = await loadResult(ctx.stateDir, original.examId);
-    if (originalResult === null) return { status: await loadSummary(ctx.stateDir, original.examId) === null ? "retest_source_missing_result" : "retest_source_expired" };
+    const problem = await sourceProblem(ctx, options.retestOf);
+    if (problem !== null) return { status: problem };
+    const original = await loadExam(ctx.stateDir, options.retestOf);
+    const originalResult = await loadResult(ctx.stateDir, options.retestOf);
+    if (original === null || originalResult === null) return { status: "retest_source_missing_result" };
     const originalPlan = await loadPlan(ctx.stateDir, original.planId);
     if (originalPlan === null || originalPlan.conditions.retestOf !== null) return { status: "retest_source_is_retest" };
     if (originalPlan.conditions.tool !== options.tool) return { status: "retest_tool_mismatch" };
@@ -21002,6 +21081,8 @@ async function runPracticePolicy(ctx, options) {
     if (options.groupId !== void 0 && !(await loadGroup(ctx.stateDir, options.groupId))?.rows.some((row) => row.initialPlanId === plan.planId && row.status !== "cancelled")) return "group-not-startable";
     return (await currentFor(ctx, plan)).fingerprint;
   };
+  const refused = await retestBlocked(ctx, plan);
+  if (refused !== null) return { status: refused };
   const current = await currentFor(ctx, plan);
   const facts = await readLocalFacts(ctx.environment, plan.conditions.tool);
   const policyCwd = await mkdtemp5(join45(ctx.tmpdir, "aq-practice-policy-"));
@@ -21076,16 +21157,20 @@ async function runPracticeStart(ctx, options) {
   if (plan === null) return { status: "missing" };
   if (plan.conditions.groupId !== options.groupId) return { status: "group_required" };
   const current = await currentFor(ctx, plan);
-  if (await retestTaken(ctx, plan)) return { status: "retest_already_used" };
+  const refused = await retestBlocked(ctx, plan);
+  if (refused !== null) return { status: refused };
   const fingerprint = async () => {
     if (options.groupId !== void 0) {
       const row = (await loadGroup(ctx.stateDir, options.groupId))?.rows.find((entry) => entry.planId === plan.planId);
       if (row === void 0 || row.status === "cancelled") return "group-not-startable";
     }
-    return await retestTaken(ctx, plan) ? "retest-already-used" : (await currentFor(ctx, plan)).fingerprint;
+    return await retestBlocked(ctx, plan) ?? (await currentFor(ctx, plan)).fingerprint;
   };
   const outcome = await runStartStep({ stateDir: ctx.stateDir, planId: plan.planId, currentFingerprint: fingerprint, dialog: ctx.hooks.dialog ?? defaultDialog(ctx.environment.platform), clock: { nowMs: ctx.nowMs() }, lang: ctx.lang, notes: current.notes, blocked: current.blocked, approveOnly: options.approveOnly, noDialog: options.noDialog });
-  if (outcome.status === "consent_required" && await retestTaken(ctx, plan)) return { status: "retest_already_used" };
+  if (outcome.status === "consent_required") {
+    const late = await retestBlocked(ctx, plan);
+    if (late !== null) return { status: late };
+  }
   if (outcome.status !== "started") return outcome;
   const group = plan.conditions.groupId;
   const launched = await ensureSupervisor(ctx, outcome.examId);
@@ -21168,11 +21253,15 @@ var ITEM_TEXT = {
   settle: { ko: "\uC7AC\uC815\uC0B0 \uAE30\uB2A5", en: "re-settlement" }
 };
 var codeText = (value) => value === null ? null : typeof value === "string" && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : "other";
-var itemsRemoved = async (stateDir2, examId, items) => items.length === 0 && await loadSummary(stateDir2, examId) !== null;
+async function shownItems(ctx, exam) {
+  const items = await loadItems(ctx.stateDir, exam.examId);
+  if (items.length > 0 && retentionOf(exam, ctx.nowMs()) === "full") return { items, expired: false };
+  return { items: [], expired: items.length > 0 || await loadSummary(ctx.stateDir, exam.examId) !== null };
+}
 async function runPracticeStatus(ctx, examId) {
   const exam = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
-  if (exam === null) return { status: "missing" };
-  const items = await loadItems(ctx.stateDir, examId);
+  if (exam === null || retentionOf(exam, ctx.nowMs()) === "gone") return { status: "missing" };
+  const { items, expired } = await shownItems(ctx, exam);
   const plan = await loadPlan(ctx.stateDir, exam.planId);
   const total = 3 * (plan?.conditions.runs ?? 1);
   const examinee = plan?.conditions.tool ?? "codex";
@@ -21181,7 +21270,7 @@ async function runPracticeStatus(ctx, examId) {
   const doneCount = items.filter((item2) => item2.phase !== "registered" && item2.phase !== "delivered" && item2.phase !== "pending").length;
   const position = Math.min(total, doneCount + (active === null ? 0 : 1));
   const working = active !== null && (active.phase === "delivered" || Boolean(active.deliveredAt));
-  const text = await itemsRemoved(ctx.stateDir, examId, items) ? `${label} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]} \xB7 ${ctx.lang === "ko" ? "\uC0C1\uC138 \uC131\uC801 \uB9CC\uB8CC" : "detailed results expired"}` : active === null ? `${label} \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `${label} \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `${label} \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
+  const text = expired ? `${label} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]} \xB7 ${ctx.lang === "ko" ? "\uC0C1\uC138 \uC131\uC801 \uB9CC\uB8CC" : "detailed results expired"}` : active === null ? `${label} \xB7 ${position}/${total} \xB7 ${PHASE_TEXT[exam.phase][ctx.lang]}` : ctx.lang === "ko" ? `${label} \xB7 ${position}/${total} \xB7 ${ITEM_TEXT[active.key].ko} ${working ? "\uC218\uC815 \uC911" : "\uC900\uBE44 \uC911"}` : `${label} \xB7 ${position}/${total} \xB7 ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key].en}`;
   return { status: "ok", examId, ...examinee === "codex" ? {} : { examinee }, phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item2) => ({ key: item2.key, round: item2.round ?? 1, phase: codeText(item2.phase), reason: codeText(item2.reason) })), text };
 }
 async function runPracticeCancel(ctx, examId) {
@@ -21190,11 +21279,11 @@ async function runPracticeCancel(ctx, examId) {
 }
 async function runPracticeResult(ctx, examId) {
   const exam = isPracticeId(examId) ? await loadExam(ctx.stateDir, examId) : null;
-  if (exam === null) return { status: "missing" };
-  const result = await loadResult(ctx.stateDir, examId);
   const now = ctx.nowMs();
+  if (exam === null || retentionOf(exam, now) === "gone") return { status: "missing" };
+  const result = await loadResult(ctx.stateDir, examId);
   if (result === null) {
-    const summary = await loadSummary(ctx.stateDir, examId);
+    const summary = await loadSummary(ctx.stateDir, examId) ?? ((await shownItems(ctx, exam)).expired ? await summaryOf(ctx.stateDir, exam) : null);
     const until = summary === null ? null : expiryOf(summary.finishedAt);
     if (summary !== null && until !== null && Date.parse(until.summaryUntil) > now) return { status: "expired", summary: { examId: summary.examId, finishedAt: summary.finishedAt, tool: summary.tool, outcome: summary.outcome, examRulesVersion: summary.examRulesVersion, suiteVersion: summary.suiteVersion, summaryUntil: until.summaryUntil } };
     if (exam.phase === "unmeasured") return { status: "unmeasured", reason: reportReason(exam.reason) };
@@ -21425,12 +21514,13 @@ async function buildPracticeReport(ctx, id) {
       const exam = index.exams.find((entry) => entry.examId === row.examId && entry.planId === row.planId) ?? index.exams.find((entry) => entry.planId === row.planId);
       const plan = await loadPlan(ctx.stateDir, row.planId);
       const next = group === null ? null : nextFor(group.groupId, row, plan?.conditions.policy.status === "checked");
-      if (exam === void 0 && (row.examId !== null || ["done", "unmeasured"].includes(row.status))) return { ...blank2, phase: "missing", reason: null };
+      const gone = exam === void 0 ? row.examId !== null || ["done", "unmeasured"].includes(row.status) : retentionOf(exam, ctx.nowMs()) === "gone";
+      if (gone) return { ...blank2, phase: "missing", reason: null };
       if (exam === void 0) return { ...blank2, phase: reportCode(row.status), reason: reportReason(row.reason), next };
       const examId = exam.examId;
       const status = await runPracticeStatus(ctx, examId);
       const result = await runPracticeResult(ctx, examId);
-      const items = await loadItems(ctx.stateDir, examId);
+      const { items, expired } = await shownItems(ctx, exam);
       const detail = result.status === "ok" && "view" in result ? result.view : null;
       const active = ACTIVE_EXAM_PHASES.includes(exam.phase);
       const cancelling = active && "cancelRequestedAt" in status && status.cancelRequestedAt !== null;
@@ -21458,7 +21548,7 @@ async function buildPracticeReport(ctx, id) {
         expiry: detail?.expiry ?? summaryExpiry,
         usage: detail?.usage ?? null,
         usageItems: stored === null ? null : { observed: observed2, launched: Math.max(launched, observed2) },
-        progress: await itemsRemoved(ctx.stateDir, examId, items) ? null : { done: Math.min(done, 3 * runs), total: 3 * runs },
+        progress: expired ? null : { done: Math.min(done, 3 * runs), total: 3 * runs },
         // 진행 중인 문항의 응시 프로그램은 아직 도는 것이 정상이라 끝난 회차만 센다
         exitUnconfirmed: active ? 0 : items.filter(writerMayRemain).length,
         // 진행 중인 회차는 감독자가 잇는다. 감독자를 띄우지 못한 행만 다시 시작 명령을 보인다
@@ -22938,7 +23028,7 @@ async function runTuneVerify(options) {
 }
 
 // src/commands/clean.ts
-import { lstat as lstat16, readdir as readdir19, realpath as realpath12 } from "node:fs/promises";
+import { lstat as lstat16, readdir as readdir20, realpath as realpath12 } from "node:fs/promises";
 import { join as join51 } from "node:path";
 var isMissing7 = (error) => error?.code === "ENOENT";
 async function lstatOrNull(path) {
@@ -22950,7 +23040,7 @@ async function lstatOrNull(path) {
   }
 }
 async function cleanReports(path, boundary) {
-  const names2 = (await readdir19(path)).sort();
+  const names2 = (await readdir20(path)).sort();
   const base = (name) => name.replace(/\.[^.]*$/, "");
   let latest = null;
   for (const name of names2) {
@@ -22981,12 +23071,13 @@ async function cleanEntry(dir, boundary, spec, level, report, nowMs) {
     if (level === "clean") {
       const pruned = await prunePractice(dir, nowMs, { prepareReport: (id) => prepareStoredReport(dir, nowMs, id) });
       report.practice = { status: pruned.status };
+      report.failed.push(...pruned.failed.map(({ name, code }) => ({ name: `practice/${name}`, code })));
       const size2 = await treeSize(path);
       report.kept.push({ name: spec.name, files: size2.files, bytes: size2.bytes });
       return;
     }
     const all = await cleanAllPractice(dir);
-    report.practice = { status: all.status, limit: all.limit };
+    report.practice = { status: all.status, limit: all.limit, ...all.id === void 0 ? {} : { id: all.id } };
     if (all.status === "removed") report.removed.push({ name: spec.name, files: all.files, bytes: all.bytes });
     else report.skipped.push(spec.name);
     return;
@@ -23084,7 +23175,7 @@ async function doctor(input) {
 }
 
 // src/commands/where.ts
-import { lstat as lstat17, readdir as readdir20 } from "node:fs/promises";
+import { lstat as lstat17, readdir as readdir21 } from "node:fs/promises";
 import { join as join53 } from "node:path";
 var isMissing8 = (error) => error?.code === "ENOENT";
 async function where(dir) {
@@ -23120,7 +23211,7 @@ async function where(dir) {
   }
   if (inside2) {
     const known6 = new Set(STATE_ENTRIES.map((spec) => spec.name));
-    report.others = (await readdir20(dir)).filter((name) => !known6.has(name)).sort();
+    report.others = (await readdir21(dir)).filter((name) => !known6.has(name)).sort();
   }
   return report;
 }

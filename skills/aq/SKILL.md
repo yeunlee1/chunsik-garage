@@ -172,9 +172,9 @@ This never changes the score. Do it only when the user asks for a deep checkup o
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" clean --all
    ```
 
-3. Relay what was removed and what was kept. Never delete files in that folder yourself.
+3. Relay what was removed and what was kept. If `failed` is not empty, say what could not be removed (another program may be using those files) and that running the same command later removes the rest. If `practice.status` is `locked`, the practical exam data was in use and none of it was removed, so offer to run the same command again in a moment. Never delete files in that folder yourself.
 4. `clean --all` also forgets the web chat exports the user added (section 12). The export files themselves are not touched.
-5. `clean --all` also removes the practical exam data (section 13), including the index that leaves exam sessions out of later checkups. Before running it, tell the user that after this, old exam sessions can be told apart only by the marks left in the records and some may count as usual use, and that the Codex records and anything sent to providers stay. While an exam is running, the practical exam data is kept and the rest is removed. Plain `clean` removes only expired practical exam data.
+5. `clean --all` also removes the practical exam data (section 13), including the index that leaves exam sessions out of later checkups. Before running it, tell the user that after this, old exam sessions can be told apart only by the marks left in the records and some may count as usual use, and that the Codex records and anything sent to providers stay. While an exam has not ended, the practical exam data is kept and the rest is removed: `practice.status` is `active`, and `practice.id` is that exam. Look at it with the status command of section 13 before you say it is running, because it may have stopped. Without `practice.id`, an exam record could not be read, so the data was kept in case that exam is running. Plain `clean` removes only expired practical exam data.
 6. Role practice progress and reports stay in browser storage even after `clean --all`. Explain how to clear them from History on the role practice page before removing the file.
 
 ## 9. AQ badge
@@ -287,7 +287,7 @@ The practical exam lets Claude Code and Codex on Windows 11 each solve three sma
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice policy --plan <plan ID> --confirm --lang <lang>
    ```
 
-   If the status is `checked`, the output gives a new plan ID and the consent text for the exam. `declined` means the user said no; `pending` means the dialog could not be shown or was closed. `unsupported` means the settings cannot run the exam unattended; relay the reason. `stale` means the settings changed since the plan, so make a new plan. `failed` means the settings could not be checked this time; relay the reason.
+   If the status is `checked`, the output gives a new plan ID and the consent text for the exam. `declined` means the user said no; `pending` means the dialog could not be shown or was closed. `unsupported` means the settings cannot run the exam unattended; relay the reason. `stale` means the settings changed since the plan, so make a new plan. `failed` means the settings could not be checked this time; relay the reason. A retest can also be refused in this step or the next with a status explained in step 1, for example when the original exam's results expired after the plan was made.
 3. Start. Show the user the exam consent text and the notes in full and ask whether to start. Only if the user says yes, run the command below. Again the program opens a dialog box that only the user can approve:
 
    ```bash

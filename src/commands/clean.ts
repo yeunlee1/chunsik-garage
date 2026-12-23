@@ -24,10 +24,10 @@ export interface CleanReport {
   unlinked: string[];
   /** 링크라서 건드리지 않은 것. clean에서 결과 폴더가 링크면 가장 최근 결과를 남기며 지울 수 없어 그대로 둔다 */
   skipped: string[];
-  /** 지우다가 오류가 난 항목과 오류 코드. 그 항목의 일부는 지워졌을 수 있다. 다른 항목은 계속 지운다(설계 20.1). EOUTSIDE는 지우는 도중에 상태 폴더 밖을 가리키게 된 것이다 */
+  /** 지우다가 오류가 난 항목과 오류 코드. 그 항목의 일부는 지워졌을 수 있다. 다른 항목은 계속 지운다(설계 20.1). EOUTSIDE는 지우는 도중에 상태 폴더 밖을 가리키게 된 것이다. 만료된 2교시 자료는 practice/<번호>다 */
   failed: { name: string; code: string }[];
   /** 2교시 자료의 정리 결과. 전체 정리에서 진행 중 회차가 있거나 잠금을 못 잡으면 지우지 않는다. limit은 정리 뒤 과거 시험 구별의 한계다 */
-  practice?: { status: string; limit?: string };
+  practice?: { status: string; limit?: string; id?: string };
 }
 
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
@@ -78,12 +78,14 @@ async function cleanEntry(dir: string, boundary: string, spec: StateEntrySpec, l
       // 만료된 성적이 있는 성적표는 지우지 않고 그것을 뺀 화면으로 다시 쓴다(다른 도구의 성적과 재시험의 성적은 살아 있다)
       const pruned = await prunePractice(dir, nowMs, { prepareReport: (id) => prepareStoredReport(dir, nowMs, id) });
       report.practice = { status: pruned.status };
+      // 다른 프로그램이 쥐고 있어 지우지 못한 시험 자료도 알린다. 번호와 오류 코드만 싣는다
+      report.failed.push(...pruned.failed.map(({ name, code }) => ({ name: `practice/${name}`, code })));
       const size = await treeSize(path);
       report.kept.push({ name: spec.name, files: size.files, bytes: size.bytes });
       return;
     }
     const all = await cleanAllPractice(dir);
-    report.practice = { status: all.status, limit: all.limit };
+    report.practice = { status: all.status, limit: all.limit, ...(all.id === undefined ? {} : { id: all.id }) };
     if (all.status === "removed") report.removed.push({ name: spec.name, files: all.files, bytes: all.bytes });
     else report.skipped.push(spec.name);
     return;

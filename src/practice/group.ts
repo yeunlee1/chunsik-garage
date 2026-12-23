@@ -2,8 +2,8 @@
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { writeDurable } from "../tune/work.ts";
-import { isPracticeId, newPracticeId, practiceDir, takeFileLock } from "./state.ts";
-import { isPracticeTool, type PracticeLang, type PracticeTool } from "./types.ts";
+import { isPracticeId, newPracticeId, practiceDir, takeFileLock, type PracticeIndex } from "./state.ts";
+import { ACTIVE_EXAM_PHASES, isPracticeTool, type PracticeLang, type PracticeTool } from "./types.ts";
 
 export const isGroupId = (value: unknown): value is string =>
   typeof value === "string" && value.startsWith("g-") && isPracticeId(value.slice(2));
@@ -30,6 +30,16 @@ export const groupDir = (stateDir: string, groupId: string): string => join(grou
 export const groupReportPath = (stateDir: string, groupId: string): string => join(groupDir(stateDir, groupId), "report.html");
 const groupPath = (stateDir: string, groupId: string): string => join(groupDir(stateDir, groupId), "group.json");
 export const newGroupId = (nowMs: number): string => "g-" + newPracticeId({ nowMs });
+
+/** 끝나지 않은 시험을 보거나 취소할 때 쓰는 번호(접수에 속하면 접수 번호). except 접수의 회차는 빼고 찾는다. 없으면 null이다 */
+export function activeExamId(index: PracticeIndex, except: string | null = null): string | null {
+  for (const exam of index.exams) {
+    if (!ACTIVE_EXAM_PHASES.includes(exam.phase)) continue;
+    const groupId = index.plans.find((plan) => plan.planId === exam.planId)?.conditions.groupId;
+    if (except === null || groupId !== except) return isGroupId(groupId) ? groupId : exam.examId;
+  }
+  return null;
+}
 
 export async function loadGroup(stateDir: string, id: string): Promise<PracticeGroup | null> {
   if (!isGroupId(id)) return null;

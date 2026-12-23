@@ -205,7 +205,7 @@ describe("정리 명령", () => {
     expect(existsSync(join(examDir(dir, done), "result.json"))).toBe(false);
     expect(existsSync(join(examDir(dir, running), "result.json"))).toBe(true);
     const all = await clean(dir, "all", F + 30 * DAY);
-    expect(all.practice).toEqual({ status: "active", limit: "past_exam_records_may_count_as_general" });
+    expect(all.practice).toEqual({ status: "active", limit: "past_exam_records_may_count_as_general", id: running });
     expect(all.skipped).toContain("practice");
     expect(existsSync(examDir(dir, running))).toBe(true);
   });

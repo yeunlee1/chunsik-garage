@@ -12,7 +12,7 @@ import { practiceLink, runPracticeResult } from "../../src/commands/practice.ts"
 import { loadGroup, updateGroupRows } from "../../src/practice/group.ts";
 import { readOrigins } from "../../src/practice/origin.ts";
 import { usageKey } from "../../src/practice/usage-attribution.ts";
-import { loadExam, loadItems, planPath, takeFileLock, takePracticeLock, takeReportLock } from "../../src/practice/state.ts";
+import { examDir, loadExam, loadItems, planPath, saveItem, takeFileLock, takePracticeLock, takeReportLock, updateExam } from "../../src/practice/state.ts";
 import type { ManagedResult } from "../../src/practice/process.ts";
 import { DESK_FILE, requestPublic } from "../../src/practice/public.ts";
 import { MARKER_DIR, REPORT_FILE, SUITE } from "../../src/practice/suite.ts";
@@ -460,6 +460,58 @@ describe("aq practice 명령", () => {
     expect((await run(["practice", "start", "--plan", second, "--confirm"], context)).body.status).toBe("retest_already_used");
     expect(calls.launches.length).toBe(2);
   }, 120_000);
+
+  it("성적표 게시가 밀려 만료 자료를 지우지 못했어도 만료된 원시험으로는 재시험을 계획하지 않는다", async () => {
+    const { context, calls } = setup("yes");
+    await run(["practice", "start", "--plan", await checkedPlan(context), "--confirm"], context);
+    const { examId, token } = calls.launches[0]!;
+    await run(["practice", "supervise", examId, "--token", token], context);
+    const later = (days: number, ms = 0): CliContext => ({ ...context, clock: { nowMs: NOW + days * 86_400_000 + ms, timeZone: "Asia/Seoul" } });
+    const plans = async (): Promise<number> => (await readdir(join(stateOf(), "practice", "plans"))).length;
+    expect((await run(["practice", "plan", "--retest-of", examId], later(30, -1))).body.status).toBe("planned");
+    const before = await plans();
+    const order = await takeReportLock(stateOf());
+    try {
+      expect((await run(["practice", "plan", "--retest-of", examId], later(30))).body).toEqual({ status: "retest_source_expired" });
+      expect((await run(["practice", "plan", "--retest-of", examId], later(90))).body).toEqual({ status: "retest_source_not_done" });
+    } finally {
+      await order!.release();
+    }
+    // 성적 파일은 그대로 있었고, 거절된 계획은 저장되지 않는다
+    expect(existsSync(join(examDir(stateOf(), examId), "result.json"))).toBe(true);
+    expect(await plans()).toBe(before);
+  }, 60_000);
+
+  /** 끝난 원시험과, 만료 하루 전에 계획해 둔 재시험 둘(정책 확인 전과 뒤). 날짜는 원시험이 끝난 때부터 센다 */
+  async function plannedRetest() {
+    const { context, calls } = setup("yes");
+    await run(["practice", "start", "--plan", await checkedPlan(context), "--confirm"], context);
+    const { examId, token } = calls.launches[0]!;
+    await run(["practice", "supervise", examId, "--token", token], context);
+    const at = (days: number, ms = 0): CliContext => ({ ...context, clock: { nowMs: NOW + days * 86_400_000 + ms, timeZone: "Asia/Seoul" } });
+    const command = async (args: string[], when: CliContext) => (await run(["practice", ...args], when)).body;
+    const unchecked = (await command(["plan", "--retest-of", examId], at(29))).planId as string;
+    const ready = (await command(["policy", "--plan", (await command(["plan", "--retest-of", examId], at(29))).planId, "--confirm"], at(29))).planId as string;
+    return { calls, at, command, unchecked, ready };
+  }
+
+  it("만료 전에 계획한 재시험도 원시험이 만료된 뒤에는 정책을 확인하거나 시작하지 않고, 확인창도 띄우지 않는다", async () => {
+    const { calls, at, command, unchecked, ready } = await plannedRetest();
+    const dialogs = calls.dialogs.length;
+    expect(await command(["policy", "--plan", unchecked, "--confirm"], at(30))).toEqual({ status: "retest_source_expired" });
+    expect(await command(["start", "--plan", ready, "--confirm"], at(30))).toEqual({ status: "retest_source_expired" });
+    expect(await command(["start", "--plan", ready, "--confirm"], at(90))).toEqual({ status: "retest_source_not_done" });
+    expect(calls.dialogs).toHaveLength(dialogs);
+    expect(calls.launches).toHaveLength(1);
+  }, 60_000);
+
+  it("원시험이 만료되기 직전에 시작한 재시험은 만료된 뒤에도 끊긴 감독자를 이어 간다", async () => {
+    const { calls, at, command, ready } = await plannedRetest();
+    const started = await command(["start", "--plan", ready, "--confirm"], at(30, -1));
+    expect(started).toMatchObject({ status: "started", created: true });
+    expect(await command(["start", "--plan", ready, "--confirm"], at(30, 60_000))).toMatchObject({ status: "started", examId: started.examId, created: false, supervisor: "launched" });
+    expect(calls.launches.map((launch) => launch.examId).slice(1)).toEqual([started.examId, started.examId]);
+  }, 60_000);
 
   it("모르는 하위 명령·빠진 값·남는 인자는 64로 끝나고, 잘못된 번호는 missing이며, 오류에는 코드만 낸다", async () => {
     const { context } = setup("yes");

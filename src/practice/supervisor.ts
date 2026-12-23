@@ -1,6 +1,6 @@
 // 2교시 감독자: 한 회차의 세 문항을 차례로 새 Codex 세션에 맡기고 공개 시험 창구·제출 고정·출처 등록을 한 뒤, 회차가 끝나면 공통 숨은 난수를 한 번 만들어 채점한다. 끊긴 뒤 다시 불러도 인도한 문항은 다시 보내지 않는다
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { claudeHome, listClaudeFiles, normalizePath } from "../adapters/claude/locate.ts";
@@ -196,35 +196,45 @@ export const writerMayRemain = (item: ItemRecord): boolean => {
   return !writerGone(item);
 };
 
+/** 폴더 안의 표식이 이 시험·문항·문항 표식과 같은지 */
+async function isMarked(dir: string, record: ItemRecord): Promise<boolean> {
+  try {
+    const marker = JSON.parse(await readFile(join(dir, MARKER_DIR, "item.json"), "utf8")) as { examId?: unknown; item?: unknown; itemToken?: unknown };
+    return marker.examId === record.examId && marker.item === record.key && marker.itemToken === record.itemToken;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * 이 시험의 문항 폴더만 지운다. 작성자가 끝난 것이 확인됐고, 실제 경로가 임시 루트 바로 아래의 그 문항 이름이며, 폴더 안 표식이 이 시험·문항·문항 표식과 같을 때만 지운다.
- * 하나라도 확인되지 않으면 두고 false다
+ * 이 시험의 문항 폴더만 지운다. 작성자가 끝난 것이 확인됐고, 실제 경로가 임시 루트 바로 아래의 그 문항 이름이며, 폴더 안 표식이 이 시험의 것일 때만 지운다. 하나라도 확인되지 않으면 둔다.
+ * 보관 자료의 정리(expired)는 끝난 시험의 폴더라 작성자를 따지지 않는다(프로세스 번호는 다른 프로그램이 다시 쓸 수 있다). 정말 쓰는 프로그램이 있으면 운영체제가 막고, 그 오류를 내어 다음 정리가 다시 지우게 한다.
+ * 그때 다시 확인할 수 있게 표식은 마지막에 지운다. 안을 다 지우고 폴더에서만 막혔으면(남은 프로그램의 작업 폴더) 빈 폴더만 남으므로 표식이 없어도 지운다
  */
-async function removeWorkspace(record: ItemRecord, root: string, options: { expired?: boolean } = {}): Promise<boolean> {
+async function removeWorkspace(record: ItemRecord, root: string, options: { expired?: boolean } = {}): Promise<void> {
   const path = record.workspace;
-  if (!path || !record.itemToken) return false;
-  // 보관 기한이 지난 회차는 직접 자식이 끝났으면 지운다(외부 작성자 미확인 표시가 있어도). 그 전에는 작성자 종료가 확인돼야 지운다
-  const gone = options.expired ? typeof record.writerPid !== "number" || !isAlive(record.writerPid) : writerGone(record);
-  if (!gone) return false;
+  if (!path || !record.itemToken) return;
+  if (!options.expired && !writerGone(record)) return;
   let real: string;
   let realRoot: string;
   try {
     const info = await lstat(path);
-    if (info.isSymbolicLink() || !info.isDirectory()) return false;
+    if (info.isSymbolicLink() || !info.isDirectory()) return;
     real = await realpath(path);
     realRoot = await realpath(root);
   } catch {
-    return false;
+    return;
   }
-  if (normalizePath(dirname(real)) !== normalizePath(realRoot) || !basename(real).startsWith(`aq-practice-${record.key}-`)) return false;
+  if (normalizePath(dirname(real)) !== normalizePath(realRoot) || !basename(real).startsWith(`aq-practice-${record.key}-`)) return;
   try {
-    const marker = JSON.parse(await readFile(join(real, MARKER_DIR, "item.json"), "utf8")) as { examId?: unknown; item?: unknown; itemToken?: unknown };
-    if (marker.examId !== record.examId || marker.item !== record.key || marker.itemToken !== record.itemToken) return false;
-  } catch {
-    return false;
+    const names = await readdir(real);
+    if (names.length > 0 && !(await isMarked(real, record))) return;
+    for (const name of names) if (name !== MARKER_DIR) await rm(join(real, name), { recursive: true, force: true });
+    await rm(join(real, MARKER_DIR), { recursive: true, force: true });
+    await rmdir(real);
+  } catch (error) {
+    if (options.expired) throw error;
   }
-  await rm(real, { recursive: true, force: true }).catch(() => undefined);
-  return true;
 }
 
 const isFinal = (phase: ItemRecord["phase"]): boolean => phase === "frozen" || phase === "graded" || phase === "cancelled" || phase === "unmeasured" || phase === "unknown";
@@ -639,11 +649,14 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, expected: string,
   return "frozen";
 }
 
-/** 보관 기한이 지난 회차의 남은 문항 폴더를 지운다(실제 경로·표식은 같은 방식으로 다시 확인한다) */
-export async function sweepExpiredWorkspaces(stateDir: string, examId: string, root: string): Promise<number> {
-  let removed = 0;
-  for (const record of await loadItems(stateDir, examId)) if (await removeWorkspace(record, root, { expired: true })) removed++;
-  return removed;
+/**
+ * 보관 기한이 지난 회차의 남은 문항 폴더를 지운다(실제 경로·표식은 같은 방식으로 다시 확인한다). 지우지 못한 것이 있으면 처음 난 오류를, 없으면 null을 돌려준다.
+ * 폴더의 자리는 문항 기록에만 있으므로, 오류를 받은 쪽은 문항 기록을 남겨 다음에 다시 지운다
+ */
+export async function sweepExpiredWorkspaces(stateDir: string, examId: string, root: string): Promise<unknown> {
+  let blocked: unknown = null;
+  for (const record of await loadItems(stateDir, examId)) await removeWorkspace(record, root, { expired: true }).catch((error: unknown) => (blocked ??= error));
+  return blocked;
 }
 
 /** 남았을 수 있는 작성자 하나의 종료 증거: 직접 띄운 프로그램 번호, 그 프로그램이 끝난 것을 관측했는지, 종료 미확인으로 닫았는지 */

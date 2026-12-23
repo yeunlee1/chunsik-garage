@@ -15,14 +15,15 @@ afterAll(async () => {
 
 const variant = { seed: "0f0f0f", lang: "ko" as const };
 
-async function setup(reference = true) {
+/** 문항 폴더와 창구 하나. 한 장부에는 창구를 하나만 연다(둘을 함께 열면 열림 줄을 둘 다 적어 장부가 어긋날 수 있다) */
+async function setup(reference = true, run?: ConstructorParameters<typeof PublicDesk>[0]["run"]) {
   const marker: ItemMarker = { examId: "2026-12-01T09-00-00-000Z-0e0e0e", item: "ledger", itemToken: "tok-1" };
   const ws = await createWorkspace({ key: "ledger", variant, publicCommand: "aq practice public", marker: { ...marker } });
   const outside = await makeTemp("aq-practice-ledger-");
   made.push(ws.dir, outside);
   if (reference) for (const [path, body] of Object.entries(SUITE.ledger.referenceFiles())) await writeFile(join(ws.dir, path), body);
   const ledgerPath = join(outside, "receipts-ledger.jsonl");
-  const desk = new PublicDesk({ workspace: ws.dir, marker, variant, ledgerPath, runMs: 20_000 });
+  const desk = new PublicDesk({ workspace: ws.dir, marker, variant, ledgerPath, runMs: 20_000, ...(run && { run }) });
   return { dir: ws.dir, ledgerPath, desk, marker };
 }
 
@@ -184,10 +185,9 @@ describe("공개 시험 요청", () => {
   });
 
   it("요청함의 이상한 항목(폴더)이 다른 요청을 막지 않고, 실행기가 던지면 영수증을 실행기 장애로 남긴다", async () => {
-    const { dir, ledgerPath, marker } = await setup();
+    const { dir, desk, ledgerPath, marker } = await setup(true, async () => { throw new Error("gone"); });
     const { mkdir } = await import("node:fs/promises");
     await mkdir(join(dir, MARKER_DIR, REQUESTS_DIR, "0000000000000000.json"), { recursive: true });
-    const desk = new PublicDesk({ workspace: dir, marker, variant, ledgerPath, run: async () => { throw new Error("gone"); } });
     await drop(dir, { ...marker, requestId: "4444444444444444" });
     expect(await desk.processPending()).toBe(1);
     await desk.close();

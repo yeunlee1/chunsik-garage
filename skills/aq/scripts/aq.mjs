@@ -23854,7 +23854,7 @@ var newWork = (options, kind, planId, of) => ({
   files: []
 });
 var engineIo = (options) => ({ read: readTarget, replace: replaceSetting, save: (work) => saveWork(options.stateDir, work), ...options.io });
-var needsFolders = (work) => work.items.some((item2) => item2.unit === "A1" || item2.unit === "A2");
+var needsFolders = (work) => work.items.some((item2) => (item2.unit === "A1" || item2.unit === "A2") && (item2.state === "planned" || isUndoable(item2)));
 var REPLAN = /* @__PURE__ */ new Set(["no-longer-candidate", "plan-differs", "changed-since-plan", "changed-before-write", "overwritten"]);
 function noticesOf(work, engine, reconciled) {
   const notices2 = [];

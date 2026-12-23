@@ -702,6 +702,22 @@ describe("스킬과 플러그인을 끈 정비", () => {
     }
   });
 
+  it("바꾸지 않은 스킬과 플러그인은 확인할 것이 없어 작업 폴더를 남기지 않는다", async () => {
+    const { planId } = await plan();
+    await put(settings, `\uFEFF${ORIGINAL}`);
+    const applied = await runTuneApply({ ...run({ ...at(LATER), random }), planId: planId!, itemIds: [SKILL, PLUGIN] });
+    expect(applied.work.items.map((item) => item.state)).toEqual(["rejected", "rejected"]);
+    await runTuneVerify({ ...run(at(LATER)), workId: applied.work.workId });
+    expect(await saved()).toBeNull();
+    // 되돌린 것도 더 확인할 것이 없다
+    await put(settings, ORIGINAL);
+    const { workId } = (await apply([SKILL])).work;
+    await runTuneUndo({ ...run({ ...at(LATER), random }), workId, itemIds: [] });
+    await rm(join(stateDir, FOLDERS_FILE));
+    await runTuneVerify({ ...run(at(LATER)), workId });
+    expect(await saved()).toBeNull();
+  });
+
   it("알던 작업 폴더를 남기지 못하면 아무것도 바꾸지 않는다. 풀리지 않는 목록은 덮어쓰지 않고 적용한다", async () => {
     const list = join(stateDir, FOLDERS_FILE);
     const { planId } = await plan();

@@ -83,8 +83,11 @@ const newWork = (options: TuneRunOptions, kind: TuneWork["kind"], planId: string
 });
 const engineIo = (options: TuneRunOptions): EngineIo => ({ read: readTarget, replace: replaceSetting, save: (work) => saveWork(options.stateDir, work), ...options.io });
 
-/** 프로젝트의 설정이 다시 켤 수 있어 확인이 작업 폴더를 알아야 하는 단위. Codex(A4)는 신뢰한 프로젝트의 목록이 사용자 설정에 있고, 막는 목록(A3)은 다시 켜지지 않는다 */
-const needsFolders = (work: TuneWork): boolean => work.items.some((item) => item.unit === "A1" || item.unit === "A2");
+/**
+ * 확인이 작업 폴더를 알아야 하는 적용인가. 끄려는 것이나 끈 것 가운데 프로젝트의 설정이 다시 켤 수 있는 단위가 있을 때다.
+ * Codex(A4)는 신뢰한 프로젝트의 목록이 사용자 설정에 있고, 막는 목록(A3)은 다시 켜지지 않는다
+ */
+const needsFolders = (work: TuneWork): boolean => work.items.some((item) => (item.unit === "A1" || item.unit === "A2") && (item.state === "planned" || isUndoable(item)));
 
 /** 다시 계획하라는 까닭(계획과 지금이 다른 것) */
 const REPLAN = new Set(["no-longer-candidate", "plan-differs", "changed-since-plan", "changed-before-write", "overwritten"]);

@@ -1538,34 +1538,44 @@ function customUse(tools2, windows, self, lookup = () => null) {
     ambiguousSkillDays: [...ambiguousSkill].filter((date) => !days.skills.has(date)).length
   };
 }
+var unread2 = (status) => status === "unparsable" || status === "unreadable";
+function switchesRead(tool) {
+  if (tool.tool === "codex") return ![tool.setup.config, ...tool.setup.projects.map((project) => project.configStatus)].some(unread2);
+  const managed = (tool.tool === "gemini" ? tool.setup : tool.setup.settings).managedParts.map((part) => part.status);
+  if (tool.tool === "gemini") return ![tool.setup.settings, tool.setup.folderTrust ? tool.setup.trustedFolders : null, ...managed, ...tool.setup.projects.map((project) => project.settingsStatus)].some(unread2);
+  return ![tool.setup.settings.user, tool.setup.claudeJson, ...managed, ...tool.setup.projects.flatMap((project) => [project.settingsStatus, project.localSettingsStatus])].some(unread2);
+}
 function useObservationComplete(tool, input) {
-  const bad = (status) => status === "unparsable" || status === "unreadable";
-  if (!input.complete.mcp) return false;
-  if (tool.tool === "gemini") {
-    const trustUnknown = tool.setup.folderTrust && bad(tool.setup.trustedFolders);
-    return !trustUnknown && !bad(tool.setup.settings) && !tool.setup.projects.some((project) => bad(project.settingsStatus)) && input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
-  }
+  if (!input.complete.mcp || !switchesRead(tool)) return false;
+  const skillLinesRead = input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
+  if (tool.tool === "gemini") return skillLinesRead;
   const places = tool.setup.unreadableSkillPlaces;
-  if (places.user || places.projects.length > 0 || places.plugins.length > 0) return false;
+  if (places.user || places.projects.length > 0) return false;
   if (tool.setup.skills.some((skill) => skill.enabled && nameUnknown(skill))) return false;
-  if (tool.tool === "codex") return !bad(tool.setup.config) && !tool.setup.projects.some((project) => bad(project.configStatus)) && input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
+  if (tool.tool === "codex") {
+    if (tool.setup.plugins.some((plugin) => plugin.configured && !plugin.compositionKnown || plugin.enabled && (plugin.mcpUnreadable || places.plugins.includes(plugin.id)))) return false;
+    return skillLinesRead;
+  }
   const setup = tool.setup;
-  if (!input.complete.skills || setup.hooks.unreadableSettings.length > 0 || setup.hooks.unreadablePlugins.length > 0) return false;
-  const files = [setup.settings.user, setup.claudeJson, setup.pluginsFile, ...setup.settings.managedParts.map((part) => part.status), ...setup.projects.flatMap((project) => [project.settingsStatus, project.localSettingsStatus, project.mcpJsonStatus])];
-  return !files.some(bad);
+  if (!input.complete.skills || setup.hooks.unreadableSettings.length > 0) return false;
+  if (setup.plugins.some((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.hooksUnreadable || plugin.mcpUnreadable || places.plugins.includes(plugin.id)))) return false;
+  return ![setup.pluginsFile, ...setup.projects.map((project) => project.mcpJsonStatus)].some(unread2);
 }
 function steadiness(use) {
   const steadyKinds = CUSTOM_KINDS.filter((kind) => use.days[kind].length >= STEADY_DAYS).length;
   const setupDays = new Set(CUSTOM_KINDS.flatMap((kind) => use.days[kind])).size;
   return { steadyKinds, setupDays };
 }
-function s6(tools2, use, complete = true) {
+var S6_FULL = 2;
+function s6Value({ steadyKinds, setupDays }) {
+  return steadyKinds === 0 ? 0 : Math.min(S6_FULL, steadyKinds + (setupDays - STEADY_DAYS) / (SETUP_DAYS_FOR_TOP - STEADY_DAYS));
+}
+function s6(tools2, use, complete = true, sure = use) {
   const { steadyKinds, setupDays } = steadiness(use);
   const evidence = { hookDays: use.days.hooks.length, skillDays: use.days.skills.length, mcpDays: use.days.mcp.length, setupDays, steadyKinds, ambiguousHookRuns: use.ambiguousHookRuns, unknownHookRuns: use.unknownHookRuns };
   if (tools2 === 0) return unmeasured("no_data", evidence);
-  const value = steadyKinds === 0 ? 0 : Math.min(2, steadyKinds + (setupDays - STEADY_DAYS) / (SETUP_DAYS_FOR_TOP - STEADY_DAYS));
-  if (!complete && value < 2) return unmeasured("incomplete", evidence);
-  return scored(value, evidence);
+  if (!complete && s6Value(steadiness(sure)) < S6_FULL) return unmeasured("incomplete", evidence);
+  return scored(s6Value({ steadyKinds, setupDays }), evidence);
 }
 var mergePresence = (states2) => states2.includes("present") ? "present" : states2.includes("unknown") ? "unknown" : "absent";
 function instructionFacts(tools2, usage2) {
@@ -1821,9 +1831,10 @@ function evaluate(input) {
   const usages = scored2.map(({ input: tool, totals: totals2 }) => ({ tool: tool.tool, totals: totals2, coverage: tool.coverage }));
   const { S1, S2, S3, missingGlobal, safeguards, setupProblems } = mergedSetupRules(setups);
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage2, input.projects);
-  const use = customUse(withSetup.map((tool, index) => ({ setup: setups[index], summaries: tool.input.summaries })), windows, input.self, lookup);
+  const useSources = withSetup.map((tool, index) => ({ setup: setups[index], summaries: tool.input.summaries }));
+  const use = customUse(useSources, windows, input.self, lookup);
   const useComplete = withSetup.every((tool, index) => useObservationComplete(setups[index], tool.input));
-  const S6 = s6(setups.length, use, useComplete);
+  const S6 = s6(setups.length, use, useComplete, useComplete ? use : customUse(useSources.filter((source) => switchesRead(source.setup)), windows, input.self, lookup));
   const measuredTools = [...judged.map((tool) => tool.measured), ...web].sort((a, b) => byText8(a.tool, b.tool));
   const board = scoreboard({ merged: { S1, S2, S3, S6, F3, F4, F6, ...intensityRules(usages, usage2) }, tools: measuredTools });
   const guard = safeguardFacts(safeguards);
@@ -3408,8 +3419,8 @@ function toolsDiffer(claude, codex) {
 function deepHints(input) {
   const tools2 = setupTools(input.tools).sort((a, b) => byText9(a.tool, b.tool));
   const setups = tools2.map((tool) => hintSetup(tool, input));
-  const unread4 = setups.flatMap((setup) => [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)]).flatMap((set) => [...set.unreadable, ...set.unreadableDirs]);
-  const hints = unread4.length > 0 ? [{ kind: "instructions_unread", paths: [...new Set(unread4)].sort(byText9) }] : [];
+  const unread5 = setups.flatMap((setup) => [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)]).flatMap((set) => [...set.unreadable, ...set.unreadableDirs]);
+  const hints = unread5.length > 0 ? [{ kind: "instructions_unread", paths: [...new Set(unread5)].sort(byText9) }] : [];
   hints.push(...tools2.flatMap((tool, index) => toolHints(tool.tool, setups[index])));
   const claude = tools2.find((tool) => tool.tool === "claude-code");
   const codex = tools2.find((tool) => tool.tool === "codex");
@@ -3480,7 +3491,7 @@ var toolOf = (notice) => "tool" in notice ? notice.tool : "";
 function sortNotices(notices2) {
   return notices2.map((notice, index) => ({ notice, index })).sort((a, b) => NOTICE_KINDS.indexOf(a.notice.kind) - NOTICE_KINDS.indexOf(b.notice.kind) || byText10(toolOf(a.notice), toolOf(b.notice)) || a.index - b.index).map((item2) => item2.notice);
 }
-var unread2 = (status) => status === "unparsable" || status === "unreadable";
+var unread3 = (status) => status === "unparsable" || status === "unreadable";
 var sortedUnique = (values) => [...new Set(values)].sort(byText10);
 function unscoredProblems(tool, problems) {
   const unscored = problems.filter((problem) => problem.owner === "plugin" || problem.owner === "managed").map((problem) => ({ kind: problem.kind, path: problem.path }));
@@ -3494,8 +3505,8 @@ function codexSetupNotices(setup, projects) {
   const notices2 = [];
   const rootOf2 = new Map(projects.map((project) => [project.normRoot, project.root]));
   const unreadable = [
-    ["codex_config", unread2(setup.config), []],
-    ["codex_project_config", false, setup.projects.filter((project) => project.trust === "trusted" && unread2(project.configStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
+    ["codex_config", unread3(setup.config), []],
+    ["codex_project_config", false, setup.projects.filter((project) => project.trust === "trusted" && unread3(project.configStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
     ["skill_dirs", false, setup.unreadableDirs],
     ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
     ...skillFileNotices(setup.skills)
@@ -3520,10 +3531,10 @@ function geminiSetupNotices(setup, projects) {
   const notices2 = [];
   const rootOf2 = new Map(projects.map((project) => [project.normRoot, project.root]));
   const unreadable = [
-    ["user_settings", unread2(setup.settings), []],
-    ["managed_settings", false, setup.managedParts.filter((part) => unread2(part.status)).map((part) => part.path)],
-    ["project_settings", false, setup.projects.filter((project) => project.trusted && unread2(project.settingsStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
-    ["gemini_trusted_folders", setup.folderTrust && unread2(setup.trustedFolders), []],
+    ["user_settings", unread3(setup.settings), []],
+    ["managed_settings", false, setup.managedParts.filter((part) => unread3(part.status)).map((part) => part.path)],
+    ["project_settings", false, setup.projects.filter((project) => project.trusted && unread3(project.settingsStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
+    ["gemini_trusted_folders", setup.folderTrust && unread3(setup.trustedFolders), []],
     ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])]
   ];
   for (const [what, whole, targets] of unreadable) {
@@ -3550,13 +3561,13 @@ function setupNotices(input, evaluation, run2) {
     const id = tool.tool;
     const setup = tool.setup;
     const unreadable = [
-      ["claude_json", unread2(setup.claudeJson), []],
-      ["user_settings", unread2(setup.settings.user), []],
-      ["managed_settings", false, setup.settings.managedParts.filter((part) => unread2(part.status)).map((part) => part.path)],
-      ["project_settings", false, setup.projects.filter((project) => unread2(project.settingsStatus)).map((project) => project.root)],
-      ["local_settings", false, setup.projects.filter((project) => unread2(project.localSettingsStatus)).map((project) => project.root)],
-      ["mcp_json", false, setup.projects.filter((project) => unread2(project.mcpJsonStatus)).map((project) => project.root)],
-      ["plugins_file", unread2(setup.pluginsFile), []],
+      ["claude_json", unread3(setup.claudeJson), []],
+      ["user_settings", unread3(setup.settings.user), []],
+      ["managed_settings", false, setup.settings.managedParts.filter((part) => unread3(part.status)).map((part) => part.path)],
+      ["project_settings", false, setup.projects.filter((project) => unread3(project.settingsStatus)).map((project) => project.root)],
+      ["local_settings", false, setup.projects.filter((project) => unread3(project.localSettingsStatus)).map((project) => project.root)],
+      ["mcp_json", false, setup.projects.filter((project) => unread3(project.mcpJsonStatus)).map((project) => project.root)],
+      ["plugins_file", unread3(setup.pluginsFile), []],
       ["skill_dirs", false, setup.unreadableDirs],
       ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
       ["hook_settings", false, setup.hooks.unreadableSettings],
@@ -5968,7 +5979,7 @@ function installKeysOf(facts) {
   }
   return [...new Set(keys)].sort();
 }
-var unread3 = (status) => status === "unparsable" || status === "unreadable";
+var unread4 = (status) => status === "unparsable" || status === "unreadable";
 var inside = (path, base) => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
 function unseenInUnreadablePlace(facts) {
   const unreadableDirs = facts.unreadableDirs.map((dir) => normalizePath(dir));
@@ -5979,8 +5990,8 @@ function unseenInUnreadablePlace(facts) {
   const unreadablePluginDirs = unreadableDirs.flatMap((dir) => [dir, ...linkedRoots.filter((root) => inside(dir, root.shown)).map((root) => `${root.real}${dir.slice(root.shown.length)}`)]);
   const userSkillsDir = normalizePath(join8(facts.home, "skills"));
   const scanned2 = new Map(facts.projects.filter((project) => project.exists && !project.excluded).map((project) => [project.normRoot, project]));
-  const claudeJsonUnread = unread3(facts.claudeJson);
-  const pluginsFileUnread = unread3(facts.pluginsFile);
+  const claudeJsonUnread = unread4(facts.claudeJson);
+  const pluginsFileUnread = unread4(facts.pluginsFile);
   const unknownPluginRoots = facts.plugins.filter((plugin) => plugin.exists && !plugin.compositionKnown).map((plugin) => plugin.installRealPath ?? normalizePath(plugin.installPath));
   const mcpUnreadPlugins = new Set(facts.plugins.filter((plugin) => plugin.exists && plugin.mcpUnreadable).map((plugin) => plugin.id));
   return (key) => {
@@ -6006,7 +6017,7 @@ function unseenInUnreadablePlace(facts) {
     if (parsed[0] === "mcp" && parsed.length === 7) {
       if (scope === "user") return claudeJsonUnread;
       if (scope === "local") return scanned2.has(projectRoot2) && claudeJsonUnread;
-      if (scope === "project") return unread3(scanned2.get(projectRoot2)?.mcpJsonStatus);
+      if (scope === "project") return unread4(scanned2.get(projectRoot2)?.mcpJsonStatus);
       if (scope === "plugin") return pluginsFileUnread || mcpUnreadPlugins.has(parsed[4] ?? "");
       return false;
     }
@@ -6019,7 +6030,7 @@ function codexInstallKeysOf(facts) {
   return [...new Set(keys)].sort();
 }
 function codexUnseenInUnreadablePlace(facts) {
-  const configUnread = unread3(facts.config);
+  const configUnread = unread4(facts.config);
   const scanned2 = new Map(facts.projects.filter((project) => project.scanned).map((project) => [project.normRoot, project]));
   const unknownPlugins = new Set(facts.plugins.filter((plugin) => !plugin.compositionKnown || plugin.mcpUnreadable).map((plugin) => plugin.id));
   const pluginSkillsUnseen = configUnread || facts.plugins.some((plugin) => plugin.configured && !plugin.compositionKnown) || facts.unreadableSkillPlaces.plugins.length > 0;
@@ -6042,7 +6053,7 @@ function codexUnseenInUnreadablePlace(facts) {
     if (parsed[0] === "mcp" && parsed.length === 7) {
       if (scope === "project" && !scanned2.has(projectRoot2)) return false;
       if (configUnread) return scope === "user" || scope === "project" || scope === "plugin";
-      if (scope === "project") return unread3(scanned2.get(projectRoot2)?.configStatus);
+      if (scope === "project") return unread4(scanned2.get(projectRoot2)?.configStatus);
       if (scope === "plugin") return unknownPlugins.has(parsed[4] ?? "");
       return false;
     }
@@ -11179,16 +11190,16 @@ async function readItems(stateDir2, examId) {
     return { items: [], unread: codeOf(error) === "ENOENT" ? null : codeOf(error) };
   }
   const items = [];
-  let unread4 = null;
+  let unread5 = null;
   for (const name of names2.sort()) {
     const match = /^([a-z]+)(?:-r(\d))?\.json$/.exec(name);
     if (match === null || !isItemKey(match[1])) continue;
     const read = await readItemSlot(stateDir2, examId, match[1], match[2] === void 0 ? 1 : Number(match[2]));
     if (read.status === "ok") items.push(read.value);
-    else if (read.status === "broken" && read.code !== DAMAGED) unread4 ??= read.code;
+    else if (read.status === "broken" && read.code !== DAMAGED) unread5 ??= read.code;
   }
   const order = (item2) => (item2.round ?? 1) * 10 + ["ledger", "queue", "settle"].indexOf(item2.key);
-  return { items: items.sort((a, b) => order(a) - order(b)), unread: unread4 };
+  return { items: items.sort((a, b) => order(a) - order(b)), unread: unread5 };
 }
 var loadItems = async (stateDir2, examId) => (await readItems(stateDir2, examId)).items;
 async function listIds(path, suffix) {
@@ -13129,7 +13140,7 @@ async function listGeminiFiles(home, minMtimeMs) {
       unreadableDirs.push(chats);
     }
     const rootFile = join24(projectDir, PROJECT_ROOT_FILE);
-    const { cwd, unread: unread4 } = await projectRootOf(rootFile);
+    const { cwd, unread: unread5 } = await projectRootOf(rootFile);
     if (cwd !== null) folders.push(cwd);
     const names2 = new Set(entries.map((entry) => entry.name));
     for (const entry of entries) {
@@ -13154,8 +13165,8 @@ async function listGeminiFiles(home, minMtimeMs) {
         }
       }
     }
-    if (unread4 && (files.length > listed || unreadableDirs.length + unreadableFiles.length > unseen)) unplaced.push(rootFile);
-    if (unread4 && files.length > listed) unreadableFiles.push(rootFile);
+    if (unread5 && (files.length > listed || unreadableDirs.length + unreadableFiles.length > unseen)) unplaced.push(rootFile);
+    if (unread5 && files.length > listed) unreadableFiles.push(rootFile);
   }
   files.sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
   unreadableDirs.sort();
@@ -14583,7 +14594,7 @@ function conflictPairs(user, project, local) {
 // src/scan/projects.ts
 import { dirname as dirname7, isAbsolute as isAbsolute2, join as join29, parse as parse3, resolve as resolve6 } from "node:path";
 async function rootFromGitFile(dir, dotGit) {
-  const own = (unread4 = null) => ({ dir, root: dir, unread: unread4 });
+  const own = (unread5 = null) => ({ dir, root: dir, unread: unread5 });
   const text = await readText2(dotGit);
   if (text.status !== "ok") return own(text.status === "unreadable" ? dotGit : null);
   const match = /^gitdir:\s*(.+?)\s*$/m.exec(text.text);
@@ -15051,13 +15062,11 @@ async function scanClaudeSetup(input) {
   }
   const managedPluginGuards = [];
   const userPluginGuards = [];
-  const unreadablePlugins = [];
   for (const plugin of allPlugins) {
     if (!userScoped(plugin)) continue;
     const forced = managedView.enabledPlugins[plugin.id] === true;
     const userEnabled = !forced && userView.enabledPlugins[plugin.id] === true && pluginEnabledIn(global, plugin.id, plugin.defaultEnabled);
     if (!forced && !userEnabled) continue;
-    if (plugin.hooksUnreadable) unreadablePlugins.push(plugin.id);
     for (const events of plugin.hookEvents) (forced ? managedPluginGuards : userPluginGuards).push(...preToolUseGuards(events, forced ? "managed-plugin" : "user-plugin", plugin.id));
   }
   const unreadableSettings = [];
@@ -15067,6 +15076,7 @@ async function scanClaudeSetup(input) {
     return [];
   });
   const guards = [...settingsGuards(managedLayer, "managed"), ...managedPluginGuards, ...settingsGuards(userLayer, "user"), ...userPluginGuards];
+  for (const { project, local } of projectLayers.values()) for (const { path, hooks } of [...project.hookSources, ...local.hookSources]) if (!hookMapValid(hooks)) unreadableSettings.push(path);
   skills.sort((a, b) => cmp2(a.name, b.name) || SKILL_SCOPE_ORDER[a.scope] - SKILL_SCOPE_ORDER[b.scope] || cmp2(normalizePath(a.path), normalizePath(b.path)) || cmp2(a.pluginId, b.pluginId));
   mcpServers.sort((a, b) => cmp2(a.name, b.name) || MCP_SCOPE_ORDER[a.scope] - MCP_SCOPE_ORDER[b.scope] || cmp2(a.projectRoot, b.projectRoot) || cmp2(a.pluginId, b.pluginId) || cmp2(a.definitionHash, b.definitionHash));
   const uniqueProblems = [];
@@ -15091,7 +15101,6 @@ async function scanClaudeSetup(input) {
       userDisableAll: managedView.disableAllHooks === null && userView.disableAllHooks === true,
       managedDisableAll: managedView.disableAllHooks === true,
       managedAllowManagedOnly: managedView.allowManagedHooksOnly,
-      unreadablePlugins: unreadablePlugins.sort(),
       unreadableSettings,
       commandOwners
     },
@@ -21083,8 +21092,8 @@ async function runItem(deps, plan, expected2, key, round, variant, root, iso3, o
   return "frozen";
 }
 async function sweepExpiredWorkspaces(stateDir2, examId, root) {
-  const { items, unread: unread4 } = await readItems(stateDir2, examId);
-  let blocked = unread4 === null ? null : new RecordUnread(unread4);
+  const { items, unread: unread5 } = await readItems(stateDir2, examId);
+  let blocked = unread5 === null ? null : new RecordUnread(unread5);
   for (const record of items) await removeWorkspace(record, root, { expired: true }).catch((error) => blocked ??= error);
   return blocked;
 }
@@ -21844,12 +21853,12 @@ var ITEM_TEXT = {
 };
 var codeText = (value) => value === null ? null : typeof value === "string" && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : "other";
 async function shownItems(ctx, exam) {
-  const { items, unread: unread4 } = await readItems(ctx.stateDir, exam.examId);
+  const { items, unread: unread5 } = await readItems(ctx.stateDir, exam.examId);
   if (retentionOf(exam, ctx.nowMs()) === "full") {
-    if (unread4 !== null) throw new RecordUnread(unread4);
+    if (unread5 !== null) throw new RecordUnread(unread5);
     if (items.length > 0) return { items, expired: false };
   }
-  return { items: [], expired: items.length > 0 || unread4 !== null || await loadSummary(ctx.stateDir, exam.examId) !== null };
+  return { items: [], expired: items.length > 0 || unread5 !== null || await loadSummary(ctx.stateDir, exam.examId) !== null };
 }
 async function runPracticeStatus(ctx, examId) {
   const seen = await seeExam(ctx, examId);
@@ -22189,8 +22198,8 @@ async function buildPracticeReport(ctx, id, settings) {
     const blank2 = { tool: row.tool, examId: null, phase: "missing", reason: null, items: [], total: null, measured: null, of: null, expiry: null, usage: null, usageItems: null, progress: null, exitUnconfirmed: 0, next: null };
     try {
       const own = index.exams.find((entry) => entry.examId === row.examId && entry.planId === row.planId) ?? index.exams.find((entry) => entry.planId === row.planId);
-      const unread4 = own === void 0 && group !== null ? examUnread(index, row.planId, row.examId) : null;
-      if (unread4 !== null) throw new RecordUnread(unread4);
+      const unread5 = own === void 0 && group !== null ? examUnread(index, row.planId, row.examId) : null;
+      if (unread5 !== null) throw new RecordUnread(unread5);
       const seen = group === null ? alone : own === void 0 ? null : await seeExam(ctx, own.examId);
       if (seen === null) {
         const ended = FINAL_ROW_STATUSES.includes(row.status);
@@ -22299,8 +22308,8 @@ async function publishPracticeReport(ctx, built, write) {
 var laterUnread = (index, at2) => [...index.unread.exams].some(([examId, code]) => code !== DAMAGED && idTime(examId) > Date.parse(at2));
 async function practiceLink(ctx, save) {
   const index = await readPracticeIndex(ctx.stateDir);
-  const { groups, unread: unread4 } = await readGroups(ctx.stateDir);
-  if (index.listError !== null || unread4.size > 0) return null;
+  const { groups, unread: unread5 } = await readGroups(ctx.stateDir);
+  if (index.listError !== null || unread5.size > 0) return null;
   const now = ctx.nowMs();
   const fresh = (createdAt) => now < Date.parse(createdAt) + SUMMARY_KEEP_MS;
   const groupOf = (planId) => groups.find((group) => group.groupId === index.plans.find((plan) => plan.planId === planId)?.conditions.groupId)?.groupId;

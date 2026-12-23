@@ -227,8 +227,7 @@ export function setupNotices(input: EvaluationInput, evaluation: Evaluation, run
       if (whole || targets.length > 0) notices.push({ kind: "setup_unreadable", tool: id, what, targets: sortedUnique(targets) });
     }
 
-    // 켜져 있는 플러그인의 사실에서 고른다. 스캐너의 다른 목록은 쓰임이 달라 범위가 다르다. 스킬 폴더를 읽지 못한 목록에는 꺼진 플러그인도 들고,
-    // 훅을 읽지 못한 목록(S2의 확인 훅을 찾는 곳)에는 사용자 범위로 깔아 사용자 설정이나 관리 정책이 켠 것만 든다
+    // 켜져 있는 플러그인의 사실에서 고른다. 스킬 폴더를 읽지 못한 목록에는 꺼진 플러그인도 든다
     const enabled = setup.plugins.filter((plugin) => plugin.enabled);
     const enabledIds = new Set(enabled.map((plugin) => plugin.id));
     const uncounted: [UncountedPlugin, string[]][] = [

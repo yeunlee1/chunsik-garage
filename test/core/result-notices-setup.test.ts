@@ -1,9 +1,10 @@
 // 셋팅 쪽 알림(읽지 못한 셋팅, 세지 않은 플러그인, 점수에 세지 않는 플러그인 안의 문제, 지금 PC에 없는 프로젝트)과 실행 입력 알림(상태 파일이 깨짐, AQ 보류), 알림 전체의 차례를 시험한다(설계 10, 11.3, 11.4, 12.2, 18.1, 20.1)
 import { describe, expect, it } from "vitest";
-import { evaluate } from "../../src/core/evaluate.ts";
+import { evaluate, type ToolInput } from "../../src/core/evaluate.ts";
 import { NOTICE_KINDS, setupNotices } from "../../src/core/result/notices.ts";
-import { codexPlugin, codexProject, HOME, instructions, plugin, project, skill } from "../helpers/facts.ts";
+import { codexPlugin, codexProject, facts, HOME, instructions, plugin, project, skill } from "../helpers/facts.ts";
 import { claudeTool, codexTool, evaluationInput, type ClaudeToolInput } from "../helpers/evaluation.ts";
+import { cliTool } from "../helpers/ladder.ts";
 
 const enough = Array.from({ length: 3 }, (_, index) => ({ days: { [`2026-11-1${index}`]: { responses: 3, humanRequests: 10 } } }));
 const noticesOf = (tool: ClaudeToolInput, run = { stateBroken: false }) => {
@@ -88,6 +89,71 @@ describe("셋팅 쪽 알림의 Codex 몫(설계 「5단계 4부 계획 전 결�
   });
 });
 
+describe("셋팅을 다 읽지 못했을 때 알림과 S6이 같은 자리를 본다(13차)", () => {
+  const bad = "unparsable" as const;
+  const places = (input: { user?: boolean; projects?: string[]; plugins?: string[] }) => ({ unreadableDirs: ["/somewhere"], unreadableSkillPlaces: { user: false, projects: [], plugins: [], ...input } });
+  const [locked, nameless] = [{ skills: [skill("x", { readable: false })] }, { skills: [skill("x", { nameUnreadable: true })] }];
+  /** 도구, 까닭, 셋팅, 쓴 날의 관측. seen은 다 보았고, missed는 놓친 날이 있을 수 있고, switch는 켜고 끄는 파일을 읽지 못해 꺼 둔 것의 날도 셌을 수 있다 */
+  const cases: ["claude-code" | "codex" | "gemini", string, object, "seen" | "missed" | "switch"][] = [
+    ["claude-code", "멀쩡함", {}, "seen"],
+    ["claude-code", ".claude.json", { claudeJson: bad }, "switch"],
+    ["claude-code", "사용자 설정", { settings: { ...facts().settings, user: bad } }, "switch"],
+    ["claude-code", "관리 정책", { settings: { ...facts().settings, managedParts: [{ path: "/etc/x.json", status: bad }] } }, "switch"],
+    ["claude-code", "프로젝트 설정", { projects: [project("/work/a", { settingsStatus: bad })] }, "switch"],
+    ["claude-code", "로컬 설정", { projects: [project("/work/a", { localSettingsStatus: bad })] }, "switch"],
+    ["claude-code", ".mcp.json", { projects: [project("/work/a", { mcpJsonStatus: bad })] }, "missed"],
+    ["claude-code", "플러그인 설치 기록", { pluginsFile: bad }, "missed"],
+    ["claude-code", "훅을 적은 설정", { hooks: { ...facts().hooks, unreadableSettings: ["/work/a/.claude/settings.json"] } }, "missed"],
+    ["claude-code", "사용자 스킬 폴더", places({ user: true }), "missed"],
+    ["claude-code", "프로젝트 스킬 폴더", places({ projects: ["/work/a"] }), "missed"],
+    ["claude-code", "읽지 못한 SKILL.md", locked, "missed"],
+    ["claude-code", "이름을 모르는 스킬", nameless, "missed"],
+    ["claude-code", "플러그인의 구성", { plugins: [plugin("p@m", { compositionKnown: false })] }, "missed"],
+    ["claude-code", "플러그인의 MCP 정의", { plugins: [plugin("p@m", { mcpUnreadable: true })] }, "missed"],
+    ["claude-code", "플러그인의 훅", { plugins: [plugin("p@m", { hooksUnreadable: true })] }, "missed"],
+    ["claude-code", "플러그인의 스킬 폴더", { plugins: [plugin("p@m")], ...places({ plugins: ["p@m"] }), unreadableDirs: [] }, "missed"],
+    // 켜 두었는데 깔려 있지 않은 플러그인은 실리지 않아 쓸 수 없고, 지침은 쓴 날과 상관없다. 알리지만 쓴 날은 다 보았다
+    ["claude-code", "깔려 있지 않은 플러그인", { pluginsWithoutInstall: ["p@m"] }, "seen"],
+    ["claude-code", "지침", { globalInstructions: instructions({ unreadable: ["/x"] }) }, "seen"],
+    ["codex", "멀쩡함", {}, "seen"],
+    ["codex", "config.toml", { config: bad }, "switch"],
+    ["codex", "프로젝트 config.toml", { projects: [codexProject("/work/a", { configStatus: bad })] }, "switch"],
+    ["codex", "사용자 스킬 폴더", places({ user: true }), "missed"],
+    ["codex", "프로젝트 스킬 폴더", places({ projects: ["/work/a"] }), "missed"],
+    ["codex", "읽지 못한 SKILL.md", locked, "missed"],
+    ["codex", "이름을 모르는 스킬", nameless, "missed"],
+    ["codex", "플러그인의 구성", { plugins: [codexPlugin("p@m", { enabled: false, compositionKnown: false })] }, "missed"],
+    ["codex", "플러그인의 MCP 정의", { plugins: [codexPlugin("p@m", { mcpUnreadable: true })] }, "missed"],
+    ["codex", "플러그인의 스킬 폴더", { plugins: [codexPlugin("p@m")], ...places({ plugins: ["p@m"] }), unreadableDirs: [] }, "missed"],
+    ["gemini", "멀쩡함", {}, "seen"],
+    ["gemini", "사용자 설정", { settings: bad }, "switch"],
+    ["gemini", "시스템 설정", { managedParts: [{ path: "/etc/x.json", status: bad }] }, "switch"],
+    ["gemini", "프로젝트 설정", { projects: [{ normRoot: "/work/a", scanned: true, trusted: true, settingsStatus: bad, instructions: instructions({}), safety: null }] }, "switch"],
+    ["gemini", "신뢰 규칙", { folderTrust: true, trustedFolders: bad }, "switch"],
+  ];
+  const s6Of = (tools: ToolInput[]) => {
+    const input = evaluationInput(tools);
+    const evaluation = evaluate(input);
+    const told = setupNotices(input, evaluation, { stateBroken: false }).filter((notice) => (notice.kind === "setup_unreadable" && notice.what !== "instructions") || (notice.kind === "plugins_uncounted" && notice.why !== "not_installed"));
+    const found = evaluation.findings.find((finding) => finding.ruleId === "S6")!;
+    return [found.status === "unmeasured" ? found.reason : found.value, told.length > 0];
+  };
+  const tool = (name: "claude-code" | "codex" | "gemini", mcpDays: number, setup: object = {}) => {
+    const base = cliTool({ tool: name, days: 14, mcpDays }, ["/work/a"]);
+    return { ...base, setup: { ...base.setup, ...setup } } as ToolInput;
+  };
+  it.each(cases)("%s: %s", (name, _why, setup, seen) => {
+    expect(s6Of([tool(name, 0, setup)])).toEqual(seen === "seen" ? [0, false] : ["incomplete", true]);
+    // 찾은 날만으로 만점이면 그대로 낸다. 켜고 끄는 파일을 읽지 못했으면 찾은 날이 꺼 둔 것의 날일 수 있어 그것으로는 만점이 아니다
+    expect(s6Of([tool(name, 14, setup)])).toEqual(seen === "seen" ? [2, false] : [seen === "missed" ? 2 : "incomplete", true]);
+  });
+
+  it("켜고 끄는 파일을 읽지 못한 도구가 있어도 다른 도구의 확실한 날만으로 만점이면 그대로 낸다", () => {
+    const broken = tool("gemini", 14, { managedParts: [{ path: "/etc/x.json", status: bad }] });
+    expect([s6Of([tool("codex", 14), broken]), s6Of([tool("codex", 11), broken]), s6Of([tool("codex", 0), broken])]).toEqual([[2, true], ["incomplete", true], ["incomplete", true]]);
+  });
+});
+
 describe("셋팅 쪽 알림", () => {
   it("빠진 것이 없으면 알림이 없다", () => {
     expect(noticesOf({})).toEqual([]);
@@ -101,7 +167,7 @@ describe("셋팅 쪽 알림", () => {
         pluginsFile: "unreadable",
         unreadableDirs: [`${HOME}/skills`],
         globalInstructions: instructions({ unreadable: [`${HOME}/CLAUDE.md`], unreadableDirs: [`${HOME}/rules`] }),
-        hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: ["/etc/managed/b.json"], commandOwners: [] },
+        hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadableSettings: ["/etc/managed/b.json"], commandOwners: [] },
         skills: [skill("locked", { readable: false }), skill("fine"), skill("block", { nameUnreadable: true })],
         projects: [project("/work/app", { settingsStatus: "unparsable", localSettingsStatus: "unreadable", mcpJsonStatus: "unparsable", instructions: instructions({ unreadable: ["/work/app/CLAUDE.md"] }) })],
       },
@@ -143,7 +209,7 @@ describe("셋팅 쪽 알림", () => {
           plugin("off-hooks@m", { enabled: false, hooksUnreadable: true }),
         ],
         pluginsWithoutInstall: ["ghost@m"],
-        hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [], commandOwners: [] },
+        hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadableSettings: [], commandOwners: [] },
         unreadableSkillPlaces: { user: false, projects: [], plugins: ["skills@m", "off-skills@m"] },
       },
     });

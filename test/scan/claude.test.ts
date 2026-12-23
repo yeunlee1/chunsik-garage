@@ -573,6 +573,19 @@ describe("scanClaudeSetup", () => {
     expect(await owners({ user: true }, { disableAllHooks: false })).toEqual([EVERYWHERE, EVERYWHERE, here1, false]);
     expect(await owners({}, { allowManagedHooksOnly: true })).toEqual([null, null, null, false]);
   });
+  it("프로젝트·로컬 설정의 훅 뼈대가 맞지 않으면 훅을 읽지 못한 설정 파일로 낸다(13차)", async () => {
+    const [file, local] = ["settings.json", "settings.local.json"].map((name) => join(root, "work", "proj", ".claude", name)) as [string, string];
+    const good = { hooks: { Stop: [{ hooks: [{ type: "command", command: "lint-here" }] }] } };
+    const unread = async (project: object, mine: object) => {
+      await put(file, json(project));
+      await put(local, json(mine));
+      return (await scanClaudeSetup(input)).hooks.unreadableSettings;
+    };
+    expect(await unread(good, {})).toEqual([]);
+    expect(await unread({ hooks: { Stop: [{ hooks: [{ type: "command" }] }] } }, good)).toEqual([file]);
+    expect(await unread(good, { hooks: "x" })).toEqual([local]);
+    expect(await unread({ hooks: [] }, { hooks: { Stop: {} } })).toEqual([file, local]);
+  });
   it("결과에는 설정의 값, 훅 명령, 권한 규칙, 지침과 스킬의 글, 메일이 남지 않는다", () => {
     const text = JSON.stringify(facts);
     for (const secret of ["TOKEN-VALUE-123", "QUERY-SECRET", "guard-secret", "check.sh", "Bash(rm -rf *)", "시험을 먼저 돌린", "본문 글은", "someone@example.com", "echo hi"]) {

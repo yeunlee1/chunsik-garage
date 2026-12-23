@@ -262,30 +262,44 @@ export function customUse(
   };
 }
 
+const unread = (status: FileStatus | null): boolean => status === "unparsable" || status === "unreadable";
+
 /**
- * 도구 하나에서 사용자가 맞춘 도구를 쓴 날을 빠짐없이 볼 수 있었는가. 기록 관측이 끝까지 됐고, 쓴 것을 주인에게 잇는 설정(훅 설정과 훅을 가진 플러그인, 스킬 자리)을 다 읽었어야 한다.
+ * 도구 하나에서 셋팅을 켜고 끄는 파일을 다 읽었는가. 읽지 못한 것이 있으면 놓친 날이 있을 뿐 아니라, 센 날 가운데 꺼 둔 것의 날이 섞였을 수 있다(짝 13차).
+ * 플러그인 목록과 .mcp.json은 무엇이 있는지만 적으므로, 읽지 못하면 놓치기만 한다
+ */
+export function switchesRead(tool: ToolSetup): boolean {
+  if (tool.tool === "codex") return ![tool.setup.config, ...tool.setup.projects.map((project) => project.configStatus)].some(unread);
+  const managed = (tool.tool === "gemini" ? tool.setup : tool.setup.settings).managedParts.map((part) => part.status);
+  // Gemini CLI는 작업 폴더 신뢰가 켜져 있으면 신뢰 규칙 파일로 프로젝트 설정을 읽을지 정한다(짝 7차). 시스템 설정은 서버를 거르고(mcp) 작업 폴더 신뢰를 켜고 끈다(짝 13차)
+  if (tool.tool === "gemini") return ![tool.setup.settings, tool.setup.folderTrust ? tool.setup.trustedFolders : null, ...managed, ...tool.setup.projects.map((project) => project.settingsStatus)].some(unread);
+  return ![tool.setup.settings.user, tool.setup.claudeJson, ...managed, ...tool.setup.projects.flatMap((project) => [project.settingsStatus, project.localSettingsStatus])].some(unread);
+}
+
+/**
+ * 도구 하나에서 사용자가 맞춘 도구를 쓴 날을 빠짐없이 볼 수 있었는가. 기록 관측이 끝까지 됐고, 쓴 것을 주인에게 잇는 설정(훅 설정, 켜진 플러그인, 스킬 자리)을 다 읽었어야 한다.
+ * 읽지 못한 것마다 알림(result/notices.ts)이 까닭을 말한다. 꺼 둔 플러그인은 쓴 날을 세지 않으므로 읽지 못해도 놓친 것이 없다(13차).
  * MCP 관측(읽지 못한 기록 파일을 포함)은 세 도구에 다 있다. 스킬 관측은 Claude Code만 따로 있다(Codex·Gemini CLI는 늘 not-recorded라 보지 않는다).
  * Gemini CLI는 스킬을 설치 목록이 아니라 activate_skill 성공 기록으로 세므로 스킬 자리 대신 너무 길어 버린 스킬 줄을 본다(짝 5차).
  * 서버·훅을 적는 설정 파일을 읽지 못했거나 풀지 못했으면 호출의 주인을 가를 수 없어 볼 수 없었던 것이다(짝 6차).
  * 켜진 스킬 가운데 이름을 모르는 것이 있으면 그 이름으로 쓴 날을 놓쳤을 수 있다(짝 12차)
  */
 export function useObservationComplete(tool: ToolSetup, input: { complete: { skills: boolean; mcp: boolean }; summaries: readonly SessionSummary[] }): boolean {
-  const bad = (status: FileStatus | null): boolean => status === "unparsable" || status === "unreadable";
-  if (!input.complete.mcp) return false;
-  // Gemini CLI는 작업 폴더 신뢰가 켜져 있으면 신뢰 규칙 파일로 프로젝트 설정을 읽을지 정한다. 그 파일을 풀지 못하면 프로젝트 서버를 몰랐던 것이다(짝 7차)
-  if (tool.tool === "gemini") {
-    const trustUnknown = tool.setup.folderTrust && bad(tool.setup.trustedFolders);
-    return !trustUnknown && !bad(tool.setup.settings) && !tool.setup.projects.some((project) => bad(project.settingsStatus)) && input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
-  }
+  if (!input.complete.mcp || !switchesRead(tool)) return false;
+  const skillLinesRead = input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
+  if (tool.tool === "gemini") return skillLinesRead;
   const places = tool.setup.unreadableSkillPlaces;
-  if (places.user || places.projects.length > 0 || places.plugins.length > 0) return false;
+  if (places.user || places.projects.length > 0) return false;
   if (tool.setup.skills.some((skill) => skill.enabled && nameUnknown(skill))) return false;
-  // Codex는 스킬 읽기를 출력의 머리말로 확인하므로, 읽기의 출력 줄을 상한 때문에 버렸으면 그 읽기를 확인하지 못한 것이다(짝 7차)
-  if (tool.tool === "codex") return !bad(tool.setup.config) && !tool.setup.projects.some((project) => bad(project.configStatus)) && input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
+  if (tool.tool === "codex") {
+    if (tool.setup.plugins.some((plugin) => (plugin.configured && !plugin.compositionKnown) || (plugin.enabled && (plugin.mcpUnreadable || places.plugins.includes(plugin.id))))) return false;
+    // Codex는 스킬 읽기를 출력의 머리말로 확인하므로, 읽기의 출력 줄을 상한 때문에 버렸으면 그 읽기를 확인하지 못한 것이다(짝 7차)
+    return skillLinesRead;
+  }
   const setup = tool.setup;
-  if (!input.complete.skills || setup.hooks.unreadableSettings.length > 0 || setup.hooks.unreadablePlugins.length > 0) return false;
-  const files = [setup.settings.user, setup.claudeJson, setup.pluginsFile, ...setup.settings.managedParts.map((part) => part.status), ...setup.projects.flatMap((project) => [project.settingsStatus, project.localSettingsStatus, project.mcpJsonStatus])];
-  return !files.some(bad);
+  if (!input.complete.skills || setup.hooks.unreadableSettings.length > 0) return false;
+  if (setup.plugins.some((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.hooksUnreadable || plugin.mcpUnreadable || places.plugins.includes(plugin.id)))) return false;
+  return ![setup.pluginsFile, ...setup.projects.map((project) => project.mcpJsonStatus)].some(unread);
 }
 
 /** 꾸준히 쓴 종류의 수(사용일 2일 이상)와 셋팅을 쓴 날(종류를 합친 사용일) */
@@ -295,18 +309,25 @@ export function steadiness(use: CustomUse): { steadyKinds: number; setupDays: nu
   return { steadyKinds, setupDays };
 }
 
+/** S6의 만점 */
+const S6_FULL = 2;
+
+/** S6의 값. 꾸준히 쓴 종류 수에, 셋팅을 쓴 날 2일부터 12일까지 0~1을 더한 것(2에서 자름)이다. 한 종류를 거의 매일 쓰는 사람도 만점이 된다(MCP 하나만 볼 수 있는 도구를 위한 대체 근거) */
+function s6Value({ steadyKinds, setupDays }: ReturnType<typeof steadiness>): number {
+  return steadyKinds === 0 ? 0 : Math.min(S6_FULL, steadyKinds + (setupDays - STEADY_DAYS) / (SETUP_DAYS_FOR_TOP - STEADY_DAYS));
+}
+
 /**
- * S6 손에 맞춘 도구를 꾸준히 쓴다. 값은 꾸준히 쓴 종류 수에, 셋팅을 쓴 날 2일부터 12일까지 0~1을 더한 것(2에서 자름)이다.
- * 한 종류를 거의 매일 쓰는 사람도 만점이 된다(MCP 하나만 볼 수 있는 도구를 위한 대체 근거). 셋팅 도구가 없으면 no_data다
+ * S6 손에 맞춘 도구를 꾸준히 쓴다. 셋팅 도구가 없으면 no_data다.
+ * 기록이나 셋팅을 다 읽지 못했으면(complete가 거짓) 놓친 날이 있을 수 있어 확실한 날(sure)만으로 만점일 때만 값을 낸다(짝 4차 5번).
+ * 켜고 끄는 파일을 읽지 못한 도구의 날은 꺼 둔 것의 날일 수 있어 확실한 날이 아니다(짝 13차)
  */
-export function s6(tools: number, use: CustomUse, complete = true): Measurement {
+export function s6(tools: number, use: CustomUse, complete = true, sure: CustomUse = use): Measurement {
   const { steadyKinds, setupDays } = steadiness(use);
   const evidence = { hookDays: use.days.hooks.length, skillDays: use.days.skills.length, mcpDays: use.days.mcp.length, setupDays, steadyKinds, ambiguousHookRuns: use.ambiguousHookRuns, unknownHookRuns: use.unknownHookRuns };
   if (tools === 0) return unmeasured("no_data", evidence);
-  const value = steadyKinds === 0 ? 0 : Math.min(2, steadyKinds + (setupDays - STEADY_DAYS) / (SETUP_DAYS_FOR_TOP - STEADY_DAYS));
-  // 기록을 다 읽지 못해 사용 신호를 놓쳤을 수 있으면 만점 아래의 값은 확정할 수 없다. 확인된 날만으로 만점이면 그대로 낸다(짝 4차 5번)
-  if (!complete && value < 2) return unmeasured("incomplete", evidence);
-  return scored(value, evidence);
+  if (!complete && s6Value(steadiness(sure)) < S6_FULL) return unmeasured("incomplete", evidence);
+  return scored(s6Value({ steadyKinds, setupDays }), evidence);
 }
 
 /** 여럿을 합친 지침의 상태. 하나라도 있으면 있음, 없는데 모르는 것이 있으면 모름이다 */

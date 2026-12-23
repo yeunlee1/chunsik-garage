@@ -178,9 +178,9 @@ describe("S2 안전장치가 있다", () => {
       expect(s2({ settings, projects: [project("/work/a")] }, { version: null }).S2).toMatchObject({ status: "scored", value: 1 });
     });
     it("훅을 읽지 못한 플러그인과 설정 파일은 그 훅이 없는 것으로 볼 뿐이다", () => {
-      const unreadableHooks = hooks({ unreadablePlugins: ["guard@market"], unreadableSettings: ["/home/u/.claude/settings.json"] });
-      expect(s2({ settings: BYPASS, hooks: unreadableHooks }).S2).toMatchObject({ status: "scored", value: 0 });
-      expect(s2({ settings: mode("other"), hooks: unreadableHooks }).S2).toMatchObject({ status: "scored", value: 1 });
+      const unreadableHooks = { hooks: hooks({ unreadableSettings: ["/home/u/.claude/settings.json"] }), plugins: [plugin("guard@market", { hooksUnreadable: true })] };
+      expect(s2({ settings: BYPASS, ...unreadableHooks }).S2).toMatchObject({ status: "scored", value: 0 });
+      expect(s2({ settings: mode("other"), ...unreadableHooks }).S2).toMatchObject({ status: "scored", value: 1 });
     });
   });
 

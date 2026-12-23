@@ -180,7 +180,7 @@ export function cliTool(user: LadderUser, roots: readonly string[], offset = 0, 
     setup: {
       globalInstructions: global,
       settings: { user: "ok", managedParts: [], defaultMode: { user: user.bypass ? "bypass" : null, managed: null } },
-      hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [], commandOwners: hookOwners() },
+      hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadableSettings: [], commandOwners: hookOwners() },
       skills: skillsOf(user, tool),
       mcpServers: serversOf(user),
       projects: roots.map((root) => project(root, { instructions: user.project ? guide(`${root}/CLAUDE.md`) : emptyInstructionSet() })),

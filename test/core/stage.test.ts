@@ -237,6 +237,10 @@ describe("S6", () => {
     expect(s6(0, use({}))).toMatchObject({ status: "unmeasured", reason: "no_data" });
     expect(s6(1, use({ mcp: 2 }), false)).toMatchObject({ status: "unmeasured", reason: "incomplete" });
     expect(s6(1, use({ mcp: 12 }), false)).toMatchObject({ status: "scored", value: 2 });
+    // 확실한 날만으로 만점이 아니면 확정하지 않는다. 다 읽었으면 확실한 날을 따로 보지 않는다(짝 13차)
+    expect(s6(1, use({ mcp: 12 }), false, use({ mcp: 11 }))).toMatchObject({ status: "unmeasured", reason: "incomplete", evidence: { mcpDays: 12 } });
+    expect(s6(1, use({ mcp: 12, skills: 2 }), false, use({ mcp: 12 }))).toMatchObject({ status: "scored", value: 2, evidence: { skillDays: 2 } });
+    expect(s6(1, use({ mcp: 2 }), true, use({}))).toMatchObject({ status: "scored", value: 1 });
   });
 });
 
@@ -356,9 +360,23 @@ describe("쓴 날을 볼 수 있었는가(짝 5·6차)", () => {
       expect([complete({}), complete({ readable: false }), complete({ nameUnreadable: true }), complete({ readable: false, enabled: false })]).toEqual([true, false, false, true]);
     }
   });
+  it("켜진 플러그인의 구성, 훅, MCP 정의, 스킬 자리를 다 읽지 못했으면 볼 수 없었던 것이다. 꺼 둔 플러그인은 쓴 날을 세지 않아 상관없다(13차)", () => {
+    const at = (tool: ToolSetup) => useObservationComplete(tool, seen());
+    const inClaude = (input: Parameters<typeof plugin>[1], plugins: string[] = []) => at(claude({ plugins: [plugin("fine@m"), plugin("p@m", input)], unreadableSkillPlaces: { user: false, projects: [], plugins } }).setup);
+    expect([inClaude({}), inClaude({}, ["p@m"]), inClaude({ enabled: false }, ["p@m"])]).toEqual([true, false, true]);
+    for (const input of [{ compositionKnown: false }, { hooksUnreadable: true }, { mcpUnreadable: true }, { mcpUnreadable: true, scopes: ["project"], projectRoots: ["/work/a"] }]) {
+      expect([input, inClaude(input), inClaude({ ...input, enabled: false })]).toEqual([input, false, true]);
+    }
+    const inCodex = (input: Parameters<typeof codexPlugin>[1], plugins: string[] = []) => at(codex({ plugins: [codexPlugin("fine@m"), codexPlugin("p@m", input)], unreadableSkillPlaces: { user: false, projects: [], plugins } }).setup);
+    // Codex는 설정으로 켰는데 구성을 모르는 플러그인을 싣는지 모른다. 설정으로 켜지 않은 것은 싣지 않는다
+    expect([inCodex({}), inCodex({ enabled: false, compositionKnown: false }), inCodex({ mcpUnreadable: true }), inCodex({}, ["p@m"])]).toEqual([true, false, false, false]);
+    expect([inCodex({ configured: false, enabled: false, compositionKnown: false }), inCodex({ enabled: false, mcpUnreadable: true }), inCodex({ enabled: false }, ["p@m"])]).toEqual([true, true, true]);
+  });
   it("Gemini CLI는 설정을 풀지 못했거나 너무 길어 버린 스킬 줄이 있으면 볼 수 없었던 것이다(짝 6차)", () => {
-    const gemini = (settings: "ok" | "unparsable", trust: { folderTrust: boolean; trustedFolders: "ok" | "missing" | "unparsable" } = { folderTrust: true, trustedFolders: "ok" }) =>
-      ({ tool: "gemini", setup: { settings, ...trust, projects: [], skills: [], mcpServers: [] } }) as unknown as ToolSetup;
+    const gemini = (settings: "ok" | "unparsable", trust: { folderTrust: boolean; trustedFolders: "ok" | "missing" | "unparsable" } = { folderTrust: true, trustedFolders: "ok" }, managed: ("ok" | "unparsable")[] = []) =>
+      ({ tool: "gemini", setup: { settings, managedParts: managed.map((status) => ({ path: "/etc/gemini-cli/settings.json", status })), ...trust, projects: [], skills: [], mcpServers: [] } }) as unknown as ToolSetup;
+    // 시스템 설정은 서버를 거르고 작업 폴더 신뢰를 정한다(13차)
+    expect([useObservationComplete(gemini("ok", undefined, ["ok"]), seen()), useObservationComplete(gemini("ok", undefined, ["ok", "unparsable"]), seen())]).toEqual([true, false]);
     const dropped = summary({ missing: { lines: 0, brokenLines: 0, tailFragments: 0, tooLongLines: 1, unconfirmedTypes: {}, tooLongSkillLines: 1, tooLongMcpLines: 0 } });
     expect(useObservationComplete(gemini("ok"), seen())).toBe(true);
     expect(useObservationComplete(gemini("unparsable"), seen())).toBe(false);

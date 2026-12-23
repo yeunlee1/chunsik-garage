@@ -527,15 +527,13 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   // 사용자 설정에서 켠 것은 사용자 설정의 enabledPlugins에 참으로 적힌 사용자 범위 플러그인이다. 기본 켜짐으로 켜진 것은 넣지 않는다(엄한 쪽)
   const managedPluginGuards: ShellGuard[] = [];
   const userPluginGuards: ShellGuard[] = [];
-  const unreadablePlugins: string[] = [];
   for (const plugin of allPlugins) {
     // ㉠은 어느 프로젝트에서든 도는 훅만 본다. 관리 정책이 강제로 켰어도 프로젝트 범위로 깔았거나 프로젝트의 스킬 폴더에 둔 것은 그 프로젝트에서만 돈다
     if (!userScoped(plugin)) continue;
     const forced = managedView.enabledPlugins[plugin.id] === true;
     const userEnabled = !forced && userView.enabledPlugins[plugin.id] === true && pluginEnabledIn(global, plugin.id, plugin.defaultEnabled);
     if (!forced && !userEnabled) continue;
-    // 구성을 모르는 플러그인도 훅을 읽지 못한 것으로 적힌다. 그 훅은 없는 것으로 본다(설계 20.1)
-    if (plugin.hooksUnreadable) unreadablePlugins.push(plugin.id);
+    // 구성을 모르거나 훅을 읽지 못한 플러그인의 훅은 없는 것으로 본다(설계 20.1)
     for (const events of plugin.hookEvents) (forced ? managedPluginGuards : userPluginGuards).push(...preToolUseGuards(events, forced ? "managed-plugin" : "user-plugin", plugin.id));
   }
   // 설정 파일의 훅은 파일(출처)마다 본다. 한 파일의 hooks가 뼈대나 처리기 검사에 걸리면, 도구가 그 항목만 버리는지(관리 정책의 개별 항목, 사용자 설정의 Settings Warning)
@@ -549,6 +547,8 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       return [];
     });
   const guards: ShellGuard[] = [...settingsGuards(managedLayer, "managed"), ...managedPluginGuards, ...settingsGuards(userLayer, "user"), ...userPluginGuards];
+  // 프로젝트·로컬 설정의 훅은 ㉠이 보지 않지만 훅을 쓴 날(S6)의 주인이다. 뼈대가 맞지 않으면 그 파일의 훅을 다 알지 못한다(13차)
+  for (const { project, local } of projectLayers.values()) for (const { path, hooks } of [...project.hookSources, ...local.hookSources]) if (!hookMapValid(hooks)) unreadableSettings.push(path);
 
   skills.sort((a, b) => cmp(a.name, b.name) || SKILL_SCOPE_ORDER[a.scope] - SKILL_SCOPE_ORDER[b.scope] || cmp(normalizePath(a.path), normalizePath(b.path)) || cmp(a.pluginId, b.pluginId));
   mcpServers.sort((a, b) => cmp(a.name, b.name) || MCP_SCOPE_ORDER[a.scope] - MCP_SCOPE_ORDER[b.scope] || cmp(a.projectRoot, b.projectRoot) || cmp(a.pluginId, b.pluginId) || cmp(a.definitionHash, b.definitionHash));
@@ -574,7 +574,6 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       userDisableAll: managedView.disableAllHooks === null && userView.disableAllHooks === true,
       managedDisableAll: managedView.disableAllHooks === true,
       managedAllowManagedOnly: managedView.allowManagedHooksOnly,
-      unreadablePlugins: unreadablePlugins.sort(),
       unreadableSettings,
       commandOwners,
     },

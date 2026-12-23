@@ -161,10 +161,8 @@ export interface ClaudeHooksFacts {
   userDisableAll: boolean;
   managedDisableAll: boolean;
   managedAllowManagedOnly: boolean;
-  /** 훅 정의를 읽지 못한 켜진 플러그인('<이름>@<마켓>'). 그 플러그인의 훅은 읽은 만큼만 있다 */
-  unreadablePlugins: string[];
   /**
-   * hooks가 뼈대나 처리기 검사에 걸린 설정 파일(관리 정책 파일과 드롭인 파일, 사용자 설정)의 경로. 도구가 그 항목만 버리는지 그 파일의 훅을 통째로 버리는지
+   * hooks가 뼈대나 처리기 검사에 걸린 설정 파일(관리 정책 파일과 드롭인 파일, 사용자 설정, 프로젝트·로컬 설정)의 경로. 도구가 그 항목만 버리는지 그 파일의 훅을 통째로 버리는지
    * 가릴 수 없어서 그 파일의 확인 훅은 guards에 넣지 않았다(설계 11.3 ㉠의 「등록돼 있다」)
    */
   unreadableSettings: string[];

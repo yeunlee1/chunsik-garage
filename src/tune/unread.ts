@@ -16,6 +16,8 @@ export interface ClaudeUnread {
   plugins: string[];
   /** 전역 파일(.claude.json). 프로젝트의 목록과 사용자·로컬 범위의 서버가 들었다 */
   json: string[];
+  /** 떼어 낸 작업 사본(워크트리)에서 본 저장소를 가리키는 파일. 그 저장소의 셋팅을 보지 못했다 */
+  roots: string[];
   /** 프로젝트의 .mcp.json */
   servers: string[];
   /** 사용자와 프로젝트의 스킬 가운데 읽지 못한 SKILL.md. 폴더째 막혔으면 스킬인지 플러그인의 폴더인지도 모른다 */
@@ -40,6 +42,7 @@ export function claudeUnread(facts: ClaudeSetupFacts, claudeJson: string): Claud
     skillDirs: [...(places.user ? [join(home, "skills")] : []), ...places.projects.map((normRoot) => join(rootOf(projects, normRoot), ".claude", "skills"))],
     plugins: at(facts.pluginsFile, join(home, "plugins", "installed_plugins.json")),
     json: at(facts.claudeJson, claudeJson),
+    roots: projects.flatMap(({ rootUnread }) => (rootUnread === null ? [] : [rootUnread])),
     servers: projects.flatMap(({ root, mcpJsonStatus }) => at(mcpJsonStatus, join(root, ".mcp.json"))),
     skills: files((skill) => skill.scope !== "plugin" && !skill.readable),
     skillNames: files((skill) => skill.scope !== "plugin" && skill.readable && skill.nameUnreadable),

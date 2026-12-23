@@ -56,6 +56,7 @@ describe("켜진 곳을 숨길 수 있는 읽지 못한 것", () => {
     ["플러그인의 설치 기록", { pluginsFile: "unparsable" }, join(HOME, "plugins", "installed_plugins.json"), ["A2"]],
     // 서버의 정의와 함께 프로젝트의 목록이 들었다
     ["전역 파일", { claudeJson: "unparsable" }, JSON_FILE, ["A1", "A2", "A3"]],
+    ["떼어 낸 작업 사본이 본 저장소를 가리키는 파일", { projects: [project(root, { rootUnread: `${root}/.git` })] }, `${root}/.git`, ["A1", "A2", "A3"]],
     ["프로젝트의 .mcp.json", { projects: [project(root, { mcpJsonStatus: "unreadable" })] }, join(root, ".mcp.json"), ["A3"]],
     ["사용자의 읽지 못한 SKILL.md", { skills: [skill("odd", { readable: false })] }, join(HOME, "skills", "odd", "SKILL.md"), ["A1"]],
     ["프로젝트의 이름을 정할 수 없는 SKILL.md", { skills: [skill("odd", { scope: "project", projectRoot: root, path: `${root}/.claude/skills/odd`, nameUnreadable: true })] }, join(root, ".claude", "skills", "odd", "SKILL.md"), ["A1"]],

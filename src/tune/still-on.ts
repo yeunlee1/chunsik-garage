@@ -39,9 +39,9 @@ function look({ unit, target }: Target, { facts, claudeJson, unplaced }: Seen): 
     const { global, projects } = codexUnread(codex, claude.projects);
     return { found: codex.mcpServers.some(serverOn), global: of("codex", global), hidden: of("codex", projects) };
   }
-  const { global, settings, json, skillDirs, plugins, servers, skills, skillNames, manifests } = claudeUnread(claude, claudeJson);
-  // 프로젝트의 목록이 든 전역 파일을 읽지 못했거나 어느 작업 폴더의 것인지 모르는 기록이 있으면 보지 못한 프로젝트가 있을 수 있다
-  const seen = (found: boolean, ...hidden: string[][]) => ({ found, global: of("claude-code", global), hidden: [...of("claude-code", [settings, json, ...hidden].flat()), ...unplaced] });
+  const { global, settings, json, roots, skillDirs, plugins, servers, skills, skillNames, manifests } = claudeUnread(claude, claudeJson);
+  // 프로젝트의 목록이 든 전역 파일을 읽지 못했거나, 본 저장소를 찾지 못했거나, 어느 작업 폴더의 것인지 모르는 기록이 있으면 보지 못한 프로젝트가 있을 수 있다
+  const seen = (found: boolean, ...hidden: string[][]) => ({ found, global: of("claude-code", global), hidden: [...of("claude-code", [settings, json, roots, ...hidden].flat()), ...unplaced] });
   switch (unit) {
     case "A1":
       return seen(claude.skills.some((skill) => skill.enabled && skill.recordNames.includes(target)), skillDirs, skills, skillNames);

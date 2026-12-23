@@ -1,10 +1,17 @@
 // 작업 폴더에서 프로젝트를 정하는 규칙을 시험한다. 깃 뿌리, 따로 떼어 낸 작업 폴더, 하위 모듈, 깃이 아닌 폴더, 없어진 폴더, 프로젝트로 보지 않는 폴더(설계 10)
+import * as fsp from "node:fs/promises";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { groupProjects, isExcludedFolder, resolveProject, type ProjectContext } from "../../src/scan/projects.ts";
 import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
+
+// 다른 프로그램이 쥔 파일을 꾸미려고 readFile을 감싼다(기본은 진짜 readFile). .git 자리에 폴더를 두면 저장소로 읽혀 쓰지 못한다
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...real, readFile: vi.fn(real.readFile) };
+});
 
 let root: string;
 let context: ProjectContext;
@@ -32,11 +39,33 @@ describe("resolveProject", () => {
     expect(ref).toMatchObject({ root: join(root, "main"), kind: "git" });
   });
 
+  it("본 저장소를 가리키는 파일을 지금 읽지 못하면 그 폴더를 프로젝트로 보고 그 파일을 적는다. 임시 폴더의 것은 원래 묶지 않아 적지 않는다", async () => {
+    const git = join(root, "main", ".git", "worktrees", "wt1");
+    const pointer = join(git, "commondir");
+    await put(pointer, "../..\n");
+    const seen = async (...cwds: string[]) => (await groupProjects(cwds, context)).map((ref) => [ref.root, ref.rootUnread]);
+    for (const [copy, shown] of [[join(root, "wt1"), true], [join(context.tmpdir, "wt1"), false]] as const) {
+      const dotGit = join(copy, ".git");
+      await put(dotGit, `gitdir: ${git}\n`);
+      await mkdir(join(copy, "src"), { recursive: true });
+      expect(await seen(copy)).toEqual([[shown ? join(root, "main") : copy, null]]);
+      for (const path of [dotGit, pointer]) {
+        const { readFile } = await vi.importActual<typeof fsp>("node:fs/promises");
+        vi.mocked(fsp.readFile).mockImplementation((async (...args: Parameters<typeof readFile>) => {
+          if (args[0] === path) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+          return readFile(...args);
+        }) as typeof readFile);
+        expect(await seen(copy, join(copy, "src")), path).toEqual([[copy, shown ? path : null]]);
+        vi.mocked(fsp.readFile).mockImplementation(readFile);
+      }
+    }
+  });
+
   it("commondir가 없는 .git 파일(하위 모듈)은 그 폴더가 뿌리다", async () => {
     await mkdir(join(root, "super", ".git", "modules", "lib"), { recursive: true });
     await put(join(root, "super", "lib", ".git"), "gitdir: ../.git/modules/lib\n");
     const ref = await resolveProject(join(root, "super", "lib"), context);
-    expect(ref).toMatchObject({ root: join(root, "super", "lib"), kind: "git" });
+    expect(ref).toMatchObject({ root: join(root, "super", "lib"), kind: "git", rootUnread: null });
   });
 
   it("깃이 아니면 작업 폴더 자체가 프로젝트다", async () => {

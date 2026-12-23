@@ -510,6 +510,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       exists: ref.exists,
       excluded: ref.excluded,
       cwds: ref.cwds,
+      rootUnread: ref.rootUnread,
       settingsStatus,
       localSettingsStatus,
       mcpJsonStatus: mcpJsonStatus.get(ref.normRoot) ?? null,

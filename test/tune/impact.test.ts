@@ -42,6 +42,7 @@ describe("다 세지 못한 까닭", () => {
     ["전역 파일", seen({ claudeJson: "unparsable" }), JSON_FILE, ["A1", "A3"]],
     ["어느 작업 폴더의 것인지 모르는 기록", seen({}, {}, [{ tool: "gemini", path: "/r/one" }]), "/r/one", ["A1", "A3"]],
     ["같은 파일을 두 까닭으로", seen({ claudeJson: "unparsable" }, {}, [{ tool: "claude-code", path: JSON_FILE }]), JSON_FILE, ["A1", "A3"]],
+    ["떼어 낸 작업 사본이 본 저장소를 가리키는 파일", seen({ projects: [project(root, { rootUnread: `${root}/.git` })] }), `${root}/.git`, ["A1", "A3"]],
     ["스킬 폴더", seen({ projects: [project(root)], unreadableSkillPlaces: { user: false, projects: [root], plugins: [] } }), join(root, ".claude", "skills"), ["A1"]],
     ["읽지 못한 SKILL.md", seen({ skills: [skill("odd", { scope: "project", projectRoot: root, path: folder, readable: false })] }), join(folder, "SKILL.md"), ["A1"]],
     ["이름을 정할 수 없는 SKILL.md", seen({ skills: [skill("odd", { scope: "project", projectRoot: root, path: folder, nameUnreadable: true })] }), join(folder, "SKILL.md"), ["A1"]],

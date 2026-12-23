@@ -137,7 +137,7 @@ export async function runTuneApply(options: TuneRunOptions & { planId: string; i
     }
     work.files = filesOf(work.items);
     // 기록을 먼저 쓰고 나서 바꾼다(16.4)
-    if (needsFolders(work)) await rememberFolders(options.stateDir, [...(await knownFolders(options)).folders, ...judged.folders]);
+    if (needsFolders(work)) await rememberFolders(options.stateDir, [...(await knownFolders(options)).folders, ...judged.folders], options);
     await saveWork(options.stateDir, work);
     const engine = await runFiles(work, engineIo(options), new Map(plan.files.map((file) => [file.path, file.fingerprint])));
     return outcomeOf(options, started, work, noticesOf(work, engine, reconciled));
@@ -247,7 +247,7 @@ export async function runTuneVerify(options: TuneRunOptions & { workId: string }
     }
     // 이번에 본 프로젝트를 먼저 남긴다. 그 기록이 없어진 뒤의 확인도 다시 봐야 하므로, 남기지 못하면 확인됨으로도 적지 않는다
     const save = async (work: TuneWork): Promise<void> => {
-      if (needsFolders(work)) await rememberFolders(options.stateDir, [...known.folders, ...gathered.folders]);
+      if (needsFolders(work)) await rememberFolders(options.stateDir, [...known.folders, ...gathered.folders], options);
       await engineIo(options).save(work);
     };
     const unsaved = await trySave({ save }, target);

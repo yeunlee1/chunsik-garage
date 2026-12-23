@@ -607,6 +607,25 @@ describe("프로젝트가 다시 켠 스킬", () => {
     expect(await verify()).toEqual([null, [unseen("Claude Code", list)], "written"]);
   });
 
+  it("떼어 낸 작업 사본에서만 연 저장소는 본 저장소를 가리키는 파일을 읽지 못하면 그 파일을 알린다. 한 번 본 뒤에는 그 파일을 읽지 못해도, 그 사본을 지우거나 옮겨도 본다", async () => {
+    const [copy, git] = [join(root, "work", "copy"), join(again(), ".git", "worktrees", "copy")];
+    const pointer = join(git, "commondir");
+    await put(pointer, "../..\n");
+    await put(join(copy, ".git"), `gitdir: ${git}\n`);
+    await claudeSession(`${opened(copy)}\n`);
+    let open = await seal(pointer);
+    expect(await verify()).toEqual([null, [unseen("Claude Code", pointer)], "written"]);
+    await open();
+    expect(await verify()).toEqual([true, [], "written"]);
+    open = await seal(pointer);
+    expect(await verify()).toEqual([true, [], "written"]);
+    await open();
+    await rename(copy, join(root, "work", "moved"));
+    expect(await verify()).toEqual([true, [], "written"]);
+    await turnOff();
+    expect(await verify()).toEqual([false, [], "verified"]);
+  });
+
   it("안 작업 폴더의 목록이 풀리지 않으면 꺼져 있다고 적지 않고 그 파일을 알리며, 덮어쓰지 않는다. 지금 읽지 못하면 그만둔다", async () => {
     const list = join(stateDir, FOLDERS_FILE);
     await turnOff();
@@ -700,6 +719,19 @@ describe("스킬과 플러그인을 끈 정비", () => {
       expect(await saved()).toEqual(known);
       for (const text of [JSON.stringify([applied, verified]), JSON.stringify(await loadWork(stateDir, workId))]) for (const path of [seen, listed]) expect(text).not.toContain(JSON.stringify(path).slice(1, -1));
     }
+  });
+
+  it("떼어 낸 작업 사본에서만 연 저장소도 적용할 때 남긴다. 확인하기 전에 그 사본을 지워도 그 저장소가 다시 켠 것을 본다", async () => {
+    const [[used, seen], main] = [folders(), join(root, "work", "main")];
+    const git = join(main, ".git", "worktrees", "seen");
+    await put(join(git, "commondir"), "../..\n");
+    await put(join(seen, ".git"), `gitdir: ${git}\n`);
+    await put(join(main, ".claude", "settings.json"), '{"skillOverrides":{"idle":"on"},"enabledPlugins":{"pack@skills-dir":true}}');
+    const { workId } = (await apply([SKILL, PLUGIN])).work;
+    expect(await saved()).toEqual([main, used, seen]);
+    await rm(seen, { recursive: true });
+    const { results, notices } = (await runTuneVerify({ ...run(at(LATER)), workId })).run;
+    expect([results.map(({ stillOn }) => stillOn), notices]).toEqual([[true, true], []]);
   });
 
   it("바꾸지 않은 스킬과 플러그인은 확인할 것이 없어 작업 폴더를 남기지 않는다", async () => {

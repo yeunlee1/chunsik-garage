@@ -4,6 +4,7 @@ import { claudeHome } from "../adapters/claude/locate.ts";
 import { unread } from "../core/readability.ts";
 import { readClaudeJson } from "../scan/claude-json.ts";
 import { isObject } from "../scan/json.ts";
+import { groupProjects, type ProjectContext } from "../scan/projects.ts";
 import { mkdir, orBusy, readText } from "../state/held.ts";
 import type { ToolPath } from "./still-on.ts";
 import { TUNE_DIR, writeDurable } from "./work.ts";
@@ -24,11 +25,16 @@ async function savedFolders(stateDir: string): Promise<string[] | null> {
   }
 }
 
-/** 새로 안 작업 폴더를 목록에 더한다. 풀리지 않는 목록은 무엇이 들었는지 몰라 덮어쓰지 않는다. 지금 쓰지 못하면 StateBusy를 낸다 */
-export async function rememberFolders(stateDir: string, found: readonly string[]): Promise<void> {
+/**
+ * 새로 안 작업 폴더와 그 프로젝트의 뿌리를 목록에 더한다. 떼어 낸 작업 사본(워크트리)은 일이 끝나면 지우거나 옮기고, 그 뒤에는 그 폴더에서 본 저장소를 찾지 못한다(짝 11차).
+ * 풀리지 않는 목록은 무엇이 들었는지 몰라 덮어쓰지 않는다. 지금 쓰지 못하면 StateBusy를 낸다
+ */
+export async function rememberFolders(stateDir: string, found: readonly string[], context: ProjectContext): Promise<void> {
   const saved = await savedFolders(stateDir);
-  if (saved === null || found.every((path) => saved.includes(path))) return;
-  const folders = [...new Set([...saved, ...found])].sort();
+  if (saved === null) return;
+  const known = [...found, ...(await groupProjects(found, context)).flatMap(({ kind, root }) => (kind === "git" ? [root] : []))];
+  if (known.every((path) => saved.includes(path))) return;
+  const folders = [...new Set([...saved, ...known])].sort();
   await orBusy(async () => {
     await mkdir(join(stateDir, TUNE_DIR), { recursive: true });
     await writeDurable(join(stateDir, FOLDERS_FILE), `${JSON.stringify({ folders }, null, 2)}\n`);

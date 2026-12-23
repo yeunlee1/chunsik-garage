@@ -14524,24 +14524,26 @@ function conflictPairs(user, project, local) {
 
 // src/scan/projects.ts
 import { dirname as dirname7, isAbsolute as isAbsolute2, join as join29, parse as parse3, resolve as resolve6 } from "node:path";
-async function mainRootFromGitFile(dir, dotGit) {
+async function rootFromGitFile(dir, dotGit) {
+  const own = (unread4 = null) => ({ dir, root: dir, unread: unread4 });
   const text = await readText2(dotGit);
-  if (text.status !== "ok") return null;
+  if (text.status !== "ok") return own(text.status === "unreadable" ? dotGit : null);
   const match = /^gitdir:\s*(.+?)\s*$/m.exec(text.text);
-  if (match === null) return null;
+  if (match === null) return own();
   const gitDir = isAbsolute2(match[1]) ? match[1] : resolve6(dir, match[1]);
-  const common = await readText2(join29(gitDir, "commondir"));
-  if (common.status !== "ok") return null;
+  const pointer = join29(gitDir, "commondir");
+  const common = await readText2(pointer);
+  if (common.status !== "ok") return own(common.status === "unreadable" ? pointer : null);
   const commonDir = resolve6(gitDir, common.text.trim());
-  return parse3(commonDir).base.toLowerCase() === ".git" ? dirname7(commonDir) : null;
+  return parse3(commonDir).base.toLowerCase() === ".git" ? { dir, root: dirname7(commonDir), unread: null } : own();
 }
 async function gitRootFrom(start) {
   let dir = start;
   for (; ; ) {
     const dotGit = join29(dir, ".git");
     const info = await entryInfo(dotGit);
-    if (info.exists && info.isDir) return { dir, root: dir };
-    if (info.exists && info.isFile) return { dir, root: await mainRootFromGitFile(dir, dotGit) ?? dir };
+    if (info.exists && info.isDir) return { dir, root: dir, unread: null };
+    if (info.exists && info.isFile) return rootFromGitFile(dir, dotGit);
     const parent = dirname7(dir);
     if (parent === dir) return null;
     dir = parent;
@@ -14566,7 +14568,8 @@ async function resolveProject(cwd, context) {
   const git = exists3 ? await gitRootFrom(absolute) : null;
   const root = projectRoot(absolute, git, context);
   const normRoot = normalizePath(root, context.platform);
-  return { root, normRoot, kind: git === null ? "folder" : "git", exists: exists3, excluded: isExcludedFolder(normRoot, context), cwds: [normalizePath(absolute, context.platform)] };
+  const excluded = isExcludedFolder(normRoot, context);
+  return { root, normRoot, kind: git === null ? "folder" : "git", exists: exists3, excluded, cwds: [normalizePath(absolute, context.platform)], rootUnread: excluded ? null : git?.unread ?? null };
 }
 async function groupProjects(cwds, context) {
   const byNormCwd = /* @__PURE__ */ new Map();
@@ -14980,6 +14983,7 @@ async function scanClaudeSetup(input) {
       exists: ref.exists,
       excluded: ref.excluded,
       cwds: ref.cwds,
+      rootUnread: ref.rootUnread,
       settingsStatus,
       localSettingsStatus,
       mcpJsonStatus: mcpJsonStatus.get(ref.normRoot) ?? null,
@@ -22875,10 +22879,12 @@ async function savedFolders(stateDir2) {
     return null;
   }
 }
-async function rememberFolders(stateDir2, found) {
+async function rememberFolders(stateDir2, found, context) {
   const saved = await savedFolders(stateDir2);
-  if (saved === null || found.every((path) => saved.includes(path))) return;
-  const folders = [.../* @__PURE__ */ new Set([...saved, ...found])].sort();
+  if (saved === null) return;
+  const known6 = [...found, ...(await groupProjects(found, context)).flatMap(({ kind, root }) => kind === "git" ? [root] : [])];
+  if (known6.every((path) => saved.includes(path))) return;
+  const folders = [.../* @__PURE__ */ new Set([...saved, ...known6])].sort();
   await orBusy(async () => {
     await mkdir(join49(stateDir2, TUNE_DIR), { recursive: true });
     await writeDurable(join49(stateDir2, FOLDERS_FILE), `${JSON.stringify({ folders }, null, 2)}
@@ -22910,6 +22916,7 @@ function claudeUnread(facts, claudeJson) {
     skillDirs: [...places.user ? [join50(home, "skills")] : [], ...places.projects.map((normRoot) => join50(rootOf(projects, normRoot), ".claude", "skills"))],
     plugins: at(facts.pluginsFile, join50(home, "plugins", "installed_plugins.json")),
     json: at(facts.claudeJson, claudeJson),
+    roots: projects.flatMap(({ rootUnread }) => rootUnread === null ? [] : [rootUnread]),
     servers: projects.flatMap(({ root, mcpJsonStatus }) => at(mcpJsonStatus, join50(root, ".mcp.json"))),
     skills: files((skill) => skill.scope !== "plugin" && !skill.readable),
     skillNames: files((skill) => skill.scope !== "plugin" && skill.readable && skill.nameUnreadable),
@@ -22929,8 +22936,8 @@ function countEverywhere(items, { facts: { claude, codex } }) {
 }
 function uncounted(items, { facts: { claude, codex }, claudeJson, unplaced }) {
   const has = (unit) => items.some((item2) => item2.unit === unit);
-  const { json, settings, servers, skillDirs, skills, skillNames } = claudeUnread(claude, claudeJson);
-  const places = has("A1") || has("A3") ? [...json, ...unplaced.map(({ path }) => path)] : [];
+  const { json, roots, settings, servers, skillDirs, skills, skillNames } = claudeUnread(claude, claudeJson);
+  const places = has("A1") || has("A3") ? [...json, ...roots, ...unplaced.map(({ path }) => path)] : [];
   if (has("A1")) places.push(...skillDirs, ...skills, ...skillNames);
   if (has("A3")) places.push(...settings, ...servers);
   if (has("A4")) places.push(...codexUnread(codex, claude.projects).projects);
@@ -23806,8 +23813,8 @@ function look({ unit, target }, { facts, claudeJson, unplaced }) {
     const { global: global2, projects } = codexUnread(codex, claude.projects);
     return { found: codex.mcpServers.some(serverOn2), global: of("codex", global2), hidden: of("codex", projects) };
   }
-  const { global, settings, json, skillDirs, plugins, servers, skills, skillNames, manifests } = claudeUnread(claude, claudeJson);
-  const seen = (found, ...hidden) => ({ found, global: of("claude-code", global), hidden: [...of("claude-code", [settings, json, ...hidden].flat()), ...unplaced] });
+  const { global, settings, json, roots, skillDirs, plugins, servers, skills, skillNames, manifests } = claudeUnread(claude, claudeJson);
+  const seen = (found, ...hidden) => ({ found, global: of("claude-code", global), hidden: [...of("claude-code", [settings, json, roots, ...hidden].flat()), ...unplaced] });
   switch (unit) {
     case "A1":
       return seen(claude.skills.some((skill) => skill.enabled && skill.recordNames.includes(target)), skillDirs, skills, skillNames);
@@ -23900,7 +23907,7 @@ async function runTuneApply(options) {
       work.items.push({ id, unit: base.unit, tool: base.tool, target: base.target, file: base.file, key: base.key, before: "current" in base ? { present: true, value: base.current } : { present: false }, after: afterOf(base), state, reason });
     }
     work.files = filesOf(work.items);
-    if (needsFolders(work)) await rememberFolders(options.stateDir, [...(await knownFolders(options)).folders, ...judged.folders]);
+    if (needsFolders(work)) await rememberFolders(options.stateDir, [...(await knownFolders(options)).folders, ...judged.folders], options);
     await saveWork(options.stateDir, work);
     const engine = await runFiles(work, engineIo(options), new Map(plan.files.map((file) => [file.path, file.fingerprint])));
     return outcomeOf(options, started, work, noticesOf(work, engine, reconciled));
@@ -23983,7 +23990,7 @@ async function runTuneVerify(options) {
       results.push({ id: item2.id, ...value, stillOn: found.on });
     }
     const save = async (work) => {
-      if (needsFolders(work)) await rememberFolders(options.stateDir, [...known6.folders, ...gathered.folders]);
+      if (needsFolders(work)) await rememberFolders(options.stateDir, [...known6.folders, ...gathered.folders], options);
       await engineIo(options).save(work);
     };
     const unsaved = await trySave({ save }, target);

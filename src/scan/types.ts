@@ -125,6 +125,8 @@ export interface ProjectFact {
   exists: boolean;
   excluded: boolean;
   cwds: string[];
+  /** 본 저장소를 가리키는 파일 가운데 지금 읽지 못한 것(ProjectRef의 rootUnread) */
+  rootUnread: string | null;
   /** .claude/settings.json, .claude/settings.local.json, .mcp.json의 읽기 상태. 없어진 폴더와 프로젝트로 보지 않는 폴더는 읽지 않아 null이다 */
   settingsStatus: FileStatus | null;
   localSettingsStatus: FileStatus | null;

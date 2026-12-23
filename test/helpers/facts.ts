@@ -33,6 +33,7 @@ export function project(root: string, input: Partial<ProjectFact> = {}): Project
     exists: true,
     excluded: false,
     cwds: [root],
+    rootUnread: null,
     settingsStatus: "missing",
     localSettingsStatus: "missing",
     mcpJsonStatus: "missing",

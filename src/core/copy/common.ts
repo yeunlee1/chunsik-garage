@@ -118,6 +118,12 @@ export const PROXY_LINE: Texts<string> = {
   ko: "{tool}: 기록이 그대로 남기지 않는 값이라 가까운 값으로 쟀습니다.",
 };
 
+/** 대화 넘침(E3)을 대신 본 것으로 쟀을 때 가까운 값이라는 줄 대신 적는 줄. 직접 시킨 압축도 세므로 미리 압축해도 값이 낮아지지 않는다(짝 14차) */
+export const COMPACTION_LINE: Texts<string> = {
+  en: "{tool}: the records do not tell automatic compactions from the ones you run yourself, so all of them are counted.",
+  ko: "{tool}: 자동 압축과 직접 시킨 압축이 기록에서 갈리지 않아 모두 셌습니다.",
+};
+
 /** 요청당 도구 호출(I3)을 두 도구에서 쟀을 때 어떻게 쟀나에 더하는 줄. 도구 호출을 세는 굵기가 도구마다 다르다(설계 9.7) */
 export const TOOL_CALL_GRAIN: Texts<string> = {
   en: "Tool calls are counted at a different grain in each tool. In {models} one call the model makes is one, and in Codex one action that actually ran is one.",
@@ -137,7 +143,7 @@ export const UNJUDGED_COPY: Texts<{ intro: string; line: string; why: Record<Unj
       not_established: "still being watched",
       observation_incomplete: "records could not all be read",
     },
-    deny: "To block a claude.ai connector that Claude Code loads itself, add { \"serverName\": \"<name>\" } to the deniedMcpServers list in your user settings (~/.claude/settings.json). Connectors that the desktop app passes in directly are not blocked this way. Disconnect those at claude.ai/customize/connectors.",
+    deny: "To block a claude.ai connector that Claude Code loads itself, add { \"serverName\": \"<name>\" } to the deniedMcpServers list in your user settings (settings.json in the config folder, ~/.claude by default). Connectors that the desktop app passes in directly are not blocked this way. Disconnect those at claude.ai/customize/connectors.",
   },
   ko: {
     intro: "판정에서 뺀 서버 가운데 부른 기록이 없는 것입니다. 끄자고 하지 않습니다.",
@@ -148,6 +154,6 @@ export const UNJUDGED_COPY: Texts<{ intro: string; line: string; why: Record<Unj
       not_established: "아직 지켜보는 중",
       observation_incomplete: "기록을 빠짐없이 읽지 못함",
     },
-    deny: "Claude Code가 직접 가져오는 claude.ai 연결을 막으려면 사용자 설정(~/.claude/settings.json)의 deniedMcpServers 목록에 { \"serverName\": \"<이름>\" }을 더하세요. 데스크톱 앱이 직접 넘기는 연결은 이렇게 막히지 않습니다. 그런 연결은 claude.ai/customize/connectors에서 끊으세요.",
+    deny: "Claude Code가 직접 가져오는 claude.ai 연결을 막으려면 사용자 설정(설정 폴더의 settings.json, 기본은 ~/.claude/settings.json)의 deniedMcpServers 목록에 { \"serverName\": \"<이름>\" }을 더하세요. 데스크톱 앱이 직접 넘기는 연결은 이렇게 막히지 않습니다. 그런 연결은 claude.ai/customize/connectors에서 끊으세요.",
   },
 };

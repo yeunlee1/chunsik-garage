@@ -1,5 +1,6 @@
 // 정비 계획의 문장(항목마다 제목·바꾸는 것·영향 범위·되돌리는 법·자동으로 고칠 수 없는 까닭, 실행 알림)을 두 언어로 시험한다(「6단계 1부 계획 전 결정」 8번)
 import { describe, expect, it } from "vitest";
+import { RULE_COPY } from "../../src/core/copy/findings.ts";
 import { slots } from "../../src/core/copy/format.ts";
 import { parseCodexConfig } from "../../src/scan/codex-config.ts";
 import { TUNE_COPY, tuneItemText, tuneNoticeText, workItemText, workNoticeText } from "../../src/tune/copy.ts";
@@ -67,6 +68,8 @@ describe("항목의 문장", () => {
     // 스킬은 폴더의 이름과 다른 이름으로도 켤 수 있다. 플러그인에는 그런 이름이 없다(짝 13차)
     expect(blocked("on-elsewhere")).toEqual([`${elsewhere[0]} 사용자 설정에 SKILL.md의 이름으로 켜 두었을 수도 있습니다.`, `${elsewhere[1]} It may also be turned on in your user settings under the name in its SKILL.md.`]);
     // 꺼지는 곳이 없으므로 함께 꺼진다고 하지 않는다. 이미 그 값이면 바꾼다고 하지 않는다(짝 12차)
+    // 점검의 처방도 같은 자리를 말한다. 사용자 설정에서 이미 끈 스킬을 다시 거기서 끄라고만 하지 않는다(짝 14차)
+    for (const lang of ["ko", "en"] as const) for (const text of [elsewhere[lang === "ko" ? 0 : 1]!, RULE_COPY.E5[lang].prescription]) expect(text).toMatch(/\.claude\/settings\.json(?:이나| or) \.claude\/settings\.local\.json/);
     const shown = (input: Partial<TuneItem>, lang: "ko" | "en") => { const { change, impact } = tuneItemText(item({ blocked: "on-elsewhere", ...input }), lang); return [change, impact]; };
     expect(shown({ current: "off" }, "ko")).toEqual([`${FILE}의 skillOverrides에서 이름 "idle"의 값은 이미 "off"입니다.`, "사용자 설정에서 꺼도 꺼지는 곳이 없습니다."]);
     expect(shown({ current: "off" }, "en")).toEqual([`In ${FILE}, "idle" under skillOverrides is already "off".`, "Turning it off in your user settings turns nothing off."]);

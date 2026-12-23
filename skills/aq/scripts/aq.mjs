@@ -1967,6 +1967,10 @@ var PROXY_LINE = {
   en: "{tool}: the records do not show this directly, so the value is approximate.",
   ko: "{tool}: \uAE30\uB85D\uC774 \uADF8\uB300\uB85C \uB0A8\uAE30\uC9C0 \uC54A\uB294 \uAC12\uC774\uB77C \uAC00\uAE4C\uC6B4 \uAC12\uC73C\uB85C \uC7C0\uC2B5\uB2C8\uB2E4."
 };
+var COMPACTION_LINE = {
+  en: "{tool}: the records do not tell automatic compactions from the ones you run yourself, so all of them are counted.",
+  ko: "{tool}: \uC790\uB3D9 \uC555\uCD95\uACFC \uC9C1\uC811 \uC2DC\uD0A8 \uC555\uCD95\uC774 \uAE30\uB85D\uC5D0\uC11C \uAC08\uB9AC\uC9C0 \uC54A\uC544 \uBAA8\uB450 \uC14C\uC2B5\uB2C8\uB2E4."
+};
 var TOOL_CALL_GRAIN = {
   en: "Tool calls are counted at a different grain in each tool. In {models} one call the model makes is one, and in Codex one action that actually ran is one.",
   ko: "\uB3C4\uAD6C \uD638\uCD9C\uC744 \uC138\uB294 \uAD75\uAE30\uAC00 \uB3C4\uAD6C\uB9C8\uB2E4 \uB2E4\uB985\uB2C8\uB2E4. {models}\uB294 \uBAA8\uB378\uC774 \uB0B8 \uD638\uCD9C \uD558\uB098\uAC00, Codex\uB294 \uC2E4\uC81C\uB85C \uC2E4\uD589\uB41C \uC791\uC5C5 \uD558\uB098\uAC00 \uD558\uB098\uC785\uB2C8\uB2E4."
@@ -1982,7 +1986,7 @@ var UNJUDGED_COPY = {
       not_established: "still being watched",
       observation_incomplete: "records could not all be read"
     },
-    deny: 'To block a claude.ai connector that Claude Code loads itself, add { "serverName": "<name>" } to the deniedMcpServers list in your user settings (~/.claude/settings.json). Connectors that the desktop app passes in directly are not blocked this way. Disconnect those at claude.ai/customize/connectors.'
+    deny: 'To block a claude.ai connector that Claude Code loads itself, add { "serverName": "<name>" } to the deniedMcpServers list in your user settings (settings.json in the config folder, ~/.claude by default). Connectors that the desktop app passes in directly are not blocked this way. Disconnect those at claude.ai/customize/connectors.'
   },
   ko: {
     intro: "\uD310\uC815\uC5D0\uC11C \uBE80 \uC11C\uBC84 \uAC00\uC6B4\uB370 \uBD80\uB978 \uAE30\uB85D\uC774 \uC5C6\uB294 \uAC83\uC785\uB2C8\uB2E4. \uB044\uC790\uACE0 \uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
@@ -1993,7 +1997,7 @@ var UNJUDGED_COPY = {
       not_established: "\uC544\uC9C1 \uC9C0\uCF1C\uBCF4\uB294 \uC911",
       observation_incomplete: "\uAE30\uB85D\uC744 \uBE60\uC9D0\uC5C6\uC774 \uC77D\uC9C0 \uBABB\uD568"
     },
-    deny: 'Claude Code\uAC00 \uC9C1\uC811 \uAC00\uC838\uC624\uB294 claude.ai \uC5F0\uACB0\uC744 \uB9C9\uC73C\uB824\uBA74 \uC0AC\uC6A9\uC790 \uC124\uC815(~/.claude/settings.json)\uC758 deniedMcpServers \uBAA9\uB85D\uC5D0 { "serverName": "<\uC774\uB984>" }\uC744 \uB354\uD558\uC138\uC694. \uB370\uC2A4\uD06C\uD1B1 \uC571\uC774 \uC9C1\uC811 \uB118\uAE30\uB294 \uC5F0\uACB0\uC740 \uC774\uB807\uAC8C \uB9C9\uD788\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uADF8\uB7F0 \uC5F0\uACB0\uC740 claude.ai/customize/connectors\uC5D0\uC11C \uB04A\uC73C\uC138\uC694.'
+    deny: 'Claude Code\uAC00 \uC9C1\uC811 \uAC00\uC838\uC624\uB294 claude.ai \uC5F0\uACB0\uC744 \uB9C9\uC73C\uB824\uBA74 \uC0AC\uC6A9\uC790 \uC124\uC815(\uC124\uC815 \uD3F4\uB354\uC758 settings.json, \uAE30\uBCF8\uC740 ~/.claude/settings.json)\uC758 deniedMcpServers \uBAA9\uB85D\uC5D0 { "serverName": "<\uC774\uB984>" }\uC744 \uB354\uD558\uC138\uC694. \uB370\uC2A4\uD06C\uD1B1 \uC571\uC774 \uC9C1\uC811 \uB118\uAE30\uB294 \uC5F0\uACB0\uC740 \uC774\uB807\uAC8C \uB9C9\uD788\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uADF8\uB7F0 \uC5F0\uACB0\uC740 claude.ai/customize/connectors\uC5D0\uC11C \uB04A\uC73C\uC138\uC694.'
   }
 };
 
@@ -2069,13 +2073,17 @@ var EFFICIENCY_COPY = {
   E3: {
     en: {
       name: "Context overflow",
-      good: "Rarely needs automatic compaction",
-      why: "When a conversation fills the context window, Claude Code compacts it automatically and earlier details are shortened.",
+      good: "Conversations rarely need compacting",
+      why: "When a conversation fills the context window, the tool compacts it automatically and earlier details are shortened.",
       fix: "Split long sessions",
-      problem: "Automatic compaction averaged {value}.",
-      prescription: "Run /compact yourself before the context fills, or start a new conversation with /clear when the task changes. Hand large file reads and long searches to a subagent, which works in its own context window.",
+      problem: "Conversation compaction averaged {value}.",
+      prescription: "Start a new conversation when the task changes. Hand large file reads and long searches to a subagent, which works in its own context window.",
+      prescriptionByTool: {
+        "claude-code": "In Claude Code, run /compact yourself before the context fills, or start a new conversation with /clear when the task changes. Hand large file reads and long searches to a subagent, which works in its own context window.",
+        codex: "In Codex, start a new conversation with /new when the task changes. Compactions you run with /compact are counted too, so compacting earlier does not lower this value. Hand large file reads and long searches to a subagent, which works in its own context window."
+      },
       method: "Automatic compactions in main sessions divided by main sessions with responses in the scoring window.",
-      evidence: "Automatic compactions {autoCompactions} \xB7 main sessions {mainSessions}",
+      evidence: "Compactions {autoCompactions} \xB7 main sessions {mainSessions}",
       unit: "{value:compaction|compactions} per session",
       reasons: {
         no_data: { text: "No main session had responses in the scoring window." },
@@ -2084,13 +2092,17 @@ var EFFICIENCY_COPY = {
     },
     ko: {
       name: "\uB300\uD654 \uB118\uCE68",
-      good: "\uC790\uB3D9 \uC555\uCD95\uC774 \uB4DC\uBB3E",
-      why: "\uB300\uD654\uAC00 \uB300\uD654 \uCC3D\uC744 \uCC44\uC6B0\uBA74 Claude Code\uAC00 \uC790\uB3D9\uC73C\uB85C \uC555\uCD95\uD558\uACE0 \uC55E\uC758 \uC790\uC138\uD55C \uB0B4\uC6A9\uC774 \uC904\uC5B4\uB4ED\uB2C8\uB2E4.",
+      good: "\uB300\uD654\uB97C \uC555\uCD95\uD560 \uC77C\uC774 \uB4DC\uBB3E",
+      why: "\uB300\uD654\uAC00 \uB300\uD654 \uCC3D\uC744 \uCC44\uC6B0\uBA74 \uB3C4\uAD6C\uAC00 \uC790\uB3D9\uC73C\uB85C \uC555\uCD95\uD558\uACE0 \uC55E\uC758 \uC790\uC138\uD55C \uB0B4\uC6A9\uC774 \uC904\uC5B4\uB4ED\uB2C8\uB2E4.",
       fix: "\uAE34 \uC138\uC158 \uB098\uB204\uAE30",
-      problem: "\uC8FC \uC138\uC158\uC758 \uC790\uB3D9 \uC555\uCD95\uC774 \uD3C9\uADE0 {value}\uC785\uB2C8\uB2E4.",
-      prescription: "\uB300\uD654 \uCC3D\uC774 \uCC28\uAE30 \uC804\uC5D0 /compact\uB85C \uC9C1\uC811 \uC904\uC774\uAC70\uB098, \uC77C\uC774 \uBC14\uB00C\uBA74 /clear\uB85C \uC0C8 \uB300\uD654\uB97C \uC2DC\uC791\uD558\uC138\uC694. \uD070 \uD30C\uC77C \uC77D\uAE30\uB098 \uAE34 \uC870\uC0AC\uB294 \uC790\uAE30 \uB300\uD654 \uCC3D\uC5D0\uC11C \uC77C\uD558\uB294 \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uC5D0 \uB9E1\uAE30\uC138\uC694.",
+      problem: "\uC8FC \uC138\uC158\uC758 \uB300\uD654 \uC555\uCD95\uC774 \uD3C9\uADE0 {value}\uC785\uB2C8\uB2E4.",
+      prescription: "\uC77C\uC774 \uBC14\uB00C\uBA74 \uC0C8 \uB300\uD654\uB97C \uC2DC\uC791\uD558\uC138\uC694. \uD070 \uD30C\uC77C \uC77D\uAE30\uB098 \uAE34 \uC870\uC0AC\uB294 \uC790\uAE30 \uB300\uD654 \uCC3D\uC5D0\uC11C \uC77C\uD558\uB294 \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uC5D0 \uB9E1\uAE30\uC138\uC694.",
+      prescriptionByTool: {
+        "claude-code": "Claude Code\uC5D0\uC11C\uB294 \uB300\uD654 \uCC3D\uC774 \uCC28\uAE30 \uC804\uC5D0 /compact\uB85C \uC9C1\uC811 \uC904\uC774\uAC70\uB098, \uC77C\uC774 \uBC14\uB00C\uBA74 /clear\uB85C \uC0C8 \uB300\uD654\uB97C \uC2DC\uC791\uD558\uC138\uC694. \uD070 \uD30C\uC77C \uC77D\uAE30\uB098 \uAE34 \uC870\uC0AC\uB294 \uC790\uAE30 \uB300\uD654 \uCC3D\uC5D0\uC11C \uC77C\uD558\uB294 \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uC5D0 \uB9E1\uAE30\uC138\uC694.",
+        codex: "Codex\uC5D0\uC11C\uB294 \uC77C\uC774 \uBC14\uB00C\uBA74 /new\uB85C \uC0C8 \uB300\uD654\uB97C \uC2DC\uC791\uD558\uC138\uC694. /compact\uB85C \uC9C1\uC811 \uC904\uC778 \uAC83\uB3C4 \uD568\uAED8 \uC138\uBBC0\uB85C \uBBF8\uB9AC \uC904\uC5EC\uB3C4 \uC774 \uAC12\uC740 \uB0AE\uC544\uC9C0\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD070 \uD30C\uC77C \uC77D\uAE30\uB098 \uAE34 \uC870\uC0AC\uB294 \uC790\uAE30 \uB300\uD654 \uCC3D\uC5D0\uC11C \uC77C\uD558\uB294 \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uC5D0 \uB9E1\uAE30\uC138\uC694."
+      },
       method: "\uC8FC \uC138\uC158\uC758 \uC790\uB3D9 \uC555\uCD95 \uD69F\uC218\uB97C \uC810\uC218 \uAD6C\uAC04\uC5D0 \uC751\uB2F5\uC774 \uC788\uB294 \uC8FC \uC138\uC158 \uC218\uB85C \uB098\uB208 \uAC12\uC785\uB2C8\uB2E4.",
-      evidence: "\uC790\uB3D9 \uC555\uCD95 {autoCompactions} \xB7 \uC8FC \uC138\uC158 {mainSessions}",
+      evidence: "\uC555\uCD95 {autoCompactions} \xB7 \uC8FC \uC138\uC158 {mainSessions}",
       unit: "\uD68C/\uC138\uC158",
       reasons: {
         no_data: { text: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC751\uB2F5\uC774 \uC788\uB294 \uC8FC \uC138\uC158\uC774 \uC5C6\uC2B5\uB2C8\uB2E4." },
@@ -2149,7 +2161,7 @@ var EFFICIENCY_COPY = {
       why: "Automatically invocable skills can add names and descriptions to the session skill list. Visibility settings and user-only invocation can change what is listed.",
       fix: "Turn off unused skills",
       problem: "{value} of the judged skills went unused.",
-      prescription: 'Turn off a skill you do not use by setting its name to "off" under skillOverrides in your user settings (~/.claude/settings.json). Skills inside a plugin are managed with /plugin.',
+      prescription: `Turn off a skill you do not use by setting its name to "off" under skillOverrides in your user settings (settings.json in the config folder, ~/.claude by default). If a project's settings turn it on, turn it off there (.claude/settings.json or .claude/settings.local.json in the project). Skills inside a plugin are managed with /plugin.`,
       method: "Skills confirmed unused, divided by skills used plus skills confirmed unused. A skill is confirmed unused only when it has been installed for more than 14 days with no sign of use. Skills whose use cannot be told are left out.",
       evidence: "Turned on {enabled} \xB7 can be judged {judgeable} \xB7 judged {judged} (used {used}, unused {unused}) \xB7 cannot be judged by design {structural}",
       unit: "%",
@@ -2172,7 +2184,7 @@ var EFFICIENCY_COPY = {
       why: "\uC790\uB3D9\uC73C\uB85C \uBD80\uB97C \uC218 \uC788\uB294 \uC2A4\uD0AC\uC740 \uC138\uC158\uC758 \uC2A4\uD0AC \uBAA9\uB85D\uC5D0 \uC774\uB984\uACFC \uC124\uBA85\uC744 \uB354\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uD45C\uC2DC \uC124\uC815\uC774\uB098 \uC0AC\uC6A9\uC790\uB9CC \uBD80\uB974\uB294 \uC124\uC815\uC5D0 \uB530\uB77C \uBAA9\uB85D\uC5D0 \uC2E4\uB9AC\uB294 \uB0B4\uC6A9\uC740 \uB2EC\uB77C\uC9D1\uB2C8\uB2E4.",
       fix: "\uC548 \uC4F0\uB294 \uC2A4\uD0AC \uB044\uAE30",
       problem: "\uC4F0\uB294\uC9C0 \uD310\uC815\uB41C \uC2A4\uD0AC \uAC00\uC6B4\uB370 {value}\uB294 \uC4F0\uC9C0 \uC54A\uC740 \uAC83\uC73C\uB85C \uD655\uC778\uB410\uC2B5\uB2C8\uB2E4.",
-      prescription: '\uC4F0\uC9C0 \uC54A\uB294 \uC2A4\uD0AC\uC740 \uC0AC\uC6A9\uC790 \uC124\uC815(~/.claude/settings.json)\uC758 skillOverrides\uC5D0\uC11C \uADF8 \uC774\uB984\uC744 "off"\uB85C \uC801\uC5B4 \uAEBC \uB450\uC138\uC694. \uD50C\uB7EC\uADF8\uC778\uC5D0 \uB4E0 \uC2A4\uD0AC\uC740 /plugin\uC5D0\uC11C \uAD00\uB9AC\uD569\uB2C8\uB2E4.',
+      prescription: '\uC4F0\uC9C0 \uC54A\uB294 \uC2A4\uD0AC\uC740 \uC0AC\uC6A9\uC790 \uC124\uC815(\uC124\uC815 \uD3F4\uB354\uC758 settings.json, \uAE30\uBCF8\uC740 ~/.claude/settings.json)\uC758 skillOverrides\uC5D0\uC11C \uADF8 \uC774\uB984\uC744 "off"\uB85C \uC801\uC5B4 \uAEBC \uB450\uC138\uC694. \uD504\uB85C\uC81D\uD2B8 \uC124\uC815\uC774 \uCF1C \uB454 \uC2A4\uD0AC\uC740 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC758 .claude/settings.json\uC774\uB098 .claude/settings.local.json\uC5D0\uC11C \uB044\uC138\uC694. \uD50C\uB7EC\uADF8\uC778\uC5D0 \uB4E0 \uC2A4\uD0AC\uC740 /plugin\uC5D0\uC11C \uAD00\uB9AC\uD569\uB2C8\uB2E4.',
       method: "\uC548 \uC4F4 \uAC83\uC774 \uD655\uC778\uB41C \uC2A4\uD0AC\uC744, \uC4F4 \uC2A4\uD0AC\uACFC \uC548 \uC4F4 \uAC83\uC774 \uD655\uC778\uB41C \uC2A4\uD0AC\uC758 \uD569\uC73C\uB85C \uB098\uB208 \uAC12\uC785\uB2C8\uB2E4. \uAE50 \uC9C0 14\uC77C\uC774 \uB118\uC5C8\uB294\uB370 \uC4F4 \uD754\uC801\uC774 \uC5C6\uC5B4\uC57C \uC548 \uC4F4 \uAC83\uC774 \uD655\uC778\uB418\uACE0, \uC4F0\uB294\uC9C0 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uC2A4\uD0AC\uC740 \uBE8D\uB2C8\uB2E4.",
       evidence: "\uCF1C\uC838 \uC788\uC74C {enabled} \xB7 \uD310\uC815\uD560 \uC218 \uC788\uC74C {judgeable} \xB7 \uD310\uC815\uB428 {judged}(\uC500 {used}, \uC548 \uC500 {unused}) \xB7 \uAD6C\uC870\uC0C1 \uD310\uC815\uD560 \uC218 \uC5C6\uC74C {structural}",
       unit: "%",
@@ -2197,9 +2209,9 @@ var EFFICIENCY_COPY = {
       why: "Enabled MCP servers can be connected to provide tools. Some connect at session start and others on first use.",
       fix: "Turn off unused MCP servers",
       problem: "{value} of the servers whose use was judged were confirmed uncalled.",
-      prescription: "Turn off servers you do not call. In Claude Code, use /mcp or the deniedMcpServers list in your user settings; in Codex, set enabled = false in config.toml.",
+      prescription: "Turn off servers you do not call. In Claude Code, add them to the deniedMcpServers list in your user settings (write a plugin's server as plugin:<plugin>:<server>); in Codex, set enabled = false in config.toml.",
       prescriptionByTool: {
-        "claude-code": 'In Claude Code, turn off a server you do not call in /mcp, or block it by adding { "serverName": "<name>" } to the deniedMcpServers list in your user settings (~/.claude/settings.json).',
+        "claude-code": 'In Claude Code, block a server you do not call by adding { "serverName": "<name>" } to the deniedMcpServers list in your user settings (settings.json in the config folder, ~/.claude by default). Turning it off in /mcp applies only to the project you have open.',
         codex: "In Codex, turn off a server you do not call by setting enabled = false in its [mcp_servers.<name>] table in your user config.toml. Restart Codex after the change."
       },
       method: "Servers confirmed uncalled, divided by the sum of servers called and servers confirmed uncalled. Confirming non-use requires this tool to have watched the same definition for more than 14 days; a call in the scoring window can establish use on the first checkup. Servers whose definition is not on this PC, such as those connected through claude.ai, are left out.",
@@ -2224,9 +2236,9 @@ var EFFICIENCY_COPY = {
       why: "\uCF1C \uB454 MCP \uC11C\uBC84\uB294 \uB3C4\uAD6C\uB97C \uC81C\uACF5\uD558\uAE30 \uC704\uD574 \uC5F0\uACB0\uB420 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC138\uC158\uC744 \uC2DC\uC791\uD560 \uB54C \uC5F0\uACB0\uB418\uB294 \uC11C\uBC84\uB3C4 \uC788\uACE0 \uCC98\uC74C \uBD80\uB97C \uB54C \uC5F0\uACB0\uB418\uB294 \uC11C\uBC84\uB3C4 \uC788\uC2B5\uB2C8\uB2E4.",
       fix: "\uC548 \uC4F0\uB294 MCP \uC11C\uBC84 \uB044\uAE30",
       problem: "\uBD80\uB974\uB294\uC9C0 \uD310\uC815\uB41C \uC11C\uBC84 \uAC00\uC6B4\uB370 {value}\uB294 \uBD80\uB974\uC9C0 \uC54A\uC740 \uAC83\uC73C\uB85C \uD655\uC778\uB410\uC2B5\uB2C8\uB2E4.",
-      prescription: "\uBD80\uB974\uC9C0 \uC54A\uB294 \uC11C\uBC84\uB294 \uB044\uC138\uC694. Claude Code\uC5D0\uC11C\uB294 /mcp\uB098 \uC0AC\uC6A9\uC790 \uC124\uC815\uC758 deniedMcpServers \uBAA9\uB85D\uC73C\uB85C, Codex\uC5D0\uC11C\uB294 config.toml\uC5D0 enabled = false\uB97C \uC801\uC5B4 \uB055\uB2C8\uB2E4.",
+      prescription: "\uBD80\uB974\uC9C0 \uC54A\uB294 \uC11C\uBC84\uB294 \uB044\uC138\uC694. Claude Code\uC5D0\uC11C\uB294 \uC0AC\uC6A9\uC790 \uC124\uC815\uC758 deniedMcpServers \uBAA9\uB85D\uC5D0 \uB354\uD558\uACE0(\uD50C\uB7EC\uADF8\uC778\uC5D0 \uB4E0 \uC11C\uBC84\uB294 plugin:<\uD50C\uB7EC\uADF8\uC778>:<\uC11C\uBC84>\uB85C \uC801\uC74C), Codex\uC5D0\uC11C\uB294 config.toml\uC5D0 enabled = false\uB97C \uC801\uC2B5\uB2C8\uB2E4.",
       prescriptionByTool: {
-        "claude-code": 'Claude Code\uC5D0\uC11C\uB294 \uBD80\uB974\uC9C0 \uC54A\uB294 \uC11C\uBC84\uB97C /mcp\uC5D0\uC11C \uB044\uAC70\uB098, \uC0AC\uC6A9\uC790 \uC124\uC815(~/.claude/settings.json)\uC758 deniedMcpServers \uBAA9\uB85D\uC5D0 { "serverName": "<\uC774\uB984>" }\uC744 \uB354\uD574 \uB9C9\uC73C\uC138\uC694.',
+        "claude-code": 'Claude Code\uC5D0\uC11C\uB294 \uBD80\uB974\uC9C0 \uC54A\uB294 \uC11C\uBC84\uB97C \uC0AC\uC6A9\uC790 \uC124\uC815(\uC124\uC815 \uD3F4\uB354\uC758 settings.json, \uAE30\uBCF8\uC740 ~/.claude/settings.json)\uC758 deniedMcpServers \uBAA9\uB85D\uC5D0 { "serverName": "<\uC774\uB984>" }\uC73C\uB85C \uB354\uD574 \uB9C9\uC73C\uC138\uC694. /mcp\uC5D0\uC11C \uB044\uBA74 \uC9C0\uAE08 \uC5F0 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C\uB9CC \uAEBC\uC9D1\uB2C8\uB2E4.',
         codex: "Codex\uC5D0\uC11C\uB294 \uBD80\uB974\uC9C0 \uC54A\uB294 \uC11C\uBC84\uB97C \uC0AC\uC6A9\uC790 config.toml\uC758 [mcp_servers.<\uC774\uB984>]\uC5D0 enabled = false\uB97C \uC801\uC5B4 \uB044\uC138\uC694. \uBC14\uAFBC \uB4A4\uC5D0\uB294 Codex\uB97C \uB2E4\uC2DC \uC2DC\uC791\uD574\uC57C \uD569\uB2C8\uB2E4."
       },
       method: "\uC548 \uBD80\uB978 \uAC83\uC774 \uD655\uC778\uB41C \uC11C\uBC84\uB97C, \uBD80\uB978 \uC11C\uBC84\uC640 \uC548 \uBD80\uB978 \uAC83\uC774 \uD655\uC778\uB41C \uC11C\uBC84\uC758 \uD569\uC73C\uB85C \uB098\uB208 \uAC12\uC785\uB2C8\uB2E4. \uC548 \uBD80\uB978 \uAC83\uC744 \uD655\uC778\uD558\uB824\uBA74 \uC774 \uB3C4\uAD6C\uAC00 \uAC19\uC740 \uC815\uC758\uC758 \uC11C\uBC84\uB97C 14\uC77C \uB118\uAC8C \uC9C0\uCF1C\uBD10\uC57C \uD558\uC9C0\uB9CC, \uC810\uC218 \uAD6C\uAC04\uC5D0 \uBD80\uB978 \uAE30\uB85D\uC774 \uC788\uC73C\uBA74 \uCCAB \uC810\uAC80\uC5D0\uC11C\uB3C4 \uBD80\uB978 \uAC83\uC73C\uB85C \uD310\uC815\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4. claude.ai\uC5D0 \uC5F0\uACB0\uD55C \uC11C\uBC84\uCC98\uB7FC \uC815\uC758\uAC00 \uC774 PC\uC5D0 \uC5C6\uB294 \uC11C\uBC84\uB294 \uBE8D\uB2C8\uB2E4.",
@@ -2329,7 +2341,7 @@ var FIT_COPY = {
       why: "A subagent works in a separate context window and returns its results. This rule checks whether main sessions with automatic compaction used subagents.",
       fix: "Hand parts of long work to subagents",
       problem: "Subagents were used in {value} of the sessions that were compacted automatically.",
-      prescription: "In long sessions, ask Claude to give searches and large file reads to a subagent. You can also write your own subagents as Markdown files in .claude/agents/ or ~/.claude/agents/.",
+      prescription: "In long sessions, ask Claude to give searches and large file reads to a subagent. You can also write your own subagents as Markdown files in .claude/agents/ in the project or agents/ in the config folder (~/.claude by default).",
       method: "Share of main sessions with an automatic compaction that also used a subagent.",
       evidence: "Sessions that used a subagent {delegatedSessions} \xB7 sessions with automatic compaction {compactedSessions}",
       unit: "%",
@@ -2344,7 +2356,7 @@ var FIT_COPY = {
       why: "\uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB294 \uBCC4\uB3C4 \uB300\uD654 \uCC3D\uC5D0\uC11C \uC77C\uD558\uACE0 \uACB0\uACFC\uB97C \uB3CC\uB824\uC90D\uB2C8\uB2E4. \uC774 \uD56D\uBAA9\uC740 \uC790\uB3D9 \uC555\uCD95\uC774 \uC788\uC5C8\uB358 \uC8FC \uC138\uC158\uC5D0\uC11C \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB97C \uC37C\uB294\uC9C0 \uBD05\uB2C8\uB2E4.",
       fix: "\uAE34 \uC77C\uC744 \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uC5D0 \uB098\uB220 \uB9E1\uAE30\uAE30",
       problem: "\uC790\uB3D9 \uC555\uCD95\uC774 \uC788\uC5C8\uB358 \uC138\uC158 \uAC00\uC6B4\uB370 \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB97C \uC4F4 \uC138\uC158\uC740 {value}\uC785\uB2C8\uB2E4.",
-      prescription: "\uAE34 \uC138\uC158\uC5D0\uC11C\uB294 \uC870\uC0AC\uB098 \uD070 \uD30C\uC77C \uC77D\uAE30\uB97C \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uC5D0 \uB9E1\uACA8 \uB2EC\uB77C\uACE0 \uD558\uC138\uC694. \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB294 .claude/agents/\uB098 ~/.claude/agents/\uC5D0 \uB9C8\uD06C\uB2E4\uC6B4 \uD30C\uC77C\uB85C \uC9C1\uC811 \uB9CC\uB4E4 \uC218\uB3C4 \uC788\uC2B5\uB2C8\uB2E4.",
+      prescription: "\uAE34 \uC138\uC158\uC5D0\uC11C\uB294 \uC870\uC0AC\uB098 \uD070 \uD30C\uC77C \uC77D\uAE30\uB97C \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uC5D0 \uB9E1\uACA8 \uB2EC\uB77C\uACE0 \uD558\uC138\uC694. \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB294 \uD504\uB85C\uC81D\uD2B8\uC758 .claude/agents/\uB098 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.claude)\uC758 agents/\uC5D0 \uB9C8\uD06C\uB2E4\uC6B4 \uD30C\uC77C\uB85C \uC9C1\uC811 \uB9CC\uB4E4 \uC218\uB3C4 \uC788\uC2B5\uB2C8\uB2E4.",
       method: "\uC790\uB3D9 \uC555\uCD95\uC774 \uC788\uC5C8\uB358 \uC8FC \uC138\uC158 \uAC00\uC6B4\uB370 \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB97C \uC4F4 \uC138\uC158\uC758 \uBAAB\uC785\uB2C8\uB2E4.",
       evidence: "\uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB97C \uC4F4 \uC138\uC158 {delegatedSessions} \xB7 \uC790\uB3D9 \uC555\uCD95\uC774 \uC788\uC5C8\uB358 \uC138\uC158 {compactedSessions}",
       unit: "%",
@@ -2789,7 +2801,7 @@ var SETUP_COPY = {
       why: "This looks at whether the hooks, skills, and MCP servers you set up are actually used, on more than one day. Installing alone does not count. This tool's own skill and hook, and anything the host adds by itself, do not count either.",
       fix: "Use the tools you set up on more days",
       problem: "The tools you set up add up to {value}.",
-      prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on 12 days, or two kinds on two or more days each, reaches full marks.",
+      prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on 12 days, or two kinds on two or more days each, reaches full marks. Hooks count only in Claude Code.",
       method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 0.1 per additional day of use from day 3 through day 12, counting days with any of the three. With no kind used on 2 or more days, the total is 0. The total is capped at 2. Failed hooks and MCP calls do not count. For Claude skills a slash command alone is insufficient. A recorded Skill call needs a successful result. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show that skill's header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers that are not set up or are turned off in the project where they ran, skills turned off in that project, and MCP calls that were declined, blocked, or cancelled are not counted. Whether something is on is read from your current settings.",
       evidence: "Days with hooks {hookDays} \xB7 days with skills {skillDays} \xB7 days with MCP servers {mcpDays} \xB7 days with any of them {setupDays} \xB7 kinds used on 2 or more days {steadyKinds} \xB7 hook runs with an unclear owner {ambiguousHookRuns} \xB7 hook runs with an unknown owner {unknownHookRuns}",
       unit: "{value:point|points} of 2",
@@ -2801,7 +2813,7 @@ var SETUP_COPY = {
       why: "\uC9C1\uC811 \uB9DE\uCD98 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uC2E4\uC81C\uB85C, \uD558\uB8E8\uAC00 \uC544\uB2C8\uB77C \uC5EC\uB7EC \uB0A0 \uC4F0\uB294\uC9C0 \uBD05\uB2C8\uB2E4. \uAE54\uC544\uB9CC \uB454 \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC774 \uB3C4\uAD6C \uC790\uC2E0\uC758 \uC2A4\uD0AC\uACFC \uD6C5, \uD504\uB85C\uADF8\uB7A8\uC774 \uC2A4\uC2A4\uB85C \uBD99\uC778 \uAC83\uB3C4 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       fix: "\uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uB354 \uC5EC\uB7EC \uB0A0 \uC4F0\uAE30",
       problem: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uC758 \uC810\uC218\uAC00 {value}\uC785\uB2C8\uB2E4.",
-      prescription: "\uC77C\uC5D0 \uB9DE\uB294 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uB9DE\uCD94\uACE0 \uC5EC\uB7EC \uB0A0 \uC4F0\uC138\uC694. \uD55C \uC885\uB958\uB97C 12\uC77C \uC774\uC0C1 \uC4F0\uAC70\uB098, \uB450 \uC885\uB958\uB97C \uAC01\uAC01 \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uBA74 \uB9CC\uC810\uC785\uB2C8\uB2E4.",
+      prescription: "\uC77C\uC5D0 \uB9DE\uB294 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uB9DE\uCD94\uACE0 \uC5EC\uB7EC \uB0A0 \uC4F0\uC138\uC694. \uD55C \uC885\uB958\uB97C 12\uC77C \uC774\uC0C1 \uC4F0\uAC70\uB098, \uB450 \uC885\uB958\uB97C \uAC01\uAC01 \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uBA74 \uB9CC\uC810\uC785\uB2C8\uB2E4. \uD6C5\uC740 Claude Code\uC758 \uAC83\uB9CC \uC149\uB2C8\uB2E4.",
       method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 3\uC77C\uBD80\uD130 12\uC77C\uAE4C\uC9C0 \uB298 \uB54C\uB9C8\uB2E4 \uD558\uB8E8\uC5D0 0.1\uC810\uC529 \uB354\uD569\uB2C8\uB2E4. \uC774\uD2C0 \uC774\uC0C1 \uC4F4 \uC885\uB958\uAC00 \uC5C6\uC73C\uBA74 0\uC810\uC785\uB2C8\uB2E4. \uCD5C\uB300 2\uC810\uC785\uB2C8\uB2E4. \uD6C5\uACFC MCP\uB294 \uC131\uACF5\uD55C \uAE30\uB85D\uB9CC \uC149\uB2C8\uB2E4. Claude \uC2A4\uD0AC\uC740 \uC2AC\uB798\uC2DC \uC785\uB825\uB9CC\uC73C\uB85C \uC138\uC9C0 \uC54A\uC73C\uBA70 \uD638\uCD9C\uC774 \uAE30\uB85D\uB41C \uACBD\uC6B0\uC5D0\uB294 \uC131\uACF5 \uACB0\uACFC\uB97C \uD655\uC778\uD569\uB2C8\uB2E4. Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uAE54\uB9B0 \uC2A4\uD0AC\uC758 SKILL.md\uB97C \uC77D\uACE0 \uCD9C\uB825\uC5D0 \uADF8 \uC2A4\uD0AC\uC758 \uBA38\uB9AC\uB9D0\uC774 \uB098\uC628 \uBA85\uB839\uC73C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4. \uACBD\uB85C\uB97C \uCC0D\uAC70\uB098 \uCC3E\uAC70\uB098 \uC62E\uAE30\uAC70\uB098 \uC788\uB294\uC9C0\uB9CC \uBCF8 \uAC83, \uC77D\uAE30\uC5D0 \uC2E4\uD328\uD55C \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uCF20 \uC2A4\uD0AC(\uB0B4\uC7A5 \uC2A4\uD0AC\uC740 \uBE8C)\uACFC MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5, \uC4F4 \uD504\uB85C\uC81D\uD2B8\uC758 \uC124\uC815\uC5D0 \uC5C6\uAC70\uB098 \uAEBC\uC838 \uC788\uB294 \uD6C5\uACFC MCP \uC11C\uBC84, \uC4F4 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uAEBC \uB454 \uC2A4\uD0AC, \uAC70\uC808\uD588\uAC70\uB098 \uB9C9\uD614\uAC70\uB098 \uCDE8\uC18C\uD55C MCP \uD638\uCD9C\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uCF1C\uC838 \uC788\uB294\uC9C0\uB294 \uC9C0\uAE08 \uC124\uC815\uC73C\uB85C \uBD05\uB2C8\uB2E4.",
       evidence: "\uD6C5\uC744 \uC4F4 \uB0A0 {hookDays} \xB7 \uC2A4\uD0AC\uC744 \uC4F4 \uB0A0 {skillDays} \xB7 MCP \uC11C\uBC84\uB97C \uC4F4 \uB0A0 {mcpDays} \xB7 \uD558\uB098\uB77C\uB3C4 \uC4F4 \uB0A0 {setupDays} \xB7 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958 {steadyKinds} \xB7 \uC8FC\uC778\uC774 \uBAA8\uD638\uD55C \uD6C5 \uC2E4\uD589 {ambiguousHookRuns} \xB7 \uC8FC\uC778\uC744 \uBAA8\uB974\uB294 \uD6C5 \uC2E4\uD589 {unknownHookRuns}",
       unit: "\uC810/2",
@@ -2891,7 +2903,8 @@ function prescriptionOf(finding, copy2, details) {
 function measurementNotes(finding, details, lang) {
   if (finding.status !== "scored") return [];
   const used = ruleSpec(finding.ruleId).unit === "merged" ? details.mergedTools?.[finding.ruleId] ?? [] : finding.tools.filter((value) => value.status === "scored").map((value) => ({ tool: value.tool, observed: value.observed }));
-  const lines2 = used.filter((item2) => item2.observed === "proxy").map((item2) => fill(PROXY_LINE[lang], { tool: TOOL_NAMES[item2.tool][lang] }));
+  const proxyLine = finding.ruleId === "E3" ? COMPACTION_LINE : PROXY_LINE;
+  const lines2 = used.filter((item2) => item2.observed === "proxy").map((item2) => fill(proxyLine[lang], { tool: TOOL_NAMES[item2.tool][lang] }));
   const usedTools2 = new Set(used.map((item2) => item2.tool));
   const modelGrain = ["claude-code", "gemini"].filter((tool) => usedTools2.has(tool));
   if (finding.ruleId === "I3" && usedTools2.has("codex") && modelGrain.length > 0) {

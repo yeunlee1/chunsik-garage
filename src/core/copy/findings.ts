@@ -7,7 +7,7 @@ import type { Reason } from "../reasons.ts";
 import type { ResultFinding, ResultToolValue, UnjudgedServer } from "../result/assemble.ts";
 import { ruleSpec, type RuleId, type ValueKind } from "../rules.ts";
 import { settleScore } from "../score.ts";
-import { OTHER_TOOL_COPY, PROXY_LINE, REASON_COPY, SAFEGUARD_COPY, SUMMARY_COPY, TOOL_CALL_GRAIN, TOOL_CALL_GRAIN_JOIN, TOOL_LINE, TOOL_NAMES, UNJUDGED_COPY } from "./common.ts";
+import { COMPACTION_LINE, OTHER_TOOL_COPY, PROXY_LINE, REASON_COPY, SAFEGUARD_COPY, SUMMARY_COPY, TOOL_CALL_GRAIN, TOOL_CALL_GRAIN_JOIN, TOOL_LINE, TOOL_NAMES, UNJUDGED_COPY } from "./common.ts";
 import { fill, formatValue, rulePlaces, slots } from "./format.ts";
 import type { Lang, Texts } from "./lang.ts";
 import { EFFICIENCY_COPY } from "./rules-efficiency.ts";
@@ -169,7 +169,8 @@ function measurementNotes(finding: FindingInput, details: FindingDetails, lang: 
     ruleSpec(finding.ruleId).unit === "merged"
       ? (details.mergedTools?.[finding.ruleId] ?? [])
       : finding.tools.filter((value) => value.status === "scored").map((value) => ({ tool: value.tool, observed: value.observed }));
-  const lines = used.filter((item) => item.observed === "proxy").map((item) => fill(PROXY_LINE[lang], { tool: TOOL_NAMES[item.tool][lang] }));
+  const proxyLine = finding.ruleId === "E3" ? COMPACTION_LINE : PROXY_LINE;
+  const lines = used.filter((item) => item.observed === "proxy").map((item) => fill(proxyLine[lang], { tool: TOOL_NAMES[item.tool][lang] }));
   // 도구 호출을 세는 굵기는 Codex만 다르다. Codex와 다른 도구로 함께 쟀을 때만 붙이고, 모델이 낸 호출 하나를 하나로 세는 도구의 이름을 넣는다(0.4.0)
   const usedTools = new Set(used.map((item) => item.tool));
   const modelGrain = (["claude-code", "gemini"] as const).filter((tool) => usedTools.has(tool));

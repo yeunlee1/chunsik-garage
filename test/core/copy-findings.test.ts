@@ -1,6 +1,8 @@
 // 평가 결과의 규칙 하나에서 문장을 만드는 것을 본다. 분류와 상태에 따라 제목·설명·처방을 고르고, 잰 값과 단위, 못 잰 이유, 어떻게 쟀나, E6의 정보를 만든다(설계 11.5, 12.2, 13.1)
 import { describe, expect, it } from "vitest";
+import { UNJUDGED_COPY } from "../../src/core/copy/common.ts";
 import { findingText, joinValue, RULE_COPY, ruleValueText, type FindingInput } from "../../src/core/copy/findings.ts";
+import { STAGE_CONDITION_COPY } from "../../src/core/copy/next-grade.ts";
 import type { ToolSafeguard } from "../../src/core/metrics/setup.ts";
 import type { ResultToolValue, UnjudgedServer } from "../../src/core/result/assemble.ts";
 import { RULES } from "../../src/core/rules.ts";
@@ -214,9 +216,9 @@ describe("규칙마다 덧붙는 것", () => {
     expect(e6([toolValue({}), toolValue({ tool: "codex", candidates: ["A4:codex:db"] })])).toBe(byTool.codex);
     expect(e6([toolValue({ tool: "codex", candidates: ["A4:codex:db"] }), toolValue({ candidates: ["A3:claude-code:db"] })])).toBe(`${byTool["claude-code"]}\n${byTool.codex}`);
     expect(e6([toolValue({}), toolValue({ tool: "codex" })])).toBe(RULE_COPY.E6.ko.prescription);
-    expect(byTool["claude-code"]).toBe('Claude Code에서는 부르지 않는 서버를 /mcp에서 끄거나, 사용자 설정(~/.claude/settings.json)의 deniedMcpServers 목록에 { "serverName": "<이름>" }을 더해 막으세요.');
+    expect(byTool["claude-code"]).toBe('Claude Code에서는 부르지 않는 서버를 사용자 설정(설정 폴더의 settings.json, 기본은 ~/.claude/settings.json)의 deniedMcpServers 목록에 { "serverName": "<이름>" }으로 더해 막으세요. /mcp에서 끄면 지금 연 프로젝트에서만 꺼집니다.');
     expect(byTool.codex).toBe("Codex에서는 부르지 않는 서버를 사용자 config.toml의 [mcp_servers.<이름>]에 enabled = false를 적어 끄세요. 바꾼 뒤에는 Codex를 다시 시작해야 합니다.");
-    expect(RULE_COPY.E6.ko.prescription).toBe("부르지 않는 서버는 끄세요. Claude Code에서는 /mcp나 사용자 설정의 deniedMcpServers 목록으로, Codex에서는 config.toml에 enabled = false를 적어 끕니다.");
+    expect(RULE_COPY.E6.ko.prescription).toBe("부르지 않는 서버는 끄세요. Claude Code에서는 사용자 설정의 deniedMcpServers 목록에 더하고(플러그인에 든 서버는 plugin:<플러그인>:<서버>로 적음), Codex에서는 config.toml에 enabled = false를 적습니다.");
     for (const lang of ["en", "ko"] as const) {
       const texts = RULE_COPY.E6[lang].prescriptionByTool!;
       expect(Object.keys(texts).sort()).toEqual(["claude-code", "codex"]);
@@ -224,8 +226,8 @@ describe("규칙마다 덧붙는 것", () => {
     }
   });
 
-  it("S1·F3·E4·F1의 처방은 그 규칙에서 모자란 도구마다 그 도구의 파일과 명령을 도구의 차례로 한 줄씩 적는다", () => {
-    const byTool = (ruleId: "S1" | "F3" | "E4" | "F1") => RULE_COPY[ruleId].ko.prescriptionByTool!;
+  it("S1·F3·E3·E4·F1의 처방은 그 규칙에서 모자란 도구마다 그 도구의 파일과 명령을 도구의 차례로 한 줄씩 적는다", () => {
+    const byTool = (ruleId: "S1" | "F3" | "E3" | "E4" | "F1") => RULE_COPY[ruleId].ko.prescriptionByTool!;
     const s1 = (missingGlobal: readonly ("claude-code" | "codex" | "gemini")[]) => findingText(finding("S1", { axis: "setup", category: "repair" }), { ...NONE, missingGlobal }, "ko").prescription;
     expect(s1(["codex"])).toBe(byTool("S1").codex);
     expect(s1(["gemini", "claude-code"])).toBe(`${byTool("S1")["claude-code"]}\n${byTool("S1").gemini}`);
@@ -239,7 +241,7 @@ describe("규칙마다 덧붙는 것", () => {
     expect(f3(project("main", 9, "codex"), project("a", 1, "claude-code"))).toBe(byTool("F3").codex);
     expect(f3(project("main", 9, "gemini"), project("b", 4, "claude-code", "gemini"))).toBe(`${byTool("F3")["claude-code"]}\n${byTool("F3").gemini}`);
     // 도구별 규칙은 만점이 아닌 도구만 가리킨다. 재지 못한 도구는 가리키지 않는다
-    for (const ruleId of ["E4", "F1"] as const) {
+    for (const ruleId of ["E3", "E4", "F1"] as const) {
       const text = (tools: ResultToolValue[]) => findingText(finding(ruleId, { category: "repair", tools }), NONE, "ko").prescription;
       expect(text([toolValue({ score: 1 }), toolValue({ tool: "codex", score: 0.2 })])).toBe(byTool(ruleId).codex);
       expect(text([toolValue({ score: 0.9 }), toolValue({ tool: "codex", score: 0 })])).toBe(`${byTool(ruleId)["claude-code"]}\n${byTool(ruleId).codex}`);
@@ -249,8 +251,8 @@ describe("규칙마다 덧붙는 것", () => {
 
   it("도구마다의 처방은 두 언어의 도구가 같고, 다른 도구의 파일이나 명령을 섞지 않으며, 도구를 가리지 않는 처방에는 한 도구의 것이 없다", () => {
     const tools = Object.fromEntries(RULES.flatMap(({ id }) => (RULE_COPY[id].en.prescriptionByTool === undefined ? [] : [[id, Object.keys(RULE_COPY[id].en.prescriptionByTool!)]])));
-    expect(tools).toEqual({ S1: ["claude-code", "codex", "gemini"], S2: ["claude-code", "codex", "gemini"], E4: ["claude-code", "codex"], E6: ["claude-code", "codex"], F1: ["claude-code", "codex"], F3: ["claude-code", "codex", "gemini"] });
-    const claudeOnly = /CLAUDE\.md|\.claude\b|\/effort/;
+    expect(tools).toEqual({ S1: ["claude-code", "codex", "gemini"], S2: ["claude-code", "codex", "gemini"], E3: ["claude-code", "codex"], E4: ["claude-code", "codex"], E6: ["claude-code", "codex"], F1: ["claude-code", "codex"], F3: ["claude-code", "codex", "gemini"] });
+    const claudeOnly = /CLAUDE\.md|\.claude\b|\/effort|\/clear/;
     for (const id of Object.keys(tools) as (keyof typeof RULE_COPY)[]) {
       for (const lang of ["en", "ko"] as const) {
         const { prescription, prescriptionByTool } = RULE_COPY[id][lang];
@@ -260,7 +262,7 @@ describe("규칙마다 덧붙는 것", () => {
           expect(text, `${id} ${lang} ${tool}`).toContain({ "claude-code": "Claude Code", codex: "Codex", gemini: "Gemini CLI" }[tool]);
           if (tool !== "claude-code") expect(text, `${id} ${lang} ${tool}`).not.toMatch(claudeOnly);
         }
-        if (["S1", "F3", "E4", "F1"].includes(id)) expect(prescription, `${id} ${lang}`).not.toMatch(claudeOnly);
+        if (["S1", "F3", "E3", "E4", "F1"].includes(id)) expect(prescription, `${id} ${lang}`).not.toMatch(claudeOnly);
       }
     }
   });
@@ -274,13 +276,52 @@ describe("규칙마다 덧붙는 것", () => {
 
   it("도구별 값을 대신 본 것으로 쟀으면 그 도구마다 어떻게 쟀나에 가까운 값이라는 줄을 더한다. 못 잰 도구에는 더하지 않는다(설계 9.7, 「5단계 4부 계획 전 결정」 7번)", () => {
     const tools = [toolValue({ tool: "claude-code" }), toolValue({ tool: "codex", observed: "proxy" })];
-    const e3 = finding("E3", { kind: "rate", tools });
-    expect(findingText(e3, NONE, "ko").method.at(-1)).toBe("Codex: 기록이 그대로 남기지 않는 값이라 가까운 값으로 쟀습니다.");
-    expect(findingText(e3, NONE, "en").method.at(-1)).toBe("Codex: the records do not show this directly, so the value is approximate.");
-    const measuredOnly = findingText({ ...e3, tools: [toolValue({ tool: "claude-code" })] }, NONE, "ko").method;
+    const e7 = finding("E7", { kind: "rate", tools });
+    expect(findingText(e7, NONE, "ko").method.at(-1)).toBe("Codex: 기록이 그대로 남기지 않는 값이라 가까운 값으로 쟀습니다.");
+    expect(findingText(e7, NONE, "en").method.at(-1)).toBe("Codex: the records do not show this directly, so the value is approximate.");
+    const measuredOnly = findingText({ ...e7, tools: [toolValue({ tool: "claude-code" })] }, NONE, "ko").method;
     expect(measuredOnly.some((line) => line.includes("가까운 값"))).toBe(false);
-    const unmeasured = findingText({ ...e3, tools: [toolValue({ tool: "codex", status: "unmeasured", reason: "no_data", value: null, score: null, observed: "proxy" })] }, NONE, "ko").method;
+    const unmeasured = findingText({ ...e7, tools: [toolValue({ tool: "codex", status: "unmeasured", reason: "no_data", value: null, score: null, observed: "proxy" })] }, NONE, "ko").method;
     expect(unmeasured.some((line) => line.includes("가까운 값"))).toBe(false);
+  });
+
+  it("E3은 도구마다 할 일이 다르다. Codex는 직접 시킨 압축도 세므로 미리 압축하라고 하지 않고 그렇게 쟀다고 적는다(짝 14차)", () => {
+    const e3 = (lang: "en" | "ko", ...tools: ResultToolValue[]) => findingText(finding("E3", { kind: "rate", value: 2, score: 0.4, category: "repair", tools }), NONE, lang);
+    const claude = toolValue({ score: 0.4 });
+    const codex = toolValue({ tool: "codex", score: 0.4, observed: "proxy" });
+    const line = { en: "Codex: the records do not tell automatic compactions from the ones you run yourself, so all of them are counted.", ko: "Codex: 자동 압축과 직접 시킨 압축이 기록에서 갈리지 않아 모두 셌습니다." };
+    for (const lang of ["en", "ko"] as const) {
+      const byTool = RULE_COPY.E3[lang].prescriptionByTool!;
+      expect(e3(lang, claude).prescription, lang).toBe(byTool["claude-code"]);
+      expect(e3(lang, codex).prescription, lang).toBe(byTool.codex);
+      // Claude Code는 직접 시킨 압축을 세지 않으므로 미리 줄이면 값이 낮아진다. Codex는 모두 센다
+      expect(byTool["claude-code"], lang).toMatch(/\/compact.*\/clear/);
+      expect(byTool.codex, lang).toContain("/new");
+      expect(byTool.codex, lang).toMatch(lang === "ko" ? /\/compact로 직접 줄인 것도 함께 세므로 미리 줄여도 이 값은 낮아지지 않습니다\./ : /Compactions you run with \/compact are counted too, so compacting earlier does not lower this value\./);
+      expect(e3(lang, claude, codex).method.at(-1), lang).toBe(line[lang]);
+      expect(e3(lang, claude).method, lang).not.toContain(line[lang]);
+      // 두 도구가 함께 쓰는 문장은 자동 압축만 셌다고 하지 않는다. 자동 압축만 센다는 말은 어떻게 쟀나에만 있다
+      const { good, problem, evidence, why } = RULE_COPY.E3[lang];
+      for (const text of [good, problem, evidence]) expect(text, lang).not.toMatch(/utomatic|자동/);
+      expect(why, lang).not.toContain("Claude Code");
+    }
+  });
+
+  it("따라 하기 전에 알아야 할 범위를 처방과 까닭에 적는다. 훅을 세는 도구, 플러그인 서버의 이름, /mcp의 범위, 못 읽은 전역 지침이다(짝 14차)", () => {
+    const [ko, en] = [RULE_COPY.S6.ko.prescription, RULE_COPY.S6.en.prescription];
+    expect([ko.endsWith("훅은 Claude Code의 것만 셉니다."), en.endsWith("Hooks count only in Claude Code.")]).toEqual([true, true]);
+    expect(RULE_COPY.E6.en.prescription).toContain("(write a plugin's server as plugin:<plugin>:<server>)");
+    expect(RULE_COPY.E6.en.prescriptionByTool!["claude-code"]).toContain("Turning it off in /mcp applies only to the project you have open.");
+    const unread = (lang: "en" | "ko") => [RULE_COPY.F3[lang].method, RULE_COPY.F3[lang].reasons!.unreadable!.text, STAGE_CONDITION_COPY[lang].project_instructions.unknown!];
+    const said = { ko: ["전역 지침이나 프로젝트 지침을 읽지 못해", "전역 지침이나 일한 프로젝트의 지침 파일을 읽지 못해", "전역 지침과 프로젝트 지침 파일을 모두"], en: ["global or project instructions could not be read", "Global instructions or the instruction files", "all the instruction files"] };
+    for (const lang of ["ko", "en"] as const) for (const [i, text] of unread(lang).entries()) expect(text).toContain(said[lang][i]);
+  });
+
+  it("설정 폴더를 옮겨 쓰는 사람도 맞게 고치도록 사용자 설정과 하위 에이전트의 위치는 기본 자리라고 적는다(짝 14차)", () => {
+    for (const lang of ["en", "ko"] as const) {
+      const texts = [RULE_COPY.E5[lang].prescription, RULE_COPY.E6[lang].prescriptionByTool!["claude-code"]!, RULE_COPY.F2[lang].prescription, UNJUDGED_COPY[lang].deny, RULE_COPY.S1[lang].prescriptionByTool!["claude-code"]!];
+      for (const text of texts) expect(text, `${lang}: ${text}`).toMatch(lang === "ko" ? /설정 폴더(?:의 settings\.json, 기본은 ~\/\.claude\/settings\.json\)|\(기본은 ~\/\.claude\)의 )/ : /config folder[,]? \(?~\/\.claude by default\)/);
+    }
   });
 
   it("합침 규칙은 결과 조립이 넘긴 그 규칙을 잰 도구로 본다. I3을 두 도구로 쟀으면 도구 호출을 세는 굵기의 줄을 더한다(4부 계획 리뷰 1차)", () => {
@@ -319,7 +360,7 @@ describe("규칙마다 덧붙는 것", () => {
       "판정에서 뺀 서버 가운데 부른 기록이 없는 것입니다. 끄자고 하지 않습니다.",
       "Claude Code: 정의가 이 PC에 없거나 다 읽히지 않음 1개",
       "Claude Code: 아직 지켜보는 중 2개",
-      "Claude Code가 직접 가져오는 claude.ai 연결을 막으려면 사용자 설정(~/.claude/settings.json)의 deniedMcpServers 목록에 { \"serverName\": \"<이름>\" }을 더하세요. 데스크톱 앱이 직접 넘기는 연결은 이렇게 막히지 않습니다. 그런 연결은 claude.ai/customize/connectors에서 끊으세요.",
+      "Claude Code가 직접 가져오는 claude.ai 연결을 막으려면 사용자 설정(설정 폴더의 settings.json, 기본은 ~/.claude/settings.json)의 deniedMcpServers 목록에 { \"serverName\": \"<이름>\" }을 더하세요. 데스크톱 앱이 직접 넘기는 연결은 이렇게 막히지 않습니다. 그런 연결은 claude.ai/customize/connectors에서 끊으세요.",
     ]);
     expect(JSON.stringify(findingText(e6, { safeguards: [], unjudgedServers }, "en"))).not.toMatch(/secret/);
     expect(findingText(e6, NONE, "ko").notes).toEqual([]);

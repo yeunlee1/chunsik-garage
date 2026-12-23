@@ -17701,7 +17701,7 @@ function practiceReportHtml({ id, asOf, lang, rows }) {
     const reason = row.reason === null ? "" : "<p>" + esc(reasonPhrase(row.reason)) + "</p>";
     const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "\uC751\uC2DC \uD504\uB85C\uADF8\uB7A8 \uC885\uB8CC \uBBF8\uD655\uC778 " + row.exitUnconfirmed + "\uBB38\uD56D" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
     const anyway = UNSETTLED_REASONS.includes(row.reason ?? "");
-    const label = row.next?.startsWith("practice cancel ") ? row.phase === "cancelling" ? ko ? "\uCDE8\uC18C \uB05D\uB0B4\uAE30 " : "Finish cancelling with " : ko ? "\uCDE8\uC18C\uD558\uAE30 " : "Cancel with " : ko ? anyway ? "\uADF8\uB798\uB3C4 \uC774\uC5B4 \uAC00\uAE30 " : "\uC774\uC5B4 \uAC00\uAE30 " : anyway ? "Continue anyway with " : "Continue with ";
+    const label = row.next?.startsWith("practice cancel ") ? row.phase === "grading" ? ko ? "\uCC44\uC810 \uB9C8\uCE58\uAE30 " : "Finish grading with " : ["cancelling", "cancelled"].includes(row.phase) ? ko ? "\uCDE8\uC18C \uB05D\uB0B4\uAE30 " : "Finish cancelling with " : ko ? "\uCDE8\uC18C\uD558\uAE30 " : "Cancel with " : ko ? anyway ? "\uADF8\uB798\uB3C4 \uC774\uC5B4 \uAC00\uAE30 " : "\uC774\uC5B4 \uAC00\uAE30 " : anyway ? "Continue anyway with " : "Continue with ";
     const next = row.next === null ? "" : "<p>" + label + command(row.next) + "</p>";
     const waiting = row.waitingFor === void 0 ? "" : "<p>" + (ko ? "\uAE30\uB2E4\uB9AC\uB294 \uD68C\uCC28 " : "Waiting for ") + command(row.waitingFor) + "</p>";
     const roundName = (round) => ko ? "\uC7AC\uC2DC\uD5D8 " + round + "\uD68C\uCC28" : "Retest " + round;
@@ -21587,7 +21587,7 @@ async function recoveryOf(ctx, exam, plan, problemOf) {
   const blocked = await startProblem(ctx, plan).catch(() => null);
   const problem = blocked === null ? await problemOf(plan) : null;
   const held = blocked ?? problem?.reason ?? problem?.status ?? null;
-  if (held !== null) return { stopped, held, next: { cancel } };
+  if (held !== null) return { stopped, held: exam.phase === "grading" ? null : held, next: { cancel } };
   const resume = group === null ? `practice start --plan ${exam.planId} --confirm` : `practice start --group ${group} --tool ${tool} --confirm`;
   return { stopped, held: null, next: { resume, cancel } };
 }
@@ -22108,10 +22108,11 @@ async function buildPracticeReport(ctx, id, settings) {
       const { items, expired } = await shownItems(ctx, exam);
       const detail = result.status === "ok" && "view" in result ? result.view : null;
       const active = ACTIVE_EXAM_PHASES.includes(exam.phase);
-      const phase = result.status === "expired" ? "expired" : result.status === "missing" ? "missing" : active && exam.cancelRequestedAt !== null ? "cancelling" : exam.phase;
-      const cancelledEmpty = result.status === "missing_result" && exam.phase === "cancelled" && items.length === 0;
       const recovery = await recoveryOf(ctx, exam, seen.plan, async () => held ?? null);
-      const refused = recovery?.held ?? (row.status === "started" && row.reason !== null && !PASSING_REASONS.includes(row.reason) ? row.reason : null);
+      const cancelling = active && (exam.cancelRequestedAt !== null || recovery !== null && row.status === "cancelled");
+      const phase = result.status === "expired" ? "expired" : result.status === "missing" ? "missing" : cancelling ? "cancelling" : exam.phase;
+      const cancelledEmpty = result.status === "missing_result" && exam.phase === "cancelled" && items.length === 0;
+      const refused = exam.phase === "grading" ? null : recovery?.held ?? (row.status === "started" && row.reason !== null && !PASSING_REASONS.includes(row.reason) ? row.reason : null);
       const reason = active ? recovery === null ? null : refused ?? recovery.stopped : cancelledEmpty ? "user_cancelled" : result.status === "missing_result" || result.status === "missing" ? "missing_result" : result.status === "unmeasured" && "reason" in result ? result.reason ?? null : exam.reason;
       const summaryExpiry = result.status === "expired" && "summary" in result && result.summary !== void 0 ? expiryOf(result.summary.finishedAt) : null;
       const done = items.filter((item2) => !["registered", "delivered", "pending"].includes(item2.phase)).length;

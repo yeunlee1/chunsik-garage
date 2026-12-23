@@ -49,6 +49,16 @@ describe("성적표 상태·사유 코드", () => {
     const html = practiceReportHtml({ id: "fixture", asOf: "2026-12-05T00:00:00.000Z", lang, rows: [row(phase, null)] });
     expect(html).toContain(`<div class="metric state">${head}</div>${rest === null ? "</template>" : `<p>${rest}</p>`}`);
   });
+
+  it("취소 명령에는 부르면 되는 일을 적는다. 채점에 들어갔으면 채점을 마치고, 취소를 이미 적었으면 그것을 끝낸다", () => {
+    const labels = (lang: "ko" | "en") =>
+      ["running", "grading", "cancelling", "cancelled"].map((phase) => {
+        const html = practiceReportHtml({ id: "fixture", asOf: "2026-12-05T00:00:00.000Z", lang, rows: [{ ...row(phase, null), next: "practice cancel G" }] });
+        return html.replace(/<[^>]+>/g, "").match(/([^.>]*?) practice cancel G/)?.[1]?.replace(/^.*\n/s, "").trim();
+      });
+    expect(labels("ko").map((label) => /(취소하기|채점 마치기|취소 끝내기)$/.exec(label ?? "")?.[1])).toEqual(["취소하기", "채점 마치기", "취소 끝내기", "취소 끝내기"]);
+    expect(labels("en").map((label) => /(Cancel|Finish grading|Finish cancelling) with$/.exec(label ?? "")?.[1])).toEqual(["Cancel", "Finish grading", "Finish cancelling", "Finish cancelling"]);
+  });
 });
 
 describe("열어 둔 성적표", () => {

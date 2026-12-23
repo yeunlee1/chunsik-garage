@@ -1701,7 +1701,9 @@ describe("두 도구 접수", () => {
     const { group, examId, later, launched, resume, cancel } = await stoppedExam(kind);
     await updateGroupRows(stateOf(), group, (rows) => rows.map((row) => (row.tool === "claude-code" ? { ...row, status: "cancelled", reason: "user_cancelled" } : row)));
     expect((await run(["practice", "status", examId], later)).body.next).toEqual({ cancel });
-    expect((await run(["practice", "status", group], later)).body.rows[0]).toMatchObject({ next: cancel });
+    const seen = (await run(["practice", "status", group, "--lang", "ko"], later)).body;
+    expect(seen.rows[0]).toMatchObject({ next: cancel });
+    expect(textOf(await pageOf(seen.reportPath))).toContain(`취소 끝내기 ${cancel}`);
     await run(resume.split(" "), later);
     expect(launched).toHaveLength(1);
     // 그 명령을 부르면 끝나고, 끝난 뒤에는 권할 것이 없다
@@ -1709,6 +1711,25 @@ describe("두 도구 접수", () => {
     for (const { examId: id, token } of launched.slice(1)) await run(["practice", "supervise", id, "--token", token], later);
     expect((await run(["practice", "status", group], later)).body.rows[0]).toMatchObject({ phase: "cancelled", next: null });
     expect("next" in (await run(["practice", "status", examId], later)).body).toBe(false);
+  }, 30_000);
+
+  it("채점만 남기고 멈춘 회차는 설정이 달라져도 되돌리거나 새로 계획하라고 하지 않고, 채점을 마치는 명령을 권한다", async () => {
+    const { group, examId, launched, later, setting, cancel, changed } = await stoppedExam("접수");
+    await updateExam(stateOf(), examId, (exam) => ({ ...exam, phase: "grading" }));
+    await setting(changed);
+    // 앞서 이으려다 다른 까닭으로 막힌 적이 있다
+    await updateGroupRows(stateOf(), group, (rows) => rows.map((row) => (row.tool === "claude-code" ? { ...row, reason: "error" } : row)));
+    const single = (await run(["practice", "status", examId], later)).body;
+    expect([single.phase, single.next, "reason" in single]).toEqual(["grading", { cancel }, false]);
+    const { rows, reportPath } = (await run(["practice", "status", group, "--lang", "ko"], later)).body;
+    expect(rows[0]).toMatchObject({ phase: "grading", reason: "supervisor_stopped", next: cancel });
+    const page = textOf(await pageOf(reportPath));
+    expect(page).toContain(`채점 마치기 ${cancel}`);
+    expect(page).not.toContain("되돌리면");
+    // 그 명령은 취소하지 않고 감독자를 다시 띄워 채점을 마친다
+    expect((await run(cancel.split(" "), later)).body.cancellations).toEqual([{ tool: "claude-code", examId, status: "finished" }]);
+    await run(["practice", "supervise", examId, "--token", launched.at(-1)!.token], later);
+    expect((await loadExam(stateOf(), examId))!.phase).not.toMatch(/grading|cancelled/);
   }, 30_000);
 
   it("앞 도구의 성적이 만료돼 정리가 성적표를 다시 쓸 때도 지금 설정으로 되지 않는 시작은 권하지 않고, 되돌리면 다시 권한다", async () => {

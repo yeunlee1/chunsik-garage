@@ -232,8 +232,9 @@ export function practiceReportHtml({ id, asOf, lang, rows }: { id: string; asOf:
     const reason = row.reason === null ? "" : "<p>" + esc(reasonPhrase(row.reason)) + "</p>";
     const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "응시 프로그램 종료 미확인 " + row.exitUnconfirmed + "문항" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
     const anyway = UNSETTLED_REASONS.includes(row.reason ?? "");
+    // 취소 명령은 채점에 들어간 회차에서는 채점을 마치고, 취소를 이미 적은 회차에서는 그것을 끝낸다
     const label = row.next?.startsWith("practice cancel ")
-      ? (row.phase === "cancelling" ? (ko ? "취소 끝내기 " : "Finish cancelling with ") : ko ? "취소하기 " : "Cancel with ")
+      ? (row.phase === "grading" ? (ko ? "채점 마치기 " : "Finish grading with ") : ["cancelling", "cancelled"].includes(row.phase) ? (ko ? "취소 끝내기 " : "Finish cancelling with ") : ko ? "취소하기 " : "Cancel with ")
       : ko ? (anyway ? "그래도 이어 가기 " : "이어 가기 ") : anyway ? "Continue anyway with " : "Continue with ";
     const next = row.next === null ? "" : "<p>" + label + command(row.next) + "</p>";
     const waiting = row.waitingFor === undefined ? "" : "<p>" + (ko ? "기다리는 회차 " : "Waiting for ") + command(row.waitingFor) + "</p>";

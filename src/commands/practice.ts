@@ -377,7 +377,8 @@ async function recoveryOf(ctx: StoreContext, exam: ExamRecord, plan: PlanRecord 
   const blocked = await startProblem(ctx, plan).catch(() => null);
   const problem = blocked === null ? await problemOf(plan) : null;
   const held = blocked ?? problem?.reason ?? problem?.status ?? null;
-  if (held !== null) return { stopped, held, next: { cancel } };
+  // 채점만 남았으면 설정이 달라져도 취소 명령이 채점을 마친다. 되돌리거나 새로 계획하라고 하지 않는다
+  if (held !== null) return { stopped, held: exam.phase === "grading" ? null : held, next: { cancel } };
   const resume = group === null ? `practice start --plan ${exam.planId} --confirm` : `practice start --group ${group} --tool ${tool} --confirm`;
   return { stopped, held: null, next: { resume, cancel } };
 }
@@ -1050,13 +1051,15 @@ async function buildPracticeReport(ctx: ViewContext, id: string, settings: Reado
       const { items, expired } = await shownItems(ctx, exam);
       const detail = result.status === "ok" && "view" in result ? result.view : null;
       const active = ACTIVE_EXAM_PHASES.includes(exam.phase);
-      const phase = result.status === "expired" ? "expired" : result.status === "missing" ? "missing" : active && exam.cancelRequestedAt !== null ? "cancelling" : exam.phase;
-      // 띄우기 전에 닫은 예약처럼 문항도 성적도 없는 취소는 성적이 사라진 것이 아니다
-      const cancelledEmpty = result.status === "missing_result" && exam.phase === "cancelled" && items.length === 0;
       // 감독자가 끊긴 회차는 진행 중으로만 보이지 않게 멈췄다고 하고 이어 가는 명령을 보인다. 이어 갈 수 없으면 취소 명령이다
       const recovery = await recoveryOf(ctx, exam, seen.plan, async () => held ?? null);
-      // 시작한 행에 적힌 까닭은 앞서 이으려다 막힌 까닭이다
-      const refused = recovery?.held ?? (row.status === "started" && row.reason !== null && !PASSING_REASONS.includes(row.reason) ? row.reason : null);
+      // 멈춘 회차는 취소를 접수의 행에만 적었어도 취소하는 중이다
+      const cancelling = active && (exam.cancelRequestedAt !== null || (recovery !== null && row.status === "cancelled"));
+      const phase = result.status === "expired" ? "expired" : result.status === "missing" ? "missing" : cancelling ? "cancelling" : exam.phase;
+      // 띄우기 전에 닫은 예약처럼 문항도 성적도 없는 취소는 성적이 사라진 것이 아니다
+      const cancelledEmpty = result.status === "missing_result" && exam.phase === "cancelled" && items.length === 0;
+      // 시작한 행에 적힌 까닭은 앞서 이으려다 막힌 까닭이다. 채점만 남은 회차는 그 까닭과 상관없이 마칠 수 있다
+      const refused = exam.phase === "grading" ? null : recovery?.held ?? (row.status === "started" && row.reason !== null && !PASSING_REASONS.includes(row.reason) ? row.reason : null);
       const reason = active ? (recovery === null ? null : refused ?? recovery.stopped)
         : cancelledEmpty ? "user_cancelled" : result.status === "missing_result" || result.status === "missing" ? "missing_result" : result.status === "unmeasured" && "reason" in result ? result.reason ?? null : exam.reason;
       const summaryExpiry = result.status === "expired" && "summary" in result && result.summary !== undefined ? expiryOf(result.summary.finishedAt) : null;

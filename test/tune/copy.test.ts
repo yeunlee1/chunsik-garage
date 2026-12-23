@@ -114,7 +114,7 @@ describe("설정 글의 이름(6단계 1부 구현 검증)", () => {
 
 describe("되돌리기의 문장", () => {
   it("되돌리기에서 나올 수 있는 까닭과 알림은 계획·적용·확인을 다시 하라고 하지 않는다. 적용의 문장은 그대로다", () => {
-    const REASONS = ["unreadable", "record-unsaved", "changed-before-write", "overwritten", "already-set", "changed-since-apply", "not-written", "interrupted", ...BLOCKS];
+    const REASONS = ["unreadable", "record-unsaved", "changed-before-write", "overwritten", "changed-after-write", "already-set", "changed-since-apply", "not-written", "interrupted", ...BLOCKS];
     const NOTICES = [{ kind: "overwritten", path: FILE }, { kind: "unread", path: FILE }, { kind: "record-unsaved", code: "EBUSY" }, { kind: "reconciled", count: 1 }, { kind: "new-session" }, { kind: "restart-codex" }] as const;
     const did = (reason: string, kind: TuneWork["kind"], lang: "en" | "ko") =>
       workItemText({ ...item(), state: (BLOCKS as readonly string[]).includes(reason) ? "rejected" : "not_applied", reason, before: { present: false }, after: { present: true, value: "off" } }, kind, lang);

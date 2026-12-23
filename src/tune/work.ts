@@ -3,7 +3,7 @@ import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { ToolId } from "../adapters/types.ts";
 import { open, orBusy, readdir, readFile, readText, rename, rm, StateBusy, unlink } from "../state/held.ts";
-import { fingerprintOf, readTarget, sameSlot, slotOf, type Slot, type TargetRead, type TuneItem, type TuneKey } from "./items.ts";
+import { blockOf, fingerprintOf, readTarget, sameSlot, slotOf, type Slot, type TargetRead, type TuneItem, type TuneKey } from "./items.ts";
 
 /** 확인됨(verified)과 되돌림(undone)은 확인과 되돌리기가 적는다 */
 export type WorkState = "planned" | "writing" | "written" | "rejected" | "not_applied" | "unknown" | "verified" | "undone";
@@ -123,11 +123,31 @@ export const isUndoable = (item: WorkItem): boolean => item.state === "written" 
 /** 되돌리기에서 원래 값이 된 항목. 쓴 것(다시 보지 못한 것은 아직 모른다)과, 사용자가 먼저 되돌려 놓아 이미 원래 값이던 것이다 */
 export const isReverted = (item: WorkItem): boolean => (item.state === "written" && item.reason !== "unconfirmed") || item.reason === "already-set";
 
-/** 쓴 뒤 다시 읽은 파일로 본 항목의 상태와 까닭. 쓴 값이 남았으면 썼음, 남지 않았으면 적용 안 됨이고, 값을 보지 못했으면 다시 보아야 하는 썼음이다 */
-export function writtenOr(now: TargetRead, item: WorkItem): [WorkState, string | null] {
+/**
+ * 지금 바이트로 본, 그 항목을 바꾸지 않는 상태와 까닭. 바꿀 수 있으면 null이다. 쓸 것이 없으면 고칠 수 없는 꼴인지는 상관없어 값을 먼저 본다.
+ * 이미 바꿀 값이거나(되돌리기에서는 사용자가 직접 원래 값으로 돌려놓은 경우다, 0.1.1), 되돌리기인데 적용한 뒤 그 값이 바뀌었거나(덮어쓰지 않는다, 16.6), 자동으로 고칠 수 없는 꼴이다(16.3의 앞 두 줄)
+ */
+export function stopOf(now: TargetRead, item: WorkItem, kind: TuneWork["kind"]): [WorkState, string] | null {
+  const slot = slotOf(now, item.key);
+  const seen = typeof slot === "string" ? null : slot;
+  if (seen !== null && sameSlot(seen, item.after)) return ["not_applied", "already-set"];
+  if (kind === "undo" && seen !== null && !sameSlot(seen, item.before)) return ["not_applied", "changed-since-apply"];
+  // 값을 보지 못하는 꼴은 모두 고칠 수 없는 꼴이다
+  const block = blockOf(now, item.key);
+  return block === null ? null : ["rejected", block];
+}
+
+/**
+ * 쓴 뒤 다시 읽은 파일로 본 항목의 상태와 까닭. 쓴 값이 남았으면 썼음, 남지 않았으면 적용 안 됨이고, 값을 보지 못했으면 다시 보아야 하는 썼음이다.
+ * 새 계획은 지금 값으로 다시 짓지만 되돌리기는 적용이 쓴 값만 되돌린다. 그래서 다시 되돌려도 안 되는 것이면 다시 되돌리라고 하지 않고 그 까닭을 적는다(짝 9차)
+ */
+export function writtenOr(now: TargetRead, item: WorkItem, kind: TuneWork["kind"]): [WorkState, string | null] {
   const slot = slotOf(now, item.key);
   if (typeof slot === "string") return ["written", "unconfirmed"];
-  return slot !== null && sameSlot(slot, item.after) ? ["written", null] : ["not_applied", "overwritten"];
+  if (slot !== null && sameSlot(slot, item.after)) return ["written", null];
+  const stop = kind === "undo" ? stopOf(now, item, kind) : null;
+  if (stop === null) return ["not_applied", "overwritten"];
+  return stop[1] === "changed-since-apply" ? ["not_applied", "changed-after-write"] : stop;
 }
 
 export interface Lock {
@@ -229,7 +249,7 @@ export async function reconcileWorks(stateDir: string, read: (path: string) => P
     let looked = false;
     for (const { own } of open) {
       if (own?.state !== "written" || own.reason !== "unconfirmed") continue;
-      [own.state, own.reason] = writtenOr(await read(own.file), own);
+      [own.state, own.reason] = writtenOr(await read(own.file), own, undo.kind);
       looked ||= own.reason !== "unconfirmed";
     }
     if (looked) {

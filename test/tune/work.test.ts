@@ -141,6 +141,8 @@ describe("끊긴 작업 맞추기(16.4)", () => {
     };
     expect(await settle("{")).toEqual([[], "written", "unconfirmed", "written"]);
     expect(await settle('{ "skillOverrides": { "idle": "off" } }')).toEqual([[undo.workId], "not_applied", "overwritten", "written"]);
+    expect(await settle('{ "skillOverrides": { "idle": "name-only" } }')).toEqual([[undo.workId], "not_applied", "changed-after-write", "written"]);
+    expect(await settle('\uFEFF{ "skillOverrides": { "idle": "off" } }')).toEqual([[undo.workId], "rejected", "byte-order-mark", "written"]);
     expect(await settle('{ "skillOverrides": {} }')).toEqual([[undo.workId], "written", null, "undone"]);
     expect(await reconcileWorks(stateDir)).toEqual([]);
   });

@@ -215,6 +215,8 @@ interface WorkCopy {
   unknown: string;
   checkFailed: string;
   practiceUnknown: string;
+  /** 되돌린 바로 뒤에 다른 프로그램이 원래 값도 적용한 값도 아닌 값을 썼다. 다시 되돌려도 덮어쓰지 않는다 */
+  changedAfterWrite: string;
   notApplied: Record<NotAppliedReason, string>;
   changedBeforeWrite: ByKind;
   overwritten: ByKind;
@@ -233,6 +235,7 @@ export const WORK_COPY: Texts<WorkCopy> = {
     unknown: "The run was interrupted and the result is unknown. Check the file yourself.",
     checkFailed: "Not written because the check before the change failed. This may be a fault in this tool.",
     practiceUnknown: "Not changed because practical exam records could not be told apart from your usual use. Apply it again after the exam records are sorted out.",
+    changedAfterWrite: "Another program wrote a different value right after the undo. Look at the current value and decide yourself.",
     notApplied: {
       "no-longer-candidate": "Not changed because it is no longer a candidate when judged again. Plan again.",
       "not-judged": "Not changed because some records or setup could not be read now, so whether it is still unused was not checked. Apply it again in a moment.",
@@ -291,6 +294,7 @@ export const WORK_COPY: Texts<WorkCopy> = {
     unknown: "끊긴 작업이라 결과를 모릅니다. 파일을 직접 확인하세요.",
     checkFailed: "바꾸기 전 검사에서 걸려 쓰지 않았습니다. 이 도구의 잘못일 수 있습니다.",
     practiceUnknown: "실전 시험 기록과 평소 사용을 가르지 못해 바꾸지 않았습니다. 시험 기록이 정리된 뒤 다시 적용하세요.",
+    changedAfterWrite: "되돌린 바로 뒤에 다른 프로그램이 다른 값을 썼습니다. 지금 값을 보고 직접 정하세요.",
     notApplied: {
       "no-longer-candidate": "다시 판정하니 더는 후보가 아니어서 바꾸지 않았습니다. 다시 계획하세요.",
       "not-judged": "지금 읽지 못한 기록이나 셋팅이 있어 여전히 안 쓰는지 확인하지 못해 바꾸지 않았습니다. 잠시 뒤 다시 적용하세요.",
@@ -364,6 +368,7 @@ export function workItemText(item: WorkItem, kind: TuneWork["kind"], lang: Lang)
     case "not_applied":
       if (item.reason === "changed-before-write") return copy.changedBeforeWrite[kind];
       if (item.reason === "overwritten") return copy.overwritten[kind];
+      if (item.reason === "changed-after-write") return copy.changedAfterWrite;
       return isNotAppliedReason(item.reason) ? copy.notApplied[item.reason] : fill(copy.writeFailed, { code: item.reason ?? "unknown" });
     case "planned":
     case "writing":

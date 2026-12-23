@@ -1,10 +1,10 @@
 // 작업 하나를 파일마다 적용한다. 바꾸기 전 검사(16.3), 파일마다의 차례(16.5의 3.3~3.10), 되돌리기의 지금 값 확인(16.6)이고, 적용과 되돌리기가 같이 쓴다(「6단계 2부 계획 전 결정」 5·8번)
 import { stat } from "node:fs/promises";
 import { normalizePath } from "../adapters/claude/locate.ts";
-import { blockOf, fingerprintOf, sameSlot, slotOf, type TargetRead } from "./items.ts";
+import { fingerprintOf, slotOf, type Slot, type TargetRead } from "./items.ts";
 import { editJson, jsonMeaningOk, type JsonOp } from "./json-edit.ts";
 import { editToml, tomlMeaningOk, type TomlOp } from "./toml-edit.ts";
-import { writeDurable, writtenOr, type TuneWork, type WorkItem } from "./work.ts";
+import { stopOf, writeDurable, writtenOr, type TuneWork, type WorkItem } from "./work.ts";
 
 export interface EngineIo {
   read(path: string): Promise<TargetRead>;
@@ -101,25 +101,14 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
     // 고칠 수 있는 모양과 보통 파일인지는 그 순간의 바이트로 다시 본다(16.3의 앞 두 줄). 걸린 항목만 빼고 같은 파일의 다른 항목은 계속한다
     const ready: WorkItem[] = [];
     for (const item of items) {
-      const block = blockOf(read, item.key);
-      const slot = slotOf(read, item.key);
-      const seen = typeof slot === "string" ? null : slot;
-      // 쓸 것이 없으면 고칠 수 없는 꼴인지는 상관없다. 그래서 값을 먼저 본다
-      if (seen !== null && sameSlot(seen, item.after)) {
-        // 이미 바꿀 값이다. 되돌리기에서는 사용자가 직접 원래 값으로 돌려놓은 경우다(0.1.1)
-        item.state = "not_applied";
-        item.reason = "already-set";
-      } else if (planned === null && seen !== null && !sameSlot(seen, item.before)) {
-        // 되돌리기: 적용한 뒤 그 값이 바뀌었으면 덮어쓰지 않는다(16.6)
-        item.state = "not_applied";
-        item.reason = "changed-since-apply";
-      } else if (block !== null || seen === null) {
-        item.state = "rejected";
-        item.reason = block ?? "parent-shape";
-      } else {
-        if (planned !== null) item.before = seen;
-        ready.push(item);
+      const stop = stopOf(read, item, work.kind);
+      if (stop !== null) {
+        [item.state, item.reason] = stop;
+        continue;
       }
+      // 바꿀 수 있는 항목은 지금 값을 본 것이다
+      if (planned !== null) item.before = slotOf(read, item.key) as Slot;
+      ready.push(item);
     }
     if (ready.length === 0) {
       unsaved = await trySave(io, work);
@@ -153,7 +142,7 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
     const now = await io.read(file.path);
     const after = fingerprintRead(now);
     // 누가 그 뒤에 다시 썼으면 항목마다 쓴 값이 남았는지 본다. 남지 않은 것을 썼음으로 적으면 되돌리기를 끝낸 것이 되어 그 값을 다시 되돌릴 수 없다(짝 8차)
-    for (const item of ready) [item.state, item.reason] = after === file.candidate ? ["written", null] : writtenOr(now, item);
+    for (const item of ready) [item.state, item.reason] = after === file.candidate ? ["written", null] : writtenOr(now, item, work.kind);
     unsaved = await trySave(io, work);
     if (after !== file.candidate && ready.some((item) => item.state === "written")) notices.push({ kind: after === undefined ? "unread" : "overwritten", path: file.path });
   }

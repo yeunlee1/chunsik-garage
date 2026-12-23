@@ -10579,10 +10579,21 @@ var isPending = (item2) => item2.state === "planned" || item2.state === "writing
 var unfinished = (work) => work.items.some(isPending);
 var isUndoable = (item2) => item2.state === "written" || item2.state === "verified";
 var isReverted = (item2) => item2.state === "written" && item2.reason !== "unconfirmed" || item2.reason === "already-set";
-function writtenOr(now, item2) {
+function stopOf(now, item2, kind) {
+  const slot = slotOf(now, item2.key);
+  const seen = typeof slot === "string" ? null : slot;
+  if (seen !== null && sameSlot(seen, item2.after)) return ["not_applied", "already-set"];
+  if (kind === "undo" && seen !== null && !sameSlot(seen, item2.before)) return ["not_applied", "changed-since-apply"];
+  const block = blockOf(now, item2.key);
+  return block === null ? null : ["rejected", block];
+}
+function writtenOr(now, item2, kind) {
   const slot = slotOf(now, item2.key);
   if (typeof slot === "string") return ["written", "unconfirmed"];
-  return slot !== null && sameSlot(slot, item2.after) ? ["written", null] : ["not_applied", "overwritten"];
+  if (slot !== null && sameSlot(slot, item2.after)) return ["written", null];
+  const stop = kind === "undo" ? stopOf(now, item2, kind) : null;
+  if (stop === null) return ["not_applied", "overwritten"];
+  return stop[1] === "changed-since-apply" ? ["not_applied", "changed-after-write"] : stop;
 }
 function isAlive(pid) {
   try {
@@ -10666,7 +10677,7 @@ async function reconcileWorks(stateDir2, read = readTarget) {
     let looked = false;
     for (const { own } of open9) {
       if (own?.state !== "written" || own.reason !== "unconfirmed") continue;
-      [own.state, own.reason] = writtenOr(await read(own.file), own);
+      [own.state, own.reason] = writtenOr(await read(own.file), own, undo.kind);
       looked ||= own.reason !== "unconfirmed";
     }
     if (looked) {
@@ -22977,6 +22988,7 @@ var WORK_COPY = {
     unknown: "The run was interrupted and the result is unknown. Check the file yourself.",
     checkFailed: "Not written because the check before the change failed. This may be a fault in this tool.",
     practiceUnknown: "Not changed because practical exam records could not be told apart from your usual use. Apply it again after the exam records are sorted out.",
+    changedAfterWrite: "Another program wrote a different value right after the undo. Look at the current value and decide yourself.",
     notApplied: {
       "no-longer-candidate": "Not changed because it is no longer a candidate when judged again. Plan again.",
       "not-judged": "Not changed because some records or setup could not be read now, so whether it is still unused was not checked. Apply it again in a moment.",
@@ -23035,6 +23047,7 @@ var WORK_COPY = {
     unknown: "\uB04A\uAE34 \uC791\uC5C5\uC774\uB77C \uACB0\uACFC\uB97C \uBAA8\uB985\uB2C8\uB2E4. \uD30C\uC77C\uC744 \uC9C1\uC811 \uD655\uC778\uD558\uC138\uC694.",
     checkFailed: "\uBC14\uAFB8\uAE30 \uC804 \uAC80\uC0AC\uC5D0\uC11C \uAC78\uB824 \uC4F0\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC774 \uB3C4\uAD6C\uC758 \uC798\uBABB\uC77C \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
     practiceUnknown: "\uC2E4\uC804 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uD3C9\uC18C \uC0AC\uC6A9\uC744 \uAC00\uB974\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC2DC\uD5D8 \uAE30\uB85D\uC774 \uC815\uB9AC\uB41C \uB4A4 \uB2E4\uC2DC \uC801\uC6A9\uD558\uC138\uC694.",
+    changedAfterWrite: "\uB418\uB3CC\uB9B0 \uBC14\uB85C \uB4A4\uC5D0 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC774 \uB2E4\uB978 \uAC12\uC744 \uC37C\uC2B5\uB2C8\uB2E4. \uC9C0\uAE08 \uAC12\uC744 \uBCF4\uACE0 \uC9C1\uC811 \uC815\uD558\uC138\uC694.",
     notApplied: {
       "no-longer-candidate": "\uB2E4\uC2DC \uD310\uC815\uD558\uB2C8 \uB354\uB294 \uD6C4\uBCF4\uAC00 \uC544\uB2C8\uC5B4\uC11C \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       "not-judged": "\uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD55C \uAE30\uB85D\uC774\uB098 \uC14B\uD305\uC774 \uC788\uC5B4 \uC5EC\uC804\uD788 \uC548 \uC4F0\uB294\uC9C0 \uD655\uC778\uD558\uC9C0 \uBABB\uD574 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uC801\uC6A9\uD558\uC138\uC694.",
@@ -23105,6 +23118,7 @@ function workItemText(item2, kind, lang) {
     case "not_applied":
       if (item2.reason === "changed-before-write") return copy2.changedBeforeWrite[kind];
       if (item2.reason === "overwritten") return copy2.overwritten[kind];
+      if (item2.reason === "changed-after-write") return copy2.changedAfterWrite;
       return isNotAppliedReason(item2.reason) ? copy2.notApplied[item2.reason] : fill(copy2.writeFailed, { code: item2.reason ?? "unknown" });
     case "planned":
     case "writing":
@@ -23555,22 +23569,13 @@ async function runFiles(work, io, planned) {
     }
     const ready = [];
     for (const item2 of items) {
-      const block = blockOf(read, item2.key);
-      const slot = slotOf(read, item2.key);
-      const seen = typeof slot === "string" ? null : slot;
-      if (seen !== null && sameSlot(seen, item2.after)) {
-        item2.state = "not_applied";
-        item2.reason = "already-set";
-      } else if (planned === null && seen !== null && !sameSlot(seen, item2.before)) {
-        item2.state = "not_applied";
-        item2.reason = "changed-since-apply";
-      } else if (block !== null || seen === null) {
-        item2.state = "rejected";
-        item2.reason = block ?? "parent-shape";
-      } else {
-        if (planned !== null) item2.before = seen;
-        ready.push(item2);
+      const stop = stopOf(read, item2, work.kind);
+      if (stop !== null) {
+        [item2.state, item2.reason] = stop;
+        continue;
       }
+      if (planned !== null) item2.before = slotOf(read, item2.key);
+      ready.push(item2);
     }
     if (ready.length === 0) {
       unsaved = await trySave(io, work);
@@ -23602,7 +23607,7 @@ async function runFiles(work, io, planned) {
     await io.afterReplace?.(file.path);
     const now = await io.read(file.path);
     const after = fingerprintRead(now);
-    for (const item2 of ready) [item2.state, item2.reason] = after === file.candidate ? ["written", null] : writtenOr(now, item2);
+    for (const item2 of ready) [item2.state, item2.reason] = after === file.candidate ? ["written", null] : writtenOr(now, item2, work.kind);
     unsaved = await trySave(io, work);
     if (after !== file.candidate && ready.some((item2) => item2.state === "written")) notices2.push({ kind: after === void 0 ? "unread" : "overwritten", path: file.path });
   }

@@ -110,8 +110,26 @@ describe("적용", () => {
     expect(await after(textOf(kind === "apply" ? "off" : "on", kind === "apply" ? "[]" : '[{ "serverName": "db" }]'))).toEqual([[kept, lost], again]);
     // 남은 것이 없으면 항목의 문장이 다 말하므로 확인하라고 따로 알리지 않는다
     expect(await after(from)).toEqual([[lost, lost], []]);
-    expect(await after(textOf("name-only", "{}"))).toEqual([[lost, lost], []]);
+    // 셋째 값이면 새 계획은 되지만, 되돌리기는 다시 해도 덮어쓰지 않으므로 그 까닭을 바로 적는다
+    expect(await after(textOf("name-only", "{}"))).toEqual([kind === "apply" ? [lost, lost] : [["not_applied", "changed-after-write"], ["rejected", "parent-shape"]], []]);
     expect(await after("{")).toEqual([[unseen, unseen], again]);
+  });
+
+  it.each([
+    ["적용한 값 그대로", '{ "skillOverrides": { "idle": "off" }, "deniedMcpServers": [{ "serverName": "db" }] }', true],
+    ["셋째 값과 다른 꼴", '{ "skillOverrides": { "idle": "name-only" }, "deniedMcpServers": {} }', false],
+    ["적용한 값인데 고칠 수 없는 꼴", '\uFEFF{ "skillOverrides": { "idle": "off" }, "deniedMcpServers": [{ "serverName": "db" }] }', false],
+    ["예상하지 못한 값", '{ "skillOverrides": { "idle": 3 }, "deniedMcpServers": [{ "serverName": "db" }, { "serverName": "db" }] }', null],
+  ])("되돌린 바로 뒤에 다른 프로그램이 쓴 것을 다시 되돌리면 되는지가 까닭과 맞는다: %s", async (_, text, works) => {
+    await put(settings, '{ "skillOverrides": { "idle": "off" }, "deniedMcpServers": [{ "serverName": "db" }] }');
+    const items = (): WorkItem[] => [skillItem(settings, { before: { present: true, value: "on" } }), denyItem(settings)].map((item) => ({ ...item, before: item.after, after: item.before }));
+    const first = workOf(items(), "undo");
+    await runFiles(first, io({ afterReplace: async (path) => writeFile(path, text) }), null);
+    const second = workOf(items(), "undo");
+    await runFiles(second, io(), null);
+    // 다시 되돌리라고 한 것(overwritten)만 다시 했을 때 되돌려진다
+    expect(second.items.map((item) => item.state === "written")).toEqual(first.items.map((item) => item.reason === "overwritten"));
+    if (works !== null) expect(first.items.map((item) => item.reason === "overwritten")).toEqual([works, works]);
   });
 
   it("갈아 끼우기가 실패하면 적용 안 됨이며 원본은 그대로다", async () => {

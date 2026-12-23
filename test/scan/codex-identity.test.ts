@@ -21,6 +21,7 @@ const skill = (scope: SkillFact["scope"], name: string, projectRoot: string | nu
   projectRoot,
   pluginId,
   enabled: true,
+  enabledPlaces: { outside: true, except: [] },
   listed: true,
   readable: true,
   nameUnreadable: false,
@@ -37,6 +38,7 @@ const server = (scope: McpFact["scope"], name: string, projectRoot: string | nul
   pluginId,
   definitionHash,
   enabled: true,
+  enabledPlaces: { outside: true, except: [] },
   managedFixed: false,
 });
 const plugin = (id: string, extra: Partial<CodexPluginFact> = {}): CodexPluginFact => ({ id, configured: true, enabled: true, idValid: true, install: "ok", manifest: "ok", namespace: id.split("@")[0]!, compositionKnown: true, mcpUnreadable: false, skills: [], ...extra });

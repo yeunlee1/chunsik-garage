@@ -394,6 +394,39 @@ describe("scanClaudeSetup", () => {
     expect(find(facts.mcpServers, "ctx").enabled).toBe(true);
   });
 
+  it("서버와 스킬마다 켜진 곳을 낸다. 프로젝트 밖에서 켜져 있는지와, 그와 다른 프로젝트다(짝 12차)", async () => {
+    const [proj, other] = [join(root, "work", "proj"), join(root, "work", "other")];
+    const here = normalizePath(proj);
+    await put(join(other, ".git", "HEAD"), "ref: refs/heads/main\n");
+    const scan = async (user: object, project: object) => {
+      await put(join(input.homedir, ".claude", "settings.json"), json(user));
+      await put(join(proj, ".claude", "settings.json"), json(project));
+      const scanned = await scanClaudeSetup({ ...input, cwds: [proj, other] });
+      return Object.fromEntries([...scanned.mcpServers, ...scanned.skills].map((fact) => [fact.name, fact.enabledPlaces]));
+    };
+    const [everywhere, nowhere, onlyHere, butHere] = [{ outside: true, except: [] }, { outside: false, except: [] }, { outside: false, except: [here] }, { outside: true, except: [here] }];
+    // ctx는 .claude.json이 그 프로젝트에서만 껐다
+    expect(await scan({ enabledPlugins: { "pa@m": true }, skillOverrides: { "old-skill": "off" } }, {})).toMatchObject({
+      ctx: butHere,
+      blocked: everywhere,
+      loc: onlyHere,
+      pj: onlyHere,
+      unapproved: nowhere,
+      db: everywhere,
+      "claude.ai Gmail": everywhere,
+      "active-skill": everywhere,
+      "old-skill": nowhere,
+      ps: onlyHere,
+      "pa:s1": everywhere,
+    });
+    // 프로젝트 설정이 플러그인과 스킬과 서버를 끄거나 켠다
+    const off = { enabledPlugins: { "pa@m": false }, skillOverrides: { "active-skill": "off", "old-skill": "on", ps: "off" }, deniedMcpServers: [{ serverName: "blocked" }] };
+    expect(await scan({ enabledPlugins: { "pa@m": true }, skillOverrides: { "old-skill": "off" } }, off)).toMatchObject({ blocked: butHere, db: butHere, "pa:s1": butHere, "active-skill": butHere, "old-skill": onlyHere, ps: nowhere });
+    expect(await scan({ enabledPlugins: { "pa@m": false } }, { enabledPlugins: { "pa@m": true } })).toMatchObject({ db: onlyHere, "pa:s1": onlyHere });
+    // 플러그인은 켜 두고 그 서버만 막은 프로젝트
+    expect(await scan({ enabledPlugins: { "pa@m": true } }, { deniedMcpServers: [{ serverName: "plugin:pa:db" }] })).toMatchObject({ db: butHere, "pa:s1": everywhere });
+  });
+
   it("플러그인: 켜짐, 관리 정책이 강제로 켬, 구성 요소, 사용 집계", () => {
     expect(find(facts.plugins, "pa")).toMatchObject({ id: "pa@m", entryName: "pa", scopes: ["user"], marketplaceEntry: "ok", enabled: true, compositionKnown: true, managedForced: false, hasHooks: true, components: ["hooks", "mcpServers", "skills"], dependencies: ["helper"], skills: ["pa:s1"], usageLastUsedMs: 1_760_000_600_000 });
     expect(find(facts.plugins, "forced")).toMatchObject({ enabled: true, managedForced: true, managedFixed: true });

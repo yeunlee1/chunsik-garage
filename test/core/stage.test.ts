@@ -165,6 +165,30 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     const use = customUse([claude({ mcpServers: servers }, [on("2026-11-10", { mcpSuccesses: { db: 1 } }), on("2026-11-11", { mcpSuccesses: { ctx: 1 } })])], windows, SELF);
     expect(use.days.mcp).toEqual(["2026-11-11"]);
   });
+  it("서버와 스킬은 세션의 프로젝트에서 지금 켜져 있는 것만 센다. 다른 프로젝트에서만 켠 것과 그 프로젝트가 끈 것은 세지 않고, 프로젝트를 모르는 세션은 프로젝트 밖의 켜짐으로 본다(짝 12차)", () => {
+    const place = (name: string) => codexReadKey(codexSkillPlace(`/home/u/.codex/skills/${name}`)!, name);
+    const used = (name: string) => ({ responses: 1, mcpSuccesses: { [name]: 1 }, skillReads: { [place(name)]: 1 }, skillSignals: { [name]: { injected: 1 } } });
+    const sessions = (name: string): SummaryInput[] => ["/work/a", "/work/b", "/work/c", "/tmp/unknown"].map((cwd, index) => ({ cwd, days: { [`2026-11-0${index + 1}`]: used(name) } }));
+    const lookup = (cwd: string | null) => (cwd?.startsWith("/work/") ? project(cwd) : null);
+    const [A, B, C, UNKNOWN] = ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"];
+    const days = (tool: typeof codex | typeof claude, enabledPlaces: { outside: boolean; except: string[] }, more: { scope?: "plugin" | "project"; projectRoot?: string } = {}) => {
+      const enabled = enabledPlaces.outside || enabledPlaces.except.length > 0;
+      const use = customUse([tool({ skills: [skill("db", { path: "/home/u/.codex/skills/db", enabled, enabledPlaces, ...more })], mcpServers: [mcpServer("db", { enabled, enabledPlaces, ...more })] }, sessions("db"))], windows, SELF, lookup);
+      return [use.days.mcp, use.days.skills];
+    };
+    for (const tool of [codex, claude]) {
+      expect(days(tool, { outside: true, except: [] })).toEqual([[A, B, C, UNKNOWN], [A, B, C, UNKNOWN]]);
+      expect(days(tool, { outside: true, except: ["/work/a"] })).toEqual([[B, C, UNKNOWN], [B, C, UNKNOWN]]);
+      expect(days(tool, { outside: false, except: ["/work/b"] })).toEqual([[B], [B]]);
+      expect(days(tool, { outside: false, except: [] })).toEqual([[], []]);
+    }
+    for (const more of [{ scope: "plugin" }, { scope: "project", projectRoot: "/work/b" }] as const) {
+      expect(days(codex, { outside: false, except: ["/work/b"] }, more)).toEqual([[B], [B]]);
+      // Claude Code는 더해 연 폴더의 스킬과 그 폴더가 켠 플러그인도 싣는다. 다른 프로젝트의 것이라고 빼지 않는다
+      expect(days(claude, { outside: false, except: ["/work/b"] }, more)).toEqual([[B], [A, B, C, UNKNOWN]]);
+    }
+    expect(days(claude, { outside: true, except: ["/work/a"] }, { scope: "plugin" })).toEqual([[B, C, UNKNOWN], [B, C, UNKNOWN]]);
+  });
   it("점수 구간 밖의 날은 세지 않는다", () => {
     const use = customUse([claude({ mcpServers: [mcpServer("ctx")] }, [on("2026-10-01", { mcpSuccesses: { ctx: 1 } })])], windows, SELF);
     expect(use.days.mcp).toEqual([]);

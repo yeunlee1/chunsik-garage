@@ -1,7 +1,7 @@
 // 시험에서 셋팅 사실을 손으로 짓는 도구. 적지 않은 것은 "다 읽었고 아무것도 없다"의 값이다
 import { emptyInstructionSet, instructionWords, type InstructionFile, type InstructionSet } from "../../src/scan/instructions.ts";
 import type { CodexSafetyFact } from "../../src/scan/codex-settings.ts";
-import type { ClaudeSetupFacts, CodexPluginFact, CodexProjectFact, CodexSetupFacts, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
+import type { ClaudeSetupFacts, CodexPluginFact, CodexProjectFact, CodexSetupFacts, EnabledPlaces, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
 
 export const HOME = "/home/u/.claude";
 
@@ -47,6 +47,9 @@ export function project(root: string, input: Partial<ProjectFact> = {}): Project
   };
 }
 
+/** 적지 않은 켜진 곳. 프로젝트에 매인 것은 그 프로젝트에서만, 나머지는 어디서나 enabled와 같다 */
+const placesFor = ({ enabled = true, projectRoot = null }: Partial<SkillFact | McpFact>): EnabledPlaces => (projectRoot === null ? { outside: enabled, except: [] } : { outside: false, except: enabled ? [projectRoot] : [] });
+
 /** 사용자 범위의 켜져 있는 스킬 하나. 만든 지 오래됐고 집계에는 없다 */
 export function skill(name: string, input: Partial<SkillFact> = {}): SkillFact {
   const path = input.path ?? `${HOME}/skills/${name}`;
@@ -63,6 +66,7 @@ export function skill(name: string, input: Partial<SkillFact> = {}): SkillFact {
     projectRoot: null,
     pluginId: null,
     enabled: true,
+    enabledPlaces: placesFor(input),
     listed: true,
     readable: true,
     nameUnreadable: false,
@@ -78,7 +82,7 @@ export function skill(name: string, input: Partial<SkillFact> = {}): SkillFact {
 
 /** 사용자 범위의 켜져 있는 MCP 서버 하나. 정의의 지문이 없으면 정체도 없다 */
 export function mcpServer(name: string, input: Partial<McpFact> = {}): McpFact {
-  const fact: Omit<McpFact, "installKey"> = { scope: "user", name, recordNames: [name], projectRoot: null, pluginId: null, definitionHash: `def-${name}`, enabled: true, managedFixed: false, ...input };
+  const fact: Omit<McpFact, "installKey"> = { scope: "user", name, recordNames: [name], projectRoot: null, pluginId: null, definitionHash: `def-${name}`, enabled: true, enabledPlaces: placesFor(input), managedFixed: false, ...input };
   const key = fact.definitionHash === null ? null : JSON.stringify(["mcp", fact.scope, fact.projectRoot ?? "", fact.pluginId ?? "", fact.name, fact.definitionHash]);
   return { ...fact, installKey: input.installKey === undefined ? key : input.installKey };
 }

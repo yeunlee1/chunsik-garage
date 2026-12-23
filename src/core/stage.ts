@@ -1,7 +1,7 @@
 // 셋팅 단계와 천장을 낸다. 사용자가 맞춘 도구(훅·스킬·MCP)를 실제로 쓴 날, 지침, CLI 사용일, 관문 효율·강도, 안전장치를 확인된 것만으로 센다(순수 함수, 규칙 3.0.0)
 import type { LocalDate, Windows } from "../adapters/common/dates.ts";
 import type { DayCell, SessionSummary } from "../adapters/types.ts";
-import type { FileStatus, HookCommandOwner, McpFact, SkillFact } from "../scan/types.ts";
+import type { EnabledPlaces, FileStatus, HookCommandOwner, McpFact, SkillFact } from "../scan/types.ts";
 import type { SelfIdentity } from "./installs/candidates.ts";
 import { fingerprint64 } from "./fingerprint.ts";
 import { scored, unmeasured, type Measurement } from "./measure.ts";
@@ -147,10 +147,20 @@ function hookVerdict(fingerprint: string, owners: ReadonlyMap<string, HookComman
 }
 
 /**
- * 세션의 프로젝트에서 쓸 수 있게 지금 켜 둔 MCP 서버인가. 프로젝트·로컬 범위는 그 프로젝트의 세션에서만이다. claude.ai 연결은 스캐너가 기록의 이름에서 만들어 내는 것이라 보지 않는다(짝 4·5차).
- * 꺼 둔 서버는 지금 셋팅이 아니다. 훅을 지금 설정으로 보는 것과 같고, 꺼진 이름이 다른 서버의 호출과 맞는 일도 막는다(짝 6차)
+ * 세션의 프로젝트에서 지금 켜져 있는가. 프로젝트의 설정은 사용자 설정이 켠 것을 끄거나 끈 것을 켤 수 있다. 프로젝트를 모르는 세션은 프로젝트 밖의 켜짐으로 본다(짝 12차).
+ * 꺼 둔 것은 지금 셋팅이 아니다. 훅을 지금 설정으로 보는 것과 같고, 꺼진 이름이 다른 서버의 호출과 맞는 일도 막는다(짝 6차)
  */
-const serverInScope = (server: McpFact, root: string | null): boolean => server.scope !== "claude-ai" && server.enabled && (server.projectRoot === null || server.projectRoot === root);
+const isOnIn = ({ outside, except }: EnabledPlaces, root: string | null): boolean => outside !== (root !== null && except.includes(root));
+
+/** 그 세션에서 쓸 수 있는 MCP 서버인가. 프로젝트·로컬 범위는 그 프로젝트의 세션에서만이다. claude.ai 연결은 스캐너가 기록의 이름에서 만들어 내는 것이라 보지 않는다(짝 4·5차) */
+const serverInScope = (server: McpFact, root: string | null): boolean => server.scope !== "claude-ai" && isOnIn(server.enabledPlaces, root);
+
+/**
+ * 그 세션에서 쓸 수 있는 스킬인가. Claude Code는 더해 연 폴더(--add-dir)의 스킬과 그 폴더가 켠 플러그인도 싣는데, 어느 폴더를 더했는지는 기록에서 보지 않는다.
+ * 그래서 사용자 범위가 아닌 스킬이 다른 프로젝트에만 켜져 있다고 빼지는 않고, 그 세션의 프로젝트가 끈 것만 뺀다(짝 12차)
+ */
+const skillInScope = (tool: ToolSetup["tool"], skill: SkillFact, root: string | null): boolean =>
+  isOnIn(skill.enabledPlaces, root) || (tool === "claude-code" && skill.scope !== "user" && !skill.enabledPlaces.outside);
 
 /**
  * 이 이름의 서버가 답한 성공의 수. Gemini CLI의 도구 이름(mcp_<서버>_<도구>)은 서버 이름이 어디서 끝나는지 알려 주지 않아, 기록에는 서버 이름이 될 수 있는 앞부분마다 수가 있다(adapters/gemini/parser.ts).
@@ -213,7 +223,7 @@ export function customUse(
             else clean = true;
             continue;
           }
-          if (!otherSkills.some((skill) => skillMatches(tool.tool, skill, name))) continue;
+          if (!otherSkills.some((skill) => skillMatches(tool.tool, skill, name) && skillInScope(tool.tool, skill, root))) continue;
           if (selfSkills.some((skill) => skillMatches(tool.tool, skill, name))) mixed = true;
           else clean = true;
         }

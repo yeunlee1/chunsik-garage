@@ -9,6 +9,7 @@ import { codexMcpFacts, codexMcpSecrets, type CodexMcpContext } from "./codex-mc
 import { readCodexPlugin, type CodexPluginRead } from "./codex-plugins.ts";
 import { fallbackNames, pluginsFeatureOn, projectDocDisabled, safetyOf, trustedPaths, trustOf, type CodexSafetyFact } from "./codex-settings.ts";
 import { scanCodexSkillRoot, type CodexSkillRootScan } from "./codex-skills.ts";
+import { enabledPlacesIn, NOWHERE, onlyIn } from "./enabled-places.ts";
 import { entryInfo, readText } from "./fs.ts";
 import { codexMcpInstallKey, codexSkillInstallKey } from "./identity.ts";
 import { emptyInstructionSet } from "./instructions.ts";
@@ -163,6 +164,8 @@ export async function scanCodexSetup(input: CodexScanInput): Promise<CodexSetupF
       else if (owner.scope === "project") unreadableSkillPlaces.projects.push(owner.projectRoot);
       else unreadableSkillPlaces.plugins.push(owner.pluginId);
     }
+    // 저장소의 스킬은 그 프로젝트에서만(신뢰와 상관없다), 플러그인의 스킬은 그 플러그인을 켠 맥락에서만 실린다
+    const places = owner.scope === "project" ? onlyIn(owner.projectRoot, true) : enabledPlacesIn(contexts, (context) => owner.scope === "user" || context.plugins.includes(owner.pluginId));
     const problem = (kind: "noFrontmatter" | "danglingLink", path: string): void => {
       problems.push(place === null ? { kind, owner: "plugin", path, place: null } : { kind, owner: "user", path, place: place(path) });
     };
@@ -183,6 +186,7 @@ export async function scanCodexSetup(input: CodexScanInput): Promise<CodexSetupF
         projectRoot: owner.scope === "project" ? owner.projectRoot : null,
         pluginId: owner.scope === "plugin" ? owner.pluginId : null,
         enabled,
+        enabledPlaces: enabled ? places : NOWHERE,
         listed: enabled,
         readable: found.folder.readable,
         nameUnreadable: found.folder.nameUnreadable,

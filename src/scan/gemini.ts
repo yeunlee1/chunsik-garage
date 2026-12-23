@@ -3,6 +3,7 @@ import { lstat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
 import { geminiHome } from "../adapters/gemini/locate.ts";
+import { enabledAnywhere, enabledPlacesIn } from "./enabled-places.ts";
 import { entryInfo } from "./fs.ts";
 import { boundaryMarkersOf, contextFileNames, folderTrustOn, geminiSafetyOf, geminiSystemPaths, geminiTrustOf, mcpFilterOf, readGeminiSettings, serversOfLayer, trustRuleBases, trustRulesValid, unknownGeminiSafety } from "./gemini-settings.ts";
 import { emptyInstructionSet, reachesNetwork, readInstructionSet, realPaths } from "./instructions.ts";
@@ -166,9 +167,11 @@ export async function scanGeminiSetup(input: GeminiScanInput): Promise<GeminiSet
   // MCP 서버(사용자 층과 신뢰한 프로젝트 층). 확장(extensions)과 시스템 설정이 넣는 서버는 이 버전에서 보지 않는다
   const mcpServers: McpFact[] = [];
   const secrets: SecretFact[] = [];
-  const addServers = (scope: "user" | "project", projectRoot: string | null, layer: Json, filter: { allowed: string[] | null; excluded: string[] }): void => {
+  const contexts = [{ projectRoot: null, layer: null }, ...projectLayers.map(({ normRoot, layer }) => ({ projectRoot: normRoot, layer }))].map(({ projectRoot, layer }) => ({ projectRoot, filter: mcpFilterOf(layersWith(layer)) }));
+  const addServers = (scope: "user" | "project", projectRoot: string | null, layer: Json): void => {
     for (const [name, definition] of Object.entries(serversOfLayer(layer))) {
       const shaped = isObject(definition) ? definition : null;
+      const enabledPlaces = enabledPlacesIn(contexts, (context) => shaped !== null && (scope === "user" || context.projectRoot === projectRoot) && serverOn(context.filter, name));
       mcpServers.push({
         scope,
         name,
@@ -176,7 +179,8 @@ export async function scanGeminiSetup(input: GeminiScanInput): Promise<GeminiSet
         projectRoot,
         pluginId: null,
         definitionHash: shaped === null ? null : definitionHash(input.salt, shaped),
-        enabled: shaped !== null && serverOn(filter, name),
+        enabled: enabledAnywhere(enabledPlaces),
+        enabledPlaces,
         managedFixed: false,
         // 이 버전은 제미나이 서버의 안 쓰는 것을 판정하지 않아 관측 기록에 넣지 않는다
         installKey: null,
@@ -184,8 +188,8 @@ export async function scanGeminiSetup(input: GeminiScanInput): Promise<GeminiSet
       for (const spot of secretSpots(shaped)) secrets.push({ scope, server: name, projectRoot, ...spot });
     }
   };
-  addServers("user", null, user, mcpFilterOf(layersWith(null)));
-  for (const project of projectLayers) addServers("project", project.normRoot, project.layer, mcpFilterOf(layersWith(project.layer)));
+  addServers("user", null, user);
+  for (const project of projectLayers) addServers("project", project.normRoot, project.layer);
   mcpServers.sort((a, b) => cmp(a.name, b.name) || SCOPE_ORDER[a.scope] - SCOPE_ORDER[b.scope] || cmp(a.projectRoot, b.projectRoot));
 
   const uniqueProblems: SetupProblem[] = [];

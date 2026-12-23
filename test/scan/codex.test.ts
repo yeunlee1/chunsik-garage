@@ -221,6 +221,21 @@ describe("scanCodexSetup", () => {
     expect(facts.skills.every((s) => s.installKey.includes("codex"))).toBe(true);
   });
 
+  it("스킬도 켜진 곳을 낸다. 저장소의 스킬은 그 프로젝트에서만이고, 플러그인의 스킬은 그 플러그인을 켠 맥락에서만이다(짝 12차)", async () => {
+    const repo = normalizePath(proj);
+    const places = async () => Object.fromEntries((await scan()).skills.map((s) => [s.name, s.enabledPlaces]));
+    expect(await places()).toMatchObject({
+      active: { outside: true, except: [] },
+      "old-skill": { outside: false, except: [] },
+      "repo-skill": { outside: false, except: [repo] },
+      "other-skill": { outside: false, except: [normalizePath(other)] },
+      "pa:s1": { outside: true, except: [] },
+    });
+    // 프로젝트 설정이 하나는 끄고 다른 하나는 켠다
+    await put(join(proj, ".codex", "config.toml"), '[plugins."pa@m"]\nenabled = false\n[plugins."off@m"]\nenabled = true\n');
+    expect(await places()).toMatchObject({ "pa:s1": { outside: true, except: [repo] }, "off:hidden": { outside: false, except: [repo] } });
+  });
+
   it("플러그인은 설정의 항목마다 내고, 켜져 있고 Codex가 싣는 것만 켜진 플러그인이다", async () => {
     const facts = await scan();
     const view = facts.plugins.map((p) => [p.id, p.configured, p.enabled, p.install, p.manifest, p.compositionKnown]);

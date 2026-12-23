@@ -8,6 +8,14 @@ import type { ModeFact } from "./settings.ts";
 
 export type FileStatus = "ok" | "missing" | "unparsable" | "unreadable";
 
+/** 스킬이나 MCP 서버가 켜진 곳. 프로젝트의 설정이 사용자 설정과 다르게 켜고 끌 수 있어 따로 둔다. 세션의 프로젝트에서 지금 쓸 수 있는 것인지를 셋팅 단계가 본다(core/stage.ts) */
+export interface EnabledPlaces {
+  /** 프로젝트 밖(사용자 설정만 듣는 곳)에서 켜져 있다 */
+  outside: boolean;
+  /** 켜짐이 프로젝트 밖과 다른 프로젝트의 정규화한 뿌리. 글자 차례다 */
+  except: string[];
+}
+
 export interface SkillFact {
   scope: "user" | "project" | "plugin";
   /** 설치의 이름. 사용자·프로젝트 스킬은 폴더 이름, 플러그인 스킬은 '<플러그인의 유효 이름>:<폴더 이름>' */
@@ -27,6 +35,8 @@ export interface SkillFact {
   pluginId: string | null;
   /** 어느 맥락(전역이나 목록의 프로젝트 하나)에서든 켜져 있다 */
   enabled: boolean;
+  /** 켜진 곳 */
+  enabledPlaces: EnabledPlaces;
   /** 실린 목록(skill_listing)에 실릴 수 있다. 머리말의 disable-model-invocation이나 skillOverrides의 off·user-invocable-only가 막으면 거짓이다 */
   listed: boolean;
   /** SKILL.md를 글로 읽었는지. 읽지 못했으면 머리말을 판정하지 않았고(머리말 없음 문제로 세지 않는다) 알림의 재료다(설계 11.3 S3, 20.1) */
@@ -70,8 +80,10 @@ export interface McpFact {
   pluginId: string | null;
   /** 정의의 지문(이 PC의 무작위 값을 섞은 HMAC). 정의가 PC에 없거나, 읽지 못하거나, 너무 깊게 중첩돼 정규화하지 못하면 null */
   definitionHash: string | null;
-  /** 어느 맥락에서든 켜져 있다(막히지 않았고, .mcp.json의 것은 승인됐고, 플러그인의 것은 플러그인이 켜져 있다) */
+  /** 어느 맥락에서든 켜져 있다(막히지 않았고, .mcp.json의 것은 승인됐고, 플러그인의 것은 플러그인이 켜져 있다). Codex의 사용자 범위 서버는 사용자 설정만 본다. 프로젝트가 켠 것은 그 프로젝트의 사실이 따로 있다 */
   enabled: boolean;
+  /** 켜진 곳 */
+  enabledPlaces: EnabledPlaces;
   /** 관리 정책이 막거나 허용 목록으로 정한다(바꿀 수 없음) */
   managedFixed: boolean;
   /** 설치의 정체 열쇠(identity.ts의 mcpInstallKey). 정의의 지문이 없어 정체를 만들 수 없으면 null이다 */

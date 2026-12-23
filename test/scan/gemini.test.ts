@@ -84,6 +84,21 @@ describe("scanGeminiSetup", () => {
     expect(facts.problems).toEqual([]);
   });
 
+  it("사용자 서버도 신뢰한 프로젝트마다 켜짐을 본다. 프로젝트 설정의 거르개가 끄거나 켠다(짝 12차)", async () => {
+    await put(join(gemini, "settings.json"), json({ mcpServers: { ctx: { command: "x" }, off: { command: "y" } }, mcp: { excluded: ["off"] } }));
+    await put(join(gemini, "trustedFolders.json"), json({ [proj]: "TRUST_FOLDER" }));
+    const places = async () => Object.fromEntries((await scanGeminiSetup(input)).mcpServers.map((server) => [server.name, [server.enabled, server.enabledPlaces]]));
+    expect(await places()).toEqual({ ctx: [true, { outside: true, except: [] }], off: [false, { outside: false, except: [] }] });
+    // 뒤의 층이 정한 목록이 이겨, 그 프로젝트에서는 ctx가 꺼지고 off가 켜진다
+    const swap = json({ mcp: { excluded: ["ctx"] }, mcpServers: { own: { command: "z" } } });
+    await put(join(proj, ".gemini", "settings.json"), swap);
+    const here = normalizePath(proj);
+    expect(await places()).toEqual({ ctx: [true, { outside: true, except: [here] }], off: [true, { outside: false, except: [here] }], own: [true, { outside: false, except: [here] }] });
+    // 신뢰하지 않은 프로젝트의 설정은 듣지 않는다
+    await put(join(gemini, "trustedFolders.json"), json({ [proj]: "DO_NOT_TRUST" }));
+    expect(await places()).toEqual({ ctx: [true, { outside: true, except: [] }], off: [false, { outside: false, except: [] }] });
+  });
+
   it("신뢰 규칙은 규칙 폴더(TRUST_PARENT는 그 부모) 안의 가장 긴 규칙이 정하고, 신뢰 기능이 꺼져 있으면 모든 폴더를 신뢰한다", async () => {
     await put(join(gemini, "trustedFolders.json"), json({ [join(root, "work")]: "TRUST_FOLDER", [other]: "DO_NOT_TRUST", [join(proj, "child")]: "TRUST_PARENT" }));
     let facts = await scanGeminiSetup(input);

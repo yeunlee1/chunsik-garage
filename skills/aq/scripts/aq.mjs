@@ -1460,7 +1460,9 @@ function hookVerdict(fingerprint, owners, ids, self, root) {
   if (otherOwned) return "other";
   return selfOwned ? "self" : "unknown";
 }
-var serverInScope = (server, root) => server.scope !== "claude-ai" && server.enabled && (server.projectRoot === null || server.projectRoot === root);
+var isOnIn = ({ outside: outside2, except }, root) => outside2 !== (root !== null && except.includes(root));
+var serverInScope = (server, root) => server.scope !== "claude-ai" && isOnIn(server.enabledPlaces, root);
+var skillInScope = (tool, skill, root) => isOnIn(skill.enabledPlaces, root) || tool === "claude-code" && skill.scope !== "user" && !skill.enabledPlaces.outside;
 function ownSuccesses(name, successes, names2) {
   const longer = names2.filter((other) => other.startsWith(`${name}_`));
   const next = longer.filter((other) => !longer.some((middle) => other.startsWith(`${middle}_`)));
@@ -1505,7 +1507,7 @@ function customUse(tools2, windows, self, lookup = () => null) {
             else clean2 = true;
             continue;
           }
-          if (!otherSkills.some((skill) => skillMatches(tool.tool, skill, name))) continue;
+          if (!otherSkills.some((skill) => skillMatches(tool.tool, skill, name) && skillInScope(tool.tool, skill, root))) continue;
           if (selfSkills.some((skill) => skillMatches(tool.tool, skill, name))) mixed = true;
           else clean2 = true;
         }
@@ -2766,7 +2768,7 @@ var SETUP_COPY = {
       fix: "Use the tools you set up on more days",
       problem: "The tools you set up add up to {value}.",
       prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on 12 days, or two kinds on two or more days each, reaches full marks.",
-      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 0.1 per additional day of use from day 3 through day 12, counting days with any of the three. With no kind used on 2 or more days, the total is 0. The total is capped at 2. Failed hooks and MCP calls do not count. For Claude skills a slash command alone is insufficient. A recorded Skill call needs a successful result. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show that skill's header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers set only for another project, MCP servers that are turned off or not in your settings, and MCP calls that were declined, blocked, or cancelled are not counted.",
+      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 0.1 per additional day of use from day 3 through day 12, counting days with any of the three. With no kind used on 2 or more days, the total is 0. The total is capped at 2. Failed hooks and MCP calls do not count. For Claude skills a slash command alone is insufficient. A recorded Skill call needs a successful result. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show that skill's header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers that are not set up or are turned off in the project where they ran, skills turned off in that project, and MCP calls that were declined, blocked, or cancelled are not counted. Whether something is on is read from your current settings.",
       evidence: "Days with hooks {hookDays} \xB7 days with skills {skillDays} \xB7 days with MCP servers {mcpDays} \xB7 days with any of them {setupDays} \xB7 kinds used on 2 or more days {steadyKinds} \xB7 hook runs with an unclear owner {ambiguousHookRuns} \xB7 hook runs with an unknown owner {unknownHookRuns}",
       unit: "{value:point|points} of 2",
       reasons: { no_data: NO_TOOL.en }
@@ -2778,7 +2780,7 @@ var SETUP_COPY = {
       fix: "\uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uB354 \uC5EC\uB7EC \uB0A0 \uC4F0\uAE30",
       problem: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uC758 \uC810\uC218\uAC00 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uC77C\uC5D0 \uB9DE\uB294 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uB9DE\uCD94\uACE0 \uC5EC\uB7EC \uB0A0 \uC4F0\uC138\uC694. \uD55C \uC885\uB958\uB97C 12\uC77C \uC774\uC0C1 \uC4F0\uAC70\uB098, \uB450 \uC885\uB958\uB97C \uAC01\uAC01 \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uBA74 \uB9CC\uC810\uC785\uB2C8\uB2E4.",
-      method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 3\uC77C\uBD80\uD130 12\uC77C\uAE4C\uC9C0 \uB298 \uB54C\uB9C8\uB2E4 \uD558\uB8E8\uC5D0 0.1\uC810\uC529 \uB354\uD569\uB2C8\uB2E4. \uC774\uD2C0 \uC774\uC0C1 \uC4F4 \uC885\uB958\uAC00 \uC5C6\uC73C\uBA74 0\uC810\uC785\uB2C8\uB2E4. \uCD5C\uB300 2\uC810\uC785\uB2C8\uB2E4. \uD6C5\uACFC MCP\uB294 \uC131\uACF5\uD55C \uAE30\uB85D\uB9CC \uC149\uB2C8\uB2E4. Claude \uC2A4\uD0AC\uC740 \uC2AC\uB798\uC2DC \uC785\uB825\uB9CC\uC73C\uB85C \uC138\uC9C0 \uC54A\uC73C\uBA70 \uD638\uCD9C\uC774 \uAE30\uB85D\uB41C \uACBD\uC6B0\uC5D0\uB294 \uC131\uACF5 \uACB0\uACFC\uB97C \uD655\uC778\uD569\uB2C8\uB2E4. Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uAE54\uB9B0 \uC2A4\uD0AC\uC758 SKILL.md\uB97C \uC77D\uACE0 \uCD9C\uB825\uC5D0 \uADF8 \uC2A4\uD0AC\uC758 \uBA38\uB9AC\uB9D0\uC774 \uB098\uC628 \uBA85\uB839\uC73C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4. \uACBD\uB85C\uB97C \uCC0D\uAC70\uB098 \uCC3E\uAC70\uB098 \uC62E\uAE30\uAC70\uB098 \uC788\uB294\uC9C0\uB9CC \uBCF8 \uAC83, \uC77D\uAE30\uC5D0 \uC2E4\uD328\uD55C \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uCF20 \uC2A4\uD0AC(\uB0B4\uC7A5 \uC2A4\uD0AC\uC740 \uBE8C)\uACFC MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5, \uB2E4\uB978 \uD504\uB85C\uC81D\uD2B8\uC5D0\uB9CC \uB454 \uD6C5\uACFC MCP \uC11C\uBC84, \uAEBC \uB450\uC5C8\uAC70\uB098 \uC124\uC815\uC5D0 \uC5C6\uB294 MCP \uC11C\uBC84, \uAC70\uC808\uD588\uAC70\uB098 \uB9C9\uD614\uAC70\uB098 \uCDE8\uC18C\uD55C MCP \uD638\uCD9C\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 3\uC77C\uBD80\uD130 12\uC77C\uAE4C\uC9C0 \uB298 \uB54C\uB9C8\uB2E4 \uD558\uB8E8\uC5D0 0.1\uC810\uC529 \uB354\uD569\uB2C8\uB2E4. \uC774\uD2C0 \uC774\uC0C1 \uC4F4 \uC885\uB958\uAC00 \uC5C6\uC73C\uBA74 0\uC810\uC785\uB2C8\uB2E4. \uCD5C\uB300 2\uC810\uC785\uB2C8\uB2E4. \uD6C5\uACFC MCP\uB294 \uC131\uACF5\uD55C \uAE30\uB85D\uB9CC \uC149\uB2C8\uB2E4. Claude \uC2A4\uD0AC\uC740 \uC2AC\uB798\uC2DC \uC785\uB825\uB9CC\uC73C\uB85C \uC138\uC9C0 \uC54A\uC73C\uBA70 \uD638\uCD9C\uC774 \uAE30\uB85D\uB41C \uACBD\uC6B0\uC5D0\uB294 \uC131\uACF5 \uACB0\uACFC\uB97C \uD655\uC778\uD569\uB2C8\uB2E4. Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uAE54\uB9B0 \uC2A4\uD0AC\uC758 SKILL.md\uB97C \uC77D\uACE0 \uCD9C\uB825\uC5D0 \uADF8 \uC2A4\uD0AC\uC758 \uBA38\uB9AC\uB9D0\uC774 \uB098\uC628 \uBA85\uB839\uC73C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4. \uACBD\uB85C\uB97C \uCC0D\uAC70\uB098 \uCC3E\uAC70\uB098 \uC62E\uAE30\uAC70\uB098 \uC788\uB294\uC9C0\uB9CC \uBCF8 \uAC83, \uC77D\uAE30\uC5D0 \uC2E4\uD328\uD55C \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uCF20 \uC2A4\uD0AC(\uB0B4\uC7A5 \uC2A4\uD0AC\uC740 \uBE8C)\uACFC MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5, \uC4F4 \uD504\uB85C\uC81D\uD2B8\uC758 \uC124\uC815\uC5D0 \uC5C6\uAC70\uB098 \uAEBC\uC838 \uC788\uB294 \uD6C5\uACFC MCP \uC11C\uBC84, \uC4F4 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uAEBC \uB454 \uC2A4\uD0AC, \uAC70\uC808\uD588\uAC70\uB098 \uB9C9\uD614\uAC70\uB098 \uCDE8\uC18C\uD55C MCP \uD638\uCD9C\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uCF1C\uC838 \uC788\uB294\uC9C0\uB294 \uC9C0\uAE08 \uC124\uC815\uC73C\uB85C \uBD05\uB2C8\uB2E4.",
       evidence: "\uD6C5\uC744 \uC4F4 \uB0A0 {hookDays} \xB7 \uC2A4\uD0AC\uC744 \uC4F4 \uB0A0 {skillDays} \xB7 MCP \uC11C\uBC84\uB97C \uC4F4 \uB0A0 {mcpDays} \xB7 \uD558\uB098\uB77C\uB3C4 \uC4F4 \uB0A0 {setupDays} \xB7 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958 {steadyKinds} \xB7 \uC8FC\uC778\uC774 \uBAA8\uD638\uD55C \uD6C5 \uC2E4\uD589 {ambiguousHookRuns} \xB7 \uC8FC\uC778\uC744 \uBAA8\uB974\uB294 \uD6C5 \uC2E4\uD589 {unknownHookRuns}",
       unit: "\uC810/2",
       reasons: { no_data: NO_TOOL.ko }
@@ -14111,6 +14113,15 @@ async function collectWeb(entries, options) {
 // src/scan/claude.ts
 import { basename as basename8, join as join30, relative as relative3 } from "node:path";
 
+// src/scan/enabled-places.ts
+function enabledPlacesIn(contexts, on) {
+  const outside2 = contexts.some((context) => context.projectRoot === null && on(context));
+  return { outside: outside2, except: contexts.flatMap((context) => context.projectRoot === null || on(context) === outside2 ? [] : [context.projectRoot]).sort() };
+}
+var onlyIn = (projectRoot2, on) => enabledPlacesIn([{ projectRoot: projectRoot2 }], () => on);
+var NOWHERE = { outside: false, except: [] };
+var enabledAnywhere = ({ outside: outside2, except }) => outside2 || except.length > 0;
+
 // src/scan/instructions.ts
 import { createHash as createHash12 } from "node:crypto";
 import { lstat as lstat7, readlink } from "node:fs/promises";
@@ -14726,7 +14737,7 @@ async function scanClaudeSetup(input) {
   unparsable(managedLayer, "managed");
   if (claudeJson.status === "unparsable") problems.push({ kind: "unparsable", owner: "tool", path: claudeJsonFile, place: null });
   const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
-  const global = { ordered: [userView], managed: managedView, mcp: { layers: [userView, managedView], project: null } };
+  const global = { projectRoot: null, ordered: [userView], managed: managedView, mcp: { layers: [userView, managedView], project: null } };
   const projectLayers = /* @__PURE__ */ new Map();
   const contexts = /* @__PURE__ */ new Map();
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
@@ -14742,6 +14753,7 @@ async function scanClaudeSetup(input) {
     const localView = viewOf(local.value);
     const entry = mergeClaudeJsonEntries(claudeJson.projects.filter((p) => p.normKey === ref.normRoot));
     contexts.set(ref.normRoot, {
+      projectRoot: ref.normRoot,
       ordered: [userView, projectView, localView],
       managed: managedView,
       mcp: { layers: [userView, projectView, localView, managedView], project: entry }
@@ -14786,14 +14798,14 @@ async function scanClaudeSetup(input) {
   own(userView.hooks, (owner) => owner.inUserSettings = true);
   for (const [root, c] of contexts) for (const view of c.ordered.slice(1)) own(view.hooks, (owner) => owner.projectRoots.add(root));
   for (const { hooks } of managedLayer.hookSources) own(hooks, (owner) => owner.inManaged = true);
-  const rootOfContext = new Map([...contexts].map(([root, c]) => [c, root]));
+  const rootsOf = (list) => list.flatMap(({ projectRoot: projectRoot2 }) => projectRoot2 === null ? [] : [projectRoot2]);
   for (const plugin of allPlugins) {
     const forced = managedView.enabledPlugins[plugin.id] === true;
     const enabledIn = forced ? [] : pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
     if (!forced && enabledIn.length === 0) continue;
     const anywhere = enabledIn.includes(global);
-    const roots = enabledIn.flatMap((context) => rootOfContext.has(context) ? [rootOfContext.get(context)] : []);
-    const offRoots = anywhere ? pluginContexts(plugin).filter((context) => rootOfContext.has(context) && !enabledIn.includes(context)).map((context) => rootOfContext.get(context)) : [];
+    const roots = rootsOf(enabledIn);
+    const offRoots = anywhere ? rootsOf(pluginContexts(plugin).filter((context) => !enabledIn.includes(context))) : [];
     for (const events of plugin.hookEvents) {
       own(events, (owner) => {
         if (forced) owner.inManaged = true;
@@ -14831,6 +14843,7 @@ async function scanClaudeSetup(input) {
   const addSkill = (folder, fields) => {
     skills.push({
       ...fields,
+      enabled: enabledAnywhere(fields.enabledPlaces),
       path: folder.path,
       realPath: folder.realPath,
       isLink: folder.isLink,
@@ -14851,7 +14864,7 @@ async function scanClaudeSetup(input) {
     }
     for (const folder of scan.skills) {
       const recordNames = skillRecordNames(folder.dirName, folder.declaredName, null);
-      const modes = scopeContexts.map((context) => overrideIn(context, recordNames));
+      const enabledPlaces = enabledPlacesIn(scopeContexts, (context) => overrideIn(context, recordNames) !== "off");
       if (folder.readable && !folder.hasFrontmatter) problems.push({ kind: "noFrontmatter", owner: "user", path: folder.path, place: placeOf(folder.path) });
       addSkill(folder, {
         scope,
@@ -14859,8 +14872,8 @@ async function scanClaudeSetup(input) {
         recordNames,
         projectRoot: projectRoot2,
         pluginId: null,
-        enabled: modes.some((mode) => mode !== "off"),
-        listed: !folder.disableModelInvocation && modes.some((mode) => mode !== "off" && mode !== "user-invocable-only"),
+        enabledPlaces,
+        listed: !folder.disableModelInvocation && scopeContexts.some((context) => !["off", "user-invocable-only"].includes(overrideIn(context, recordNames) ?? "")),
         managedFixed: recordNames.some((name) => Object.hasOwn(managedView.skillOverrides, name)),
         hookProvided: mentionedByHook(folder)
       });
@@ -14873,6 +14886,7 @@ async function scanClaudeSetup(input) {
   for (const plugin of allPlugins) {
     if (plugin.manifest === "unparsable") problems.push({ kind: "unparsable", owner: "plugin", path: join30(plugin.installPath, ".claude-plugin", "plugin.json"), place: null });
     const enabledIn = pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
+    const enabledPlaces = enabledPlacesIn(everyContext, (context) => enabledIn.includes(context));
     const hasHooks = plugin.components.includes("hooks");
     const pluginNames = [.../* @__PURE__ */ new Set([plugin.name, plugin.entryName])];
     const skillNames = [];
@@ -14897,7 +14911,7 @@ async function scanClaudeSetup(input) {
             recordNames,
             projectRoot: null,
             pluginId: plugin.id,
-            enabled: enabledIn.length > 0,
+            enabledPlaces,
             listed: enabledIn.length > 0 && !folder.disableModelInvocation,
             managedFixed: Object.hasOwn(managedView.enabledPlugins, plugin.id),
             hookProvided: hasHooks || mentionedByHook(folder)
@@ -14908,6 +14922,7 @@ async function scanClaudeSetup(input) {
     for (const server of plugin.mcpServers) {
       const recordNames = [...new Set(pluginNames.flatMap((pluginName) => mcpRecordNames(server.name, pluginName)))].sort();
       const denyNames = [...new Set(pluginNames.map((pluginName) => `plugin:${pluginName}:${server.name}`))].sort();
+      const serverPlaces = enabledPlacesIn(everyContext, (context) => enabledIn.includes(context) && mcpAllowed(context.mcp, denyNames, server.definition, true));
       mcpServers.push({
         scope: "plugin",
         name: server.name,
@@ -14915,7 +14930,8 @@ async function scanClaudeSetup(input) {
         projectRoot: null,
         pluginId: plugin.id,
         definitionHash: server.definition === null ? null : definitionHash(input.salt, server.definition),
-        enabled: enabledIn.some((context) => mcpAllowed(context.mcp, denyNames, server.definition, true)),
+        enabled: enabledAnywhere(serverPlaces),
+        enabledPlaces: serverPlaces,
         managedFixed: managedHits(managedView, denyNames, server.definition)
       });
     }
@@ -14951,7 +14967,7 @@ async function scanClaudeSetup(input) {
   const pluginsWithoutInstall = [...mentionedIds].filter((id) => !installedIds.has(id) && !id.endsWith("@builtin")).filter((id) => everyContext.some((context) => pluginEnabledIn(context, id, false))).sort();
   const userSettings = userLayer.value;
   const secrets = envSecretKeys(typeof userSettings === "object" && userSettings !== null ? userSettings.env : void 0).map((key) => ({ scope: "settings", server: null, projectRoot: null, field: "env", key }));
-  const addServer = (scope, entry, projectRoot2, enabled) => {
+  const addServer = (scope, entry, projectRoot2, enabledPlaces) => {
     const names2 = mcpRecordNames(entry.name, null);
     for (const spot of secretSpots(entry.definition)) secrets.push({ scope, server: entry.name, projectRoot: projectRoot2, ...spot });
     mcpServers.push({
@@ -14961,13 +14977,14 @@ async function scanClaudeSetup(input) {
       projectRoot: projectRoot2,
       pluginId: null,
       definitionHash: entry.definition === null ? null : definitionHash(input.salt, entry.definition),
-      enabled,
+      enabled: enabledAnywhere(enabledPlaces),
+      enabledPlaces,
       managedFixed: managedHits(managedView, names2, entry.definition)
     });
   };
   for (const entry of claudeJson.userMcpServers) {
     const names2 = mcpRecordNames(entry.name, null);
-    addServer("user", entry, null, everyContext.some((context) => mcpAllowed(context.mcp, names2, entry.definition)));
+    addServer("user", entry, null, enabledPlacesIn(everyContext, (context) => mcpAllowed(context.mcp, names2, entry.definition)));
   }
   const mcpJsonStatus = /* @__PURE__ */ new Map();
   for (const ref of active) {
@@ -14977,7 +14994,7 @@ async function scanClaudeSetup(input) {
       const identity = `${entry.name}\0${entry.definition === null ? "" : definitionHash(input.salt, entry.definition) ?? "deep"}`;
       if (seen.has(identity)) continue;
       seen.add(identity);
-      addServer("local", entry, ref.normRoot, mcpAllowed(context.mcp, mcpRecordNames(entry.name, null), entry.definition));
+      addServer("local", entry, ref.normRoot, onlyIn(ref.normRoot, mcpAllowed(context.mcp, mcpRecordNames(entry.name, null), entry.definition)));
     }
     const file = join30(ref.root, ".mcp.json");
     const read2 = await readJson(file);
@@ -14987,13 +15004,14 @@ async function scanClaudeSetup(input) {
     if (status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
     for (const entry of entries ?? []) {
       const approved = projectServerApproved(context.mcp, entry.name) && mcpAllowed(context.mcp, mcpRecordNames(entry.name, null), entry.definition);
-      addServer("project", entry, ref.normRoot, approved);
+      addServer("project", entry, ref.normRoot, onlyIn(ref.normRoot, approved));
     }
   }
   const claudeAiNames = [.../* @__PURE__ */ new Set([...claudeJson.claudeAiEverConnected, ...input.claudeAiNames.filter((n) => n.startsWith("claude.ai "))])].sort();
   for (const name of claudeAiNames) {
     const names2 = mcpRecordNames(name, null);
-    mcpServers.push({ scope: "claude-ai", name, recordNames: names2, projectRoot: null, pluginId: null, definitionHash: null, enabled: mcpAllowed(global.mcp, names2, null), managedFixed: managedHits(managedView, names2, null) });
+    const enabledPlaces = enabledPlacesIn([global], (context) => mcpAllowed(context.mcp, names2, null));
+    mcpServers.push({ scope: "claude-ai", name, recordNames: names2, projectRoot: null, pluginId: null, definitionHash: null, enabled: enabledPlaces.outside, enabledPlaces, managedFixed: managedHits(managedView, names2, null) });
   }
   const projects = [];
   for (const ref of refs) {
@@ -15144,25 +15162,29 @@ function codexMcpSecrets(user, projects) {
 function codexMcpFacts(input) {
   const facts = [];
   const base = { managedFixed: false };
+  const configuredOn = (definition) => isTable(definition) && definition.enabled !== false;
   for (const [name, definition] of Object.entries(serversOf(input.user))) {
-    facts.push({ ...base, scope: "user", name, recordNames: [name], projectRoot: null, pluginId: null, definitionHash: hashOf(input.salt, definition), enabled: isTable(definition) && definition.enabled !== false });
+    const enabled = configuredOn(definition);
+    const enabledPlaces = enabledPlacesIn(input.contexts, (context) => enabled && configuredOn(serversOf(context.merged)[name]));
+    facts.push({ ...base, scope: "user", name, recordNames: [name], projectRoot: null, pluginId: null, definitionHash: hashOf(input.salt, definition), enabled, enabledPlaces });
   }
   for (const project of input.projects) {
     const context = input.contexts.find((c) => c.projectRoot === project.normRoot);
     const merged = context === void 0 ? {} : serversOf(context.merged);
     for (const name of Object.keys(serversOf(project.layer))) {
       const definition = merged[name];
-      facts.push({ ...base, scope: "project", name, recordNames: [name], projectRoot: project.normRoot, pluginId: null, definitionHash: hashOf(input.salt, definition), enabled: isTable(definition) && definition.enabled !== false });
+      const enabled = configuredOn(definition);
+      facts.push({ ...base, scope: "project", name, recordNames: [name], projectRoot: project.normRoot, pluginId: null, definitionHash: hashOf(input.salt, definition), enabled, enabledPlaces: onlyIn(project.normRoot, enabled) });
     }
   }
   for (const [id, servers] of input.pluginServers) {
     for (const server of servers) {
-      const enabled = input.contexts.some((context) => {
+      const enabledPlaces = enabledPlacesIn(input.contexts, (context) => {
         if (!context.plugins.includes(id) || Object.hasOwn(serversOf(context.merged), server.name)) return false;
         const winner = [...context.plugins].sort().find((other) => (input.pluginServers.get(other) ?? []).some((s) => s.name === server.name));
         return winner === id && pluginServerOn(context, id, server.name, server.definition);
       });
-      facts.push({ ...base, scope: "plugin", name: server.name, recordNames: [server.name], projectRoot: null, pluginId: id, definitionHash: hashOf(input.salt, server.definition), enabled });
+      facts.push({ ...base, scope: "plugin", name: server.name, recordNames: [server.name], projectRoot: null, pluginId: id, definitionHash: hashOf(input.salt, server.definition), enabled: enabledAnywhere(enabledPlaces), enabledPlaces });
     }
   }
   return facts.sort((a, b) => cmp3(a.name, b.name) || SCOPE_ORDER5[a.scope] - SCOPE_ORDER5[b.scope] || cmp3(a.projectRoot, b.projectRoot) || cmp3(a.pluginId, b.pluginId) || cmp3(a.definitionHash, b.definitionHash));
@@ -15673,6 +15695,7 @@ async function scanCodexSetup(input) {
       else if (owner.scope === "project") unreadableSkillPlaces.projects.push(owner.projectRoot);
       else unreadableSkillPlaces.plugins.push(owner.pluginId);
     }
+    const places = owner.scope === "project" ? onlyIn(owner.projectRoot, true) : enabledPlacesIn(contexts, (context) => owner.scope === "user" || context.plugins.includes(owner.pluginId));
     const problem = (kind, path) => {
       problems.push(place === null ? { kind, owner: "plugin", path, place: null } : { kind, owner: "user", path, place: place(path) });
     };
@@ -15693,6 +15716,7 @@ async function scanCodexSetup(input) {
         projectRoot: owner.scope === "project" ? owner.projectRoot : null,
         pluginId: owner.scope === "plugin" ? owner.pluginId : null,
         enabled,
+        enabledPlaces: enabled ? places : NOWHERE,
         listed: enabled,
         readable: found.folder.readable,
         nameUnreadable: found.folder.nameUnreadable,
@@ -16049,9 +16073,11 @@ async function scanGeminiSetup(input) {
   }
   const mcpServers = [];
   const secrets = [];
-  const addServers = (scope, projectRoot2, layer, filter) => {
+  const contexts = [{ projectRoot: null, layer: null }, ...projectLayers.map(({ normRoot, layer }) => ({ projectRoot: normRoot, layer }))].map(({ projectRoot: projectRoot2, layer }) => ({ projectRoot: projectRoot2, filter: mcpFilterOf(layersWith(layer)) }));
+  const addServers = (scope, projectRoot2, layer) => {
     for (const [name, definition] of Object.entries(serversOfLayer(layer))) {
       const shaped2 = isObject5(definition) ? definition : null;
+      const enabledPlaces = enabledPlacesIn(contexts, (context) => shaped2 !== null && (scope === "user" || context.projectRoot === projectRoot2) && serverOn(context.filter, name));
       mcpServers.push({
         scope,
         name,
@@ -16059,7 +16085,8 @@ async function scanGeminiSetup(input) {
         projectRoot: projectRoot2,
         pluginId: null,
         definitionHash: shaped2 === null ? null : definitionHash(input.salt, shaped2),
-        enabled: shaped2 !== null && serverOn(filter, name),
+        enabled: enabledAnywhere(enabledPlaces),
+        enabledPlaces,
         managedFixed: false,
         // 이 버전은 제미나이 서버의 안 쓰는 것을 판정하지 않아 관측 기록에 넣지 않는다
         installKey: null
@@ -16067,8 +16094,8 @@ async function scanGeminiSetup(input) {
       for (const spot of secretSpots(shaped2)) secrets.push({ scope, server: name, projectRoot: projectRoot2, ...spot });
     }
   };
-  addServers("user", null, user, mcpFilterOf(layersWith(null)));
-  for (const project of projectLayers) addServers("project", project.normRoot, project.layer, mcpFilterOf(layersWith(project.layer)));
+  addServers("user", null, user);
+  for (const project of projectLayers) addServers("project", project.normRoot, project.layer);
   mcpServers.sort((a, b) => cmp5(a.name, b.name) || SCOPE_ORDER6[a.scope] - SCOPE_ORDER6[b.scope] || cmp5(a.projectRoot, b.projectRoot));
   const uniqueProblems = [];
   for (const problem of new Map(problems.map((p) => [`${p.kind}|${p.owner}|${p.path}`, p])).values()) uniqueProblems.push({ ...problem, realPath: (await entryInfo(problem.path)).realPath });

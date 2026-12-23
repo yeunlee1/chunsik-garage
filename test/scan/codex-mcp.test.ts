@@ -26,6 +26,9 @@ function input(user: TomlTable, projects: { normRoot: string; layer: TomlTable; 
 
 const view = (facts: ReturnType<typeof codexMcpFacts>): [string, string, string | null, string | null, boolean][] => facts.map((f) => [f.scope, f.name, f.projectRoot, f.pluginId, f.enabled]);
 
+/** 서버마다 켜진 곳. 열쇠는 '<범위> <이름> <프로젝트나 플러그인>'이다 */
+const places = (facts: ReturnType<typeof codexMcpFacts>) => Object.fromEntries(facts.map((f) => [[f.scope, f.name, f.projectRoot ?? f.pluginId ?? "-"].join(" "), f.enabledPlaces]));
+
 describe("codexMcpFacts의 설정 서버", () => {
   it("사용자 층의 서버는 사용자 범위이고, enabled가 거짓일 때만 꺼져 있다", () => {
     const facts = codexMcpFacts(input(doc('[mcp_servers.a]\ncommand = "x"\n[mcp_servers.b]\ncommand = "y"\nenabled = false\n'), [], [], {}));
@@ -49,6 +52,24 @@ describe("codexMcpFacts의 설정 서버", () => {
     const merged = codexMcpFacts(input(doc('[mcp_servers.a]\ncommand = "x"\nargs = ["2"]\n'), [], [], {}));
     expect(facts[1]!.definitionHash).not.toBe(facts[0]!.definitionHash);
     expect(facts[1]!.definitionHash).toBe(merged[0]!.definitionHash);
+  });
+
+  it("켜진 곳은 프로젝트 밖에서 켜져 있는지와, 그와 다른 프로젝트다. 사용자 서버를 한 프로젝트만 껐으면 거기서는 꺼져 있다(짝 12차)", () => {
+    const user = doc('[mcp_servers.on]\ncommand = "x"\n[mcp_servers.off]\ncommand = "y"\nenabled = false\n');
+    const projects = [
+      { normRoot: "c:/work/b", layer: doc('[mcp_servers.on]\nenabled = false\n') },
+      { normRoot: "c:/work/a", layer: doc('[mcp_servers.on]\nenabled = false\n[mcp_servers.off]\nenabled = true\n') },
+      { normRoot: "c:/work/c", layer: doc('[mcp_servers.on]\nargs = ["1"]\n') },
+    ];
+    expect(places(codexMcpFacts(input(user, projects, [], {})))).toEqual({
+      "user on -": { outside: true, except: ["c:/work/a", "c:/work/b"] },
+      "project on c:/work/a": { outside: false, except: [] },
+      "project on c:/work/b": { outside: false, except: [] },
+      "project on c:/work/c": { outside: false, except: ["c:/work/c"] },
+      // 사용자 범위의 사실은 사용자 층만 본다. 프로젝트가 켠 것은 그 프로젝트의 사실이 따로 있다
+      "user off -": { outside: false, except: [] },
+      "project off c:/work/a": { outside: false, except: ["c:/work/a"] },
+    });
   });
 
   it("지문은 enabled를 뺀 정의로 만든다. 다른 열쇠가 다르면 지문도 다르다", () => {
@@ -108,6 +129,18 @@ describe("codexMcpFacts의 플러그인 서버", () => {
     const other = { normRoot: "c:/work/q", layer: doc(""), plugins: ["p@m"] };
     const lit = codexMcpFacts(input(user, [project, other], [], { "p@m": [server("s")] }));
     expect(view(lit).find((row) => row[0] === "plugin")![4]).toBe(true);
+  });
+
+  it("플러그인 서버도 맥락마다 본다. 한 프로젝트에서만 켠 플러그인, 한 프로젝트가 끈 플러그인이나 서버, 설정 서버가 그 이름을 가진 프로젝트를 가른다(짝 12차)", () => {
+    const servers = { "p@m": [server("s")] };
+    const project = (name: string, layer: string, plugins: string[]) => ({ normRoot: `c:/work/${name}`, layer: doc(layer), plugins });
+    const only = codexMcpFacts(input(doc(""), [project("a", "", []), project("b", "", ["p@m"])], [], servers));
+    expect(places(only)).toEqual({ "plugin s p@m": { outside: false, except: ["c:/work/b"] } });
+    const everywhere = [project("a", "", []), project("b", "", ["p@m"]), project("c", '[plugins."p@m".mcp_servers.s]\nenabled = false\n', ["p@m"]), project("d", '[mcp_servers.s]\ncommand = "local"\n', ["p@m"])];
+    expect(places(codexMcpFacts(input(doc(""), everywhere, ["p@m"], servers)))).toEqual({
+      "project s c:/work/d": { outside: false, except: ["c:/work/d"] },
+      "plugin s p@m": { outside: true, except: ["c:/work/a", "c:/work/c", "c:/work/d"] },
+    });
   });
 
   it("플러그인 서버의 지문도 enabled를 뺀 선언으로 만든다", () => {

@@ -2,6 +2,7 @@
 import { basename, join, relative } from "node:path";
 import { claudeHome, claudeJsonPath, normalizePath } from "../adapters/claude/locate.ts";
 import { readClaudeJson, type ClaudeJsonProject, type UsageTimes } from "./claude-json.ts";
+import { enabledAnywhere, enabledPlacesIn, onlyIn } from "./enabled-places.ts";
 import { entryInfo, readJson } from "./fs.ts";
 import { hookFingerprint } from "../adapters/common/hook-fingerprint.ts";
 import { hookCommandStrings, hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";
@@ -15,7 +16,7 @@ import { mcpMapOf, readSkillsDirPlugins, scanPlugins, type McpDefinitionEntry, t
 import { groupProjects } from "./projects.ts";
 import { managedSettingsDir, readLayer, readManagedLayer, viewOf, type SettingsLayer, type SettingsView } from "./settings.ts";
 import { scanSkillPath, scanSkillRoot, type SkillFolder, type SkillRootScan } from "./skills.ts";
-import type { ClaudeSetupFacts, FileStatus, McpFact, PluginFact, ProjectFact, SecretFact, SetupProblem, SkillFact } from "./types.ts";
+import type { ClaudeSetupFacts, EnabledPlaces, FileStatus, McpFact, PluginFact, ProjectFact, SecretFact, SetupProblem, SkillFact } from "./types.ts";
 
 export interface ScanInput {
   env: Record<string, string | undefined>;
@@ -36,6 +37,8 @@ export interface ScanInput {
 
 /** 설정을 합쳐 볼 맥락 하나. 전역(사용자 설정만)이거나 목록의 프로젝트 하나(사용자, 프로젝트, 로컬)다. 관리 정책은 늘 맨 위다. */
 interface Context {
+  /** 전역이면 null, 프로젝트면 그 정규화한 뿌리 */
+  projectRoot: string | null;
   /** 관리 정책을 뺀 층(뒤가 앞을 이긴다) */
   ordered: SettingsView[];
   managed: SettingsView;
@@ -179,7 +182,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
 
   // 프로젝트와 맥락
   const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
-  const global: Context = { ordered: [userView], managed: managedView, mcp: { layers: [userView, managedView], project: null } };
+  const global: Context = { projectRoot: null, ordered: [userView], managed: managedView, mcp: { layers: [userView, managedView], project: null } };
   const projectLayers = new Map<string, { project: SettingsLayer; local: SettingsLayer }>();
   const contexts = new Map<string, Context>();
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
@@ -197,6 +200,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     // 프로젝트마다의 값은 본 저장소 뿌리의 열쇠로만 찾는다. 같은 뿌리를 다르게 적은 열쇠는 합치고, 하위 폴더와 워크트리의 열쇠는 보지 않는다(설계 10 「프로젝트를 세는 단위와 셋팅을 읽는 곳은 같다」)
     const entry = mergeClaudeJsonEntries(claudeJson.projects.filter((p) => p.normKey === ref.normRoot));
     contexts.set(ref.normRoot, {
+      projectRoot: ref.normRoot,
       ordered: [userView, projectView, localView],
       managed: managedView,
       mcp: { layers: [userView, projectView, localView, managedView], project: entry },
@@ -257,15 +261,15 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   for (const { hooks } of managedLayer.hookSources) own(hooks, (owner) => (owner.inManaged = true));
   // 플러그인의 명령은 어느 맥락에서든 켜진 것만 그 플러그인의 것으로 둔다. 관리 정책이 강제로 켠 것은 사용자가 맞춘 것이 아니라 관리 쪽이다(짝 4차).
   // 전역 맥락에서 켜진 플러그인은 어디서든, 몇 프로젝트에서만 켜진 플러그인은 그 프로젝트들에서만 그 플러그인의 것이다(짝 6차)
-  const rootOfContext = new Map<Context, string>([...contexts].map(([root, c]) => [c, root]));
+  const rootsOf = (list: readonly Context[]): string[] => list.flatMap(({ projectRoot }) => (projectRoot === null ? [] : [projectRoot]));
   for (const plugin of allPlugins) {
     const forced = managedView.enabledPlugins[plugin.id] === true;
     const enabledIn = forced ? [] : pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
     if (!forced && enabledIn.length === 0) continue;
     const anywhere = enabledIn.includes(global);
-    const roots = enabledIn.flatMap((context) => (rootOfContext.has(context) ? [rootOfContext.get(context)!] : []));
+    const roots = rootsOf(enabledIn);
     // 전역에서 켰어도 프로젝트 설정이 끈 프로젝트에서는 그 플러그인이 돌지 않는다(짝 7차)
-    const offRoots = anywhere ? pluginContexts(plugin).filter((context) => rootOfContext.has(context) && !enabledIn.includes(context)).map((context) => rootOfContext.get(context)!) : [];
+    const offRoots = anywhere ? rootsOf(pluginContexts(plugin).filter((context) => !enabledIn.includes(context))) : [];
     for (const events of plugin.hookEvents) {
       own(events, (owner) => {
         if (forced) owner.inManaged = true;
@@ -305,9 +309,10 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   const skills: Omit<SkillFact, "installKey">[] = [];
   const unreadableDirs: string[] = [];
   const unreadableSkillPlaces: ClaudeSetupFacts["unreadableSkillPlaces"] = { user: false, projects: [], plugins: [] };
-  const addSkill = (folder: SkillFolder, fields: Pick<SkillFact, "scope" | "name" | "recordNames" | "projectRoot" | "pluginId" | "enabled" | "listed" | "managedFixed" | "hookProvided">): void => {
+  const addSkill = (folder: SkillFolder, fields: Pick<SkillFact, "scope" | "name" | "recordNames" | "projectRoot" | "pluginId" | "enabledPlaces" | "listed" | "managedFixed" | "hookProvided">): void => {
     skills.push({
       ...fields,
+      enabled: enabledAnywhere(fields.enabledPlaces),
       path: folder.path,
       realPath: folder.realPath,
       isLink: folder.isLink,
@@ -328,7 +333,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     }
     for (const folder of scan.skills) {
       const recordNames = skillRecordNames(folder.dirName, folder.declaredName, null);
-      const modes = scopeContexts.map((context) => overrideIn(context, recordNames));
+      const enabledPlaces = enabledPlacesIn(scopeContexts, (context) => overrideIn(context, recordNames) !== "off");
       if (folder.readable && !folder.hasFrontmatter) problems.push({ kind: "noFrontmatter", owner: "user", path: folder.path, place: placeOf(folder.path) });
       addSkill(folder, {
         scope,
@@ -336,8 +341,8 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
         recordNames,
         projectRoot,
         pluginId: null,
-        enabled: modes.some((mode) => mode !== "off"),
-        listed: !folder.disableModelInvocation && modes.some((mode) => mode !== "off" && mode !== "user-invocable-only"),
+        enabledPlaces,
+        listed: !folder.disableModelInvocation && scopeContexts.some((context) => !["off", "user-invocable-only"].includes(overrideIn(context, recordNames) ?? "")),
         managedFixed: recordNames.some((name) => Object.hasOwn(managedView.skillOverrides, name)),
         hookProvided: mentionedByHook(folder),
       });
@@ -351,6 +356,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   for (const plugin of allPlugins) {
     if (plugin.manifest === "unparsable") problems.push({ kind: "unparsable", owner: "plugin", path: join(plugin.installPath, ".claude-plugin", "plugin.json"), place: null });
     const enabledIn = pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
+    const enabledPlaces = enabledPlacesIn(everyContext, (context) => enabledIn.includes(context));
     // 훅이 든 플러그인: 구성에 훅이 있다. 돌지 않는 꼴(경로로 적은 마켓 항목의 훅)도 든다(설계 10 「마켓 항목」, 11.3 E5 ⑤)
     const hasHooks = plugin.components.includes("hooks");
     // 기록에 남는 꼴은 구성 요소의 이름으로 만들고, 마켓 항목의 이름이 다르면 그 꼴도 넣는다(설계 10 「설치와 기록의 이름을 잇는 법」)
@@ -380,7 +386,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
             recordNames,
             projectRoot: null,
             pluginId: plugin.id,
-            enabled: enabledIn.length > 0,
+            enabledPlaces,
             listed: enabledIn.length > 0 && !folder.disableModelInvocation,
             managedFixed: Object.hasOwn(managedView.enabledPlugins, plugin.id),
             hookProvided: hasHooks || mentionedByHook(folder),
@@ -392,6 +398,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       const recordNames = [...new Set(pluginNames.flatMap((pluginName) => mcpRecordNames(server.name, pluginName)))].sort();
       // 막는 목록과 허용 목록은 플러그인 서버를 등록 이름(plugin:<플러그인>:<서버>)으로만 견준다. 플러그인 안의 서버 이름과 도구 이름 꼴로는 막히지 않는다(Claude Code 2.1.325 실측, 「6단계 1부 계획 전 결정」 2번)
       const denyNames = [...new Set(pluginNames.map((pluginName) => `plugin:${pluginName}:${server.name}`))].sort();
+      const serverPlaces = enabledPlacesIn(everyContext, (context) => enabledIn.includes(context) && mcpAllowed(context.mcp, denyNames, server.definition, true));
       mcpServers.push({
         scope: "plugin",
         name: server.name,
@@ -399,7 +406,8 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
         projectRoot: null,
         pluginId: plugin.id,
         definitionHash: server.definition === null ? null : definitionHash(input.salt, server.definition),
-        enabled: enabledIn.some((context) => mcpAllowed(context.mcp, denyNames, server.definition, true)),
+        enabled: enabledAnywhere(serverPlaces),
+        enabledPlaces: serverPlaces,
         managedFixed: managedHits(managedView, denyNames, server.definition),
       });
     }
@@ -445,7 +453,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   const secrets: SecretFact[] = envSecretKeys(typeof userSettings === "object" && userSettings !== null ? (userSettings as Record<string, unknown>).env : undefined).map((key) => ({ scope: "settings", server: null, projectRoot: null, field: "env", key }));
 
   // MCP 서버(플러그인 것은 위에서 넣었다)
-  const addServer = (scope: "user" | "local" | "project", entry: McpDefinitionEntry, projectRoot: string | null, enabled: boolean): void => {
+  const addServer = (scope: "user" | "local" | "project", entry: McpDefinitionEntry, projectRoot: string | null, enabledPlaces: EnabledPlaces): void => {
     const names = mcpRecordNames(entry.name, null);
     // 정의에 그대로 적힌 비밀값은 자리만 남긴다(0.2.0). 같은 프로젝트의 열쇠 여럿에 든 같은 서버는 위에서 한 번만 들어온다
     for (const spot of secretSpots(entry.definition)) secrets.push({ scope, server: entry.name, projectRoot, ...spot });
@@ -456,13 +464,14 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       projectRoot,
       pluginId: null,
       definitionHash: entry.definition === null ? null : definitionHash(input.salt, entry.definition),
-      enabled,
+      enabled: enabledAnywhere(enabledPlaces),
+      enabledPlaces,
       managedFixed: managedHits(managedView, names, entry.definition),
     });
   };
   for (const entry of claudeJson.userMcpServers) {
     const names = mcpRecordNames(entry.name, null);
-    addServer("user", entry, null, everyContext.some((context) => mcpAllowed(context.mcp, names, entry.definition)));
+    addServer("user", entry, null, enabledPlacesIn(everyContext, (context) => mcpAllowed(context.mcp, names, entry.definition)));
   }
   const mcpJsonStatus = new Map<string, FileStatus>();
   for (const ref of active) {
@@ -473,7 +482,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       const identity = `${entry.name}\u0000${entry.definition === null ? "" : (definitionHash(input.salt, entry.definition) ?? "deep")}`;
       if (seen.has(identity)) continue;
       seen.add(identity);
-      addServer("local", entry, ref.normRoot, mcpAllowed(context.mcp, mcpRecordNames(entry.name, null), entry.definition));
+      addServer("local", entry, ref.normRoot, onlyIn(ref.normRoot, mcpAllowed(context.mcp, mcpRecordNames(entry.name, null), entry.definition)));
     }
     const file = join(ref.root, ".mcp.json");
     const read = await readJson(file);
@@ -483,13 +492,14 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     if (status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
     for (const entry of entries ?? []) {
       const approved = projectServerApproved(context.mcp, entry.name) && mcpAllowed(context.mcp, mcpRecordNames(entry.name, null), entry.definition);
-      addServer("project", entry, ref.normRoot, approved);
+      addServer("project", entry, ref.normRoot, onlyIn(ref.normRoot, approved));
     }
   }
   const claudeAiNames = [...new Set([...claudeJson.claudeAiEverConnected, ...input.claudeAiNames.filter((n) => n.startsWith("claude.ai "))])].sort();
   for (const name of claudeAiNames) {
     const names = mcpRecordNames(name, null);
-    mcpServers.push({ scope: "claude-ai", name, recordNames: names, projectRoot: null, pluginId: null, definitionHash: null, enabled: mcpAllowed(global.mcp, names, null), managedFixed: managedHits(managedView, names, null) });
+    const enabledPlaces = enabledPlacesIn([global], (context) => mcpAllowed(context.mcp, names, null));
+    mcpServers.push({ scope: "claude-ai", name, recordNames: names, projectRoot: null, pluginId: null, definitionHash: null, enabled: enabledPlaces.outside, enabledPlaces, managedFixed: managedHits(managedView, names, null) });
   }
 
   // 프로젝트

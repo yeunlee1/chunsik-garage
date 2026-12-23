@@ -25,9 +25,10 @@ switch (mode) {
     break;
   }
   case "grandchild-then-sleep": {
-    // 통로를 쥔 손자(약 2초)를 남기고 직접 자식은 오래 잔다(시간 초과로 끝내게 한다)
-    if (process.platform === "win32") spawn("cmd.exe", ["/d", "/c", "ping -n 3 127.0.0.1 >nul"], { stdio: "inherit", windowsHide: true });
-    else spawn("sleep", ["2"], { stdio: "inherit" });
+    // 통로를 쥔 손자(약 2초)를 남기고 직접 자식은 오래 잔다(부모가 끝내게 한다). 손자가 떠서 첫 줄을 쓴 뒤에 끝내야 통로가 남는다.
+    // Windows에서는 직접 자식을 끝내면 cmd도 함께 끝나고 그 아래의 ping이 통로를 쥔다
+    if (process.platform === "win32") spawn("cmd.exe", ["/d", "/c", "ping -n 3 127.0.0.1"], { stdio: "inherit", windowsHide: true });
+    else spawn("sh", ["-c", "echo ready; exec sleep 2"], { stdio: "inherit" });
     setTimeout(() => process.exit(0), 4000);
     break;
   }

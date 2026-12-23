@@ -124,15 +124,22 @@ describe("실행과 종료", () => {
   });
 
   it("끝내기를 시작한 때부터 정리 한도 하나 안에 확정하고, 확정한 결과는 늦은 이벤트로 바뀌지 않는다", async () => {
-    const result = await runManaged({ command: node, args: [sample, "grandchild-then-sleep"], env, timeoutMs: 150, closeGraceMs: 400 });
+    // 바쁜 PC에서는 자식이 뜨는 데만 1초 넘게 걸리므로, 시간을 정해 두지 않고 손자가 첫 줄을 쓴 때 끝낸다
+    const abort = new AbortController();
+    let stoppedAt = 0;
+    const onStdout = () => {
+      stoppedAt ||= Date.now();
+      abort.abort();
+    };
+    const result = await runManaged({ command: node, args: [sample, "grandchild-then-sleep"], env, timeoutMs: 20_000, closeGraceMs: 400, signal: abort.signal, onStdout });
     const settledAt = Date.now();
-    expect(result.outcome).toBe("timeout");
+    expect(result.outcome).toBe("cancelled");
     expect(result.outputIncomplete).toBe(true);
-    expect(settledAt - result.startedAtMs).toBeLessThan(150 + 400 + 400);
+    expect(settledAt - stoppedAt).toBeLessThan(400 + 400);
     const snapshot = JSON.stringify(result);
     await new Promise((resolve) => setTimeout(resolve, 2500));
     expect(JSON.stringify(result)).toBe(snapshot);
-  });
+  }, 20_000);
 
   it("끝내라는 신호가 먹지 않아도 정리 한도에 미회수로 확정하고, 자식이 나중에 끝나도 결과는 그대로다", async () => {
     let pid = 0;

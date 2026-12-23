@@ -1,10 +1,10 @@
 // 작업 폴더에서 프로젝트를 정하는 규칙을 시험한다. 깃 뿌리, 따로 떼어 낸 작업 폴더, 하위 모듈, 깃이 아닌 폴더, 없어진 폴더, 프로젝트로 보지 않는 폴더(설계 10)
-import { mkdir } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { groupProjects, isExcludedFolder, resolveProject, type ProjectContext } from "../../src/scan/projects.ts";
-import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
+import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 let root: string;
 let context: ProjectContext;
@@ -82,6 +82,17 @@ describe("groupProjects", () => {
     // 임시 폴더가 저장소 안에 있을 때
     await mkdir(join(main, "tmp", "x"), { recursive: true });
     expect(await seen([main, join(main, "tmp", "x")], join(main, "tmp"))).toEqual([[main, false, 1], [join(main, "tmp", "x"), true, 1]]);
+  });
+  it("임시 폴더가 짧은 이름이나 링크로 적혀 있어도(Windows의 RUNNER~1, macOS의 /var) 실제 경로로 적힌 세션을 뺀다. 지금 없는 폴더도 같다", async () => {
+    await mkdir(join(context.tmpdir, "x"), { recursive: true });
+    const [real, shown] = [await realpath(context.tmpdir), join(root, "shown")];
+    await linkDir(real, shown);
+    const excluded = async (...cwds: string[]) => (await groupProjects(cwds, { ...context, tmpdir: shown })).map((ref) => ref.excluded);
+    expect(await excluded(join(real, "x"), join(real, "x-gone"), join(shown, "x"))).toEqual([true, true, true]);
+    expect(await excluded(join(root, "x"))).toEqual([false]);
+    // 임시 폴더가 지금 없으면 적힌 경로로 본다
+    const gone = join(root, "no-tmp");
+    expect((await groupProjects([join(gone, "x")], { ...context, tmpdir: gone })).map((ref) => ref.excluded)).toEqual([true]);
   });
   it.runIf(process.platform === "win32")("Windows에서 같은 폴더를 대소문자만 달리 적어도 원문 뿌리가 입력 차례와 상관없이 같다", async () => {
     await mkdir(join(root, "Repo", ".git"), { recursive: true });

@@ -6,6 +6,8 @@ import { entryInfo, readText } from "./fs.ts";
 export interface ProjectContext {
   homedir: string;
   tmpdir: string;
+  /** tmpdir의 실제 경로. 환경 변수는 임시 폴더를 짧은 이름이나 링크로 적고(Windows의 RUNNER~1, macOS의 /var) 도구의 기록은 실제 경로로 적을 수 있다. 없으면 tmpdir만 본다 */
+  realTmpdir?: string | null;
   platform: NodeJS.Platform;
 }
 
@@ -51,7 +53,7 @@ async function gitRootFrom(start: string): Promise<{ dir: string; root: string }
 
 const under = (path: string, base: string): boolean => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
 
-const inTemp = (path: string, { tmpdir, platform }: ProjectContext): boolean => under(normalizePath(path, platform), normalizePath(tmpdir, platform));
+const inTemp = (path: string, { tmpdir, realTmpdir, platform }: ProjectContext): boolean => [tmpdir, realTmpdir ?? tmpdir].some((temp) => under(normalizePath(path, platform), normalizePath(temp, platform)));
 
 /** 프로젝트로 보지 않는 폴더인지 본다. 경로는 프로젝트의 뿌리를 정규화한 것이다. */
 export function isExcludedFolder(normRoot: string, context: ProjectContext): boolean {
@@ -89,9 +91,10 @@ export async function groupProjects(cwds: readonly string[], context: ProjectCon
     const previous = byNormCwd.get(normCwd);
     if (previous === undefined || cwd < previous) byNormCwd.set(normCwd, cwd);
   }
+  const known = { ...context, realTmpdir: (await entryInfo(context.tmpdir)).realPath };
   const byRoot = new Map<string, ProjectRef>();
   for (const normCwd of [...byNormCwd.keys()].sort()) {
-    const ref = await resolveProject(byNormCwd.get(normCwd)!, context);
+    const ref = await resolveProject(byNormCwd.get(normCwd)!, known);
     const existing = byRoot.get(ref.normRoot);
     if (existing === undefined) {
       byRoot.set(ref.normRoot, ref);

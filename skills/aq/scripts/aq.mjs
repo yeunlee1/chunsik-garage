@@ -14548,7 +14548,7 @@ async function gitRootFrom(start) {
   }
 }
 var under = (path, base) => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
-var inTemp = (path, { tmpdir: tmpdir9, platform }) => under(normalizePath(path, platform), normalizePath(tmpdir9, platform));
+var inTemp = (path, { tmpdir: tmpdir9, realTmpdir, platform }) => [tmpdir9, realTmpdir ?? tmpdir9].some((temp) => under(normalizePath(path, platform), normalizePath(temp, platform)));
 function isExcludedFolder(normRoot, context) {
   const specials = [context.homedir, join29(context.homedir, "Desktop"), join29(context.homedir, "Documents"), join29(context.homedir, "Downloads")].map((path) => normalizePath(path, context.platform));
   const driveRoot = /^[a-z]:\/?$/i.test(normRoot) || normRoot === "/";
@@ -14575,9 +14575,10 @@ async function groupProjects(cwds, context) {
     const previous = byNormCwd.get(normCwd);
     if (previous === void 0 || cwd < previous) byNormCwd.set(normCwd, cwd);
   }
+  const known6 = { ...context, realTmpdir: (await entryInfo(context.tmpdir)).realPath };
   const byRoot = /* @__PURE__ */ new Map();
   for (const normCwd of [...byNormCwd.keys()].sort()) {
-    const ref = await resolveProject(byNormCwd.get(normCwd), context);
+    const ref = await resolveProject(byNormCwd.get(normCwd), known6);
     const existing = byRoot.get(ref.normRoot);
     if (existing === void 0) {
       byRoot.set(ref.normRoot, ref);

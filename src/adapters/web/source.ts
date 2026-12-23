@@ -1,8 +1,9 @@
 // 웹 채팅 내보내기 파일(zip이나 대화 JSON 파일 하나)을 열어 대화 파일을 차례로 흘려 읽고, 어느 서비스의 것인지 가려 대화마다 세션 요약을 낸다. 대화 글은 원소를 해석하는 동안에만 메모리에 있다(설계 「0.5.0에서 정한 것」)
 import { createReadStream } from "node:fs";
-import { mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, open, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { rm } from "../../state/held.ts";
 import type { LocalDate } from "../common/dates.ts";
 import type { SessionSummary } from "../types.ts";
 import { chatgptConversation, looksLikeChatgpt } from "./chatgpt.ts";

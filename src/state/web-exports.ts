@@ -1,8 +1,9 @@
 // 사용자가 가져온 웹 채팅 내보내기 파일의 자리를 상태 폴더의 web-exports.json에 적고 읽는다. 대화 글은 적지 않고 도구, 파일의 자리, 넣은 때만 둔다. 도구마다 마지막에 넣은 파일 하나다(설계 「0.5.0에서 정한 것」)
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { WebToolId } from "../adapters/web/conversation.ts";
 import { WEB_TOOLS } from "../adapters/web/observation.ts";
+import { readFile, rename } from "./held.ts";
 
 export const WEB_EXPORTS_FILE = "web-exports.json";
 export const WEB_EXPORTS_SCHEMA = 1;

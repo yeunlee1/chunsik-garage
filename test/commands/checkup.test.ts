@@ -1,11 +1,12 @@
 // aq checkup의 실행(상태 열기, 입력 모으기, 평가, 결과 조립, 저장 또는 임시 폴더, 실행 기록)을 임시 홈 폴더로 시험한다(설계 7.4, 12.2, 12.3, 18.1, 19.2, 20.1, 20.2)
+import { existsSync, mkdirSync, renameSync, rmdirSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runCheckup, type CheckupOptions } from "../../src/commands/checkup.ts";
 import { appendHistory } from "../../src/state/history.ts";
 import { resultStamp, writeReport, writeResult } from "../../src/state/reports.ts";
-import { newState, saveState } from "../../src/state/state.ts";
+import { loadState, newState, saveState } from "../../src/state/state.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
 import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
@@ -124,6 +125,26 @@ describe("저장하는 점검", () => {
     expect(state).toMatchObject({ schema: 1, lastCheckupAt: "2026-11-12T03:00:00.000Z" });
   });
 
+  it("상태 파일을 읽을 때만 막혔어도 깨졌다고 하거나 새 상태로 덮지 않아, 관측 기록·알림 설정·그대로 두기로 한 항목이 남는다", async () => {
+    const path = join(stateDir, "state.json");
+    const kept = { ...newState(), lastCheckupAt: "2026-11-01T03:00:00.000Z", installs: [{ key: "k", firstSeen: "2026-10-01", appeared: true }], notify: { on: true, lang: "ko" as const, names: [] }, ignoredRules: ["S2" as const] };
+    await saveState(stateDir, kept);
+    // 읽는 동안만 같은 이름의 폴더로 막고, 상태를 연 뒤 처음 시계를 볼 때 되돌린다
+    renameSync(path, `${path}.sealed`);
+    mkdirSync(path);
+    const clock = {
+      timeZone: "Asia/Seoul",
+      get nowMs() {
+        if (existsSync(`${path}.sealed`)) (rmdirSync(path), renameSync(`${path}.sealed`, path));
+        return NOW;
+      },
+    };
+    const outcome = await runCheckup(options({ clock }));
+    expect(outcome.run.notices).toEqual([{ kind: "save_failed", step: "state", code: "EISDIR" }]);
+    expect(outcome.result.notices.map((notice) => notice.kind)).not.toContain("state_reset");
+    expect(await loadState(stateDir)).toEqual({ status: "ok", state: kept });
+  });
+
   it("결과 폴더에는 최근 20번의 점검만 남고, 원본이 없어진 캐시 항목은 지운다", async () => {
     for (let index = 0; index < 21; index++) await put(join(stateDir, "reports", `${resultStamp(NOW - (index + 1) * 60_000)}.json`), "{}");
     await runCheckup(options());
@@ -157,13 +178,9 @@ describe("저장하는 점검", () => {
   it("상태를 쓰다가 막히면 이력을 쓰지 않고 정리도 하지 않는다. 쓴 결과 파일은 남고 임시 파일은 남지 않는다", async () => {
     await mkdir(join(stateDir, "state.json"), { recursive: true });
     for (let index = 0; index < 21; index++) await put(join(stateDir, "reports", `${resultStamp(NOW - (index + 1) * 60_000)}.json`), "{}");
-    const expected = await blockedCode(
-      (dir) => mkdir(join(dir, "state.json"), { recursive: true }),
-      (dir) => saveState(dir, newState()),
-    );
     const outcome = await runCheckup(options());
     expect(outcome.run.saved).toBe(false);
-    expect(outcome.run.notices).toEqual([{ kind: "save_failed", step: "state", code: expected }]);
+    expect(outcome.run.notices).toEqual([{ kind: "save_failed", step: "state", code: "EISDIR" }]);
     expect(outcome.run.resultPath).toBe(join(stateDir, "reports", `${STAMP}.json`));
     expect(JSON.parse(await readFile(outcome.run.resultPath!, "utf8"))).toEqual(outcome.result);
     await expect(readFile(join(stateDir, "history.jsonl"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });

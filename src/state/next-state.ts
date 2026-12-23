@@ -11,12 +11,14 @@ export interface OpenedState {
   fresh: boolean;
   /** 상태 파일이 풀리지 않거나 모양이 달라 새 상태로 시작했다. 관측 기록이 처음부터 다시 쌓인다 */
   broken: boolean;
+  /** broken 가운데 내용이 깨진 것이 아니라 지금 읽지 못한 것의 오류 코드(다른 프로그램이 쥐고 있는 것 따위). 이 상태를 저장하면 멀쩡한 기록을 덮는다 */
+  unread?: string;
 }
 
 export async function openState(stateDir: string): Promise<OpenedState> {
   const loaded = await loadState(stateDir);
   if (loaded.status === "ok") return { state: loaded.state, fresh: false, broken: false };
-  return { state: newState(), fresh: loaded.status === "missing", broken: loaded.status === "broken" };
+  return { state: newState(), fresh: loaded.status === "missing", broken: loaded.status === "broken", ...(loaded.status === "broken" && loaded.unread !== undefined ? { unread: loaded.unread } : {}) };
 }
 
 /** 설치 열쇠의 도구 칸(installKey로 만든 목록의 둘째 칸). 읽지 못하면 null이다 */

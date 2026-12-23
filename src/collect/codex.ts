@@ -13,9 +13,10 @@ import { CODEX_PARSER_VERSION, CodexSessionParser, type CodexFingerprints } from
 import { readZstdLines, zstdAvailable } from "../adapters/codex/zstd.ts";
 import type { SessionSummary } from "../adapters/types.ts";
 import { cacheKeyFor, keyStillMatches, loadCached, storeCached, type CacheKey } from "../state/cache.ts";
+import { rm } from "../state/held.ts";
 import { visibleFrom, type CollectOptions } from "./claude.ts";
 import { workspaceOf, type CodexExclusion } from "../practice/origin.ts";
-import { mkdtemp, open as openFile, readFile as readBytes, rm as removePath, writeFile as writeBytes } from "node:fs/promises";
+import { mkdtemp, open as openFile, readFile as readBytes, writeFile as writeBytes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 /** 시험 스레드가 문항이 끝난 뒤 이만큼 넘어서 바뀌었으면 일반 사용과 섞였을 수 있다(끝난 바이트를 모를 때) */
@@ -45,7 +46,7 @@ async function prefixPrints(file: CodexLogFile, endBytes: number, expectedDigest
     const parsed = await parseCopy({ ...file, path, size: endBytes }, null, options);
     return parsed.prints;
   } finally {
-    await removePath(dir, { recursive: true, force: true }).catch(() => undefined);
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 

@@ -1,8 +1,9 @@
 // 평가 결과 파일과 결과 화면을 결과 폴더(reports/)나 OS 임시 폴더에 쓰고, 결과 폴더에서 최근 20번의 점검만 남긴다. 이름의 시각은 평가 시계를 UTC로 적어 글자 차례가 시각 차례다(설계 12.3, 13.2, 19.2)
-import { lstat, mkdir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
 import { expectedRealDir, removeFiles } from "./folder.ts";
+import { rename } from "./held.ts";
 
 export const REPORTS_DIR = "reports";
 /** 결과 폴더에 남기는 점검의 수. 한 점검의 결과 화면과 평가 결과 파일을 한 번으로 센다 */

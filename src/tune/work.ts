@@ -1,7 +1,8 @@
 // 정비 작업 기록(tune/<작업 ID>.json), 잠금(tune/lock), 끊긴 작업 맞추기(설계 16.4, 16.5의 3.1, 「6단계 2부 계획 전 결정」 6·7·9번)
-import { chmod, mkdir, open, readdir, readFile, rename, rm, unlink } from "node:fs/promises";
+import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { ToolId } from "../adapters/types.ts";
+import { open, readdir, readFile, rename, rm, unlink } from "../state/held.ts";
 import { fingerprintOf, readTarget, type Slot, type TargetRead, type TuneItem, type TuneKey } from "./items.ts";
 
 /** 확인됨(verified)과 되돌림(undone)은 확인과 되돌리기가 적는다 */

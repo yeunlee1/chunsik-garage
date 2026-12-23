@@ -3,12 +3,28 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { mkdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listCodexFiles, type StatFile } from "../../src/adapters/codex/locate.ts";
 import { collectCodexFromList, type CodexCollectOptions } from "../../src/collect/codex.ts";
 import { attachThread, codexExclusion, finishOrigin, insideWorkspace, readOrigins, registerOrigin } from "../../src/practice/origin.ts";
 import { stateDir } from "../../src/state/folder.ts";
 import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
+
+/** 떼어 둔 기록 앞부분의 폴더를 지우는 시도를 이만큼 실패시키고, 끝내 지운 폴더를 모은다 */
+const disk = vi.hoisted(() => ({ blocked: 0, removed: [] as string[] }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  const watched: typeof real.rm = async (path, options) => {
+    if (!String(path).includes("aq-codex-prefix-")) return real.rm(path, options);
+    if (disk.blocked > 0) {
+      disk.blocked--;
+      throw Object.assign(new Error("resource busy or locked"), { code: "EBUSY" });
+    }
+    await real.rm(path, options);
+    disk.removed.push(String(path));
+  };
+  return { ...real, rm: watched };
+});
 
 let root: string;
 beforeEach(async () => {
@@ -161,7 +177,10 @@ describe("수집 전 가르기", () => {
     expect(same.practice).toEqual({ excludedRecords: 1, mixedSessions: 0 });
     expect(same.summaries.map((summary) => summary.sessionId)).not.toContain(ID(7));
     await appendFile(path, `${user("general follow-up")}\n${record("r7b", 50)}\n`);
+    // 떼어 둔 앞부분(대화 내용)을 지우는 순간 잠깐 막혀도 임시 폴더에 남기지 않는다
+    disk.blocked = 2;
     const grown = await collect(exclusion);
+    expect([disk.blocked, disk.removed.length]).toEqual([0, 1]);
     expect(grown.practice.mixedSessions).toBe(0);
     const tail = grown.summaries.find((summary) => summary.sessionId === ID(7));
     expect(tail).toBeDefined();

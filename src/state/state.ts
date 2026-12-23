@@ -1,9 +1,10 @@
 // 상태 파일(state.json)을 읽고 쓴다. 이 PC에서 만든 무작위 값, 마지막 점검 시각, 설치마다의 관측 기록을 둔다. 임시 파일에 쓰고 이름을 바꾼다(설계 18.1, 19.1)
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LocalDate } from "../adapters/common/dates.ts";
 import { RULES, type RuleId } from "../core/rules.ts";
+import { readFile, rename } from "./held.ts";
 
 export const STATE_SCHEMA = 1;
 export const STATE_FILE = "state.json";
@@ -38,7 +39,8 @@ export interface StateFile {
   ignoredRules?: RuleId[];
 }
 
-export type StateLoad = { status: "missing" } | { status: "broken" } | { status: "ok"; state: StateFile };
+/** broken의 unread는 내용이 깨진 것이 아니라 지금 읽지 못한 것의 오류 코드다. 멀쩡한 파일일 수 있어 새 상태로 덮으면 안 된다 */
+export type StateLoad = { status: "missing" } | { status: "broken"; unread?: string } | { status: "ok"; state: StateFile };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const SALT = /^[0-9a-f]{64}$/;
@@ -104,7 +106,7 @@ export async function loadState(dir: string): Promise<StateLoad> {
     // 상태 폴더 자리에 파일이 있으면(ENOTDIR) 그 안에 상태 파일이 있을 수 없다. 깨진 것이 아니라 없는 것이다
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return { status: "missing" };
-    return { status: "broken" };
+    return { status: "broken", unread: code ?? "unknown" };
   }
   try {
     const state = reviveState(JSON.parse(text));

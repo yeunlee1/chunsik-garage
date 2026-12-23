@@ -1,10 +1,11 @@
 // aq badge. 이력에서 AQ가 있는 가장 최근 점검으로 README·프로필에 붙일 배지 그림을 상태 폴더에 만들고, 붙일 한 줄을 준다. 바깥을 부르지 않는다(설계 「0.2.0에서 정한 것」)
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fill } from "../core/copy/format.ts";
 import type { Lang } from "../core/copy/lang.ts";
 import { gradeOf, type Grade } from "../core/score.ts";
 import { badgeSvg } from "../report/badge.ts";
+import { rename } from "../state/held.ts";
 import { recentAq, type HistoryPoint } from "../state/history.ts";
 
 export const BADGE_FILE = "badge.svg";

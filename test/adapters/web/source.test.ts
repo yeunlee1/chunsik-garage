@@ -2,9 +2,23 @@
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExportError, exportFolderFiles, readExport } from "../../../src/adapters/web/source.ts";
 import { makeZip } from "../../helpers/zip-writer.ts";
+
+/** 풀어 둔 안쪽 zip의 폴더를 지우는 시도를 이만큼 실패시킨다(방금 쓴 파일을 백신이 보는 동안처럼) */
+const disk = vi.hoisted(() => ({ blocked: 0 }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  const watched: typeof real.rm = async (path, options) => {
+    if (disk.blocked > 0 && !String(path).includes("aq-web-source-")) {
+      disk.blocked--;
+      throw Object.assign(new Error("resource busy or locked"), { code: "EBUSY" });
+    }
+    return real.rm(path, options);
+  };
+  return { ...real, rm: watched };
+});
 
 let root: string;
 
@@ -84,7 +98,10 @@ describe("readExport", () => {
       ]),
     );
     const before = (await readdir(tmpdir())).filter((name) => name.startsWith("aq-web-")).length;
+    // 푼 파일을 지우는 순간 다른 프로그램이 잠깐 쥐고 있어도 대화를 읽고, 대화가 든 임시 파일을 남기지 않는다
+    disk.blocked = 2;
     const result = await read(path);
+    expect(disk.blocked).toBe(0);
     expect(result.files).toEqual(["Conversations__part-001.zip/conversations-000.json", "Conversations__part-002.zip/conversations-001.json"]);
     expect(result.summaries).toHaveLength(2);
     expect((await readdir(tmpdir())).filter((name) => name.startsWith("aq-web-")).length).toBe(before);

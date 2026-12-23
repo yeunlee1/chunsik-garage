@@ -1,8 +1,9 @@
 // 점수 이력(history.jsonl)에 점검마다 한 줄(시각, AQ, 기준 점수, 빠진 기준, 규칙 버전)을 더하고 줄 수를 센다. 결과 화면의 회차와 이력 그래프가 읽는다(설계 12.3, 13.1, 18.1)
-import { appendFile, mkdir, open, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Axis } from "../core/rules.ts";
 import { AXES, type AxisScore, type Overall } from "../core/scoreboard.ts";
+import { appendFile, open, readFile } from "./held.ts";
 
 export const HISTORY_FILE = "history.jsonl";
 

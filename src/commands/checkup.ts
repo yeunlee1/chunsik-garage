@@ -153,7 +153,7 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
   // 2교시 귀속 불명: 시험분이 섞였을 수 있는 AQ·기준 점수·발견은 못 잰 것으로 두고(저장하지 않는 점검도), 사용 기록 요약에서 Codex를 뺀다. 셋팅 알림은 그대로 둔다
   const attributionUnknown = gathered.practice.attribution === "unknown";
   const evaluation = attributionUnknown ? holdForPractice(evaluated) : evaluated;
-  const assembled = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken, webExportsBroken: webExports.status === "broken" }, ignored: opened.broken ? [] : (opened.state.ignoredRules ?? []) });
+  const assembled = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken && opened.unread === undefined, webExportsBroken: webExports.status === "broken" }, ignored: opened.broken ? [] : (opened.state.ignoredRules ?? []) });
   const result: CheckupResult = attributionUnknown ? { ...assembled, usage: heldUsage(gathered.input, gathered.tools, gathered.practice) } : assembled;
   const stamp = resultStamp(options.clock.nowMs);
 
@@ -167,6 +167,8 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
     try {
       resultPath = await writeResult(options.stateDir, stamp, result);
       step = "state";
+      // 지금 읽지 못한 상태 파일을 새 상태로 덮으면 관측 기록, 알림 설정, 그대로 두기로 한 항목을 잃는다
+      if (opened.unread !== undefined) throw Object.assign(new Error("state file unread"), { code: opened.unread });
       const next = nextState(opened.state, gathered.facts, evaluation.windows.today, new Date(options.clock.nowMs).toISOString());
       await saveState(options.stateDir, await withLatestNotify(next, options.stateDir, options.env, options.homedir));
       step = "history";

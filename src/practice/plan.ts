@@ -1,7 +1,6 @@
 // 2교시 로컬 계획: 로컬 파일만 읽어 실행 파일·셸이 보태는 인수·설정·권한 요약과 예상 부담을 만들고 계획 번호를 준다(자식·통신·모델 기동 0건)
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
@@ -10,6 +9,7 @@ import { codexHome } from "../adapters/codex/locate.ts";
 import { claudeJsonPath } from "../scan/claude-json.ts";
 import { isTable, parseCodexConfig, type TomlTable } from "../scan/codex-config.ts";
 import { safetyOf } from "../scan/codex-settings.ts";
+import { HELD_WAIT_MS, lstat, readdir, readFile, realpath, stat, waitingUpTo, whenFree } from "../state/held.ts";
 import { BUDGETS } from "./process.ts";
 import { createPlan, type PracticeClock } from "./state.ts";
 import { EXAM_RULES_VERSION, LEGACY_EXAM_RULES_VERSION, SUITE_VERSION, type CostCap, type PlanConditions, type PlanRecord, type PracticeLang, type PracticeTool } from "./types.ts";
@@ -69,13 +69,15 @@ export interface LocalFacts {
 const sha = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
 
 async function hashFile(path: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const hash = createHash("sha256");
-    const stream = createReadStream(path);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("error", () => resolve(null));
-    stream.on("end", () => resolve(hash.digest("hex")));
-  });
+  const read = (): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const hash = createHash("sha256");
+      const stream = createReadStream(path);
+      stream.on("data", (chunk) => hash.update(chunk));
+      stream.on("error", reject);
+      stream.on("end", () => resolve(hash.digest("hex")));
+    });
+  return whenFree(read).catch(() => null);
 }
 
 async function isFile(path: string): Promise<boolean> {
@@ -606,8 +608,12 @@ async function readClaudeFacts(environment: PlanEnvironment): Promise<LocalFacts
 }
 
 /** 로컬 파일만 읽는다. 자식 실행·통신·앱 서버·모델·훅·MCP 기동은 하지 않는다 */
-export async function readLocalFacts(environment: PlanEnvironment, tool: PracticeTool = "codex"): Promise<LocalFacts> {
-  if (tool === "claude-code") return readClaudeFacts(environment);
+export function readLocalFacts(environment: PlanEnvironment, tool: PracticeTool = "codex"): Promise<LocalFacts> {
+  // 사용자의 설정에는 늘 읽지 못하는 파일이 있을 수 있다. 뒤에서 도는 감독자도 문항마다 오래 멈추지 않게 짧게만 기다린다
+  return waitingUpTo(HELD_WAIT_MS, () => (tool === "claude-code" ? readClaudeFacts(environment) : readCodexFacts(environment)));
+}
+
+async function readCodexFacts(environment: PlanEnvironment): Promise<LocalFacts> {
   // 홈이나 Codex 홈이 네트워크 공유면 읽지 않는다(원격 파일 접근이 된다)
   if (isRemotePath(environment.homedir) || isRemotePath(codexHome(environment.env, environment.homedir))) {
     return {

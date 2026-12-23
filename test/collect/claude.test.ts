@@ -194,10 +194,14 @@ describe("collectClaude", () => {
     await copy("split-marker", "표식 aq-exam-bbb 과제", "skill-split-marker", wsB, { text: "표식 aq-exam-aaa" });
     // 첫 안내 뒤가 표식 탐색 한도(8MiB)보다 길어 둘째 입력의 다른 표식을 보지 못한다
     await copy("cut-off", "표식 aq-exam-aaa 과제", "skill-cut-off", wsA, { text: "표식 aq-exam-bbb", padding: 85 });
+    // 문항 폴더의 긴 사본인데 앞부분에서 본 첫 입력에는 표식이 없고, 다른 문항의 표식은 한도 뒤에 있다
+    await copy("cut-off-plain", "과제", "skill-cut-off-plain", wsA, { text: "표식 aq-exam-bbb", padding: 85 });
+    // 폴더가 적히지 않은 긴 사본도 한도 뒤의 다른 표식을 보지 못해 첫 표식만으로 문항을 정하지 않는다
+    await copy("cut-off-marker", "표식 aq-exam-aaa 과제", "skill-cut-off-marker", null, { text: "표식 aq-exam-bbb", padding: 85 });
     await session("ordinary", "ordinary", sampleLines("ordinary"));
     const result = await collectClaude({ ...options(), practice: await readOrigins(stateDir) });
     expect(result.summaries.map((value) => value.sessionId)).toEqual(["ordinary"]);
-    expect(result.practice).toEqual({ excluded: 7, uncertain: false, examSkills: { [`${first}/ledger/1`]: ["skill-by-folder"], [`${first}/queue/1`]: ["skill-by-marker"] } });
+    expect(result.practice).toEqual({ excluded: 9, uncertain: false, examSkills: { [`${first}/ledger/1`]: ["skill-by-folder"], [`${first}/queue/1`]: ["skill-by-marker"] } });
   });
 
   it("종료 지문이 없는 시험 기록과 하위 세션은 끝난 시각 뒤에 바뀌었을 때만 귀속 불명이다", async () => {

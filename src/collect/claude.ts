@@ -72,13 +72,19 @@ const REGISTER_MARGIN_MS = 60_000;
 /** 첫 안내 표식을 찾으려고 기록 앞에서부터 읽는 크기 한도 */
 const MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
 
+/** 첫 사람 입력 셋에서 찾은 표식. complete가 거짓이면 셋을 다 보기 전에 한도에 닿은 것이라 뒤쪽 입력에 다른 표식이 있는지 모른다 */
+interface MarkerScan {
+  markers: string[];
+  complete: boolean;
+}
+
 /**
- * 기록 앞쪽의 사람 입력(세 개까지)에 첫 안내 표식이 있는지. 도구 결과나 어시스턴트 출력에 인용된 것은 보지 않는다.
- * 앞에서부터 한도만큼만 읽는다. 사람 입력 세 개를 보기 전에 한도에 닿았거나 읽지 못하면 가를 수 없어 unknown이다
+ * 기록 앞쪽의 사람 입력(세 개까지)에 든 첫 안내 표식을 모두 낸다. 도구 결과나 어시스턴트 출력에 인용된 것은 보지 않는다.
+ * 앞에서부터 한도만큼만 읽는다. 시험의 첫 안내는 그 세션의 첫 사람 입력이라, 하나라도 보았는데 표식이 없으면 시험 기록이 아니다
+ * (하위 세션처럼 사람 입력이 셋보다 적은 긴 대화가 흔하다). 하나도 보지 못한 채 한도에 닿았거나 읽지 못하면 가를 수 없어 unknown이다
  */
-/** 첫 사람 입력 세 줄 안에 표식이 있으면 찾은 표식을 낸다 */
-async function hasMarker(path: string, size: number, markers: readonly string[]): Promise<{ markers: string[]; complete: boolean } | "no" | "unknown"> {
-  if (markers.length === 0) return "no";
+async function findMarkers(path: string, size: number, markers: readonly string[]): Promise<MarkerScan | "unknown"> {
+  if (markers.length === 0) return { markers: [], complete: true };
   let text: string;
   let whole: boolean;
   try {
@@ -123,10 +129,8 @@ async function hasMarker(path: string, size: number, markers: readonly string[])
     for (const marker of markers) if (texts.some((value) => value.includes(marker))) found.add(marker);
     if (++seen >= 3) break;
   }
-  // 앞부분만 읽어 첫 사람 입력 셋을 다 보지 못했으면, 표식을 찾았어도 뒤쪽 입력에 다른 표식이 있는지 모른다
-  const complete = whole || seen >= 3;
-  if (found.size > 0) return { markers: [...found], complete };
-  return complete ? "no" : "unknown";
+  if (!whole && seen === 0) return "unknown";
+  return { markers: [...found], complete: whole || seen >= 3 };
 }
 
 /** 요약에서 사용 신호(스킬 도구 호출·귀속·사람이 친 슬래시 명령·주입)가 있었던 스킬 이름. core의 usedSkillNames와 같은 신호다 */
@@ -241,7 +245,7 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
   const markedEntries = (found: readonly string[]): OriginEntry[] => found.flatMap((marker) => withMarker.get(marker) ?? []);
   const earliest = Math.min(...since.values());
   let copied = 0;
-  // 시험 등록 뒤에 바뀌었는데 표식을 가를 수 없던 기록(앞부분이 너무 크거나 읽지 못함). 평소 사용으로 세되 귀속 불명이다
+  // 시험 등록 뒤에 바뀌었는데 첫 안내를 볼 수 없던 기록(앞부분에 사람 입력이 하나도 없거나 읽지 못함). 평소 사용으로 세되 귀속 불명이다
   let undecided = 0;
   const recent = (file: LogFile): boolean => file.mtimeMs >= earliest - REGISTER_MARGIN_MS;
   const byContent = async (summary: SessionSummary, file: LogFile): Promise<boolean> => {
@@ -253,18 +257,18 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
       if (names.length > 0) {
         // 폴더로 가른 사본도 첫 안내의 표식이 다른 문항을 가리키면(다른 시험 기록을 이 폴더에서 이어 쓴 것 같은) 어느 문항의 사용인지 정할 수 없다.
         // 표식을 다 확인하지 못했으면 근거로 쓰지 않는다
-        const found = await hasMarker(file.path, file.size, markers);
-        if (found === "no" || (found !== "unknown" && found.complete)) noteSkills([...(withWorkspace.get(root) ?? []), ...(found === "no" ? [] : markedEntries(found.markers))], names);
+        const found = await findMarkers(file.path, file.size, markers);
+        if (found !== "unknown" && found.complete) noteSkills([...(withWorkspace.get(root) ?? []), ...markedEntries(found.markers)], names);
       }
       return exam;
     }
     if (summary.cwd !== null && !recent(file)) return false;
-    const found = await hasMarker(file.path, file.size, markers);
+    const found = await findMarkers(file.path, file.size, markers);
     if (found === "unknown") {
       if (recent(file)) undecided++;
       return false;
     }
-    if (found === "no") return false;
+    if (found.markers.length === 0) return false;
     // 다른 폴더가 적혀 있어도 시험 등록 뒤에 바뀐 기록에 첫 안내 표식이 남았으면 시험 기록의 사본이거나 재개한 것이다. 빼되, 일반 사용과 섞였을 수 있어 귀속 불명이다
     if (summary.cwd !== null) copied++;
     if (found.complete) noteSkills(markedEntries(found.markers), signaledSkills(summary));

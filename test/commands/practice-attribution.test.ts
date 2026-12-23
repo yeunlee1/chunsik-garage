@@ -224,6 +224,26 @@ describe("1교시 점검과 2교시 시험 기록", () => {
     }
   }, 60_000);
 
+  it("사람 입력이 셋보다 적은 긴 일반 기록(하위 세션 포함)은 앞부분에서 본 입력에 표식이 없으면 평소 사용이고, 그 점검의 점수를 보류하지 않는다", async () => {
+    const exam = await generalHome("exam");
+    const ws = join(root, "tmp", "aq-practice-claude-ledger");
+    await registerOrigin(stateDirOf(exam), EXAM, { item: "ledger", workspace: ws, marker: "표식", registeredAt: T }, "claude-code", "c-done");
+    await claudeExamLog(exam, "c-done", ws);
+    const work = join(root, "work");
+    const dir = join(exam, ".claude", "projects", "-work");
+    await mkdir(join(dir, "s-long", "subagents"), { recursive: true });
+    for (const [id, path] of [["long", join(dir, "s-long.jsonl")], ["long-sub", join(dir, "s-long", "subagents", "agent-1.jsonl")]] as const) {
+      // 사람 입력 하나 뒤로 도구 결과가 표식 검사 한도보다 길게 이어진 대화
+      const head = [user({ at: T, content: "고쳐 줘", origin: "human", extra: { cwd: work } }), assistant({ id, at: T, cwd: work, usage: { input: 10, cacheRead: 80, cacheWrite: 10, output: 5 } })];
+      const results = Array.from({ length: 9 }, (_, i) => user({ at: T, content: [{ type: "tool_result", tool_use_id: `${id}-${i}`, content: "x".repeat(1024 * 1024) }], extra: { cwd: work } }));
+      await writeFile(path, [...head, ...results].join("\n") + "\n");
+      await utimes(path, FILE_TIME / 1000, FILE_TIME / 1000);
+    }
+    const gathered = await gatherCheckupInput(inputOptions(exam));
+    expect(gathered.practice).toEqual({ attribution: "clean", excludedRecords: 1, mixedSessions: 0, brokenOrigins: 0 });
+    expect((await runCheckup(options(exam))).run.saved).toBe(true);
+  }, 60_000);
+
   it("Claude 전역 집계의 마지막 사용 시각이 Claude 시험 문항이 돈 구간에 들면 그 점검은 저장하지 않고, 구간 밖이면 정상이다", async () => {
     const exam = await generalHome("exam");
     const state = stateDirOf(exam);

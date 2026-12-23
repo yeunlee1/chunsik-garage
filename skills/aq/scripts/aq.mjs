@@ -11287,8 +11287,8 @@ function unreadableCount(read) {
 var MIXED_MARGIN_MS = 1e4;
 var REGISTER_MARGIN_MS = 6e4;
 var MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
-async function hasMarker(path, size, markers) {
-  if (markers.length === 0) return "no";
+async function findMarkers(path, size, markers) {
+  if (markers.length === 0) return { markers: [], complete: true };
   let text;
   let whole;
   try {
@@ -11325,9 +11325,8 @@ async function hasMarker(path, size, markers) {
     for (const marker2 of markers) if (texts.some((value) => value.includes(marker2))) found.add(marker2);
     if (++seen >= 3) break;
   }
-  const complete = whole || seen >= 3;
-  if (found.size > 0) return { markers: [...found], complete };
-  return complete ? "no" : "unknown";
+  if (!whole && seen === 0) return "unknown";
+  return { markers: [...found], complete: whole || seen >= 3 };
 }
 function signaledSkills(summary) {
   return Object.values(summary.days).flatMap(
@@ -11431,18 +11430,18 @@ async function collectClaude(options) {
       const exam = at === void 0 || file.mtimeMs >= at - REGISTER_MARGIN_MS;
       const names2 = exam ? signaledSkills(summary) : [];
       if (names2.length > 0) {
-        const found2 = await hasMarker(file.path, file.size, markers);
-        if (found2 === "no" || found2 !== "unknown" && found2.complete) noteSkills([...withWorkspace.get(root) ?? [], ...found2 === "no" ? [] : markedEntries(found2.markers)], names2);
+        const found2 = await findMarkers(file.path, file.size, markers);
+        if (found2 !== "unknown" && found2.complete) noteSkills([...withWorkspace.get(root) ?? [], ...markedEntries(found2.markers)], names2);
       }
       return exam;
     }
     if (summary.cwd !== null && !recent(file)) return false;
-    const found = await hasMarker(file.path, file.size, markers);
+    const found = await findMarkers(file.path, file.size, markers);
     if (found === "unknown") {
       if (recent(file)) undecided++;
       return false;
     }
-    if (found === "no") return false;
+    if (found.markers.length === 0) return false;
     if (summary.cwd !== null) copied++;
     if (found.complete) noteSkills(markedEntries(found.markers), signaledSkills(summary));
     return true;
@@ -11945,7 +11944,7 @@ async function boundaryOf(copies, endBytes, digest) {
   }
   return { kind: "same" };
 }
-async function hasMarker2(path, size, markers) {
+async function hasMarker(path, size, markers) {
   if (markers.length === 0 || size === null || size > MARKER_SCAN_LIMIT2) return false;
   let text;
   try {
@@ -12104,7 +12103,7 @@ async function collectCodexFromList(home, list, options) {
         if (since === void 0 || madeAt === null || madeAt >= since - REGISTER_MARGIN_MS2) examByContent.add(group);
         continue;
       }
-      if (result.summary.cwd === null && await hasMarker2(result.file.path, result.file.size, exclude.markers ?? [])) examByContent.add(group);
+      if (result.summary.cwd === null && await hasMarker(result.file.path, result.file.size, exclude.markers ?? [])) examByContent.add(group);
     }
   }
   const examReads = firstPass.filter(({ group }) => examByContent.has(group)).map(({ result }) => result);

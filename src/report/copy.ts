@@ -51,6 +51,7 @@ export const REPORT_COPY = {
   places: { en: "Where", ko: "고칠 곳" },
   missingProjects: { en: "Projects below the instruction target", ko: "전용 지침이 부족한 프로젝트" },
   missingDays: { en: "{n} {n:day|days}", ko: "{n}일" },
+  missingDaysTools: { en: "{tools}, {n} {n:day|days}", ko: "{tools} {n}일" },
   missingRest: { en: "and {n} more {n:project|projects} used for only a day or two", ko: "그 밖에 하루 이틀 쓴 프로젝트 {n}개" },
   failedServers: { en: "Servers that failed to connect", ko: "연결에 실패한 서버" },
   nextTitle: { en: "How to reach grade {grade}", ko: "{grade}등급으로 가는 셋팅 방법" },

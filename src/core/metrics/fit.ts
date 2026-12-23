@@ -1,4 +1,5 @@
 // 셋팅으로 재는 상황 적합 규칙 넷을 잰다. 도구를 합치는 F3, F4, F6과 도구별 규칙 F5(순수 함수, 설계 11.3 「상황 적합」, 11.4 「규칙마다의 이유」)
+import type { LocalDate } from "../../adapters/common/dates.ts";
 import type { ToolId } from "../../adapters/types.ts";
 import type { InstructionSet } from "../../scan/instructions.ts";
 import type { ProjectFact } from "../../scan/types.ts";
@@ -50,7 +51,7 @@ export interface MissingInstructions {
   normRoot: string;
   /** 프로젝트 폴더의 이름(ProjectFact.name) */
   name: string;
-  tools: string[];
+  tools: ToolId[];
   /** 그 도구들로 일한 서로 다른 날 수. 같은 프로젝트라도 지침이 충분한 도구로 일한 날은 넣지 않는다 */
   days: number;
 }
@@ -100,9 +101,9 @@ function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Me
     if (project.kind !== "git" && !treatedAsProject(project) && ![...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)) continue;
     // 같은 프로젝트에서 다른 도구를 하루 썼다고 모든 날을 그 도구 기준으로 재지 않는다.
     // 도구마다 실제 작업일 수로 가중하고, 읽지 못해 판단할 수 없는 도구의 날은 뺀다.
-    const without: string[] = [];
+    const without: ToolId[] = [];
     let measured = false;
-    for (const [tool, dates] of Object.entries(use.days)) {
+    for (const [tool, dates] of Object.entries(use.days) as [ToolId, readonly LocalDate[]][]) {
       const set = byId.get(tool)?.get(project.normRoot)?.instructions;
       const share = set ? Math.min(1, projectBytes(set) / MIN_GLOBAL_INSTRUCTION_BYTES) : 0;
       if (share < 1 && set && instructionsUnread(set)) continue;

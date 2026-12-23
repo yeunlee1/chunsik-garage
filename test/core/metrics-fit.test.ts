@@ -126,7 +126,7 @@ describe("F3 일한 프로젝트에 지침이 있다", () => {
     expect(merged(claude, codex).missingInstructions.map((m) => [m.name, m.tools, m.days])).toEqual([["z-main", ["claude-code", "codex"], 9], ["both", ["codex"], 2], ["a-once", ["claude-code"], 1]]);
   });
   it("이름은 사흘 이상 일한 것만 들고 나머지는 수로 알린다. 사흘 이상이 없으면 많이 쓴 셋을 들고, 만점이면 짧게 쓴 것은 알리지 않는다", () => {
-    const lacking = (...days: number[]) => days.map((n, index) => ({ normRoot: `/w/${index}`, name: `p${index}`, tools: ["claude-code"], days: n }));
+    const lacking = (...days: number[]) => days.map((n, index) => ({ normRoot: `/w/${index}`, name: `p${index}`, tools: ["claude-code" as const], days: n }));
     const names = (missing: ReturnType<typeof lacking>, score: number | null) => {
       const { named, rest } = projectsToName(missing, score);
       return [named.map((p) => p.name), rest];

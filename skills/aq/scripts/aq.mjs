@@ -1005,6 +1005,7 @@ function s1(tools2) {
   if (known6 === 0 && tools2.length > 0) return unmeasured("unreadable", evidence);
   return countGate(true, known6, 1, evidence) ?? scored(responseShare(tools2, presence2.map((state) => state === "unknown" ? null : state === "present")), evidence);
 }
+var withoutGlobalInstructions = (tools2) => tools2.filter((tool) => globalInstructionPresence(tool.setup.globalInstructions) === "absent").map((tool) => tool.tool);
 function s2(tools2, safeguards) {
   const readable = safeguards.filter((safeguard) => safeguard.permissionChecks !== null);
   const unreadTools = safeguards.length - readable.length;
@@ -1049,7 +1050,7 @@ function mergedSetupRules(tools2) {
   const safeguards = tools2.map(safeguardOf);
   const setupProblems = countedProblems(tools2);
   const S3 = tools2.length === 0 ? unmeasured("no_data", { danglingLinks: 0, noFrontmatter: 0, problems: 0, unparsable: 0 }) : s3(setupProblems);
-  return { S1: s1(tools2), S2: s2(tools2, safeguards), S3, safeguards, setupProblems };
+  return { S1: s1(tools2), S2: s2(tools2, safeguards), S3, missingGlobal: withoutGlobalInstructions(tools2), safeguards, setupProblems };
 }
 function setupToolRules(tool) {
   return { S5: s5(tool) };
@@ -1700,7 +1701,7 @@ function evaluate(input) {
   });
   const web = scored2.filter((tool) => tool.input.setup === null).map(({ input: tool, totals: totals2 }) => ({ tool: tool.tool, responses: totals2.responses, rules: webToolRules({ tool: tool.tool, totals: totals2, coverage: tool.coverage }), candidates: [] }));
   const usages = scored2.map(({ input: tool, totals: totals2 }) => ({ tool: tool.tool, totals: totals2, coverage: tool.coverage }));
-  const { S1, S2, S3, safeguards, setupProblems } = mergedSetupRules(setups);
+  const { S1, S2, S3, missingGlobal, safeguards, setupProblems } = mergedSetupRules(setups);
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage2, input.projects);
   const use = customUse(withSetup.map((tool, index) => ({ setup: setups[index], summaries: tool.input.summaries })), windows, input.self, lookup);
   const useComplete = withSetup.every((tool, index) => useObservationComplete(setups[index], tool.input));
@@ -1737,6 +1738,7 @@ function evaluate(input) {
     axes: board.axes,
     findings: board.findings,
     candidates: judged.flatMap((tool) => tool.candidates),
+    missingGlobal,
     safeguards,
     missingInstructions,
     worstOverlap,
@@ -1976,7 +1978,11 @@ var EFFICIENCY_COPY = {
       why: "Instructions load at the start of every session and take room in the context window for the whole session. Lighter instructions leave that much more room for the work.",
       fix: "Trim always-loaded instructions",
       problem: "Instructions loaded in a main session come to {value} at the median.",
-      prescription: "Move instructions you do not need every time into .claude/rules/ files with paths frontmatter, so they load when Claude works on matching files. Importing a file with @ from an always-loaded CLAUDE.md does not make it load on demand.",
+      prescription: "Keep only what every session needs in the instructions that always load, and move the rest to files that load only where they are needed.",
+      prescriptionByTool: {
+        "claude-code": "In Claude Code, move instructions you do not need every time into .claude/rules/ files with paths frontmatter, so they load when Claude works on matching files. Importing a file with @ from an always-loaded CLAUDE.md does not make it load on demand.",
+        codex: "In Codex, move instructions that only one folder needs into an AGENTS.md in that folder. Codex loads the ones from the project root down to the folder you start it in."
+      },
       method: "Median size of the instructions loaded in main sessions. One token is estimated per 4 ASCII characters and per other character, such as Korean. Sessions whose instruction size was not left in the records are not in the sample.",
       evidence: "Sessions in the sample {sampledSessions} \xB7 sessions whose instruction size was not recorded {skippedSessions}",
       unit: "{value:token|tokens} (est.)",
@@ -1993,7 +1999,11 @@ var EFFICIENCY_COPY = {
       why: "\uC9C0\uCE68\uC740 \uC138\uC158\uB9C8\uB2E4 \uCC98\uC74C\uC5D0 \uC2E4\uB824 \uC138\uC158 \uB0B4\uB0B4 \uB300\uD654 \uCC3D\uC758 \uC790\uB9AC\uB97C \uCC28\uC9C0\uD569\uB2C8\uB2E4. \uC9C0\uCE68\uC774 \uAC00\uBCBC\uC6B0\uBA74 \uC77C\uC5D0 \uC4F8 \uC790\uB9AC\uAC00 \uADF8\uB9CC\uD07C \uB0A8\uC2B5\uB2C8\uB2E4.",
       fix: "\uB9E4\uBC88 \uC2E4\uB9AC\uB294 \uC9C0\uCE68 \uC904\uC774\uAE30",
       problem: "\uC8FC \uC138\uC158\uC5D0 \uC2E4\uB9B0 \uC9C0\uCE68\uC774 \uAC00\uC6B4\uB370 \uAC12\uC73C\uB85C {value}\uC785\uB2C8\uB2E4.",
-      prescription: "\uB298 \uD544\uC694\uD558\uC9C0\uB294 \uC54A\uC740 \uC9C0\uCE68\uC740 .claude/rules/ \uC544\uB798\uC758 \uADDC\uCE59 \uD30C\uC77C\uB85C \uC62E\uAE30\uACE0 \uBA38\uB9AC\uB9D0\uC758 paths\uB85C \uD574\uB2F9 \uD30C\uC77C\uC744 \uB2E4\uB8F0 \uB54C \uC2E4\uB9AC\uAC8C \uD558\uC138\uC694. \uB9E4\uBC88 \uC2E4\uB9AC\uB294 CLAUDE.md\uC5D0\uC11C @\uB85C \uAC00\uC838\uC624\uB294 \uAC83\uB9CC\uC73C\uB85C\uB294 \uD544\uC694\uD560 \uB54C \uC2E4\uB9AC\uB294 \uADDC\uCE59\uC774 \uB418\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      prescription: "\uB9E4\uBC88 \uC2E4\uB9AC\uB294 \uC9C0\uCE68\uC5D0\uB294 \uC5B4\uB290 \uC138\uC158\uC5D0\uB098 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uACE0, \uB098\uBA38\uC9C0\uB294 \uD544\uC694\uD55C \uACF3\uC5D0\uC11C\uB9CC \uC2E4\uB9AC\uB294 \uD30C\uC77C\uB85C \uC62E\uAE30\uC138\uC694.",
+      prescriptionByTool: {
+        "claude-code": "Claude Code\uC5D0\uC11C\uB294 \uB298 \uD544\uC694\uD558\uC9C0\uB294 \uC54A\uC740 \uC9C0\uCE68\uC744 .claude/rules/ \uC544\uB798\uC758 \uADDC\uCE59 \uD30C\uC77C\uB85C \uC62E\uAE30\uACE0 \uBA38\uB9AC\uB9D0\uC758 paths\uB85C \uD574\uB2F9 \uD30C\uC77C\uC744 \uB2E4\uB8F0 \uB54C \uC2E4\uB9AC\uAC8C \uD558\uC138\uC694. \uB9E4\uBC88 \uC2E4\uB9AC\uB294 CLAUDE.md\uC5D0\uC11C @\uB85C \uAC00\uC838\uC624\uB294 \uAC83\uB9CC\uC73C\uB85C\uB294 \uD544\uC694\uD560 \uB54C \uC2E4\uB9AC\uB294 \uADDC\uCE59\uC774 \uB418\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+        codex: "Codex\uC5D0\uC11C\uB294 \uD55C \uD3F4\uB354\uC5D0\uC11C\uB9CC \uD544\uC694\uD55C \uC9C0\uCE68\uC744 \uADF8 \uD3F4\uB354\uC758 AGENTS.md\uB85C \uC62E\uAE30\uC138\uC694. Codex\uB294 \uD504\uB85C\uC81D\uD2B8 \uBFCC\uB9AC\uBD80\uD130 Codex\uB97C \uC5F0 \uD3F4\uB354\uAE4C\uC9C0\uC758 \uAC83\uC744 \uC2E3\uC2B5\uB2C8\uB2E4."
+      },
       method: "\uC8FC \uC138\uC158\uC5D0 \uC2E4\uB9B0 \uC9C0\uCE68\uC758 \uC5B4\uB9BC \uD1A0\uD070 \uC218\uC758 \uAC00\uC6B4\uB370 \uAC12\uC785\uB2C8\uB2E4. ASCII \uAE00\uC790\uB294 4\uAE00\uC790\uB97C, \uD55C\uAE00 \uAC19\uC740 \uADF8 \uBC16\uC758 \uAE00\uC790\uB294 1\uAE00\uC790\uB97C 1\uD1A0\uD070\uC73C\uB85C \uC5B4\uB9BC\uD569\uB2C8\uB2E4. \uC9C0\uCE68 \uD06C\uAE30\uAC00 \uAE30\uB85D\uC5D0 \uB0A8\uC9C0 \uC54A\uC740 \uC138\uC158\uC740 \uD45C\uBCF8\uC5D0\uC11C \uBE8D\uB2C8\uB2E4.",
       evidence: "\uD45C\uBCF8\uC5D0 \uB123\uC740 \uC138\uC158 {sampledSessions} \xB7 \uC9C0\uCE68 \uD06C\uAE30\uAC00 \uAE30\uB85D\uC5D0 \uB0A8\uC9C0 \uC54A\uC740 \uC138\uC158 {skippedSessions}",
       unit: "\uD1A0\uD070(\uC5B4\uB9BC)",
@@ -2152,7 +2162,11 @@ var FIT_COPY = {
       why: "This shows how often responses use xhigh or max. It does not judge task difficulty, so it carries a low weight.",
       fix: "Lower the everyday effort",
       problem: "{value} of responses with a known effort ran at the highest levels (xhigh, max).",
-      prescription: "Set a lower everyday effort with /effort and raise it only for hard tasks.",
+      prescription: "Set a lower everyday effort and raise it only for hard tasks.",
+      prescriptionByTool: {
+        "claude-code": "In Claude Code, set a lower everyday effort with /effort and raise it only for hard tasks.",
+        codex: "In Codex, pick a lower everyday reasoning effort in /model and raise it only for hard tasks."
+      },
       method: "Share of responses with a known effort level that ran at xhigh or max. Responses with no effort recorded and unknown levels are left out.",
       evidence: "Highest effort {highEffort} \xB7 known effort {knownEffort} \xB7 effort not recorded {unknownEffort} \xB7 unknown level {unknownLevel}",
       unit: "%",
@@ -2167,7 +2181,11 @@ var FIT_COPY = {
       why: "\uC751\uB2F5\uC5D0\uC11C xhigh\uB098 max\uB97C \uC5BC\uB9C8\uB098 \uC790\uC8FC \uC37C\uB294\uC9C0 \uBD05\uB2C8\uB2E4. \uC774 \uADDC\uCE59\uC740 \uC77C\uC774 \uC5BC\uB9C8\uB098 \uC5B4\uB824\uC6E0\uB294\uC9C0 \uBAA8\uB974\uBBC0\uB85C \uBB34\uAC8C\uB97C \uB0AE\uAC8C \uB461\uB2C8\uB2E4.",
       fix: "\uD3C9\uC18C \uCD94\uB860 \uAC15\uB3C4 \uB0AE\uCD94\uAE30",
       problem: "\uAC15\uB3C4\uB97C \uC544\uB294 \uC751\uB2F5 \uAC00\uC6B4\uB370 {value}\uAC00 \uAC00\uC7A5 \uB192\uC740 \uAC15\uB3C4(xhigh, max)\uB85C \uB3CC\uC558\uC2B5\uB2C8\uB2E4.",
-      prescription: "/effort\uB85C \uD3C9\uC18C \uAC15\uB3C4\uB97C \uB0AE\uCD94\uACE0 \uC5B4\uB824\uC6B4 \uC77C\uC5D0\uC11C\uB9CC \uB192\uC774\uC138\uC694.",
+      prescription: "\uD3C9\uC18C \uCD94\uB860 \uAC15\uB3C4\uB97C \uB0AE\uCD94\uACE0 \uC5B4\uB824\uC6B4 \uC77C\uC5D0\uC11C\uB9CC \uB192\uC774\uC138\uC694.",
+      prescriptionByTool: {
+        "claude-code": "Claude Code\uC5D0\uC11C\uB294 /effort\uB85C \uD3C9\uC18C \uAC15\uB3C4\uB97C \uB0AE\uCD94\uACE0 \uC5B4\uB824\uC6B4 \uC77C\uC5D0\uC11C\uB9CC \uB192\uC774\uC138\uC694.",
+        codex: "Codex\uC5D0\uC11C\uB294 /model\uC5D0\uC11C \uD3C9\uC18C \uCD94\uB860 \uAC15\uB3C4\uB97C \uB0AE\uCD94\uACE0 \uC5B4\uB824\uC6B4 \uC77C\uC5D0\uC11C\uB9CC \uB192\uC774\uC138\uC694."
+      },
       method: "\uAC15\uB3C4\uB97C \uC544\uB294 \uC751\uB2F5 \uAC00\uC6B4\uB370 xhigh\uB098 max\uB85C \uB3C8 \uBAAB\uC785\uB2C8\uB2E4. \uAC15\uB3C4\uAC00 \uAE30\uB85D\uB418\uC9C0 \uC54A\uC740 \uC751\uB2F5\uACFC \uBAA8\uB974\uB294 \uB2E8\uACC4\uB294 \uBE8D\uB2C8\uB2E4.",
       evidence: "\uAC00\uC7A5 \uB192\uC740 \uAC15\uB3C4 {highEffort} \xB7 \uAC15\uB3C4\uB97C \uC54E {knownEffort} \xB7 \uAC15\uB3C4\uAC00 \uAE30\uB85D\uB418\uC9C0 \uC54A\uC74C {unknownEffort} \xB7 \uBAA8\uB974\uB294 \uB2E8\uACC4 {unknownLevel}",
       unit: "%",
@@ -2216,7 +2234,12 @@ var FIT_COPY = {
       why: "Project instructions give the tool a reference for how a project is built and run. This rule checks whether the projects you worked in have those instructions, and counts each project by its days of work.",
       fix: "Add instructions, starting with your most-used projects",
       problem: "Project instruction coverage is {value}, weighted by active days.",
-      prescription: "In a project you use often, run /init to create a CLAUDE.md, then keep only what that project needs.",
+      prescription: "In a project you use often, write the instruction file your tool reads, and keep only what that project needs.",
+      prescriptionByTool: {
+        "claude-code": "Open a project you use often in Claude Code, run /init to create a CLAUDE.md, then keep only what that project needs.",
+        codex: "Open a project you use often in Codex, run /init to create an AGENTS.md, then keep only what that project needs. Codex does not load instructions from a project marked untrusted.",
+        gemini: "Open a project you use often in Gemini CLI, run /init to create a GEMINI.md, then keep only what that project needs. Gemini CLI does not load instructions from a folder you do not trust."
+      },
       method: "Each project counts from day one, weighted by days worked. Count up to 200 non-whitespace bytes of project instructions. Text copied from global instructions (four or more words in a row) or repeated in another file does not count. Weight each tool by its days on that project. Omit tool-days with unreadable instructions.",
       evidence: "Projects meeting the full target {withInstructions} \xB7 projects measured {targets} \xB7 left out with unreadable instructions {unreadTargets}",
       unit: "%",
@@ -2231,7 +2254,12 @@ var FIT_COPY = {
       why: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC740 \uD504\uB85C\uC81D\uD2B8\uB97C \uC5B4\uB5BB\uAC8C \uBE4C\uB4DC\uD558\uACE0 \uC2E4\uD589\uD558\uB294\uC9C0 \uCC38\uACE0\uD560 \uB0B4\uC6A9\uC744 \uC90D\uB2C8\uB2E4. \uC774 \uD56D\uBAA9\uC740 \uC77C\uD55C \uD504\uB85C\uC81D\uD2B8\uC5D0 \uADF8\uB7F0 \uC9C0\uCE68\uC774 \uC788\uB294\uC9C0 \uBCF4\uACE0, \uC77C\uD55C \uB0A0\uC774 \uB9CE\uC740 \uD504\uB85C\uC81D\uD2B8\uB97C \uB354 \uD06C\uAC8C \uC149\uB2C8\uB2E4.",
       fix: "\uB9CE\uC774 \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uBD80\uD130 \uC9C0\uCE68 \uB450\uAE30",
       problem: "\uC791\uC5C5\uC77C \uC218\uB97C \uBC18\uC601\uD55C \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uCDA9\uC871\uB3C4\uB294 {value}\uC785\uB2C8\uB2E4.",
-      prescription: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C /init\uC73C\uB85C CLAUDE.md\uB97C \uB9CC\uB4E4\uACE0 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694.",
+      prescription: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uADF8 \uB3C4\uAD6C\uAC00 \uC77D\uB294 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uB450\uACE0 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694.",
+      prescriptionByTool: {
+        "claude-code": "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uB97C Claude Code\uB85C \uC5F4\uACE0 /init\uC73C\uB85C CLAUDE.md\uB97C \uB9CC\uB4E0 \uB4A4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694.",
+        codex: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uB97C Codex\uB85C \uC5F4\uACE0 /init\uC73C\uB85C AGENTS.md\uB97C \uB9CC\uB4E0 \uB4A4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694. \uC2E0\uB8B0\uD558\uC9C0 \uC54A\uB294\uB2E4\uACE0 \uC815\uD55C \uD504\uB85C\uC81D\uD2B8\uC758 \uC9C0\uCE68\uC740 \uC2E3\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+        gemini: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uB97C Gemini CLI\uB85C \uC5F4\uACE0 /init\uC73C\uB85C GEMINI.md\uB97C \uB9CC\uB4E0 \uB4A4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694. \uC2E0\uB8B0\uD558\uC9C0 \uC54A\uC740 \uD3F4\uB354\uC758 \uC9C0\uCE68\uC740 \uC2E3\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4."
+      },
       method: "\uCCAB\uB0A0\uBD80\uD130 \uD504\uB85C\uC81D\uD2B8\uB9C8\uB2E4 \uC77C\uD55C \uB0A0 \uC218\uB85C \uAC00\uC911\uD569\uB2C8\uB2E4. \uACF5\uBC31\uC744 \uBE80 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 200\uBC14\uC774\uD2B8\uAE4C\uC9C0 \uBD84\uB7C9\uC5D0 \uBE44\uB840\uD574 \uBC18\uC601\uD569\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68\uACFC \uB124 \uB0B1\uB9D0 \uC774\uC0C1 \uC774\uC5B4\uC11C \uAC19\uC740 \uACF3\uACFC \uB2E4\uB978 \uD30C\uC77C\uC5D0 \uB418\uD480\uC774\uD55C \uACF3\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD55C \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC5EC\uB7EC \uB3C4\uAD6C\uB97C \uC37C\uB2E4\uBA74 \uB3C4\uAD6C\uB9C8\uB2E4 \uC791\uC5C5\uC77C \uC218\uB97C \uC149\uB2C8\uB2E4. \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uD310\uB2E8\uD560 \uC218 \uC5C6\uB294 \uB3C4\uAD6C\uC758 \uC791\uC5C5\uC77C\uC740 \uBE8D\uB2C8\uB2E4.",
       evidence: "\uC9C0\uCE68 \uAE30\uC900\uC744 \uCC44\uC6B4 \uD504\uB85C\uC81D\uD2B8 {withInstructions} \xB7 \uCE21\uC815\uD55C \uD504\uB85C\uC81D\uD2B8 {targets} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uD504\uB85C\uC81D\uD2B8 {unreadTargets}",
       unit: "%",
@@ -2464,7 +2492,12 @@ var SETUP_COPY = {
       why: "Global instructions load in every session, in every project. Writing your working style and rules there once means you do not repeat them in each project.",
       fix: "Write global instructions",
       problem: "Tools with global instructions account for {value} of measured responses.",
-      prescription: "For Claude Code, write at least 200 bytes in CLAUDE.md in its config folder (~/.claude by default). A few lines on how you work and what to avoid are enough.",
+      prescription: "In each tool without global instructions, write how you work and what to avoid in the instruction file it loads everywhere, 200 bytes or more.",
+      prescriptionByTool: {
+        "claude-code": "For Claude Code, write how you work and what to avoid in CLAUDE.md in its config folder (~/.claude by default), 200 bytes or more.",
+        codex: "For Codex, write how you work and what to avoid in AGENTS.md in its config folder (~/.codex by default), 200 bytes or more. If AGENTS.override.md in that folder has text, Codex loads only that file.",
+        gemini: "For Gemini CLI, write how you work and what to avoid in GEMINI.md in its config folder (~/.gemini by default), 200 bytes or more."
+      },
       method: "Share of responses from tools with global instructions (200 bytes or more of instruction text, not counting blank space or text repeated in another file). A tool whose instructions could not be read, with less than that confirmed, is left out.",
       evidence: "Tools with global instructions {withInstructions} \xB7 tools measured {tools} \xB7 tools left out with unreadable instructions {unreadTools}",
       unit: "%",
@@ -2476,7 +2509,12 @@ var SETUP_COPY = {
       why: "\uC804\uC5ED \uC9C0\uCE68\uC740 \uC5B4\uB290 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C\uB4E0 \uC138\uC158\uB9C8\uB2E4 \uC2E4\uB9BD\uB2C8\uB2E4. \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uC9C0\uD0AC \uADDC\uCE59\uC744 \uD55C\uACF3\uC5D0 \uC801\uC5B4 \uB450\uBA74 \uD504\uB85C\uC81D\uD2B8\uB9C8\uB2E4 \uB2E4\uC2DC \uC801\uC9C0 \uC54A\uC544\uB3C4 \uB429\uB2C8\uB2E4.",
       fix: "\uC804\uC5ED \uC9C0\uCE68 \uC4F0\uAE30",
       problem: "\uCE21\uC815\uD55C \uC751\uB2F5 \uC911 \uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBE44\uC911\uC740 {value}\uC785\uB2C8\uB2E4.",
-      prescription: "Claude Code\uB294 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.claude)\uC758 CLAUDE.md\uC5D0 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC2B5\uB2C8\uB2E4. \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 \uBA87 \uC904 \uC801\uC73C\uBA74 \uB429\uB2C8\uB2E4.",
+      prescription: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC5C6\uB294 \uB3C4\uAD6C\uB9C8\uB2E4 \uC5B4\uB514\uC11C\uB098 \uC2E4\uB9AC\uB294 \uC9C0\uCE68 \uD30C\uC77C\uC5D0 \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC73C\uC138\uC694.",
+      prescriptionByTool: {
+        "claude-code": "Claude Code\uB294 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.claude)\uC758 CLAUDE.md\uC5D0 \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC73C\uC138\uC694.",
+        codex: "Codex\uB294 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.codex)\uC758 AGENTS.md\uC5D0 \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC73C\uC138\uC694. \uAC19\uC740 \uD3F4\uB354\uC758 AGENTS.override.md\uC5D0 \uAE00\uC774 \uC788\uC73C\uBA74 Codex\uB294 \uADF8 \uD30C\uC77C\uB9CC \uC2E3\uC2B5\uB2C8\uB2E4.",
+        gemini: "Gemini CLI\uB294 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.gemini)\uC758 GEMINI.md\uC5D0 \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC73C\uC138\uC694."
+      },
       method: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uC751\uB2F5 \uBE44\uC728\uC785\uB2C8\uB2E4. \uACF5\uBC31\uACFC \uB2E4\uB978 \uD30C\uC77C\uC5D0 \uB418\uD480\uC774\uD55C \uACF3\uC744 \uBE80 \uAE00\uC774 200\uBC14\uC774\uD2B8 \uC774\uC0C1\uC774\uC5B4\uC57C \uD569\uB2C8\uB2E4. \uD655\uC778\uB41C \uC9C0\uCE68\uC774 \uBAA8\uC790\uB77C\uB294\uB370 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD55C \uB3C4\uAD6C\uB294 \uBE8D\uB2C8\uB2E4.",
       evidence: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C {withInstructions} \xB7 \uC7B0 \uB3C4\uAD6C {tools} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uB3C4\uAD6C {unreadTools}",
       unit: "%",
@@ -2534,7 +2572,7 @@ var SETUP_COPY = {
       why: "This checks settings-file syntax, skill headers, and link targets in the setup you edit yourself.",
       fix: "Fix broken settings",
       problem: "Found {value} in the settings checked.",
-      prescription: "Fix the JSON in settings files that do not parse, add a header with name and description at the top of each SKILL.md, and remove links that point nowhere.",
+      prescription: "Fix the format or the wrong values in settings files that do not parse (JSON or TOML), add a header with name and description at the top of each SKILL.md, and remove links that point nowhere.",
       method: "Count of unparsable settings files, skills without a header, and links that point nowhere, in the setup you edit yourself. Files inside plugins and managed policy files are not counted.",
       evidence: "Unparsable settings files {unparsable} \xB7 skills without a header {noFrontmatter} \xB7 links that point nowhere {danglingLinks} \xB7 total {problems}",
       unit: "{value:problem|problems}"
@@ -2545,7 +2583,7 @@ var SETUP_COPY = {
       why: "\uC9C1\uC811 \uACE0\uCE58\uB294 \uC124\uC815\uC5D0\uC11C \uC124\uC815 \uD30C\uC77C\uC758 \uD615\uC2DD, \uC2A4\uD0AC \uBA38\uB9AC\uB9D0, \uB9C1\uD06C \uB300\uC0C1\uC744 \uD655\uC778\uD569\uB2C8\uB2E4.",
       fix: "\uAE68\uC9C4 \uC124\uC815 \uACE0\uCE58\uAE30",
       problem: "\uC810\uAC80\uD55C \uC124\uC815\uC5D0\uC11C \uBB38\uC81C\uB97C {value} \uCC3E\uC558\uC2B5\uB2C8\uB2E4.",
-      prescription: "\uD480\uB9AC\uC9C0 \uC54A\uB294 \uC124\uC815 \uD30C\uC77C\uC740 JSON \uAF34\uC744 \uBC14\uB85C\uC7A1\uACE0, \uC2A4\uD0AC\uC740 SKILL.md \uB9E8 \uC704\uC5D0 name\uACFC description\uC774 \uB4E0 \uBA38\uB9AC\uB9D0\uC744 \uB123\uACE0, \uAC00\uB9AC\uD0A4\uB294 \uACF3\uC774 \uC5C6\uB294 \uB9C1\uD06C\uB294 \uC9C0\uC6B0\uC138\uC694.",
+      prescription: "\uD480\uB9AC\uC9C0 \uC54A\uB294 \uC124\uC815 \uD30C\uC77C\uC740 JSON\uC774\uB098 TOML \uD615\uC2DD\uACFC \uD2C0\uB9B0 \uAC12\uC744 \uBC14\uB85C\uC7A1\uACE0, \uC2A4\uD0AC\uC740 SKILL.md \uB9E8 \uC704\uC5D0 name\uACFC description\uC774 \uB4E0 \uBA38\uB9AC\uB9D0\uC744 \uB123\uACE0, \uAC00\uB9AC\uD0A4\uB294 \uACF3\uC774 \uC5C6\uB294 \uB9C1\uD06C\uB294 \uC9C0\uC6B0\uC138\uC694.",
       method: "\uC0AC\uC6A9\uC790\uAC00 \uC9C1\uC811 \uACE0\uCE58\uB294 \uC14B\uD305\uC5D0\uC11C \uD480\uB9AC\uC9C0 \uC54A\uB294 \uC124\uC815 \uD30C\uC77C, \uBA38\uB9AC\uB9D0\uC774 \uC5C6\uB294 \uC2A4\uD0AC, \uAC00\uB9AC\uD0A4\uB294 \uACF3\uC774 \uC5C6\uB294 \uB9C1\uD06C\uC758 \uC218\uC785\uB2C8\uB2E4. \uD50C\uB7EC\uADF8\uC778 \uC548\uC758 \uAC83\uACFC \uAD00\uB9AC \uC815\uCC45 \uD30C\uC77C\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       evidence: "\uD480\uB9AC\uC9C0 \uC54A\uB294 \uC124\uC815 \uD30C\uC77C {unparsable} \xB7 \uBA38\uB9AC\uB9D0\uC774 \uC5C6\uB294 \uC2A4\uD0AC {noFrontmatter} \xB7 \uAC00\uB9AC\uD0A4\uB294 \uACF3\uC774 \uC5C6\uB294 \uB9C1\uD06C {danglingLinks} \xB7 \uD569\uACC4 {problems}",
       unit: "\uAC1C"
@@ -2625,7 +2663,7 @@ var SETUP_COPY = {
       fix: "Use the tools you set up on more days",
       problem: "The tools you set up add up to {value}.",
       prescription: "Set up a hook, skill, or MCP server that fits your work, and use it on more days. Using one kind on 12 days, or two kinds on two or more days each, reaches full marks.",
-      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 0.1 per additional day of use from day 3 through day 12. The total is capped at 2. Failed hooks and MCP calls do not count. For Claude skills a slash command alone is insufficient. A recorded Skill call needs a successful result. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show that skill's header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers set only for another project, MCP servers that are turned off or not in your settings, and MCP calls that were declined, blocked, or cancelled are not counted.",
+      method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 0.1 per additional day of use from day 3 through day 12, counting days with any of the three. With no kind used on 2 or more days, the total is 0. The total is capped at 2. Failed hooks and MCP calls do not count. For Claude skills a slash command alone is insufficient. A recorded Skill call needs a successful result. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show that skill's header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers set only for another project, MCP servers that are turned off or not in your settings, and MCP calls that were declined, blocked, or cancelled are not counted.",
       evidence: "Days with hooks {hookDays} \xB7 days with skills {skillDays} \xB7 days with MCP servers {mcpDays} \xB7 days with any of them {setupDays} \xB7 kinds used on 2 or more days {steadyKinds} \xB7 hook runs with an unclear owner {ambiguousHookRuns} \xB7 hook runs with an unknown owner {unknownHookRuns}",
       unit: "{value:point|points} of 2",
       reasons: { no_data: NO_TOOL.en }
@@ -2637,7 +2675,7 @@ var SETUP_COPY = {
       fix: "\uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uB354 \uC5EC\uB7EC \uB0A0 \uC4F0\uAE30",
       problem: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uC758 \uC810\uC218\uAC00 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uC77C\uC5D0 \uB9DE\uB294 \uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84\uB97C \uB9DE\uCD94\uACE0 \uC5EC\uB7EC \uB0A0 \uC4F0\uC138\uC694. \uD55C \uC885\uB958\uB97C 12\uC77C \uC774\uC0C1 \uC4F0\uAC70\uB098, \uB450 \uC885\uB958\uB97C \uAC01\uAC01 \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uBA74 \uB9CC\uC810\uC785\uB2C8\uB2E4.",
-      method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 3\uC77C\uBD80\uD130 12\uC77C\uAE4C\uC9C0 \uB298 \uB54C\uB9C8\uB2E4 \uD558\uB8E8\uC5D0 0.1\uC810\uC529 \uB354\uD569\uB2C8\uB2E4. \uCD5C\uB300 2\uC810\uC785\uB2C8\uB2E4. \uD6C5\uACFC MCP\uB294 \uC131\uACF5\uD55C \uAE30\uB85D\uB9CC \uC149\uB2C8\uB2E4. Claude \uC2A4\uD0AC\uC740 \uC2AC\uB798\uC2DC \uC785\uB825\uB9CC\uC73C\uB85C \uC138\uC9C0 \uC54A\uC73C\uBA70 \uD638\uCD9C\uC774 \uAE30\uB85D\uB41C \uACBD\uC6B0\uC5D0\uB294 \uC131\uACF5 \uACB0\uACFC\uB97C \uD655\uC778\uD569\uB2C8\uB2E4. Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uAE54\uB9B0 \uC2A4\uD0AC\uC758 SKILL.md\uB97C \uC77D\uACE0 \uCD9C\uB825\uC5D0 \uADF8 \uC2A4\uD0AC\uC758 \uBA38\uB9AC\uB9D0\uC774 \uB098\uC628 \uBA85\uB839\uC73C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4. \uACBD\uB85C\uB97C \uCC0D\uAC70\uB098 \uCC3E\uAC70\uB098 \uC62E\uAE30\uAC70\uB098 \uC788\uB294\uC9C0\uB9CC \uBCF8 \uAC83, \uC77D\uAE30\uC5D0 \uC2E4\uD328\uD55C \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uCF20 \uC2A4\uD0AC(\uB0B4\uC7A5 \uC2A4\uD0AC\uC740 \uBE8C)\uACFC MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5, \uB2E4\uB978 \uD504\uB85C\uC81D\uD2B8\uC5D0\uB9CC \uB454 \uD6C5\uACFC MCP \uC11C\uBC84, \uAEBC \uB450\uC5C8\uAC70\uB098 \uC124\uC815\uC5D0 \uC5C6\uB294 MCP \uC11C\uBC84, \uAC70\uC808\uD588\uAC70\uB098 \uB9C9\uD614\uAC70\uB098 \uCDE8\uC18C\uD55C MCP \uD638\uCD9C\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 3\uC77C\uBD80\uD130 12\uC77C\uAE4C\uC9C0 \uB298 \uB54C\uB9C8\uB2E4 \uD558\uB8E8\uC5D0 0.1\uC810\uC529 \uB354\uD569\uB2C8\uB2E4. \uC774\uD2C0 \uC774\uC0C1 \uC4F4 \uC885\uB958\uAC00 \uC5C6\uC73C\uBA74 0\uC810\uC785\uB2C8\uB2E4. \uCD5C\uB300 2\uC810\uC785\uB2C8\uB2E4. \uD6C5\uACFC MCP\uB294 \uC131\uACF5\uD55C \uAE30\uB85D\uB9CC \uC149\uB2C8\uB2E4. Claude \uC2A4\uD0AC\uC740 \uC2AC\uB798\uC2DC \uC785\uB825\uB9CC\uC73C\uB85C \uC138\uC9C0 \uC54A\uC73C\uBA70 \uD638\uCD9C\uC774 \uAE30\uB85D\uB41C \uACBD\uC6B0\uC5D0\uB294 \uC131\uACF5 \uACB0\uACFC\uB97C \uD655\uC778\uD569\uB2C8\uB2E4. Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uAE54\uB9B0 \uC2A4\uD0AC\uC758 SKILL.md\uB97C \uC77D\uACE0 \uCD9C\uB825\uC5D0 \uADF8 \uC2A4\uD0AC\uC758 \uBA38\uB9AC\uB9D0\uC774 \uB098\uC628 \uBA85\uB839\uC73C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4. \uACBD\uB85C\uB97C \uCC0D\uAC70\uB098 \uCC3E\uAC70\uB098 \uC62E\uAE30\uAC70\uB098 \uC788\uB294\uC9C0\uB9CC \uBCF8 \uAC83, \uC77D\uAE30\uC5D0 \uC2E4\uD328\uD55C \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uCF20 \uC2A4\uD0AC(\uB0B4\uC7A5 \uC2A4\uD0AC\uC740 \uBE8C)\uACFC MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5, \uB2E4\uB978 \uD504\uB85C\uC81D\uD2B8\uC5D0\uB9CC \uB454 \uD6C5\uACFC MCP \uC11C\uBC84, \uAEBC \uB450\uC5C8\uAC70\uB098 \uC124\uC815\uC5D0 \uC5C6\uB294 MCP \uC11C\uBC84, \uAC70\uC808\uD588\uAC70\uB098 \uB9C9\uD614\uAC70\uB098 \uCDE8\uC18C\uD55C MCP \uD638\uCD9C\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       evidence: "\uD6C5\uC744 \uC4F4 \uB0A0 {hookDays} \xB7 \uC2A4\uD0AC\uC744 \uC4F4 \uB0A0 {skillDays} \xB7 MCP \uC11C\uBC84\uB97C \uC4F4 \uB0A0 {mcpDays} \xB7 \uD558\uB098\uB77C\uB3C4 \uC4F4 \uB0A0 {setupDays} \xB7 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958 {steadyKinds} \xB7 \uC8FC\uC778\uC774 \uBAA8\uD638\uD55C \uD6C5 \uC2E4\uD589 {ambiguousHookRuns} \xB7 \uC8FC\uC778\uC744 \uBAA8\uB974\uB294 \uD6C5 \uC2E4\uD589 {unknownHookRuns}",
       unit: "\uC810/2",
       reasons: { no_data: NO_TOOL.ko }
@@ -2703,11 +2741,24 @@ function safeguardLine(safeguard, lang) {
   const copy2 = SAFEGUARD_COPY[lang];
   return fill(copy2.line, { tool: TOOL_NAMES[safeguard.tool][lang], condition: safeguardCondition(safeguard, copy2) });
 }
+function pointedTools(finding, details) {
+  switch (finding.ruleId) {
+    case "S1":
+      return [...details.missingGlobal ?? []];
+    case "S2":
+      return unguardedTools(details.safeguards);
+    case "F3":
+      return projectsToName(details.missingInstructions ?? [], finding.score).named.flatMap((project) => project.tools);
+    case "E6":
+      return finding.tools.filter((value) => value.candidates.length > 0).map((value) => value.tool);
+    default:
+      return finding.tools.filter((value) => value.score !== null && settleScore(value.score) < 1).map((value) => value.tool);
+  }
+}
 function prescriptionOf(finding, copy2, details) {
   const byTool = copy2.prescriptionByTool;
   if (byTool === void 0) return copy2.prescription;
-  const pointed = finding.ruleId === "S2" ? unguardedTools(details.safeguards) : finding.ruleId === "E6" ? finding.tools.filter((value) => value.candidates.length > 0).map((value) => value.tool) : [];
-  const sentences = [...new Set(pointed)].sort().map((tool) => byTool[tool]).filter((sentence) => sentence !== void 0);
+  const sentences = [...new Set(pointedTools(finding, details))].sort().map((tool) => byTool[tool]).filter((sentence) => sentence !== void 0);
   return sentences.length > 0 ? sentences.join(" ") : copy2.prescription;
 }
 function measurementNotes(finding, details, lang) {
@@ -3640,7 +3691,7 @@ function credentialPlaces(input) {
 function checkupResult(source) {
   const { input, evaluation, collected } = source;
   const coverageByTool = new Map(input.tools.map((tool) => [tool.tool, tool.coverage]));
-  const details = { safeguards: evaluation.safeguards, missingInstructions: evaluation.missingInstructions, worstOverlap: evaluation.worstOverlap, unjudgedServers: unjudgedServers(input, evaluation), setupProblems: evaluation.setupProblems, credentialPlaces: credentialPlaces(input), failedMcpServers: failedMcpServers(evaluation) };
+  const details = { missingGlobal: evaluation.missingGlobal, safeguards: evaluation.safeguards, missingInstructions: evaluation.missingInstructions, worstOverlap: evaluation.worstOverlap, unjudgedServers: unjudgedServers(input, evaluation), setupProblems: evaluation.setupProblems, credentialPlaces: credentialPlaces(input), failedMcpServers: failedMcpServers(evaluation) };
   const scoredTools = evaluation.tools.filter((tool) => tool.scored).map((tool) => ({ tool: tool.tool, coverage: coverageByTool.get(tool.tool) }));
   const textDetails = { ...details, mergedTools: Object.fromEntries(evaluation.findings.map((finding) => [finding.ruleId, mergedObserved(finding.ruleId, scoredTools)])) };
   const findings = evaluation.findings.map((finding) => {
@@ -3770,17 +3821,25 @@ function fixDetail(fix, lang) {
   if (fix.unmeasuredTools.length > 0) return fill(copy2.otherTools, { candidates: fix.candidates, tools: fix.unmeasuredTools.map((tool) => TOOL_NAMES[tool][lang]).join(", ") });
   return fill(copy2.candidates, { candidates: fix.candidates });
 }
+function projectsShort(result) {
+  const { named: named2, rest } = projectsToName(result.details.missingInstructions, result.findings.find((finding) => finding.ruleId === "F3")?.score ?? null);
+  const several = result.details.safeguards.length > 1;
+  return { named: named2.map((project) => ({ name: project.name, days: project.days, tools: several ? [...project.tools] : [] })), rest };
+}
 function targetsOf(finding, result) {
+  const toolNames = (tools2) => tools2.map((tool) => TOOL_NAMES[tool][result.lang]);
   const names2 = (() => {
     switch (finding.ruleId) {
+      case "S1":
+        return toolNames(result.details.missingGlobal);
       case "S2":
-        return unguardedTools(result.details.safeguards).map((tool) => TOOL_NAMES[tool][result.lang]);
+        return toolNames(unguardedTools(result.details.safeguards));
       case "S3":
         return result.details.setupProblems.map((problem) => problem.place);
       case "S5":
         return result.details.failedMcpServers.map((server) => server.name);
       case "F3":
-        return projectsToName(result.details.missingInstructions, finding.score).named.map((project) => project.name);
+        return projectsShort(result).named.map((project) => project.tools.length === 0 ? project.name : `${project.name} (${toolNames(project.tools).join(SUMMARY_COPY[result.lang].toolJoin)})`);
       case "F4":
         return result.details.worstOverlap === null ? [] : [result.details.worstOverlap.name];
       default:
@@ -3950,6 +4009,7 @@ var REPORT_COPY = {
   places: { en: "Where", ko: "\uACE0\uCE60 \uACF3" },
   missingProjects: { en: "Projects below the instruction target", ko: "\uC804\uC6A9 \uC9C0\uCE68\uC774 \uBD80\uC871\uD55C \uD504\uB85C\uC81D\uD2B8" },
   missingDays: { en: "{n} {n:day|days}", ko: "{n}\uC77C" },
+  missingDaysTools: { en: "{tools}, {n} {n:day|days}", ko: "{tools} {n}\uC77C" },
   missingRest: { en: "and {n} more {n:project|projects} used for only a day or two", ko: "\uADF8 \uBC16\uC5D0 \uD558\uB8E8 \uC774\uD2C0 \uC4F4 \uD504\uB85C\uC81D\uD2B8 {n}\uAC1C" },
   failedServers: { en: "Servers that failed to connect", ko: "\uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD55C \uC11C\uBC84" },
   nextTitle: { en: "How to reach grade {grade}", ko: "{grade}\uB4F1\uAE09\uC73C\uB85C \uAC00\uB294 \uC14B\uD305 \uBC29\uBC95" },
@@ -4724,7 +4784,8 @@ function ruleChips(finding, view, lang, withTargets) {
   const places = finding.ruleId === "S3" ? chips(lang, REPORT_COPY.places, view.setupProblems.map((problem) => `<li>${esc(problem.place)}<small>${both(PROBLEM_KIND_COPY[problem.kind])}</small></li>`)) : "";
   const failed = finding.ruleId === "S5" ? chips(lang, REPORT_COPY.failedServers, view.failedServers.map((server) => `<li>${esc(server.name)}<small>${both(copy("failedSessions", { n: server.sessions }))}</small></li>`)) : "";
   const { named: named2, rest } = view.missingInstructions;
-  const projects = named2.map((project) => `<li>${esc(project.name)}<small>${both(copy("missingDays", { n: project.days }))}</small></li>`);
+  const lacking = (project) => project.tools.length === 0 ? copy("missingDays", { n: project.days }) : textsOf2((l) => fill(REPORT_COPY.missingDaysTools[l], { tools: project.tools.map((tool) => TOOL_NAMES[tool][l]).join(SUMMARY_COPY[l].toolJoin), n: project.days }));
+  const projects = named2.map((project) => `<li>${esc(project.name)}<small>${both(lacking(project))}</small></li>`);
   const missing = finding.ruleId === "F3" ? chips(lang, REPORT_COPY.missingProjects, rest > 0 ? [...projects, `<li class="etc">${both(copy("missingRest", { n: rest }))}</li>`] : projects) : "";
   const overlap = finding.ruleId === "F4" && view.worstOverlap !== null ? chips(lang, REPORT_COPY.overlapProject, [`<li>${esc(view.worstOverlap)}</li>`]) : "";
   return `${targets}${places}${failed}${missing}${overlap}`;
@@ -5002,7 +5063,6 @@ ${cardDialog(client.card !== null)}
 // src/report/view.ts
 function reportView(result, run2) {
   const targetsOf2 = (finding) => finding.candidates.map((id) => result.candidates.find((candidate) => candidate.id === id)?.target ?? id);
-  const missing = projectsToName(result.details.missingInstructions, result.findings.find((finding) => finding.ruleId === "F3")?.score ?? null);
   const withheld = result.score.aq === null ? result.notices.find((notice) => notice.kind === "score_withheld")?.text ?? null : null;
   return {
     lang: result.lang,
@@ -5046,7 +5106,7 @@ function reportView(result, run2) {
     })),
     setupProblems: result.details.setupProblems,
     unguarded: unguardedTools(result.details.safeguards),
-    missingInstructions: { named: missing.named.map((project) => ({ name: project.name, days: project.days })), rest: missing.rest },
+    missingInstructions: projectsShort(result),
     worstOverlap: result.details.worstOverlap?.name ?? null,
     nextGrade: result.nextGrade?.text ?? null,
     ignored: [...result.ignored],

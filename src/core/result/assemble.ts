@@ -81,6 +81,8 @@ export interface CheckupResult {
   notices: ResultNotice[];
   /** 규칙의 근거 가운데 따로 둔 것과 결과 화면이 그리는 이름 목록 */
   details: {
+    /** S1에서 전역 지침이 없다고 확인된 도구(0.8.0) */
+    missingGlobal: ToolId[];
     safeguards: ToolSafeguard[];
     missingInstructions: MissingInstructions[];
     worstOverlap: WorstOverlap | null;
@@ -162,7 +164,7 @@ function credentialPlaces(input: EvaluationInput): SecretPlace[] {
 export function checkupResult(source: ResultInput): CheckupResult {
   const { input, evaluation, collected } = source;
   const coverageByTool = new Map(input.tools.map((tool) => [tool.tool, tool.coverage]));
-  const details = { safeguards: evaluation.safeguards, missingInstructions: evaluation.missingInstructions, worstOverlap: evaluation.worstOverlap, unjudgedServers: unjudgedServers(input, evaluation), setupProblems: evaluation.setupProblems, credentialPlaces: credentialPlaces(input), failedMcpServers: failedMcpServers(evaluation) };
+  const details = { missingGlobal: evaluation.missingGlobal, safeguards: evaluation.safeguards, missingInstructions: evaluation.missingInstructions, worstOverlap: evaluation.worstOverlap, unjudgedServers: unjudgedServers(input, evaluation), setupProblems: evaluation.setupProblems, credentialPlaces: credentialPlaces(input), failedMcpServers: failedMcpServers(evaluation) };
   // 합침 규칙에는 도구별 값이 없어, 그 규칙을 잰 도구와 관측 범위를 문장을 지을 때만 넘긴다. 결과의 details에는 싣지 않는다(설계 「5단계 4부 계획 전 결정」 7번)
   const scoredTools = evaluation.tools.filter((tool) => tool.scored).map((tool) => ({ tool: tool.tool, coverage: coverageByTool.get(tool.tool)! }));
   const textDetails = { ...details, mergedTools: Object.fromEntries(evaluation.findings.map((finding) => [finding.ruleId, mergedObserved(finding.ruleId, scoredTools)])) };

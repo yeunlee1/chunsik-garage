@@ -33,7 +33,7 @@ describe("결과 화면 자료", () => {
     expect(JSON.stringify(checked).toLowerCase()).toContain("secret-parent");
     const view = reportView(checked, { saved: true, round: 2 });
     expect(JSON.stringify(view).toLowerCase()).not.toContain("secret-parent");
-    expect(view.missingInstructions).toEqual({ named: [{ name: "MyApp", days: 3 }], rest: 0 });
+    expect(view.missingInstructions).toEqual({ named: [{ name: "MyApp", days: 3, tools: [] }], rest: 0 });
     expect(view.servers).toEqual([{ tool: "claude-code", name: "local-db", scope: "local", projectName: "MyApp", why: "not_established", daysUntil: 15 }]);
     expect(view.unreadable).toBe(true);
   });

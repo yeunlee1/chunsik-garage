@@ -192,7 +192,7 @@ This never changes the score. Do it only when the user asks for a deep checkup o
 
 When the user asks to fix or improve what the checkup found (Korean such as "고쳐 줘", "보완해 줘"), use the summary of the latest checkup in this conversation. If there is none, run a checkup first. Do not open the report or result files.
 
-- `summary.fixFirst[].targets` names what each item is about: the tools without a safeguard (S2), where a setup problem is (S3), the MCP servers that failed to connect (S5), the projects short on their own instructions with the most-used first (F3), the project whose instructions overlap the global ones most (F4), or the skills, plugins, and MCP servers to turn off. Turning things off goes through the tune-up in section 5.
+- `summary.fixFirst[].targets` names what each item is about: the tools without global instructions (S1) or a safeguard (S2), where a setup problem is (S3), the MCP servers that failed to connect (S5), the projects short on their own instructions with the most-used first (F3, with the tool in parentheses when more than one tool was checked), the project whose instructions overlap the global ones most (F4), or the skills, plugins, and MCP servers to turn off. Turning things off goes through the tune-up in section 5.
 - `summary.fixFirst[].value`, `zeroAt`, and `fullAt` are the measured value and the rule's thresholds. Use them to say how far the item is, without changing the numbers.
 - When `summary.fixFirst[].tools` has more than one tool, what to compare depends on the rule.
   - Pooled rules (E1, E2) add up all tools before scoring. Compare `value` with `zeroAt` and `fullAt`. The values in `tools` only show where the problem is, so no tool has to meet the thresholds by itself.

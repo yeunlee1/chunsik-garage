@@ -78,6 +78,8 @@ export interface Evaluation {
   /** 설계 11.5의 차례 */
   findings: Finding[];
   candidates: Candidate[];
+  /** S1에서 전역 지침이 없다고 확인된 도구. 읽지 못해 모르는 도구는 넣지 않는다 */
+  missingGlobal: ToolId[];
   /** S2의 근거. 점수에 넣는 도구마다 안전장치가 있는지와 인정된 조건 */
   safeguards: ToolSafeguard[];
   /** F3에서 전용 지침이 모자란 프로젝트(지침 없이 많이 일한 차례). 화면과 요약에 이름을 들 것은 projectsToName이 고른다 */
@@ -149,7 +151,7 @@ export function evaluate(input: EvaluationInput): Evaluation {
   // 강도 규칙은 웹 채팅까지 합쳐 잰다. 프로젝트 수(I4)는 셋팅 사실이 있는 도구의 것이다
   const usages = scored.map(({ input: tool, totals }): ToolUsage => ({ tool: tool.tool, totals, coverage: tool.coverage }));
 
-  const { S1, S2, S3, safeguards, setupProblems } = mergedSetupRules(setups);
+  const { S1, S2, S3, missingGlobal, safeguards, setupProblems } = mergedSetupRules(setups);
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage, input.projects);
   // 사용자가 맞춘 도구를 실제로 쓴 날(S6과 셋팅 단계의 재료). 셋팅 사실이 있는 CLI 도구에서만 센다(규칙 2.0.0)
   const use = customUse(withSetup.map((tool, index) => ({ setup: setups[index]!, summaries: tool.input.summaries })), windows, input.self, lookup);
@@ -191,6 +193,7 @@ export function evaluate(input: EvaluationInput): Evaluation {
     axes: board.axes,
     findings: board.findings,
     candidates: judged.flatMap((tool) => tool.candidates),
+    missingGlobal,
     safeguards,
     missingInstructions,
     worstOverlap,

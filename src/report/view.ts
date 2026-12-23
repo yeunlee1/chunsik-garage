@@ -6,9 +6,9 @@ import type { FindingText } from "../core/copy/findings.ts";
 import type { ResultText } from "../core/copy/grades.ts";
 import type { Lang, Texts } from "../core/copy/lang.ts";
 import { daysBefore } from "../core/installs/age.ts";
-import { projectsToName } from "../core/metrics/fit.ts";
 import { unguardedTools, type CountedProblem } from "../core/metrics/setup.ts";
 import type { CheckupResult, FailedServer, ResultFinding, SecretPlace, UnjudgedServer } from "../core/result/assemble.ts";
+import { projectsShort } from "../core/result/summary.ts";
 import type { ResultUsage } from "../core/result/usage.ts";
 import type { AxisScore, Withheld } from "../core/scoreboard.ts";
 
@@ -81,8 +81,8 @@ export interface ReportView {
   setupProblems: CountedProblem[];
   /** S2에서 안전장치가 없다고 확인된 도구 */
   unguarded: ToolId[];
-  /** F3에서 전용 지침이 모자란 프로젝트. 이름을 들 것의 폴더 이름과 지침 없이 일한 날 수(많이 일한 차례), 그 밖에 하루 이틀 쓴 것의 수다 */
-  missingInstructions: { named: { name: string; days: number }[]; rest: number };
+  /** F3에서 전용 지침이 모자란 프로젝트. 이름을 들 것의 폴더 이름과 지침 없이 일한 날 수(많이 일한 차례), 지침이 모자란 도구(도구를 하나만 재면 비었다), 그 밖에 하루 이틀 쓴 것의 수다 */
+  missingInstructions: ReturnType<typeof projectsShort>;
   /** F4에서 전역 지침과 가장 많이 겹친 프로젝트의 폴더 이름 */
   worstOverlap: string | null;
   /** 다음 등급까지 할 일의 문장(0.2.0). 없으면 null이다 */
@@ -105,7 +105,6 @@ export interface ReportRun {
 
 export function reportView(result: CheckupResult, run: ReportRun): ReportView {
   const targetsOf = (finding: ResultFinding): string[] => finding.candidates.map((id) => result.candidates.find((candidate) => candidate.id === id)?.target ?? id);
-  const missing = projectsToName(result.details.missingInstructions, result.findings.find((finding) => finding.ruleId === "F3")?.score ?? null);
   const withheld = result.score.aq === null ? (result.notices.find((notice) => notice.kind === "score_withheld")?.text ?? null) : null;
   return {
     lang: result.lang,
@@ -149,7 +148,7 @@ export function reportView(result: CheckupResult, run: ReportRun): ReportView {
     })),
     setupProblems: result.details.setupProblems,
     unguarded: unguardedTools(result.details.safeguards),
-    missingInstructions: { named: missing.named.map((project) => ({ name: project.name, days: project.days })), rest: missing.rest },
+    missingInstructions: projectsShort(result),
     worstOverlap: result.details.worstOverlap?.name ?? null,
     nextGrade: result.nextGrade?.text ?? null,
     ignored: [...result.ignored],

@@ -1,10 +1,12 @@
 // 평가 결과의 규칙 하나에서 문장(제목, 설명, 처방, 어떻게 쟀나)을 만든다. 분류와 상태에 따라 문구 표에서 고르고 숫자를 끼운다. 이름과 경로는 넣지 않는다(순수 함수, 설계 11.5, 12.2, 13.1, 19.1)
 import type { Coverage, ToolId } from "../../adapters/types.ts";
 import type { Evidence } from "../measure.ts";
+import { projectsToName, type MissingInstructions } from "../metrics/fit.ts";
 import { unguardedTools, type ToolSafeguard } from "../metrics/setup.ts";
 import type { Reason } from "../reasons.ts";
 import type { ResultFinding, ResultToolValue, UnjudgedServer } from "../result/assemble.ts";
 import { ruleSpec, type RuleId, type ValueKind } from "../rules.ts";
+import { settleScore } from "../score.ts";
 import { OTHER_TOOL_COPY, PROXY_LINE, REASON_COPY, SAFEGUARD_COPY, SUMMARY_COPY, TOOL_CALL_GRAIN, TOOL_CALL_GRAIN_JOIN, TOOL_LINE, TOOL_NAMES, UNJUDGED_COPY } from "./common.ts";
 import { fill, formatValue, rulePlaces, slots } from "./format.ts";
 import type { Lang, Texts } from "./lang.ts";
@@ -45,6 +47,9 @@ export type FindingInput = Omit<ResultFinding, "text">;
 export interface FindingDetails {
   safeguards: readonly ToolSafeguard[];
   unjudgedServers: readonly UnjudgedServer[];
+  /** S1에서 전역 지침이 없다고 확인된 도구와 F3에서 전용 지침이 모자란 프로젝트. 없으면 빈 것이다 */
+  missingGlobal?: readonly ToolId[];
+  missingInstructions?: readonly MissingInstructions[];
   /** 합침 규칙을 잰 도구와 그 관측 범위(결과 조립이 넘긴다). 없으면 빈 것이다 */
   mergedTools?: Readonly<Partial<Record<RuleId, readonly { tool: ToolId; observed: Coverage }[]>>>;
 }
@@ -125,19 +130,29 @@ function safeguardLine(safeguard: ToolSafeguard, lang: Lang): string {
 }
 
 /**
- * 처방. 도구마다의 처방이 있는 규칙은 그 규칙이 가리키는 도구마다의 문장을 도구의 차례로 잇는다. S2는 안전장치가 없는 도구(읽지 못해 뺀 도구는 아니다)이고,
- * E6은 정비 후보가 나온 도구다(「6단계 1부 계획 전 결정」 8번). 가리키는 도구가 없으면 두 도구에 맞는 처방이다
+ * 처방이 가리키는 도구. S1은 전역 지침이, S2는 안전장치가 없다고 확인된 도구(읽지 못해 뺀 도구는 아니다)이고, F3은 이름을 드는 프로젝트에서 지침이 모자란 도구,
+ * E6은 정비 후보가 나온 도구(「6단계 1부 계획 전 결정」 8번), 그 밖의 도구별 규칙은 만점이 아닌 도구다
  */
+function pointedTools(finding: FindingInput, details: FindingDetails): ToolId[] {
+  switch (finding.ruleId) {
+    case "S1":
+      return [...(details.missingGlobal ?? [])];
+    case "S2":
+      return unguardedTools(details.safeguards);
+    case "F3":
+      return projectsToName(details.missingInstructions ?? [], finding.score).named.flatMap((project) => project.tools);
+    case "E6":
+      return finding.tools.filter((value) => value.candidates.length > 0).map((value) => value.tool);
+    default:
+      return finding.tools.filter((value) => value.score !== null && settleScore(value.score) < 1).map((value) => value.tool);
+  }
+}
+
+/** 처방. 도구마다의 처방이 있는 규칙은 그 규칙이 가리키는 도구마다의 문장을 도구의 차례로 잇는다. 가리키는 도구가 없으면 도구를 가리지 않는 처방이다 */
 function prescriptionOf(finding: FindingInput, copy: RuleCopy, details: FindingDetails): string {
   const byTool = copy.prescriptionByTool;
   if (byTool === undefined) return copy.prescription;
-  const pointed =
-    finding.ruleId === "S2"
-      ? unguardedTools(details.safeguards)
-      : finding.ruleId === "E6"
-        ? finding.tools.filter((value) => value.candidates.length > 0).map((value) => value.tool)
-        : [];
-  const sentences = [...new Set(pointed)]
+  const sentences = [...new Set(pointedTools(finding, details))]
     .sort()
     .map((tool) => byTool[tool])
     .filter((sentence): sentence is string => sentence !== undefined);

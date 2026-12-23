@@ -142,7 +142,7 @@ describe("reportHtml", () => {
         { tool: "claude-code", name: evil("connector"), scope: "claude-ai", projectName: null, why: "no_definition", daysUntil: null },
       ],
       setupProblems: [{ tool: "claude-code", kind: "unparsable", place: evil("place") }],
-      missingInstructions: { named: [{ name: evil("missing"), days: 4 }], rest: 0 },
+      missingInstructions: { named: [{ name: evil("missing"), days: 4, tools: ["codex"] }], rest: 0 },
       worstOverlap: evil("overlap"),
       notices: [{ kind: "record_unreadable", tool: "claude-code", text: hostile("notice") }, { kind: "credentials_in_config", tool: "claude-code", text: hostile("secrets") }],
       credentialPlaces: [{ tool: "claude-code", scope: "local", server: evil("spot-server"), projectName: evil("spot-project"), field: "env", key: evil("spot-key") }],
@@ -275,15 +275,18 @@ describe("reportHtml", () => {
 
   it("S3의 위치, F3의 프로젝트, F4의 프로젝트를 이름 칩으로 그린다", () => {
     const view = viewOf(result());
-    const html = reportHtml({ ...view, setupProblems: [{ tool: "claude-code", kind: "unparsable", place: "~/.claude/settings.json" }], missingInstructions: { named: [{ name: "web", days: 12 }, { name: "web (2)", days: 1 }], rest: 3 }, worstOverlap: "api" }, art);
+    const html = reportHtml({ ...view, setupProblems: [{ tool: "claude-code", kind: "unparsable", place: "~/.claude/settings.json" }], missingInstructions: { named: [{ name: "web", days: 12, tools: [] }, { name: "web (2)", days: 1, tools: [] }], rest: 3 }, worstOverlap: "api" }, art);
     expect(html).toContain('<li>~/.claude/settings.json<small><span lang="en" data-l="en">unparsable settings file</span><span lang="ko" data-l="ko">풀리지 않는 설정 파일</span></small></li>');
     // 프로젝트마다 지침 없이 일한 날 수를 붙이고, 이름을 들지 않은 것은 수만 적는다
     const days = (en: string, ko: string) => `<small><span lang="en" data-l="en">${en}</span><span lang="ko" data-l="ko">${ko}</span></small>`;
     expect(html).toContain(`<li>web${days("12 days", "12일")}</li><li>web (2)${days("1 day", "1일")}</li><li class="etc">`);
     expect(html).toContain("그 밖에 하루 이틀 쓴 프로젝트 3개");
     expect(html).toContain("and 3 more projects used for only a day or two");
-    const all = reportHtml({ ...view, missingInstructions: { named: [{ name: "web", days: 12 }], rest: 0 } }, art);
+    const all = reportHtml({ ...view, missingInstructions: { named: [{ name: "web", days: 12, tools: [] }], rest: 0 } }, art);
     expect(all).not.toContain('<li class="etc">');
+    // 도구를 여럿 재면 어느 도구의 지침이 모자란지도 적는다
+    const tools = reportHtml({ ...view, missingInstructions: { named: [{ name: "web", days: 12, tools: ["claude-code", "codex"] }, { name: "api", days: 3, tools: ["codex"] }], rest: 0 } }, art);
+    expect(tools).toContain(`<li>web${days("Claude Code and Codex, 12 days", "Claude Code·Codex 12일")}</li><li>api${days("Codex, 3 days", "Codex 3일")}</li>`);
     expect(html).toContain("<li>api</li>");
   });
 

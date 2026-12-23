@@ -218,6 +218,50 @@ describe("규칙마다 덧붙는 것", () => {
     }
   });
 
+  it("S1·F3·E4·F1의 처방은 그 규칙에서 모자란 도구마다 그 도구의 파일과 명령을 도구의 차례로 잇는다", () => {
+    const byTool = (ruleId: "S1" | "F3" | "E4" | "F1") => RULE_COPY[ruleId].ko.prescriptionByTool!;
+    const s1 = (missingGlobal: readonly ("claude-code" | "codex" | "gemini")[]) => findingText(finding("S1", { axis: "setup", category: "repair" }), { ...NONE, missingGlobal }, "ko").prescription;
+    expect(s1(["codex"])).toBe(byTool("S1").codex);
+    expect(s1(["gemini", "claude-code"])).toBe(`${byTool("S1")["claude-code"]} ${byTool("S1").gemini}`);
+    // 화면에 이름을 드는 프로젝트의 도구만 본다. 하루 쓴 프로젝트(a)의 Claude Code는 처방에 넣지 않는다
+    const project = (name: string, days: number, ...tools: ("claude-code" | "codex" | "gemini")[]) => ({ normRoot: `/w/${name}`, name, tools, days });
+    const f3 = (...missingInstructions: ReturnType<typeof project>[]) => findingText(finding("F3", { axis: "fit", category: "repair" }), { ...NONE, missingInstructions }, "ko").prescription;
+    expect(f3(project("main", 9, "codex"), project("a", 1, "claude-code"))).toBe(byTool("F3").codex);
+    expect(f3(project("main", 9, "gemini"), project("b", 4, "claude-code", "gemini"))).toBe(`${byTool("F3")["claude-code"]} ${byTool("F3").gemini}`);
+    // 도구별 규칙은 만점이 아닌 도구만 가리킨다. 재지 못한 도구는 가리키지 않는다
+    for (const ruleId of ["E4", "F1"] as const) {
+      const text = (tools: ResultToolValue[]) => findingText(finding(ruleId, { category: "repair", tools }), NONE, "ko").prescription;
+      expect(text([toolValue({ score: 1 }), toolValue({ tool: "codex", score: 0.2 })])).toBe(byTool(ruleId).codex);
+      expect(text([toolValue({ score: 0.9 }), toolValue({ tool: "codex", score: 0 })])).toBe(`${byTool(ruleId)["claude-code"]} ${byTool(ruleId).codex}`);
+      expect(text([toolValue({ score: 0.4 }), toolValue({ tool: "codex", status: "unmeasured", reason: "too_little", value: null, score: null })])).toBe(byTool(ruleId)["claude-code"]);
+    }
+  });
+
+  it("도구마다의 처방은 두 언어의 도구가 같고, 다른 도구의 파일이나 명령을 섞지 않으며, 도구를 가리지 않는 처방에는 한 도구의 것이 없다", () => {
+    const tools = Object.fromEntries(RULES.flatMap(({ id }) => (RULE_COPY[id].en.prescriptionByTool === undefined ? [] : [[id, Object.keys(RULE_COPY[id].en.prescriptionByTool!)]])));
+    expect(tools).toEqual({ S1: ["claude-code", "codex", "gemini"], S2: ["claude-code", "codex", "gemini"], E4: ["claude-code", "codex"], E6: ["claude-code", "codex"], F1: ["claude-code", "codex"], F3: ["claude-code", "codex", "gemini"] });
+    const claudeOnly = /CLAUDE\.md|\.claude\b|\/effort/;
+    for (const id of Object.keys(tools) as (keyof typeof RULE_COPY)[]) {
+      for (const lang of ["en", "ko"] as const) {
+        const { prescription, prescriptionByTool } = RULE_COPY[id][lang];
+        expect(Object.keys(prescriptionByTool!), `${id} ${lang}`).toEqual(tools[id]);
+        for (const [tool, text] of Object.entries(prescriptionByTool!)) {
+          expect(text, `${id} ${lang} ${tool}`).toMatch(/[.!?]$/);
+          expect(text, `${id} ${lang} ${tool}`).toContain({ "claude-code": "Claude Code", codex: "Codex", gemini: "Gemini CLI" }[tool]);
+          if (tool !== "claude-code") expect(text, `${id} ${lang} ${tool}`).not.toMatch(claudeOnly);
+        }
+        if (["S1", "F3", "E4", "F1"].includes(id)) expect(prescription, `${id} ${lang}`).not.toMatch(claudeOnly);
+      }
+    }
+  });
+
+  it("깨진 설정의 처방은 JSON만이 아니라 TOML 설정에도 맞고, S6의 설명은 이틀 이상 쓴 종류가 없으면 0점이라고 적는다", () => {
+    expect(RULE_COPY.S3.ko.prescription).toContain("JSON이나 TOML");
+    expect(RULE_COPY.S3.en.prescription).toContain("JSON or TOML");
+    expect(RULE_COPY.S6.ko.method).toContain("이틀 이상 쓴 종류가 없으면 0점입니다.");
+    expect(RULE_COPY.S6.en.method).toContain("With no kind used on 2 or more days, the total is 0.");
+  });
+
   it("도구별 값을 대신 본 것으로 쟀으면 그 도구마다 어떻게 쟀나에 가까운 값이라는 줄을 더한다. 못 잰 도구에는 더하지 않는다(설계 9.7, 「5단계 4부 계획 전 결정」 7번)", () => {
     const tools = [toolValue({ tool: "claude-code" }), toolValue({ tool: "codex", observed: "proxy" })];
     const e3 = finding("E3", { kind: "rate", tools });

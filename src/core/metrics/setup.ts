@@ -170,6 +170,9 @@ function s1(tools: readonly ToolSetup[]): Measurement {
   return countGate(true, known, 1, evidence) ?? scored(responseShare(tools, presence.map((state) => state === "unknown" ? null : state === "present")), evidence);
 }
 
+/** 전역 지침이 없다고 확인된 도구(도구의 차례). 지침을 읽지 못해 모르는 도구는 넣지 않는다 */
+const withoutGlobalInstructions = (tools: readonly ToolSetup[]): ToolId[] => tools.filter((tool) => globalInstructionPresence(tool.setup.globalInstructions) === "absent").map((tool) => tool.tool);
+
 function s2(tools: readonly ToolSetup[], safeguards: readonly ToolSafeguard[]): Measurement {
   // 안전장치를 정하는 설정을 읽지 못한 도구만 분자와 분모에서 빼고 남은 도구로 잰다. 남은 도구가 없으면 못 잰다(설계 「5단계 계획 전 결정」 4번)
   const readable = safeguards.filter((safeguard) => safeguard.permissionChecks !== null);
@@ -232,13 +235,13 @@ function s5(tool: ToolSetup): Measurement {
   return countGate(true, totals.mainSessions.length, 1, evidence) ?? scored(failedSessions / totals.mainSessions.length, evidence);
 }
 
-/** 도구를 합쳐서 재는 셋팅 규칙. tools는 점수에 넣는 도구다. safeguards는 S2의 근거이고 도구의 차례 그대로다. setupProblems는 S3가 센 문제다 */
-export function mergedSetupRules(tools: readonly ToolSetup[]): Record<"S1" | "S2" | "S3", Measurement> & { safeguards: ToolSafeguard[]; setupProblems: CountedProblem[] } {
+/** 도구를 합쳐서 재는 셋팅 규칙. tools는 점수에 넣는 도구다. missingGlobal은 S1에서 전역 지침이 없는 도구, safeguards는 S2의 근거이고 도구의 차례 그대로다. setupProblems는 S3가 센 문제다 */
+export function mergedSetupRules(tools: readonly ToolSetup[]): Record<"S1" | "S2" | "S3", Measurement> & { missingGlobal: ToolId[]; safeguards: ToolSafeguard[]; setupProblems: CountedProblem[] } {
   const safeguards = tools.map(safeguardOf);
   const setupProblems = countedProblems(tools);
   // 셋팅을 읽은 도구가 없으면(웹 채팅만 있으면) 문제가 없다고 말할 수 없다. 0개를 만점으로 세지 않는다(설계 「0.5.0에서 정한 것」)
   const S3 = tools.length === 0 ? unmeasured("no_data", { danglingLinks: 0, noFrontmatter: 0, problems: 0, unparsable: 0 }) : s3(setupProblems);
-  return { S1: s1(tools), S2: s2(tools, safeguards), S3, safeguards, setupProblems };
+  return { S1: s1(tools), S2: s2(tools, safeguards), S3, missingGlobal: withoutGlobalInstructions(tools), safeguards, setupProblems };
 }
 
 /** 도구 하나에서 재는 셋팅 규칙 */

@@ -79,6 +79,8 @@ describe("S1 전역 지침이 있다", () => {
     const dir = instructions({ unreadableDirs: ["/home/u/.claude/rules"] });
     const codexGuide = instructions({ files: [instructionFile("/home/u/.codex/AGENTS.md", { bytes: 300 })] });
     expect(mergedSetupRules([tool({ globalInstructions: dir }), codexTool({ globalInstructions: codexGuide })]).S1).toEqual({ status: "scored", value: 1, evidence: { tools: 1, withInstructions: 1, unreadTools: 1 } });
+    // 처방은 지침이 없다고 확인된 도구만 가리킨다
+    expect(mergedSetupRules([tool({ globalInstructions: dir }), codexTool({ globalInstructions: instructions() })]).missingGlobal).toEqual(["codex"]);
     // 읽은 내용만으로 200바이트를 넘으면 읽지 못한 파일이 있어도 있다
     const enough = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 400 })], unreadable: ["/home/u/.claude/rules/x.md"] });
     expect(mergedSetupRules([tool({ globalInstructions: enough })]).S1).toEqual({ status: "scored", value: 1, evidence: { tools: 1, withInstructions: 1, unreadTools: 0 } });

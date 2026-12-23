@@ -222,18 +222,29 @@ export function fixDetail(fix: FixDetailInput, lang: Lang): string {
   return fill(copy.candidates, { candidates: fix.candidates });
 }
 
+/** F3에서 이름을 들 프로젝트와 그 밖의 수. 셋팅을 재는 도구가 둘 이상이면 지침이 모자란 도구도 싣는다. 하나뿐이면 말하지 않아도 안다 */
+export function projectsShort(result: CheckupResult): { named: { name: string; days: number; tools: ToolId[] }[]; rest: number } {
+  const { named, rest } = projectsToName(result.details.missingInstructions, result.findings.find((finding) => finding.ruleId === "F3")?.score ?? null);
+  // 안전장치의 근거는 셋팅을 재는 도구마다 하나다
+  const several = result.details.safeguards.length > 1;
+  return { named: named.map((project) => ({ name: project.name, days: project.days, tools: several ? [...project.tools] : [] })), rest };
+}
+
 /** 고칠 대상의 이름(SummaryFix.targets). 같은 이름은 한 번만 싣는다 */
 function targetsOf(finding: ResultFinding, result: CheckupResult): string[] {
+  const toolNames = (tools: readonly ToolId[]): string[] => tools.map((tool) => TOOL_NAMES[tool][result.lang]);
   const names = (() => {
     switch (finding.ruleId) {
+      case "S1":
+        return toolNames(result.details.missingGlobal);
       case "S2":
-        return unguardedTools(result.details.safeguards).map((tool) => TOOL_NAMES[tool][result.lang]);
+        return toolNames(unguardedTools(result.details.safeguards));
       case "S3":
         return result.details.setupProblems.map((problem) => problem.place);
       case "S5":
         return result.details.failedMcpServers.map((server) => server.name);
       case "F3":
-        return projectsToName(result.details.missingInstructions, finding.score).named.map((project) => project.name);
+        return projectsShort(result).named.map((project) => (project.tools.length === 0 ? project.name : `${project.name} (${toolNames(project.tools).join(SUMMARY_COPY[result.lang].toolJoin)})`));
       case "F4":
         return result.details.worstOverlap === null ? [] : [result.details.worstOverlap.name];
       default:

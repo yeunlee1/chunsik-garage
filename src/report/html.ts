@@ -129,7 +129,9 @@ function ruleChips(finding: ViewFinding, view: ReportView, lang: Lang, withTarge
   const places = finding.ruleId === "S3" ? chips(lang, REPORT_COPY.places, view.setupProblems.map((problem) => `<li>${esc(problem.place)}<small>${both(PROBLEM_KIND_COPY[problem.kind])}</small></li>`)) : "";
   const failed = finding.ruleId === "S5" ? chips(lang, REPORT_COPY.failedServers, view.failedServers.map((server) => `<li>${esc(server.name)}<small>${both(copy("failedSessions", { n: server.sessions }))}</small></li>`)) : "";
   const { named, rest } = view.missingInstructions;
-  const projects = named.map((project) => `<li>${esc(project.name)}<small>${both(copy("missingDays", { n: project.days }))}</small></li>`);
+  const lacking = (project: (typeof named)[number]): Texts<string> =>
+    project.tools.length === 0 ? copy("missingDays", { n: project.days }) : textsOf((l) => fill(REPORT_COPY.missingDaysTools[l], { tools: project.tools.map((tool) => TOOL_NAMES[tool][l]).join(SUMMARY_COPY[l].toolJoin), n: project.days }));
+  const projects = named.map((project) => `<li>${esc(project.name)}<small>${both(lacking(project))}</small></li>`);
   const missing = finding.ruleId === "F3" ? chips(lang, REPORT_COPY.missingProjects, rest > 0 ? [...projects, `<li class="etc">${both(copy("missingRest", { n: rest }))}</li>`] : projects) : "";
   const overlap = finding.ruleId === "F4" && view.worstOverlap !== null ? chips(lang, REPORT_COPY.overlapProject, [`<li>${esc(view.worstOverlap)}</li>`]) : "";
   return `${targets}${places}${failed}${missing}${overlap}`;

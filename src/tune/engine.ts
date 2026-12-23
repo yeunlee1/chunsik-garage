@@ -127,9 +127,16 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
     }
     // 바꾸기 바로 앞에서 원본의 지문을 한 번 더 본다(16.5의 3.7)
     await io.beforeRecheck?.(file.path);
-    const again = fingerprintRead(await io.read(file.path));
-    if (again !== fingerprint) {
-      await mark(ready, "not_applied", again === undefined ? "unreadable" : "changed-before-write");
+    const again = await io.read(file.path);
+    const recheck = fingerprintRead(again);
+    if (recheck === undefined) {
+      await mark(ready, "not_applied", "unreadable");
+      continue;
+    }
+    if (recheck !== fingerprint) {
+      // 다시 계획하면 지금 값으로 짓지만, 되돌리기는 다시 해도 안 되는 것이면 그 까닭을 적는다(writtenOr와 같다)
+      for (const item of ready) [item.state, item.reason] = (work.kind === "undo" ? stopOf(again, item, work.kind) : null) ?? ["not_applied", "changed-before-write"];
+      unsaved = await trySave(io, work);
       continue;
     }
     try {

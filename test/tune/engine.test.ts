@@ -82,11 +82,14 @@ describe("적용", () => {
     await runFiles(first, io(), planned);
     expect([first.items[0]!.state, first.items[0]!.reason]).toEqual(["not_applied", "changed-since-plan"]);
 
-    await put(settings, SETTINGS);
-    const second = workOf([skillItem(settings)]);
-    await runFiles(second, io({ beforeRecheck: async (path) => writeFile(path, '{"other": true}\n') }), await plannedOf(settings));
-    expect([second.items[0]!.state, second.items[0]!.reason]).toEqual(["not_applied", "changed-before-write"]);
-    expect(await readFile(settings, "utf8")).toBe('{"other": true}\n');
+    // 고칠 수 없는 꼴로 바뀌었어도 다시 계획하라고 한다. 그 까닭은 새 계획이 말한다
+    for (const text of ['{"other": true}\n', "{"]) {
+      await put(settings, SETTINGS);
+      const second = workOf([skillItem(settings)]);
+      await runFiles(second, io({ beforeRecheck: async (path) => writeFile(path, text) }), await plannedOf(settings));
+      expect([second.items[0]!.state, second.items[0]!.reason]).toEqual(["not_applied", "changed-before-write"]);
+      expect(await readFile(settings, "utf8")).toBe(text);
+    }
   });
 
   it.each(["apply", "undo"] as const)("갈아 끼운 뒤 누가 다시 썼으면 항목마다 쓴 값이 남았는지 본다. 남지 않았으면 적용 안 됨이고, 보지 못했으면 그렇다고 적어 둔다(%s)", async (kind) => {
@@ -116,20 +119,23 @@ describe("적용", () => {
   });
 
   it.each([
-    ["적용한 값 그대로", '{ "skillOverrides": { "idle": "off" }, "deniedMcpServers": [{ "serverName": "db" }] }', true],
+    ["적용한 값 그대로", '{ "skillOverrides": { "idle": "off" }, "deniedMcpServers": [{ "serverName": "db" }] }\n', true],
+    ["이미 이전 값", '{ "skillOverrides": { "idle": "on" }, "deniedMcpServers": [] }', false],
     ["셋째 값과 다른 꼴", '{ "skillOverrides": { "idle": "name-only" }, "deniedMcpServers": {} }', false],
     ["적용한 값인데 고칠 수 없는 꼴", '\uFEFF{ "skillOverrides": { "idle": "off" }, "deniedMcpServers": [{ "serverName": "db" }] }', false],
     ["예상하지 못한 값", '{ "skillOverrides": { "idle": 3 }, "deniedMcpServers": [{ "serverName": "db" }, { "serverName": "db" }] }', null],
-  ])("되돌린 바로 뒤에 다른 프로그램이 쓴 것을 다시 되돌리면 되는지가 까닭과 맞는다: %s", async (_, text, works) => {
-    await put(settings, '{ "skillOverrides": { "idle": "off" }, "deniedMcpServers": [{ "serverName": "db" }] }');
+  ])("되돌리기 바로 앞이나 바로 뒤에 다른 프로그램이 쓴 것을 다시 되돌리면 되는지가 까닭과 맞는다: %s", async (_, text, works) => {
     const items = (): WorkItem[] => [skillItem(settings, { before: { present: true, value: "on" } }), denyItem(settings)].map((item) => ({ ...item, before: item.after, after: item.before }));
-    const first = workOf(items(), "undo");
-    await runFiles(first, io({ afterReplace: async (path) => writeFile(path, text) }), null);
-    const second = workOf(items(), "undo");
-    await runFiles(second, io(), null);
-    // 다시 되돌리라고 한 것(overwritten)만 다시 했을 때 되돌려진다
-    expect(second.items.map((item) => item.state === "written")).toEqual(first.items.map((item) => item.reason === "overwritten"));
-    if (works !== null) expect(first.items.map((item) => item.reason === "overwritten")).toEqual([works, works]);
+    for (const [when, retry] of [["beforeRecheck", "changed-before-write"], ["afterReplace", "overwritten"]] as const) {
+      await put(settings, '{ "skillOverrides": { "idle": "off" }, "deniedMcpServers": [{ "serverName": "db" }] }');
+      const first = workOf(items(), "undo");
+      await runFiles(first, io({ [when]: async (path: string) => writeFile(path, text) }), null);
+      const second = workOf(items(), "undo");
+      await runFiles(second, io(), null);
+      // 다시 되돌리라고 한 것(retry)만 다시 했을 때 되돌려진다
+      expect(second.items.map((item) => item.state === "written"), when).toEqual(first.items.map((item) => item.reason === retry));
+      if (works !== null) expect(first.items.map((item) => item.reason === retry), when).toEqual([works, works]);
+    }
   });
 
   it("갈아 끼우기가 실패하면 적용 안 됨이며 원본은 그대로다", async () => {

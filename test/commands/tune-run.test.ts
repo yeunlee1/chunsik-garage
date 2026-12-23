@@ -400,7 +400,7 @@ describe("프로젝트가 다시 켠 Codex 서버", () => {
     return { hidden: codexRecord(trusted[0]!, 1), config, workId: work.workId, verify: verifying(work.workId) };
   }
 
-  it("되돌린 바로 뒤에 다른 프로그램이 원래 값도 끈 값도 아닌 값을 썼으면 다시 되돌리라고 하지 않는다. 다시 되돌려도 덮어쓰지 않는다", async () => {
+  it("되돌리기 바로 앞이나 바로 뒤에 다른 프로그램이 원래 값도 끈 값도 아닌 값을 썼으면 다시 되돌리라고 하지 않는다. 다시 되돌려도 덮어쓰지 않는다", async () => {
     const { config, workId } = await reopened();
     const turnOn = async (path: string): Promise<void> => writeFile(path, (await readFile(path, "utf8")).replace('command = "idle-server"\n', 'command = "idle-server"\nenabled = true\n'));
     let count = 2;
@@ -408,9 +408,16 @@ describe("프로젝트가 다시 켠 Codex 서버", () => {
       const { work, run: outcome } = await runTuneUndo({ ...run({ random: () => `00000${++count}`, io }), workId, itemIds: [] });
       return [outcome.text.items[CODEX_ITEM], outcome.notices, work.items[0]!.state];
     };
+    const changed = ["적용한 뒤 그 값이 바뀌어 덮어쓰지 않았습니다. 지금 값을 보고 직접 정하세요.", [], "not_applied"];
+    const applied = await readFile(config, "utf8");
     expect(await undo({ afterReplace: turnOn })).toEqual(["되돌린 바로 뒤에 다른 프로그램이 다른 값을 썼습니다. 지금 값을 보고 직접 정하세요.", [], "not_applied"]);
-    expect(await undo()).toEqual(["적용한 뒤 그 값이 바뀌어 덮어쓰지 않았습니다. 지금 값을 보고 직접 정하세요.", [], "not_applied"]);
+    expect(await undo()).toEqual(changed);
     expect(await readFile(config, "utf8")).toContain('command = "idle-server"\nenabled = true\n');
+    // 바꾸기 바로 앞에서 쓴 것도 같다
+    await writeFile(config, applied);
+    expect(await undo({ beforeRecheck: async (path) => writeFile(path, applied.replace("enabled = false", "enabled = true")) })).toEqual(changed);
+    expect(await undo()).toEqual(changed);
+    expect(await readFile(config, "utf8")).toBe(applied.replace("enabled = false", "enabled = true"));
   });
 
   it.each(LOST_CODEX)("신뢰한 프로젝트는 그 기록이 없거나 읽지 못해도 모두 보고 판정한다: %s", async (_, damage, prepare) => {

@@ -23659,9 +23659,15 @@ async function runFiles(work, io, planned) {
       continue;
     }
     await io.beforeRecheck?.(file.path);
-    const again = fingerprintRead(await io.read(file.path));
-    if (again !== fingerprint) {
-      await mark(ready, "not_applied", again === void 0 ? "unreadable" : "changed-before-write");
+    const again = await io.read(file.path);
+    const recheck = fingerprintRead(again);
+    if (recheck === void 0) {
+      await mark(ready, "not_applied", "unreadable");
+      continue;
+    }
+    if (recheck !== fingerprint) {
+      for (const item2 of ready) [item2.state, item2.reason] = (work.kind === "undo" ? stopOf(again, item2, work.kind) : null) ?? ["not_applied", "changed-before-write"];
+      unsaved = await trySave(io, work);
       continue;
     }
     try {

@@ -7571,8 +7571,10 @@ var EXEC_TOOLS = /* @__PURE__ */ new Map([
 var CODEX_SHELL_TOOLS = ["shell"];
 var NON_TOOL_ITEMS = /* @__PURE__ */ new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
 var CALL_TYPES = /* @__PURE__ */ new Set(["function_call", "custom_tool_call", "web_search_call"]);
-var SKILL_MD = /SKILL\.md(?![^\s"'`;|&)<>,\]}])/gi;
+var SKILL_MD = /SKILL\.md(?=[\s"'`;|&)<>,\]}]|\\["'`]|$)/gi;
 var PATH_STOP = /[\s"'`(=,;|&<>]/;
+var ESCAPE = /\\(?=[^\p{L}\p{N}._-])/gu;
+var LINE_CONTINUED = /(?:\\|(?<=\s)`)\r?\n/g;
 var COMMAND_BREAK = /;|&&|\|\||\||\n|&/g;
 var READ_VERB = /(?:^|[\s"'(`=.])(?:cat|type|gc|get-content|sed|head|tail|less|more|nl|bat|awk|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile)(?=[\s"'`()]|$)/i;
 function unescapeCode(text) {
@@ -7586,25 +7588,36 @@ function commandTextOf(raw) {
   } catch {
     return unescapeCode(raw);
   }
-  const textOf = (value) => typeof value === "string" ? value : Array.isArray(value) ? value.filter((part) => typeof part === "string").join(" ") : null;
+  const textOf = (value) => typeof value === "string" ? value : Array.isArray(value) ? value.filter((part) => typeof part === "string").map((part) => /\s/.test(part) ? `"${part}"` : part).join(" ") : null;
   if (typeof args !== "object" || args === null || Array.isArray(args)) return textOf(args) ?? "";
   const record = args;
   return ["cmd", "command", "input"].flatMap((key) => textOf(record[key]) ?? []).join("\n");
 }
-function skillFilePlaces(command2) {
-  if (!/skill\.md/i.test(command2)) return [];
+function pathBefore(command2, at2, reads) {
+  const quote = /^\\?["'`]/.exec(command2.slice(at2 + "SKILL.md".length))?.[0];
+  const open9 = quote === void 0 ? -1 : command2.lastIndexOf(quote, at2 - 1);
+  if (open9 !== -1 && reads(open9)) return { path: command2.slice(open9 + quote.length, at2), from: open9 };
+  let from = at2;
+  while (from > 0 && (!PATH_STOP.test(command2[from - 1]) || command2[from - 2] === "\\")) from--;
+  const path = command2.slice(from, at2);
+  return { path: path.endsWith("/") ? path.replace(ESCAPE, "") : path, from };
+}
+function skillFilePlaces(text) {
+  if (!/skill\.md/i.test(text)) return [];
+  const command2 = text.replace(LINE_CONTINUED, " ");
+  const reads = (from) => {
+    const before = command2.slice(0, from).replace(/'[^'\n]*'|"[^"\n]*"/g, (quoted) => quoted.replace(/[;&|]/g, " "));
+    let start = 0;
+    for (const brk of before.matchAll(COMMAND_BREAK)) start = brk.index + brk[0].length;
+    return READ_VERB.test(before.slice(start));
+  };
   const places = /* @__PURE__ */ new Set();
   for (const match of command2.matchAll(SKILL_MD)) {
-    const at2 = match.index;
-    let from = at2;
-    while (from > 0 && !PATH_STOP.test(command2[from - 1])) from--;
-    const token = command2.slice(from, at2);
-    if (!/[\\/]$/.test(token)) continue;
-    const parts = token.split(/[\\/]+/).filter((part) => part !== "");
+    const { path, from } = pathBefore(command2, match.index, reads);
+    if (!/[\\/]$/.test(path)) continue;
+    const parts = path.split(/[\\/]+/).filter((part) => part !== "");
     if (parts.length < 3 || !parts.slice(0, -1).some((part) => part.toLowerCase() === "skills")) continue;
-    let start = 0;
-    for (const brk of command2.slice(0, from).matchAll(COMMAND_BREAK)) start = brk.index + brk[0].length;
-    if (!READ_VERB.test(command2.slice(start, from))) continue;
+    if (!reads(from)) continue;
     places.add(parts.slice(-3).join("/").toLowerCase());
   }
   return [...places];
@@ -7628,27 +7641,33 @@ function outputTextOf(output) {
   return typeof content === "string" ? content : "";
 }
 var skillNameForm2 = (name) => name.trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+function fencedLines(lines2) {
+  const fenced = lines2.map(() => false);
+  let open9 = null;
+  for (const [at2, line] of lines2.entries()) {
+    const [, mark, info] = /^\s*(`{3,}|~{3,})([^`]*)$/.exec(line) ?? [];
+    if (mark === void 0 || open9 !== null && (mark[0] !== open9.mark[0] || mark.length < open9.mark.length)) continue;
+    if (open9 === null || info !== "") open9 = { at: at2, mark };
+    else {
+      fenced.fill(true, open9.at, at2 + 1);
+      open9 = null;
+    }
+  }
+  return fenced;
+}
 function skillHeaderNames(text) {
   const lines2 = text.split(/\r?\n/).map((line) => line.replace(/^\s*L?\d+(?:[:|]\s?|\t)/, "").replace(/\s+$/, ""));
+  const fenced = fencedLines(lines2);
   const names2 = /* @__PURE__ */ new Set();
-  let fence = false;
   for (let index = 0; index < lines2.length; index++) {
-    const line = lines2[index];
-    if (/^(?:```|~~~)/.test(line.trimStart())) {
-      fence = !fence;
-      continue;
-    }
-    if (fence || line !== "---") continue;
-    const header2 = parseFrontmatter(lines2.slice(index).join("\n"));
-    if (!header2.present) continue;
-    const name = header2.unreadable.includes("name") ? void 0 : header2.fields.name;
-    const described = Object.hasOwn(header2.fields, "description") || header2.unreadable.includes("description");
-    if (name !== void 0 && described) {
-      const form = skillNameForm2(name);
-      if (form !== "") names2.add(form);
-    }
+    if (fenced[index] || lines2[index] !== "---") continue;
     const close = lines2.findIndex((other, at2) => at2 > index && other.trim() === "---");
-    if (close > index) index = close;
+    if (close === -1) break;
+    const header2 = parseFrontmatter(lines2.slice(index, close + 1).join("\n"));
+    const described = Object.hasOwn(header2.fields, "description") || header2.unreadable.includes("description");
+    if (!described || header2.unreadable.includes("name")) continue;
+    names2.add(skillNameForm2(header2.fields.name ?? ""));
+    index = close;
   }
   return [...names2].sort();
 }
@@ -7891,8 +7910,9 @@ var CodexSessionParser = class {
       const names2 = skillHeaderNames(outputTextOf(payload.output));
       const reads = this.day(pending.date).skillReads;
       for (const place of pending.places) {
-        for (const name of names2) {
-          const key = fnv1a64(skillReadKeyText(place, name));
+        for (const found of names2) {
+          if (found === "" && pending.places.length > 1) continue;
+          const key = fnv1a64(skillReadKeyText(place, found === "" ? skillNameForm2(place.slice(place.lastIndexOf("/") + 1)) : found));
           reads[key] = (Object.hasOwn(reads, key) ? reads[key] : 0) + 1;
         }
       }

@@ -1,7 +1,8 @@
 // Codex 세션 해석 2. 도구(실행 층의 이름별 호출·결과·오류, 턴마다 호출 층과 실행 층 가운데 큰 쪽), 정체 모를 항목 종류, 사람 요청, 모델과 추론 강도, 압축, 끊은 턴, MCP 호출, 지침 크기, 시각이 없는 세는 줄을 시험한다(설계 9.6, 9.7)
 import { describe, expect, it } from "vitest";
 import { fnv1a64 } from "../../../src/adapters/common/hash.ts";
-import { CodexSessionParser, outputTextOf, skillHeaderNames } from "../../../src/adapters/codex/parser.ts";
+import { CodexSessionParser, outputTextOf, skillFilePlaces, skillHeaderNames } from "../../../src/adapters/codex/parser.ts";
+import { codexSkillPlace } from "../../../src/core/stage.ts";
 
 const TZ = "Asia/Seoul";
 const T = "2026-11-10T01:00:00Z";
@@ -85,6 +86,48 @@ describe("스킬 파일 읽기(규칙 2.0.0)", () => {
     ]);
     expect(cell.skillReads).toEqual({ [read(".codex/skills/helper", "helper")]: 2, [read(".codex/skills/other", "other")]: 1, [read("skills/team/review", "review")]: 1 });
   });
+  it("경로는 따옴표로 감쌌으면 여는 따옴표부터다. 폴더 이름의 빈칸·괄호·& 같은 글자에서 끊지 않는다. 역빗금으로 가린 글자와 다음 줄로 이은 명령도 같다(짝 12차)", () => {
+    const [posix, windows] = ["/home/u/.codex/skills", String.raw`C:\Users\u\.agents\skills`];
+    const cases: [string, string][] = [
+      [String.raw`Get-Content -Raw -LiteralPath '${windows}\team tools\reply\SKILL.md' -Encoding UTF8`, `${posix}/team tools/reply`],
+      [String.raw`Get-Content "$HOME\.codex\skills\team tools\SKILL.md"`, `${posix}/team tools`],
+      [`cat "${posix}/R&D (old), a=b; bob's/reply/SKILL.md"`, `${posix}/R&D (old), a=b; bob's/reply`],
+      [String.raw`cat ${posix}/R\&D\ \(old\)\ bob\'s/reply/SKILL.md`, `${posix}/R&D (old) bob's/reply`],
+      [`bash -lc "cat '${posix}/team tools/reply/SKILL.md'"`, `${posix}/team tools/reply`],
+      [String.raw`bash -lc "cat ${posix}/team\ tools/reply/SKILL.md"`, `${posix}/team tools/reply`],
+      [String.raw`bash -lc "cat \"${posix}/team tools/reply/SKILL.md\""`, `${posix}/team tools/reply`],
+      ["await fs.readFile(`${home}/.codex/skills/team tools/reply/SKILL.md`, 'utf8')", `${posix}/team tools/reply`],
+      // 윈도우 경로의 역빗금은 가림 글자가 아니다
+      [String.raw`type ${windows}\@team\reply\SKILL.md`, `${posix}/@team/reply`],
+      // 바깥 따옴표가 명령 전체를 감쌌으면 경로는 그 안에서 시작한다
+      [`bash -lc "sed -n 1,200p ${posix}/team/reply/SKILL.md"`, `${posix}/team/reply`],
+      // 묶음 폴더의 이름에 skills가 들었어도 빈칸 뒤부터 보지 않는다
+      [`cat '${posix}/my skills/pack/reply/SKILL.md'`, `${posix}/my skills/pack/reply`],
+      [`sed -n '1,200p' \\\n  ${posix}/team/reply/SKILL.md`, `${posix}/team/reply`],
+      [String.raw`Get-Content -Raw ${"`"}${"\n"}  '${windows}\reply\SKILL.md'`, "/home/u/.agents/skills/reply"],
+    ];
+    for (const [text, path] of cases) expect(skillFilePlaces(text), text).toEqual([codexSkillPlace(path)]);
+    // 닫힌 따옴표 안의 명령 구분 글자는 명령을 가르지 않는다
+    for (const text of [`sed -n '1,120p;120q' ${posix}/reply/SKILL.md`, `rg -n "name|description" '${posix}/reply/SKILL.md'`]) expect(skillFilePlaces(text), text).toEqual([codexSkillPlace(`${posix}/reply`)]);
+    expect(skillFilePlaces(`cat 'a;b.txt'; ls ${posix}/reply/SKILL.md`)).toEqual([]);
+    // 여러 파일을 함께 읽어도 저마다 제 따옴표에서 시작한다
+    expect(skillFilePlaces(`cat '${posix}/team tools/a/SKILL.md' "${posix}/b c/SKILL.md" ${posix}/d/SKILL.md`)).toEqual(["skills/team tools/a", ".codex/skills/b c", ".codex/skills/d"]);
+    // 인자 배열의 빈칸은 한 인자의 것이다
+    const cell = day([meta(), command("c1", { cmd: cases[0]![0] }), shown("c1", "reply"), command("c2", { command: ["cat", `${posix}/team tools/reply/SKILL.md`] }), shown("c2", "reply"), command("c3", { command: ["bash", "-lc", `cat "${posix}/b c/SKILL.md"`] }), shown("c3", "b c")]);
+    expect(cell.skillReads).toEqual({ [read("skills/team tools/reply", "reply")]: 2, [read(".codex/skills/b c", "b c")]: 1 });
+  });
+  it("머리말에 이름이 없는 스킬은 폴더 이름으로 센다(Codex가 부르는 이름이다). 경로가 여럿이면 어느 파일의 머리말인지 몰라 세지 않는다(짝 12차)", () => {
+    const nameless = "---\ndescription: 이름이 없는 스킬\n---\n\n# 본문\n";
+    expect([skillHeaderNames(nameless), skillHeaderNames("---\nname:\ndescription: 빈 이름\n---"), skillHeaderNames("---\nname: |\n  x\ndescription: 읽지 못한 이름\n---"), skillHeaderNames("---\ntitle: 스킬이 아님\n---")]).toEqual([[""], [""], [], []]);
+    const cell = day([
+      meta(),
+      command("c1", { cmd: "cat '/home/u/.codex/skills/Team Reply/SKILL.md'" }),
+      output("c1", nameless),
+      command("c2", { cmd: "cat ~/.codex/skills/a/SKILL.md ~/.codex/skills/b/SKILL.md" }),
+      output("c2", `${nameless}${header("b")}`),
+    ]);
+    expect(cell.skillReads).toEqual({ [read(".codex/skills/team reply", "team reply")]: 1, [read(".codex/skills/a", "b")]: 1, [read(".codex/skills/b", "b")]: 1 });
+  });
   it("코드 실행 도구의 코드 안 명령은 탈출 글자(\\n)를 풀어 가르고, 파일 읽기 함수(readFile)도 읽는 것으로 본다. 출력이 글 조각의 배열이어도 된다(짝 5·6차)", () => {
     const code = (callId: string, input: string) => line("response_item", { type: "custom_tool_call", name: "exec", call_id: callId, input });
     const pieces = (callId: string, name: string) => line("response_item", { type: "custom_tool_call_output", call_id: callId, output: [{ type: "input_text", text: "실행 결과" }, { type: "input_text", text: header(name) }] });
@@ -113,6 +156,20 @@ describe("스킬 파일 읽기(규칙 2.0.0)", () => {
     ]);
     expect(Object.keys(cell.skillReads).sort()).toEqual([read(".codex/skills/helper", "other"), read("kit/skills/other", "other")].sort());
     expect(cell.skillReads[read(".codex/skills/helper", "helper")]).toBeUndefined();
+  });
+  it("여러 파일을 함께 읽은 출력에서 앞 파일의 가로줄이나 잘린 코드 울타리 때문에 뒤 파일의 머리말을 놓치지 않는다. 닫힌 울타리 안의 머리말은 예시다", () => {
+    const names = (...parts: string[]) => skillHeaderNames(parts.join("\n"));
+    // 본문의 가로줄 하나는 다음 파일 머리말의 첫 줄과 짝이 아니다. 본문에 description 줄이 있어도 같다
+    expect(names(header("a"), "앞 글", "", "---", "", "뒤 글", header("b"), "---", "description: 본문의 줄", "글", header("c"))).toEqual(["a", "b", "c"]);
+    // 읽은 머리말의 닫는 줄은 다른 머리말의 첫 줄이 아니다
+    expect(names(header("a"), "description: 본문의 줄", "---", "끝")).toEqual(["a"]);
+    // 울타리 안에서 잘린 출력. 다음 울타리 줄에 글이 붙었으면 닫는 줄이 아니고, 끝까지 닫는 줄이 없을 수도 있다
+    expect(names(header("a"), "```js", "const x = 1;", "…120 tokens truncated…", header("b"), "```bash", "ls", "```")).toEqual(["a", "b"]);
+    expect(names(header("a"), "~~~", "…120 tokens truncated…", header("b"))).toEqual(["a", "b"]);
+    // 닫힌 울타리 안은 예시다. 울타리를 겹쳐 적은 것도 바깥 울타리로 본다
+    expect(names("본문", "```markdown", header("x"), "```", "````markdown", "```yaml", header("y"), "```", header("z"), "````", "~~~", "```", header("w"), "~~~")).toEqual([]);
+    // 한 줄에 적은 울타리 글자는 울타리가 아니다
+    expect(names("```x``` 는 한 줄이다", header("a"), "```")).toEqual(["a"]);
   });
   it("버린 출력 줄은 스킬 읽기를 기다리는 동안이면 스킬 줄을 버린 것으로 센다(짝 7차)", () => {
     const parser = new CodexSessionParser({ recordId: "r", timeZone: TZ });

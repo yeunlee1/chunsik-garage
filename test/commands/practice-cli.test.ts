@@ -417,6 +417,37 @@ describe("aq practice 명령", () => {
     }
   }, 60_000);
 
+  it("재시험을 계획하지 못한 응답은 상태뿐이고, 스킬 본문은 그 상태마다 까닭을 말하며 계획된 때만 다음 단계로 간다", async () => {
+    const { context, calls } = setup("yes");
+    const finish = async (plan: string): Promise<string> => {
+      await run(["practice", "start", "--plan", plan, "--confirm"], context);
+      const { examId, token } = calls.launches.at(-1)!;
+      await run(["practice", "supervise", examId, "--token", token], context);
+      return examId;
+    };
+    const refuse = async (examId: string, at = context): Promise<string> => {
+      const { code, body } = await run(["practice", "plan", "--retest-of", examId], at);
+      // 계획 번호도 동의문도 없다. 다음 단계의 명령을 만들 수 없다
+      expect([code, Object.keys(body)]).toEqual([0, ["status"]]);
+      return body.status as string;
+    };
+    const original = await finish(await checkedPlan(context));
+    const other = await finish(await checkedPlan(context));
+    const retest = await finish(await checkedPlan(context, ["--retest-of", original]));
+    const stored = join(stateOf(), "practice", "exams", other, "result.json");
+    const changed = { ...JSON.parse(await readFile(stored, "utf8")), examRulesVersion: "9.9.9" };
+    const seen = [await refuse("2026-12-01T00-00-00-000Z-abcdef"), await refuse(retest), await refuse(original)];
+    await writeFile(stored, JSON.stringify(changed));
+    seen.push(await refuse(other));
+    await writeFile(stored, "{}");
+    seen.push(await refuse(other), await refuse(original, { ...context, clock: { nowMs: NOW + 31 * 86_400_000, timeZone: "Asia/Seoul" } }));
+    expect(seen).toEqual(["retest_source_not_done", "retest_source_is_retest", "retest_already_used", "retest_version_unsupported", "retest_source_missing_result", "retest_source_expired"]);
+    const skill = readFileSync(join(process.cwd(), "skills", "aq", "SKILL.md"), "utf8");
+    const step = skill.slice(skill.indexOf("1. Make a plan."), skill.indexOf("2. Settings check."));
+    for (const status of seen) expect([status, step.includes(`\`${status}\` means`)]).toEqual([status, true]);
+    expect(step).toContain("Go on only when the status is `planned`");
+  }, 120_000);
+
   it("같은 원시험에 미리 만든 재시험 계획이 둘이어도 하나만 시작한다", async () => {
     const { context, calls } = setup("yes");
     const checked = await checkedPlan(context);

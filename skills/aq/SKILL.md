@@ -280,21 +280,21 @@ The practical exam lets Claude Code and Codex on Windows 11 each solve three sma
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice plan --retest-of <exam ID> --max-cost <currency>:<amount> --lang <lang>
    ```
 
-   Relay what will run for each tool (the sessions and the minutes in the load), the settings found, the notes of what was not checked, and the cost cap. Say the usage is not known before it runs. Neither tool can enforce a cost limit, so a plan with one will not start; to change or drop the limit, make a new plan, and both approvals start over. If the status is `unsupported`, say why in one line and stop. If it is `retest_version_unsupported`, this version of the plugin cannot score the way that exam was scored, so no plan was made and its one retest is still unused; suggest updating the plugin. If the output has a `groupId`, follow "One report for the tools you use" below. Otherwise it has a `planId` for one Codex exam; continue with step 2.
+   Relay what will run for each tool (the sessions and the minutes in the load), the settings found, the notes of what was not checked, and the cost cap. Say the usage is not known before it runs. Neither tool can enforce a cost limit, so a plan with one will not start; to change or drop the limit, make a new plan, and both approvals start over. Go on only when the status is `planned`: with a `groupId`, follow "One report for the tools you use" below; without one, it is a `planId` for one Codex exam, so continue with step 2. With any other status there is nothing to approve, so say why in one line and stop. A refused retest has only a status: `retest_source_not_done` means no finished exam has that ID; `retest_source_expired` means its detailed results passed their 30 days; `retest_source_missing_result` means its saved results are missing or damaged; `retest_source_is_retest` means that exam is itself a retest; `retest_already_used` means it already had its one retest; `retest_version_unsupported` means this version of the plugin cannot score the way that exam was scored, so its one retest is still unused, and you can suggest updating the plugin.
 2. Settings check. Show the user the consent text of the plan in full and ask whether to run the check. Only if the user says yes, run the command below. The program opens a dialog box; tell the user to answer it there. Never approve it for the user and never run this command without the user's yes:
 
    ```bash
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice policy --plan <plan ID> --confirm --lang <lang>
    ```
 
-   If the status is `checked`, the output gives a new plan ID and the consent text for the exam. `declined` means the user said no; `pending` means the dialog could not be shown or was closed. `unsupported` means the settings cannot run the exam unattended; relay the reason.
+   If the status is `checked`, the output gives a new plan ID and the consent text for the exam. `declined` means the user said no; `pending` means the dialog could not be shown or was closed. `unsupported` means the settings cannot run the exam unattended; relay the reason. `stale` means the settings changed since the plan, so make a new plan. `failed` means the settings could not be checked this time; relay the reason.
 3. Start. Show the user the exam consent text and the notes in full and ask whether to start. Only if the user says yes, run the command below. Again the program opens a dialog box that only the user can approve:
 
    ```bash
    node "${CLAUDE_SKILL_DIR}/scripts/aq.mjs" practice start --plan <plan ID> --confirm --lang <lang>
    ```
 
-   On `started`, give the exam ID and say the exam runs in the background. `declined` means the user said no in the dialog box; `pending` means it could not be shown or was closed. `consent_required` means the settings changed since the plan, so make a new plan. `cost_cap_unenforceable` means Codex cannot enforce the cost cap the user asked for, so nothing started. `launch_failed` means the exam program could not start; offer to run the same command again. `retest_already_used` means that exam already had its retest.
+   On `started`, give the exam ID and say the exam runs in the background. `declined` means the user said no in the dialog box; `pending` means it could not be shown or was closed. `consent_required` means the settings changed since the plan, so make a new plan. `cost_cap_unenforceable` means Codex cannot enforce the cost cap the user asked for, so nothing started. `launch_failed` means the exam program could not start; offer to run the same command again. `busy` means another exam is still running on this PC, so nothing started. `retest_already_used` means that exam already had its retest.
 4. Progress, cancel, and result, when the user asks:
 
    ```bash

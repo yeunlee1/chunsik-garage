@@ -4534,6 +4534,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .info dt{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink2)}
 .info dd{margin:0;font-family:var(--mono);font-size:13px;font-weight:700;white-space:nowrap}
 .info dd.tx{font-family:var(--font)}
+.info dd.tl{white-space:normal}.info dd.tl .nm{white-space:nowrap}
 .hero{display:grid;grid-template-columns:264px 330px 1fr;gap:26px 40px;align-items:center;padding:28px 0 26px}
 .scene{margin:0}
 .scene .pic{width:264px;height:264px;border-radius:20px;overflow:hidden}
@@ -4693,12 +4694,14 @@ dialog.card h2{font-size:16px;text-transform:none;letter-spacing:0;margin:0 0 12
 .kpis{grid-template-columns:1fr 1fr}.kpi:nth-child(odd){border-left:0}.kpi:nth-child(n+3){border-top:1px solid var(--hair)}
 .grid2{grid-template-columns:1fr}
 }
+@media (min-width:761px) and (max-width:1100px){
+.hdr{display:contents}.info{grid-column:1/-1;justify-self:start}
+}
 @media (max-width:760px){
 .scene{justify-self:center}.verdict{grid-template-columns:1fr;gap:14px}
 .sheet{margin:0 0 40px;padding:28px 18px 22px}
 .hd{grid-template-columns:1fr}.hdr{justify-items:start}
 .info{grid-auto-flow:row;grid-template-columns:1fr 1fr}.info div:nth-child(odd){border-left:0}.info div:nth-child(n+3){border-top:1px solid var(--ink)}
-.info dd.tl{white-space:normal}.info dd.tl .nm{white-space:nowrap}
 .title{font-size:26px}
 .hero{grid-template-columns:1fr}.score{height:150px;max-width:330px}.score .n{font-size:150px}
 .ax{grid-template-columns:100px 1fr 60px;gap:12px}
@@ -4844,7 +4847,7 @@ function item(finding, view, lang) {
 }
 function header(view, art, lang) {
   const face = art.face === null ? '<span class="noart" aria-hidden="true"></span>' : `<img id="${SCRIPT_IDS.face}" src="${esc(art.face)}" alt="" width="32" height="32">`;
-  const tools2 = view.tools.length === 0 ? `<dd class="tx">${both(REPORT_COPY.noTools)}</dd>` : view.tools.length > 2 ? `<dd class="tl">${pairHtml(textsOf2((l) => view.tools.map((tool) => `<span class="nm">${esc(TOOL_NAMES[tool][l])}</span>`).join(" \xB7 ")))}</dd>` : `<dd>${both(textsOf2((l) => view.tools.map((tool) => TOOL_NAMES[tool][l]).join(" \xB7 ")))}</dd>`;
+  const tools2 = view.tools.length === 0 ? `<dd class="tx">${both(REPORT_COPY.noTools)}</dd>` : view.tools.length > 1 ? `<dd class="tl">${pairHtml(textsOf2((l) => view.tools.map((tool) => `<span class="nm">${esc(TOOL_NAMES[tool][l])}</span>`).join(" \xB7 ")))}</dd>` : `<dd>${both(textsOf2((l) => view.tools.map((tool) => TOOL_NAMES[tool][l]).join(" \xB7 ")))}</dd>`;
   const round = !view.saved ? `<dd class="tx">${both(REPORT_COPY.notSaved)}</dd>` : `<dd>${view.round === null ? "\u2014" : both(copy("roundValue", { n: view.round }))}</dd>`;
   const langButton = (code, label) => `<button type="button" data-set-lang="${code}" aria-pressed="${code === lang}" lang="${code}">${label}</button>`;
   return `<header class="hd"><div><div class="brandrow">${face}<div class="brand">${both(REPORT_COPY.brand)}</div></div><h1 class="title" id="h-title">${both(REPORT_COPY.title)}</h1></div><div class="hdr"><div class="langsw" role="group"${swap(lang, { "aria-label": REPORT_COPY.langGroup })}>${langButton("en", "English")}${langButton("ko", "\uD55C\uAD6D\uC5B4")}</div><dl class="info"><div><dt>${both(REPORT_COPY.date)}</dt><dd>${esc(view.today)}</dd></div><div><dt>${both(REPORT_COPY.tools)}</dt>${tools2}</div><div><dt>${both(REPORT_COPY.period)}</dt><dd>${esc(view.window.from.slice(5))} ~ ${esc(view.window.to.slice(5))}</dd></div><div><dt>${both(REPORT_COPY.round)}</dt>${round}</div></dl></div></header>`;
@@ -16913,7 +16916,7 @@ nav{gap:0;flex-shrink:0}nav button{padding:8px 10px;font-size:14px}
 .heading{margin-top:22px}h2{font-size:20px}.heading span{font-size:13px}
 .roles{grid-template-columns:repeat(2,1fr)}.roles button{flex-direction:row;padding:10px 8px;text-align:left;gap:8px;font-size:14px}.roles svg{width:34px;height:34px;padding:7px}
 .panel,.record{padding:17px;border-radius:16px}.record,.resume,#start{flex-direction:column;align-items:start;gap:10px}
-.primary{width:100%}#print{flex:none}.actions .primary{width:auto}
+.primary{width:100%}#print{flex:none}.actions .primary{width:auto}.actions{flex-wrap:wrap}
 .steps{grid-template-columns:repeat(4,1fr)}.marks{gap:6px}.marks>div{padding:14px 7px;font-size:13px;text-align:center;border-radius:12px}
 .marks strong{font-size:26px}small{font-size:12px}table{font-size:13px}th,td{padding:9px 4px}
 #copied{display:block;text-align:center;margin-top:8px}

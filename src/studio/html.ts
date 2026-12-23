@@ -75,7 +75,7 @@ nav{gap:0;flex-shrink:0}nav button{padding:8px 10px;font-size:14px}
 .heading{margin-top:22px}h2{font-size:20px}.heading span{font-size:13px}
 .roles{grid-template-columns:repeat(2,1fr)}.roles button{flex-direction:row;padding:10px 8px;text-align:left;gap:8px;font-size:14px}.roles svg{width:34px;height:34px;padding:7px}
 .panel,.record{padding:17px;border-radius:16px}.record,.resume,#start{flex-direction:column;align-items:start;gap:10px}
-.primary{width:100%}#print{flex:none}.actions .primary{width:auto}
+.primary{width:100%}#print{flex:none}.actions .primary{width:auto}.actions{flex-wrap:wrap}
 .steps{grid-template-columns:repeat(4,1fr)}.marks{gap:6px}.marks>div{padding:14px 7px;font-size:13px;text-align:center;border-radius:12px}
 .marks strong{font-size:26px}small{font-size:12px}table{font-size:13px}th,td{padding:9px 4px}
 #copied{display:block;text-align:center;margin-top:8px}

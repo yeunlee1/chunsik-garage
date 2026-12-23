@@ -34,6 +34,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .info dt{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink2)}
 .info dd{margin:0;font-family:var(--mono);font-size:13px;font-weight:700;white-space:nowrap}
 .info dd.tx{font-family:var(--font)}
+.info dd.tl{white-space:normal}.info dd.tl .nm{white-space:nowrap}
 .hero{display:grid;grid-template-columns:264px 330px 1fr;gap:26px 40px;align-items:center;padding:28px 0 26px}
 .scene{margin:0}
 .scene .pic{width:264px;height:264px;border-radius:20px;overflow:hidden}
@@ -193,12 +194,14 @@ dialog.card h2{font-size:16px;text-transform:none;letter-spacing:0;margin:0 0 12
 .kpis{grid-template-columns:1fr 1fr}.kpi:nth-child(odd){border-left:0}.kpi:nth-child(n+3){border-top:1px solid var(--hair)}
 .grid2{grid-template-columns:1fr}
 }
+@media (min-width:761px) and (max-width:1100px){
+.hdr{display:contents}.info{grid-column:1/-1;justify-self:start}
+}
 @media (max-width:760px){
 .scene{justify-self:center}.verdict{grid-template-columns:1fr;gap:14px}
 .sheet{margin:0 0 40px;padding:28px 18px 22px}
 .hd{grid-template-columns:1fr}.hdr{justify-items:start}
 .info{grid-auto-flow:row;grid-template-columns:1fr 1fr}.info div:nth-child(odd){border-left:0}.info div:nth-child(n+3){border-top:1px solid var(--ink)}
-.info dd.tl{white-space:normal}.info dd.tl .nm{white-space:nowrap}
 .title{font-size:26px}
 .hero{grid-template-columns:1fr}.score{height:150px;max-width:330px}.score .n{font-size:150px}
 .ax{grid-template-columns:100px 1fr 60px;gap:12px}

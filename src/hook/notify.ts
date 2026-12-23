@@ -1,11 +1,13 @@
 // 세션 시작 알림의 몸. 알림용 이름 목록(설계 18.1)을 짓고, 알릴지 정하고, 오늘 표식을 "없을 때만 만들기"로 만들어 한 줄을 낸다. 훅과 점검이 같은 함수로 이름을 짓는다(18.2)
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { normalizePath } from "../adapters/claude/locate.ts";
 import { fill } from "../core/copy/format.ts";
 import type { NotifySettings } from "../state/state.ts";
 
-/** 알림용 이름 목록. complete가 거짓이면 이름을 찾는 곳 가운데 있는데 읽지 못한 것이 있다 */
+/** 알림용 이름 목록과 그것을 지은 설정 폴더(home). complete가 거짓이면 이름을 찾는 곳 가운데 있는데 읽지 못한 것이 있다 */
 export interface NotifyNames {
+  home: string;
   names: string[];
   complete: boolean;
 }
@@ -46,12 +48,16 @@ export function notifyNames(env: Record<string, string | undefined>, homedir: st
   const global = readObject(env.CLAUDE_CONFIG_DIR ? join(env.CLAUDE_CONFIG_DIR, ".claude.json") : join(homedir, ".claude.json"));
   if (global === undefined) complete = false;
   for (const name of keysOf(global?.mcpServers)) names.add(`mcp:${name}`);
-  return { names: [...names].sort(), complete };
+  return { home: normalizePath(configDir), names: [...names].sort(), complete };
 }
 
-/** 다음에 둘 목록. 다 읽었으면 지금 것이고, 읽지 못한 곳이 있으면 전의 것과 합친다. 읽지 못한 곳의 이름이 빠져 그 뒤의 훅이 새로 깐 것으로 알리지 않게 한다(18.1의 남은 결정) */
-export function nextNames(previous: readonly string[] | null, current: NotifyNames): string[] {
-  return current.complete || previous === null ? current.names : [...new Set([...previous, ...current.names])].sort();
+/** 두 목록을 견줄 수 있는지. 설정 폴더(CLAUDE_CONFIG_DIR)를 바꿔 쓰면 폴더마다 깐 것이 다르다. 폴더를 적지 않은 옛 목록은 견준다 */
+const sameHome = (known: Pick<NotifySettings, "home">, home: string): boolean => known.home === undefined || known.home === home;
+
+/** 다음에 둘 목록. 다 읽었으면 지금 것이고, 읽지 못한 곳이 있으면 같은 폴더의 전의 것과 합친다. 읽지 못한 곳의 이름이 빠져 그 뒤의 훅이 새로 깐 것으로 알리지 않게 한다(18.1의 남은 결정) */
+export function nextNames(previous: Pick<NotifySettings, "home" | "names"> | null, { home, names, complete }: NotifyNames): { home: string; names: string[] } {
+  const before = complete || previous === null || !sameHome(previous, home) ? null : previous.names;
+  return { home, names: before === null ? names : [...new Set([...before, ...names])].sort() };
 }
 
 export const HOOK_COPY = {
@@ -73,7 +79,8 @@ export function hookMessage(state: { lastCheckupAt: string | null; notify: Notif
   if (days >= 7) return copy.prefix + fill(copy.days, { days });
   if (notify.names === null) return null;
   const known = new Set(notify.names);
-  return current().names.some((name) => !known.has(name)) ? copy.prefix + copy.fresh : null;
+  const { home, names } = current();
+  return sameHome(notify, home) && names.some((name) => !known.has(name)) ? copy.prefix + copy.fresh : null;
 }
 
 const localDate = (nowMs: number): string => {

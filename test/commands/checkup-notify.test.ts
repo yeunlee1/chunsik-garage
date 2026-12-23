@@ -6,7 +6,7 @@ import { newState, type StateFile } from "../../src/state/state.ts";
 
 const withNotify = (notify: StateFile["notify"]): StateFile => ({ ...newState(), notify });
 const now = (state: StateFile, over: Partial<OpenedState> = {}): OpenedState => ({ state, fresh: false, broken: false, ...over });
-const names = (...list: string[]) => ({ names: list, complete: true });
+const names = (...list: string[]) => ({ home: "/a", names: list, complete: true });
 
 describe("저장 앞의 사용자가 고른 것", () => {
   it("점검이 처음 읽은 상태가 켜짐이어도, 그 사이 디스크의 상태가 꺼짐이면 꺼짐으로 저장한다", () => {
@@ -15,9 +15,9 @@ describe("저장 앞의 사용자가 고른 것", () => {
   });
 
   it("켜져 있으면 알림용 이름 목록을 지금 것으로 새로 짓고, 그 사이 상태 파일이 깨졌으면 처음 읽은 알림 칸을 쓴다. 그 사이 지웠으면 되살리지 않는다", () => {
-    expect(withLatestChoices(withNotify(null), now(withNotify({ on: true, lang: "en", names: [] })), names("mcp:db")).notify).toEqual({ on: true, lang: "en", names: ["mcp:db"] });
+    expect(withLatestChoices(withNotify(null), now(withNotify({ on: true, lang: "en", names: [] })), names("mcp:db")).notify).toEqual({ on: true, lang: "en", names: ["mcp:db"], home: "/a" });
     const next = { ...withNotify({ on: true, lang: "ko", names: null }), ignoredRules: ["S2" as const] };
-    expect(withLatestChoices(next, now(newState(), { broken: true }), names("mcp:db"))).toMatchObject({ notify: { on: true, lang: "ko", names: ["mcp:db"] }, ignoredRules: ["S2"] });
+    expect(withLatestChoices(next, now(newState(), { broken: true }), names("mcp:db"))).toMatchObject({ notify: { on: true, lang: "ko", names: ["mcp:db"], home: "/a" }, ignoredRules: ["S2"] });
     const cleaned = withLatestChoices(next, now(newState(), { fresh: true }), names("mcp:db"));
     expect([cleaned.notify, cleaned.ignoredRules]).toEqual([null, undefined]);
   });

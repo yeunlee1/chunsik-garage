@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { runNotify } from "../../src/commands/notify.ts";
 import { loadState } from "../../src/state/state.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
@@ -23,11 +24,12 @@ describe("aq notify", () => {
     expect(on.notify).toEqual({ on: true, lang: "ko" });
     expect(on.run.text).toContain("세션 시작 알림을 켰습니다.");
     const loaded = await loadState(stateDir);
-    expect(loaded.status === "ok" && loaded.state.notify).toEqual({ on: true, lang: "ko", names: ["mcp:db"] });
+    const folder = normalizePath(join(home, ".claude"));
+    expect(loaded.status === "ok" && loaded.state.notify).toEqual({ on: true, lang: "ko", names: ["mcp:db"], home: folder });
     const off = await runNotify("off", options("en"));
     expect([off.notify.on, off.run.text]).toEqual([false, "Session start notices are off."]);
     const after = await loadState(stateDir);
-    expect(after.status === "ok" && after.state.notify).toEqual({ on: false, lang: "ko", names: ["mcp:db"] });
+    expect(after.status === "ok" && after.state.notify).toEqual({ on: false, lang: "ko", names: ["mcp:db"], home: folder });
   });
 
   it("상태 파일이 깨졌으면 켜거나 끄지 않고 오류로 끝낸다. 상태를 보는 것은 된다", async () => {

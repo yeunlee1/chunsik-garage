@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { hookMessage, nextNames, notifyNames, sessionStart } from "../../src/hook/notify.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
@@ -16,30 +17,35 @@ afterEach(async () => removeTemp(home));
 
 describe("알림용 이름 목록(18.1)", () => {
   it("사용자 스킬 폴더 바로 아래의 이름, 사용자 설정의 플러그인, 사용자 범위 MCP 서버의 이름을 차례로 낸다. 없는 파일은 읽지 못한 것이 아니다", async () => {
-    expect(notifyNames({}, home)).toEqual({ names: [], complete: true });
+    const folder = normalizePath(join(home, ".claude"));
+    expect(notifyNames({}, home)).toEqual({ home: folder, names: [], complete: true });
     await mkdir(join(home, ".claude", "skills", "idle"), { recursive: true });
     await put(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "p@m": true, "q@m": false } }));
     await put(join(home, ".claude.json"), JSON.stringify({ mcpServers: { db: { command: "x" } } }));
-    expect(notifyNames({}, home)).toEqual({ names: ["mcp:db", "plugin:p@m", "plugin:q@m", "skill:idle"], complete: true });
+    expect(notifyNames({}, home)).toEqual({ home: folder, names: ["mcp:db", "plugin:p@m", "plugin:q@m", "skill:idle"], complete: true });
   });
 
   it("설정 폴더를 바꿨으면 그 폴더를 읽고, 풀리지 않는 파일이 있으면 다 읽지 못한 것이다", async () => {
     const config = join(home, "config");
     await put(join(config, "settings.json"), "{");
     await put(join(config, ".claude.json"), JSON.stringify({ mcpServers: { other: {} } }));
-    expect(notifyNames({ CLAUDE_CONFIG_DIR: config }, home)).toEqual({ names: ["mcp:other"], complete: false });
+    expect(notifyNames({ CLAUDE_CONFIG_DIR: config }, home)).toEqual({ home: normalizePath(config), names: ["mcp:other"], complete: false });
   });
 
-  it("다 읽었으면 지금 목록을, 읽지 못한 곳이 있으면 전의 목록과 합친 것을 둔다", () => {
-    expect(nextNames(["skill:a"], { names: ["skill:b"], complete: true })).toEqual(["skill:b"]);
-    expect(nextNames(["skill:a"], { names: ["skill:b"], complete: false })).toEqual(["skill:a", "skill:b"]);
-    expect(nextNames(null, { names: ["skill:b"], complete: false })).toEqual(["skill:b"]);
+  it("다 읽었으면 지금 목록을, 읽지 못한 곳이 있으면 전의 목록과 합친 것을 둔다. 다른 설정 폴더의 목록과는 합치지 않는다", () => {
+    const now = (complete: boolean) => ({ home: "/a", names: ["skill:b"], complete });
+    expect(nextNames({ home: "/a", names: ["skill:a"] }, now(true))).toEqual({ home: "/a", names: ["skill:b"] });
+    expect(nextNames({ home: "/a", names: ["skill:a"] }, now(false))).toEqual({ home: "/a", names: ["skill:a", "skill:b"] });
+    // 어느 폴더의 것인지 적지 않은 옛 목록은 합친다
+    expect(nextNames({ names: ["skill:a"] }, now(false))).toEqual({ home: "/a", names: ["skill:a", "skill:b"] });
+    expect(nextNames({ home: "/other", names: ["skill:a"] }, now(false))).toEqual({ home: "/a", names: ["skill:b"] });
+    for (const previous of [null, { names: null }]) expect(nextNames(previous, now(false))).toEqual({ home: "/a", names: ["skill:b"] });
   });
 });
 
 describe("알릴지 판단(18.2)", () => {
   const on = (names: string[] | null = ["skill:a"]) => ({ on: true, lang: "ko" as const, names });
-  const now = (names: string[]) => () => ({ names, complete: true });
+  const now = (names: string[]) => () => ({ home: "/a", names, complete: true });
   it("꺼져 있으면 알리지 않는다. 마지막 점검 뒤 7일이 지났거나 저장한 점검이 없으면 알린다", () => {
     expect(hookMessage({ lastCheckupAt: null, notify: null }, now([]), NOW)).toBeNull();
     expect(hookMessage({ lastCheckupAt: null, notify: { ...on(), on: false } }, now([]), NOW)).toBeNull();
@@ -66,6 +72,26 @@ describe("세션 시작 훅(18.2의 5번)", () => {
     expect(JSON.parse(first!)).toEqual({ systemMessage: "🔧 춘식이: 마지막 점검 뒤 9일 지났습니다. AQ 점검해 달라고 말해 보세요." });
     expect(sessionStart({}, home, NOW)).toBeNull();
     expect(existsSync(old)).toBe(false);
+  });
+
+  it("설정 폴더를 바꿔 쓰면 다른 폴더에서 지은 목록과 견주어 새로 깔았다고 하지 않는다. 오래된 점검은 어느 폴더에서든 알린다", async () => {
+    const work = { CLAUDE_CONFIG_DIR: join(home, "work") };
+    await mkdir(join(home, ".claude", "skills", "mine"), { recursive: true });
+    await mkdir(join(home, "work", "skills", "theirs"), { recursive: true });
+    const { complete: _, ...known } = notifyNames({}, home);
+    const state = (days: number, over = {}) => writeState({ lastCheckupAt: new Date(NOW - days * DAY).toISOString(), notify: { on: true, lang: "ko", ...known, ...over } });
+    await state(2);
+    for (const env of [{}, work]) expect(sessionStart(env, home, NOW)).toBeNull();
+    expect(existsSync(join(home, ".chunsik-garage", "notified"))).toBe(false);
+    // 목록을 지은 폴더에 새로 깐 것은 알린다
+    await mkdir(join(home, ".claude", "skills", "new"));
+    expect(sessionStart(work, home, NOW)).toBeNull();
+    expect(sessionStart({}, home, NOW)).toContain("새로 깐 스킬이나");
+    // 폴더를 적지 않은 옛 목록은 전처럼 견준다
+    await state(2, { home: undefined });
+    expect(sessionStart(work, home, NOW + DAY)).toContain("새로 깐 스킬이나");
+    await state(9);
+    expect(sessionStart(work, home, NOW + 2 * DAY)).toContain("마지막 점검 뒤 11일 지났습니다.");
   });
 
   it("상태 파일이 없거나 깨졌거나 알림이 꺼져 있으면 아무것도 내지 않고 표식도 만들지 않는다", async () => {

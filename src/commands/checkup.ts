@@ -258,5 +258,5 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
  */
 export function withLatestChoices(next: StateFile, latest: OpenedState, names: NotifyNames): StateFile {
   const { notify, ignoredRules } = latest.broken ? next : latest.state;
-  return { ...next, notify: notify?.on === true ? { ...notify, names: nextNames(notify.names, names) } : notify, ignoredRules };
+  return { ...next, notify: notify?.on === true ? { ...notify, ...nextNames(notify, names) } : notify, ignoredRules };
 }

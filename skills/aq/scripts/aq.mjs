@@ -6048,7 +6048,7 @@ function reviveNotify(value) {
   const v = value;
   if (typeof v.on !== "boolean" || v.lang !== "en" && v.lang !== "ko") return void 0;
   if (v.names !== null && (!Array.isArray(v.names) || !v.names.every((name) => typeof name === "string"))) return void 0;
-  return { on: v.on, lang: v.lang, names: v.names === null ? null : [...v.names].sort() };
+  return { on: v.on, lang: v.lang, names: v.names === null ? null : [...v.names].sort(), ...typeof v.home === "string" ? { home: v.home } : {} };
 }
 var RULE_ORDER = new Map(RULES.map((spec, index) => [spec.id, index]));
 function reviveIgnoredRules(value) {
@@ -6315,10 +6315,12 @@ function notifyNames(env, homedir2) {
   const global = readObject(env.CLAUDE_CONFIG_DIR ? join12(env.CLAUDE_CONFIG_DIR, ".claude.json") : join12(homedir2, ".claude.json"));
   if (global === void 0) complete = false;
   for (const name of keysOf(global?.mcpServers)) names2.add(`mcp:${name}`);
-  return { names: [...names2].sort(), complete };
+  return { home: normalizePath(configDir), names: [...names2].sort(), complete };
 }
-function nextNames(previous, current) {
-  return current.complete || previous === null ? current.names : [.../* @__PURE__ */ new Set([...previous, ...current.names])].sort();
+var sameHome = (known6, home) => known6.home === void 0 || known6.home === home;
+function nextNames(previous, { home, names: names2, complete }) {
+  const before = complete || previous === null || !sameHome(previous, home) ? null : previous.names;
+  return { home, names: before === null ? names2 : [.../* @__PURE__ */ new Set([...before, ...names2])].sort() };
 }
 
 // src/version.ts
@@ -22585,7 +22587,7 @@ async function runCheckup(options) {
 }
 function withLatestChoices(next, latest, names2) {
   const { notify, ignoredRules } = latest.broken ? next : latest.state;
-  return { ...next, notify: notify?.on === true ? { ...notify, names: nextNames(notify.names, names2) } : notify, ignoredRules };
+  return { ...next, notify: notify?.on === true ? { ...notify, ...nextNames(notify, names2) } : notify, ignoredRules };
 }
 
 // src/commands/deep-hints.ts
@@ -22667,7 +22669,7 @@ async function runNotify(action, options) {
   const state = action === "status" ? (await openReadable(options.stateDir)).state : await updateState(options.stateDir, (opened) => {
     if (opened.broken) throw failure2("state-broken", "the state file could not be read; run a checkup first");
     const { notify } = opened.state;
-    if (names2 !== null) return { ...opened.state, notify: { on: true, lang: options.lang, names: nextNames(notify?.names ?? null, names2) } };
+    if (names2 !== null) return { ...opened.state, notify: { on: true, lang: options.lang, ...nextNames(notify, names2) } };
     return notify === null ? null : { ...opened.state, notify: { ...notify, on: false } };
   });
   const on = state.notify?.on === true;

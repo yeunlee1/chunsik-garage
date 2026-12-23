@@ -42,7 +42,7 @@ export async function runNotify(action: "on" | "off" | "status", options: Notify
           // 깨진 상태 파일을 새 상태로 덮으면 관측 기록이 사라진다. 점검이 맞춘 뒤에 다시 하게 한다
           if (opened.broken) throw failure("state-broken", "the state file could not be read; run a checkup first");
           const { notify } = opened.state;
-          if (names !== null) return { ...opened.state, notify: { on: true, lang: options.lang, names: nextNames(notify?.names ?? null, names) } };
+          if (names !== null) return { ...opened.state, notify: { on: true, lang: options.lang, ...nextNames(notify, names) } };
           return notify === null ? null : { ...opened.state, notify: { ...notify, on: false } };
         });
   const on = state.notify?.on === true;

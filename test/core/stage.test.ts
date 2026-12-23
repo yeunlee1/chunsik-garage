@@ -198,6 +198,27 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     };
     expect([days({}), days({ readable: false }), days({ nameUnreadable: true })]).toEqual([[1, 1], [0, 1], [0, 1]]);
   });
+  it("하위 세션은 띄운 세션의 프로젝트로 본다. 하위 폴더나 따로 뗀 작업 폴더에서 돌아도 같고, 부모 기록이 없으면 자기 작업 폴더로 본다(짝 13차)", () => {
+    const fp = hookFingerprint("lint-a")!;
+    const setup = { hooks: { ...facts().hooks, commandOwners: [hookOwner("lint-a", { settings: onlyAt("/work/a") })] }, mcpServers: [mcpServer("db", { scope: "project", projectRoot: "/work/a" })], skills: [skill("reply", { enabledPlaces: { outside: true, except: ["/work/a"] } })] };
+    const lookup = (cwd: string | null) => (cwd === "/work/a" || cwd === "/work/b" ? project(cwd) : null);
+    const cell = { responses: 1, hookSuccesses: { [fp]: 1 }, mcpSuccesses: { db: 1 }, skillSignals: { reply: { injected: 1 } } };
+    const days = (parent: SummaryInput[], sub: SummaryInput) => {
+      const use = customUse([claude(setup, [...parent, { kind: "sub", sessionId: "child", parentSessionId: "main", days: { "2026-11-10": cell }, ...sub }])], windows, SELF, lookup);
+      return [use.days.hooks.length, use.days.mcp.length, use.days.skills.length];
+    };
+    const main = (cwd: string | null): SummaryInput => ({ sessionId: "main", cwd, days: { "2026-11-09": { responses: 1 } } });
+    for (const cwd of ["/work/a", "/work/a/packages/one", "/work/a/.claude/worktrees/x", "/work/b", null]) expect(days([main("/work/a")], { cwd })).toEqual([1, 1, 0]);
+    // 다른 프로젝트에서 띄웠으면 이 프로젝트의 폴더에서 돌아도 그 셋팅이 아니다
+    expect(days([main("/work/b")], { cwd: "/work/a" })).toEqual([0, 0, 1]);
+    // 프로젝트 밖(홈 폴더 같은 곳)에서 띄웠으면 하위 세션도 프로젝트 밖이다
+    expect(days([main("/home/u")], { cwd: "/work/a" })).toEqual([0, 0, 1]);
+    // 부모의 기록이나 작업 폴더를 모르면 자기 작업 폴더로 본다
+    expect([days([], { cwd: "/work/a" }), days([], { cwd: "/work/a/packages/one" }), days([main(null)], { cwd: "/work/a" })]).toEqual([[1, 1, 0], [0, 0, 1], [1, 1, 0]]);
+    // 하위 세션이 띄운 하위 세션(Codex)은 맨 위 부모까지 올라간다. 고리가 있어도 멈춘다
+    expect(days([main("/work/a"), { kind: "sub", sessionId: "middle", parentSessionId: "main", cwd: "/elsewhere", days: {} }], { parentSessionId: "middle", cwd: "/elsewhere" })).toEqual([1, 1, 0]);
+    expect(days([{ kind: "sub", sessionId: "loop", parentSessionId: "child", cwd: "/work/a", days: {} }], { parentSessionId: "loop", cwd: "/elsewhere" })).toEqual([1, 1, 0]);
+  });
   it("점수 구간 밖의 날은 세지 않는다", () => {
     const use = customUse([claude({ mcpServers: [mcpServer("ctx")] }, [on("2026-10-01", { mcpSuccesses: { ctx: 1 } })])], windows, SELF);
     expect(use.days.mcp).toEqual([]);

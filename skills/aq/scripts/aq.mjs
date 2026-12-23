@@ -1467,6 +1467,18 @@ function ownSuccesses(name, successes, names2) {
   const next = longer.filter((other) => !longer.some((middle) => other.startsWith(`${middle}_`)));
   return (successes[name] ?? 0) - next.reduce((sum2, other) => sum2 + (successes[other] ?? 0), 0);
 }
+function sessionRoots(summaries, lookup) {
+  const byId = new Map(summaries.map((summary) => [summary.sessionId, summary]));
+  return (summary) => {
+    let top = summary;
+    const seen = /* @__PURE__ */ new Set();
+    for (let next = summary; next !== void 0 && !seen.has(next.sessionId); next = next.parentSessionId === null ? void 0 : byId.get(next.parentSessionId)) {
+      seen.add(next.sessionId);
+      top = next;
+    }
+    return lookup(top.cwd ?? summary.cwd)?.normRoot ?? null;
+  };
+}
 function customUse(tools2, windows, self, lookup = () => null) {
   const score = new Set(windows.scoreDates);
   const days = { hooks: /* @__PURE__ */ new Set(), skills: /* @__PURE__ */ new Set(), mcp: /* @__PURE__ */ new Set() };
@@ -1483,8 +1495,9 @@ function customUse(tools2, windows, self, lookup = () => null) {
     if (tool.tool === "claude-code") observable.hooks = true;
     observable.skills = true;
     observable.mcp = true;
+    const rootOf2 = sessionRoots(summaries, lookup);
     for (const summary of summaries) {
-      const root = lookup(summary.cwd)?.normRoot ?? null;
+      const root = rootOf2(summary);
       const servers = tool.setup.mcpServers.filter((server) => serverInScope(server, root));
       const serverNames = tool.tool !== "gemini" ? [] : [...new Set(tool.setup.mcpServers.filter((server) => server.projectRoot === null || root === null || server.projectRoot === root).flatMap((server) => server.recordNames))];
       for (const [date, cell] of Object.entries(summary.days)) {

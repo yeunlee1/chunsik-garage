@@ -173,6 +173,24 @@ function ownSuccesses(name: string, successes: Readonly<Record<string, number>>,
 }
 
 /**
+ * 세션마다 어느 프로젝트의 셋팅으로 돌았는지(정규화한 뿌리, 프로젝트 밖이거나 모르면 null)를 내는 함수를 만든다. 하위 세션은 띄운 세션의 설정과 MCP 연결을
+ * 물려받으므로(공식 문서 sub-agents) 맨 위 부모의 작업 폴더로 본다. 자기 작업 폴더는 하위 폴더나 따로 뗀 작업 폴더일 수 있고 프로젝트 목록에도 들지 않는다(설계 9.2절).
+ * 부모의 기록이 없을 때만 자기 작업 폴더로 본다(짝 13차)
+ */
+function sessionRoots(summaries: readonly SessionSummary[], lookup: ProjectLookup): (summary: SessionSummary) => string | null {
+  const byId = new Map(summaries.map((summary) => [summary.sessionId, summary] as const));
+  return (summary) => {
+    let top = summary;
+    const seen = new Set<string>();
+    for (let next: SessionSummary | undefined = summary; next !== undefined && !seen.has(next.sessionId); next = next.parentSessionId === null ? undefined : byId.get(next.parentSessionId)) {
+      seen.add(next.sessionId);
+      top = next;
+    }
+    return lookup(top.cwd ?? summary.cwd)?.normRoot ?? null;
+  };
+}
+
+/**
  * 점수에 넣는 셋팅 도구들의 기록에서 사용자가 맞춘 도구를 실제로 쓴 날을 모은다. 주 세션과 하위 세션을 합친다.
  * lookup은 세션의 작업 폴더를 프로젝트에 잇는다. 프로젝트 범위의 훅·MCP 서버를 그 프로젝트의 세션에서만 세는 데 쓴다(짝 5차)
  */
@@ -198,8 +216,9 @@ export function customUse(
     if (tool.tool === "claude-code") observable.hooks = true;
     observable.skills = true;
     observable.mcp = true;
+    const rootOf = sessionRoots(summaries, lookup);
     for (const summary of summaries) {
-      const root = lookup(summary.cwd)?.normRoot ?? null;
+      const root = rootOf(summary);
       const servers = tool.setup.mcpServers.filter((server) => serverInScope(server, root));
       // 이 세션에서 켤 수 있었던 서버의 이름. 어느 프로젝트의 세션인지 모르면 모두 본다
       const serverNames = tool.tool !== "gemini" ? [] : [...new Set(tool.setup.mcpServers.filter((server) => server.projectRoot === null || root === null || server.projectRoot === root).flatMap((server) => server.recordNames))];

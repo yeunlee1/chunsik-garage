@@ -11,7 +11,7 @@ const NONE = { safeguards: [], unjudgedServers: [] };
 const E5_EVIDENCE = { enabled: 6, judgeable: 3, judged: 1, structural: 3, unused: 1, used: 0 };
 
 describe("규칙 문구 표", () => {
-  it("규칙 스물둘을 규칙 표의 차례로 담는다", () => {
+  it("규칙 스물셋을 규칙 표의 차례로 담는다", () => {
     expect(Object.keys(RULE_COPY)).toEqual(RULES.map((spec) => spec.id));
   });
 });
@@ -38,7 +38,7 @@ describe("잰 값과 단위", () => {
     expect(i3(0.94)).toMatchObject({ value: "0.9", unit: "calls per request" });
   });
 
-  it("규칙의 0점·만점 기준은 반올림하지 않고 그 값 그대로 적는다. 규칙 스물둘의 기준을 다시 읽으면 규칙 표의 값이다(짝 3차 필수 3번)", () => {
+  it("규칙의 0점·만점 기준은 반올림하지 않고 그 값 그대로 적는다. 규칙 스물셋의 기준을 다시 읽으면 규칙 표의 값이다(짝 3차 필수 3번)", () => {
     expect(ruleValueText("E7", 0.15, "ko")).toBe("0.15회/요청");
     expect(ruleValueText("E7", 0.02, "ko")).toBe("0.02회/요청");
     expect(ruleValueText("E7", 0.15, "en")).toBe("0.15 stops per request");

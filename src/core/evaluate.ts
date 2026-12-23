@@ -1,4 +1,4 @@
-// 입력 묶음에서 평가를 낸다. 규칙 스물둘을 재고 설치를 판정해 점수판으로 묶는다. 입력 묶음이 같으면 결과는 글자 하나 다르지 않다(순수 함수, 설계 9.3, 12.1, 12.2)
+// 입력 묶음에서 평가를 낸다. 규칙 스물셋을 재고 설치를 판정해 점수판으로 묶는다. 입력 묶음이 같으면 결과는 글자 하나 다르지 않다(순수 함수, 설계 9.3, 12.1, 12.2)
 import { makeWindows, type LocalDate } from "../adapters/common/dates.ts";
 import type { SessionSummary, ToolCoverage, ToolId } from "../adapters/types.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts, GeminiSetupFacts, ProjectFact } from "../scan/types.ts";

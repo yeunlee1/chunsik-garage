@@ -16,7 +16,7 @@ import { INTENSITY_COPY } from "./rules-intensity.ts";
 import { SETUP_COPY } from "./rules-setup.ts";
 import type { ReasonCopy, RuleCopy } from "./types.ts";
 
-/** 규칙 스물둘의 문구(규칙 표의 차례) */
+/** 규칙 스물셋의 문구(규칙 표의 차례) */
 export const RULE_COPY: Record<RuleId, Texts<RuleCopy>> = { ...SETUP_COPY, ...EFFICIENCY_COPY, ...FIT_COPY, ...INTENSITY_COPY };
 
 /** 규칙 하나의 문장(한 언어) */

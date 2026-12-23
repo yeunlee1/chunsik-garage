@@ -1,4 +1,4 @@
-// 입력 묶음에서 평가까지를 시험한다. 규칙 스물둘이 제 입력에 이어졌는지, 점수에 넣는 도구에서만 재는지, 같은 입력이면 글자 하나 다르지 않은지(설계 9.3, 12.1, 12.2, 21.1 「결정성」)
+// 입력 묶음에서 평가까지를 시험한다. 규칙 스물셋이 제 입력에 이어졌는지, 점수에 넣는 도구에서만 재는지, 같은 입력이면 글자 하나 다르지 않은지(설계 9.3, 12.1, 12.2, 21.1 「결정성」)
 import { describe, expect, it } from "vitest";
 import { evaluate, type EvaluationInput } from "../../src/core/evaluate.ts";
 import { RULES } from "../../src/core/rules.ts";

@@ -455,7 +455,7 @@ describe("다음 등급으로 가는 셋팅 방법(0.3.0, 사용자 추가 요�
 });
 
 describe("점수 매기는 법(0.3.0, 사용자 추가 요청)", () => {
-  it("AQ·기준 점수·규칙 점수의 계산과 등급의 경계, AQ를 내지 않는 조건을 적고, 규칙 스물둘의 무게와 0점·만점 기준을 표로 보인다", () => {
+  it("AQ·기준 점수·규칙 점수의 계산과 등급의 경계, AQ를 내지 않는 조건을 적고, 규칙 스물셋의 무게와 0점·만점 기준을 표로 보인다", () => {
     const html = reportHtml(viewOf(result()), art);
     const section = between(html, '<section class="how-score"', "</section>");
     expect(section).toContain("S 90 이상, A 80~89, B 65~79, C 50~64, D 49 이하");

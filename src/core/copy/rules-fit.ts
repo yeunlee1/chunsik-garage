@@ -85,7 +85,7 @@ export const FIT_COPY: Record<"F1" | "F2" | "F3" | "F4" | "F5" | "F6", Texts<Rul
       prescription: "In a project you use often, write the instruction file your tool reads, and keep only what that project needs.",
       prescriptionByTool: {
         "claude-code": "Open a project you use often in Claude Code, run /init to create a CLAUDE.md, then keep only what that project needs.",
-        codex: "Open a project you use often in Codex, run /init to create an AGENTS.md, then keep only what that project needs. Codex does not load instructions from a project marked untrusted.",
+        codex: "Open a project you use often in Codex, run /init to create an AGENTS.md, then keep only what that project needs. If the project has an AGENTS.override.md, write it there instead, because Codex skips AGENTS.md. Codex does not load project instructions if the project is marked untrusted or project_doc_max_bytes is 0 in its settings.",
         gemini: "Open a project you use often in Gemini CLI, run /init to create a GEMINI.md, then keep only what that project needs. Gemini CLI does not load instructions from a folder you do not trust.",
       },
       method: "Each project counts from day one, weighted by days worked. Count up to 200 non-whitespace bytes of project instructions. Text copied from global instructions (four or more words in a row) or repeated in another file does not count. Weight each tool by its days on that project. Omit tool-days with unreadable instructions.",
@@ -105,7 +105,7 @@ export const FIT_COPY: Record<"F1" | "F2" | "F3" | "F4" | "F5" | "F6", Texts<Rul
       prescription: "자주 쓰는 프로젝트에 그 도구가 읽는 지침 파일을 두고 그 프로젝트에 필요한 것만 남기세요.",
       prescriptionByTool: {
         "claude-code": "자주 쓰는 프로젝트를 Claude Code로 열고 /init으로 CLAUDE.md를 만든 뒤 그 프로젝트에 필요한 것만 남기세요.",
-        codex: "자주 쓰는 프로젝트를 Codex로 열고 /init으로 AGENTS.md를 만든 뒤 그 프로젝트에 필요한 것만 남기세요. 신뢰하지 않는다고 정한 프로젝트의 지침은 싣지 않습니다.",
+        codex: "자주 쓰는 프로젝트를 Codex로 열고 /init으로 AGENTS.md를 만든 뒤 그 프로젝트에 필요한 것만 남기세요. 프로젝트에 AGENTS.override.md가 있으면 Codex가 AGENTS.md를 보지 않으니 그 파일에 적으세요. 신뢰하지 않는다고 정한 프로젝트이거나 설정의 project_doc_max_bytes가 0이면 프로젝트 지침을 싣지 않습니다.",
         gemini: "자주 쓰는 프로젝트를 Gemini CLI로 열고 /init으로 GEMINI.md를 만든 뒤 그 프로젝트에 필요한 것만 남기세요. 신뢰하지 않은 폴더의 지침은 싣지 않습니다.",
       },
       method: "첫날부터 프로젝트마다 일한 날 수로 가중합니다. 공백을 뺀 프로젝트 지침을 200바이트까지 분량에 비례해 반영합니다. 전역 지침과 네 낱말 이상 이어서 같은 곳과 다른 파일에 되풀이한 곳은 세지 않습니다. 한 프로젝트에서 여러 도구를 썼다면 도구마다 작업일 수를 셉니다. 지침을 읽지 못해 판단할 수 없는 도구의 작업일은 뺍니다.",

@@ -224,6 +224,10 @@ describe("규칙마다 덧붙는 것", () => {
     expect(s1(["codex"])).toBe(byTool("S1").codex);
     expect(s1(["gemini", "claude-code"])).toBe(`${byTool("S1")["claude-code"]} ${byTool("S1").gemini}`);
     // 화면에 이름을 드는 프로젝트의 도구만 본다. 하루 쓴 프로젝트(a)의 Claude Code는 처방에 넣지 않는다
+    // Codex는 프로젝트에 AGENTS.override.md가 있으면(비어 있어도) AGENTS.md를 보지 않는다. 그 말이 없으면 안내대로 해도 점수가 그대로다
+    for (const lang of ["en", "ko"] as const) for (const ruleId of ["S1", "F3"] as const) expect(RULE_COPY[ruleId][lang].prescriptionByTool!.codex, `${ruleId} ${lang}`).toContain("AGENTS.override.md");
+    // 프로젝트 지침을 아예 싣지 않는 설정도 적는다
+    for (const lang of ["en", "ko"] as const) expect(RULE_COPY.F3[lang].prescriptionByTool!.codex, lang).toContain("project_doc_max_bytes");
     const project = (name: string, days: number, ...tools: ("claude-code" | "codex" | "gemini")[]) => ({ normRoot: `/w/${name}`, name, tools, days });
     const f3 = (...missingInstructions: ReturnType<typeof project>[]) => findingText(finding("F3", { axis: "fit", category: "repair" }), { ...NONE, missingInstructions }, "ko").prescription;
     expect(f3(project("main", 9, "codex"), project("a", 1, "claude-code"))).toBe(byTool("F3").codex);

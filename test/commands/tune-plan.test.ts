@@ -9,6 +9,7 @@ import { gapsOf, hides, runTunePlan, unjudged, type Gap, type TunePlanOptions } 
 import type { ClaudeSetupFacts } from "../../src/scan/types.ts";
 import { resultStamp } from "../../src/state/reports.ts";
 import { FOLDERS_FILE } from "../../src/tune/folders.ts";
+import type { TunePlan } from "../../src/tune/plan.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
 import { codexFacts, facts, plugin, skill } from "../helpers/facts.ts";
 import { makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
@@ -229,6 +230,25 @@ describe("네 단위의 후보가 모두 있는 홈", () => {
       for (const path of [other, lost]) await rm(path);
       expect(await impacts()).toEqual([ALL, []]);
     });
+  });
+
+  it("사용자 설정에는 이미 꺼 두었고 다른 설정이 다시 켠 것은 자동으로 고치지 않는다. 같은 값을 또 써도 꺼지지 않는다", async () => {
+    const blocks = ({ items }: TunePlan) => items.map(({ id, current, blocked }) => [id, current, blocked]);
+    const [B3, B4] = [[A3, undefined, null], [A4, undefined, null]];
+    const off = '{"skillOverrides":{"idle":"off"},"enabledPlugins":{"pack@skills-dir":false}}';
+    await put(settings, off);
+    expect(await ids()).toEqual([[A3, A4], []]);
+    await put(join(proj, ".claude", "settings.json"), '{"skillOverrides":{"idle":"on"},"enabledPlugins":{"pack@skills-dir":true}}');
+    const { plan: planned, run } = await plan();
+    expect(blocks(planned)).toEqual([[A1, "off", "on-elsewhere"], [A2, false, "on-elsewhere"], B3, B4]);
+    const byHand = "Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.";
+    expect(run.text.items[A1]).toMatchObject({ blocked: `Your user settings already have this value, but another setting turns it back on, so it is not changed automatically. ${byHand}`, undo: null });
+    // 같은 사용자 설정에서 머리말의 이름으로 켠 것도 같다. 스킬은 폴더의 이름과 머리말의 이름 어느 쪽으로도 듣는다
+    await rm(join(proj, ".claude", "settings.json"));
+    await put(join(skills(), "idle", "SKILL.md"), skillMd("lazy"));
+    await put(settings, '{"skillOverrides":{"idle":"off","lazy":"on"}}');
+    await checkup(LATER - 20 * DAY);
+    expect(blocks((await plan()).plan)).toEqual([[A1, "off", "on-elsewhere"], [A2, undefined, null], B3, B4]);
   });
 
   it("막는 것이 없으면 네 단위가 모두 나오고 알림이 없다", async () => {

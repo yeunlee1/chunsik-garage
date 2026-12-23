@@ -87,6 +87,40 @@ describe("자동으로 고칠 수 없는 까닭", () => {
     expect(blockedOf("A4", { status: "missing", folder: true }, false)).toBe("unverified-version");
   });
 
+  it("사용자 설정에 이미 그 값이 있으면 버전이나 파일의 모양보다 먼저 그 까닭으로 막는다. 다른 설정이 다시 켠 것이다. Codex의 서버는 사용자 설정만으로 고르므로 상관없다", () => {
+    const off = json({ skillOverrides: { db: "off" }, enabledPlugins: { "p@m": false }, deniedMcpServers: [{ serverName: "db" }] });
+    for (const read of [ok(off), ok(`\uFEFF${off}`), { ...ok(off), regular: false } as TargetRead])
+      for (const versionOk of [true, false]) expect([blockedOf("A1", read, versionOk), blockedOf("A2", read, versionOk)]).toEqual(["on-elsewhere", "on-elsewhere"]);
+    expect(blockedOf("A3", ok(off))).toBeNull();
+    expect(blockedOf("A4", ok('[mcp_servers.db]\ncommand = "x"\nenabled = false\n'))).toBeNull();
+    expect(blockedOf("A1", ok(json({ skillOverrides: { db: "name-only" } })))).toBeNull();
+  });
+
+  it("막힌 항목도 지금 값을 보인다. 그 단위가 받는 꼴이 아니면 싣지 않고, 보지 못했으면 정하지 않은 것과 가른다", () => {
+    const shown = (unit: Candidate["unit"], read: TargetRead, versionOk = true) => {
+      const { blocked, current, currentIs } = tuneItem(candidate(unit, unit === "A2" ? "p@m" : "db"), context({ home: unit === "A4" ? CODEX_HOME : HOME, versionOk }), read);
+      return [blocked, current, currentIs];
+    };
+    const on = json({ skillOverrides: { db: "on" }, enabledPlugins: { "p@m": true } });
+    const toml = '[mcp_servers.db]\ncommand = "x"\nenabled = true\n';
+    for (const [read, versionOk, blocked] of [[ok(on), false, "unverified-version"], [ok(`\uFEFF${on}`), true, "byte-order-mark"], [{ ...ok(on), regular: false } as TargetRead, true, "not-regular"]] as const) {
+      expect(shown("A1", read, versionOk)).toEqual([blocked, "on", undefined]);
+      expect(shown("A2", read, versionOk)).toEqual([blocked, true, undefined]);
+    }
+    expect(shown("A4", ok(toml), false)).toEqual(["unverified-version", true, undefined]);
+    expect(shown("A4", ok(`\uFEFF${toml}`))).toEqual(["byte-order-mark", true, undefined]);
+    for (const text of ['mcp_servers.db = { command = "x", enabled = true }\n', '[mcp_servers]\ndb.command = "x"\ndb.enabled = true\n']) expect(shown("A4", ok(text))).toEqual(["table-shape", true, undefined]);
+    // 적혀 있지 않은 것
+    for (const read of [ok("{}\n"), { status: "missing", folder: false } as TargetRead]) expect(shown("A1", read, false)).toEqual(["unverified-version", undefined, undefined]);
+    // 받는 꼴이 아닌 것과 보지 못한 것
+    expect(shown("A1", ok(json({ skillOverrides: { db: 1 } })), false)).toEqual(["unverified-version", undefined, "unexpected"]);
+    expect(shown("A1", ok(json({ skillOverrides: { db: 1 } })))).toEqual(["value-shape", undefined, "unexpected"]);
+    for (const versionOk of [true, false]) for (const read of [ok("{"), ok("[]\n"), ok('{"skillOverrides": []}\n'), { status: "unreadable" } as TargetRead]) expect(shown("A1", read, versionOk).slice(1)).toEqual([undefined, "unknown"]);
+    expect(shown("A4", ok("[mcp_servers.db\n"))).toEqual(["not-toml", undefined, "unknown"]);
+    // 막는 목록에는 값이 없다
+    expect(shown("A3", ok("{"))).toEqual(["not-json-object", undefined, undefined]);
+  });
+
   it("JSON은 바이트 순서 표시가 없고, 주석이 없는 표준 JSON이며, 맨 바깥과 바꿀 열쇠의 부모가 맞는 꼴이어야 한다", () => {
     expect(blockedOf("A1", ok(Buffer.from([0xef, 0xbb, 0xbf, ...Buffer.from("{}\n")])))).toBe("byte-order-mark");
     expect(blockedOf("A1", ok('// 메모\n{"skillOverrides": {}}\n'))).toBe("not-json-object");

@@ -10277,23 +10277,21 @@ async function readTarget(path) {
   }
 }
 var hasBom = (bytes) => bytes.length >= 3 && bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191;
-function jsonState(bytes, key) {
-  if (hasBom(bytes)) return { present: false, blocked: "byte-order-mark" };
+var expected = (key, value) => key.kind === "json-entry" && key.parent === "skillOverrides" ? typeof value === "string" && SKILL_OVERRIDE_MODES.has(value) : typeof value === "boolean";
+function jsonBlock(bytes, key) {
+  if (hasBom(bytes)) return "byte-order-mark";
   let doc;
   try {
     doc = JSON.parse(bytes.toString("utf8"));
   } catch {
-    return { present: false, blocked: "not-json-object" };
+    return "not-json-object";
   }
-  if (!isObject5(doc)) return { present: false, blocked: "not-json-object" };
+  if (!isObject5(doc)) return "not-json-object";
   const parent = doc[key.parent];
-  if (parent === void 0) return { present: false, blocked: null };
-  if (key.kind === "json-list-add") return { present: false, blocked: Array.isArray(parent) ? null : "parent-shape" };
-  if (!isObject5(parent)) return { present: false, blocked: "parent-shape" };
-  if (!Object.hasOwn(parent, key.name)) return { present: false, blocked: null };
-  const value = parent[key.name];
-  const ok = key.parent === "skillOverrides" ? typeof value === "string" && SKILL_OVERRIDE_MODES.has(value) : typeof value === "boolean";
-  return ok ? { present: true, value, blocked: null } : { present: false, blocked: "value-shape" };
+  if (parent === void 0) return null;
+  if (key.kind === "json-list-add") return Array.isArray(parent) ? null : "parent-shape";
+  if (!isObject5(parent)) return "parent-shape";
+  return !Object.hasOwn(parent, key.name) || expected(key, parent[key.name]) ? null : "value-shape";
 }
 function keyPart(text) {
   const part = text.trim();
@@ -10398,16 +10396,15 @@ function tableHeaderCount(text, server) {
   }
   return state === null ? count3 : -1;
 }
-function tomlState(bytes, server) {
-  if (hasBom(bytes)) return { present: false, blocked: "byte-order-mark" };
+function tomlBlock(bytes, key) {
+  if (hasBom(bytes)) return "byte-order-mark";
   const text = bytes.toString("utf8");
   const doc = parseCodexConfig(text);
-  if (doc === null) return { present: false, blocked: "not-toml" };
+  if (doc === null) return "not-toml";
   const servers = doc.mcp_servers;
-  const table = isTable(servers) ? servers[server] : void 0;
-  if (!isTable(table) || tableHeaderCount(text, server) !== 1) return { present: false, blocked: "table-shape" };
-  if (!Object.hasOwn(table, "enabled")) return { present: false, blocked: null };
-  return typeof table.enabled === "boolean" ? { present: true, value: table.enabled, blocked: null } : { present: false, blocked: "value-shape" };
+  const table = isTable(servers) ? servers[key.table] : void 0;
+  if (!isTable(table) || tableHeaderCount(text, key.table) !== 1) return "table-shape";
+  return !Object.hasOwn(table, "enabled") || expected(key, table.enabled) ? null : "value-shape";
 }
 function keyOf(candidate) {
   switch (candidate.unit) {
@@ -10456,14 +10453,11 @@ function impactOf(candidate, context) {
       return { unit: "A4", projects: context.servers.filter(({ server }) => server.name === target && server.enabled && server.scope === "project").length };
   }
 }
-function stateOf(read, key) {
-  if (read.status === "missing") return key.kind !== "toml-table-key" && read.folder ? { present: false, blocked: null } : { present: false, blocked: "file-missing" };
-  if (read.status === "unreadable") return { present: false, blocked: "file-unreadable" };
-  if (!read.regular) return { present: false, blocked: "not-regular" };
-  return key.kind === "toml-table-key" ? tomlState(read.bytes, key.table) : jsonState(read.bytes, key);
-}
 function blockOf(read, key) {
-  return stateOf(read, key).blocked;
+  if (read.status === "missing") return key.kind !== "toml-table-key" && read.folder ? null : "file-missing";
+  if (read.status === "unreadable") return "file-unreadable";
+  if (!read.regular) return "not-regular";
+  return key.kind === "toml-table-key" ? tomlBlock(read.bytes, key) : jsonBlock(read.bytes, key);
 }
 var sameSlot = (a, b) => a.present === b.present && isDeepStrictEqual(a.present ? a.value : void 0, b.present ? b.value : void 0);
 function slotOf(read, key) {
@@ -10496,9 +10490,18 @@ function slotOf(read, key) {
   if (!isObject5(parent)) return null;
   return Object.hasOwn(parent, key.name) ? { present: true, value: parent[key.name] } : { present: false };
 }
+function currentOf(read, key) {
+  if (key.kind === "json-list-add") return {};
+  const slot = slotOf(read, key);
+  if (slot === null || typeof slot === "string") return { currentIs: "unknown" };
+  if (!slot.present) return {};
+  return expected(key, slot.value) ? { current: slot.value } : { currentIs: "unexpected" };
+}
 function tuneItem(candidate, context, read) {
   const key = keyOf(candidate);
-  const state = context.versionOk ? stateOf(read, key) : { present: false, blocked: "unverified-version" };
+  const next = nextOf(candidate);
+  const current = currentOf(read, key);
+  const already = key.kind === "json-entry" && current.current === next;
   return {
     id: candidate.id,
     unit: candidate.unit,
@@ -10508,10 +10511,10 @@ function tuneItem(candidate, context, read) {
     file: targetPath(candidate, context.home),
     layer: "user",
     key,
-    ...state.present ? { current: state.value } : {},
-    next: nextOf(candidate),
+    ...current,
+    next,
     impact: impactOf(candidate, context),
-    blocked: state.blocked
+    blocked: already ? "on-elsewhere" : context.versionOk ? blockOf(read, key) : "unverified-version"
   };
 }
 
@@ -10645,7 +10648,7 @@ async function reconcileWorks(stateDir2, read = readTarget) {
     for (const file of work.files) {
       const pending = work.items.filter((item2) => item2.file === file.path && isPending(item2));
       if (pending.length === 0) continue;
-      let stateOf2 = (_) => "not_applied";
+      let stateOf = (_) => "not_applied";
       if (file.candidate !== null) {
         const now = await read(file.path);
         if (now.status === "unreadable") {
@@ -10653,10 +10656,10 @@ async function reconcileWorks(stateDir2, read = readTarget) {
           continue;
         }
         const fingerprint = now.status === "ok" ? fingerprintOf(now.bytes) : null;
-        stateOf2 = (item2) => fingerprint === file.candidate ? "written" : fingerprint === file.before ? "not_applied" : seenState(now, item2);
+        stateOf = (item2) => fingerprint === file.candidate ? "written" : fingerprint === file.before ? "not_applied" : seenState(now, item2);
       }
       for (const item2 of pending) {
-        item2.state = stateOf2(item2);
+        item2.state = stateOf(item2);
         item2.reason = "interrupted";
       }
     }
@@ -17756,15 +17759,15 @@ function practiceReportHtml({ id, asOf, lang, rows }) {
     const partial = row.usageItems !== null && row.usageItems.observed < row.usageItems.launched ? (ko ? " \xB7 \uC77C\uBD80 \uBB38\uD56D\uB9CC \uCE21\uC815(" : " \xB7 Partial (") + row.usageItems.observed + "/" + row.usageItems.launched + (ko ? "\uBB38\uD56D)" : " items)") : "";
     const usage2 = row.usage === null ? ko ? "\uC0AC\uC6A9\uB7C9 \uBBF8\uCE21\uC815" : "Usage not measured" : (ko ? "\uC785\uB825 " : "Input ") + number(row.usage.inputTokens) + (ko ? " \xB7 \uCD9C\uB825 " : " \xB7 Output ") + number(row.usage.outputTokens) + partial;
     const metric = (score, plain) => '<div class="metric' + (plain ? " state" : "") + '">' + score + "</div>";
-    const stateOf2 = (text) => {
+    const stateOf = (text) => {
       const end = text.indexOf(". ") + 1;
       return end === 0 ? metric(esc(text), true) : metric(esc(text.slice(0, end)), true) + "<p>" + esc(text.slice(end + 1)) + "</p>";
     };
     const headOf = (comparison) => {
-      if (comparison === void 0) return row.total === null ? stateOf2(phrase(row.phase)) : metric(outOf(row.total), false);
+      if (comparison === void 0) return row.total === null ? stateOf(phrase(row.phase)) : metric(outOf(row.total), false);
       const { spread, reason: why } = comparison;
       if (spread !== null) return metric(outOf(spread.median), false) + "<p>" + esc(ko ? "\uC138 \uBC88\uC758 \uC911\uC559\uAC12 \xB7 \uCD5C\uC800 " + spread.min + " \xB7 \uCD5C\uACE0 " + spread.max : "Median of three runs \xB7 lowest " + spread.min + " \xB7 highest " + spread.max) + "</p>";
-      return (row.phase === "done" ? metric(ko ? "\uD68C\uCC28\uBCC4 \uC810\uC218" : "Scores by run", true) : stateOf2(phrase(row.phase))) + "<p>" + esc(noMedian[why ?? "no_total"][ko ? 0 : 1]) + "</p>";
+      return (row.phase === "done" ? metric(ko ? "\uD68C\uCC28\uBCC4 \uC810\uC218" : "Scores by run", true) : stateOf(phrase(row.phase))) + "<p>" + esc(noMedian[why ?? "no_total"][ko ? 0 : 1]) + "</p>";
     };
     const runsOf = (comparison) => comparison === void 0 ? "" : '<ul class="runs">' + comparison.runs.map((run2) => "<li><span>" + esc((run2.examId === row.examId ? roundName(run2.round) : ko ? "\uC6D0\uC2DC\uD5D8" : "Original exam") + " \xB7 " + new Date(run2.finishedAt).toLocaleDateString(lang)) + "</span><strong>" + (run2.total === null ? ko ? "\uCD1D\uC810 \uC5C6\uC74C" : "No total" : run2.total + " / 100") + "</strong></li>").join("") + "</ul>";
     const content = (comparison) => headOf(comparison) + (count3 ? "<p>" + esc(count3) + "</p>" : "") + (progress ? "<p>" + esc(progress) + "</p>" : "") + reason + waiting + exit + next + runsOf(comparison) + (items ? "<details><summary>" + (ko ? "\uBB38\uD56D\uBCC4 \uACB0\uACFC" : "Item results") + "</summary>" + items + "<p>" + esc(usage2) + "</p></details>" : "");
@@ -19892,7 +19895,7 @@ async function freezeSubmission(options) {
     await rm3(staging, { recursive: true, force: true }).catch(() => void 0);
   }
 }
-async function readFrozen(dir, expected) {
+async function readFrozen(dir, expected2) {
   try {
     const top = await lstat(dir);
     if (top.isSymbolicLink() || !top.isDirectory()) return null;
@@ -19906,9 +19909,9 @@ async function readFrozen(dir, expected) {
       if (error.code !== "ENOENT") return null;
     }
     const manifest = JSON.parse(await readFile(join40(dir, "manifest.json"), "utf8"));
-    if (!Array.isArray(manifest.files) || manifestFingerprint(manifest.files) !== manifest.fingerprint || manifest.fingerprint !== expected.fingerprint) return null;
+    if (!Array.isArray(manifest.files) || manifestFingerprint(manifest.files) !== manifest.fingerprint || manifest.fingerprint !== expected2.fingerprint) return null;
     const listed = manifest.files.map((entry) => entry.path);
-    if (JSON.stringify(listed) !== JSON.stringify([...expected.allowed].sort())) return null;
+    if (JSON.stringify(listed) !== JSON.stringify([...expected2.allowed].sort())) return null;
     const present2 = await readTree(join40(dir, "files"));
     if (present2 === null) return null;
     const expectedPresent = manifest.files.filter((entry) => entry.sha256 !== null).map((entry) => entry.path).sort();
@@ -20433,8 +20436,8 @@ var recordOf = (item2, result, control) => {
 };
 var ledgerFacts = (ledger) => ({ complete: ledger.complete, starts: ledger.starts, interrupted: ledger.interrupted, damaged: ledger.damaged, closed: ledger.closed });
 var sha2 = (body) => createHash20("sha256").update(body).digest("hex");
-function frozenMatches(frozen, expected) {
-  if (expected === null || manifestFingerprint(frozen.manifest.files) !== expected || frozen.manifest.fingerprint !== expected) return false;
+function frozenMatches(frozen, expected2) {
+  if (expected2 === null || manifestFingerprint(frozen.manifest.files) !== expected2 || frozen.manifest.fingerprint !== expected2) return false;
   const present2 = frozen.manifest.files.filter((entry) => entry.sha256 !== null);
   if (Object.keys(frozen.files).sort().join("\n") !== present2.map((entry) => entry.path).sort().join("\n")) return false;
   return present2.every((entry) => {
@@ -20558,11 +20561,11 @@ async function createWorkspace(options) {
     await mkdir(dirname14(join42(dir, path)), { recursive: true });
     await writeFile2(join42(dir, path), body);
   }
-  const expected = treeFingerprint(files);
+  const expected2 = treeFingerprint(files);
   const read = await readTree2(dir, (path) => path === MARKER_DIR);
-  if (read === null || treeFingerprint(read) !== expected) throw new Error("workspace content mismatch");
+  if (read === null || treeFingerprint(read) !== expected2) throw new Error("workspace content mismatch");
   const realDir = normalizePath(await realpath(dir));
-  return { dir, realDir, fingerprint: expected };
+  return { dir, realDir, fingerprint: expected2 };
 }
 
 // src/practice/supervisor.ts
@@ -20855,9 +20858,9 @@ function comparableRun(run2, tool) {
   return run2 && tool === "claude-code" && run2.usage !== null && run2.inputBasis !== "total" ? { ...run2, usage: null } : run2;
 }
 var GATE_RETRIES = 2;
-async function openGate(deps, expected) {
+async function openGate(deps, expected2) {
   for (let tries = 0; ; tries++) {
-    if (await deps.currentFingerprint() !== expected) return "conditions_changed";
+    if (await deps.currentFingerprint() !== expected2) return "conditions_changed";
     const gate = await takePracticeLock(deps.stateDir, { waitMs: 0 });
     if (gate !== null) return gate;
     const waited = tries < GATE_RETRIES ? await takePracticeLock(deps.stateDir) : null;
@@ -20865,7 +20868,7 @@ async function openGate(deps, expected) {
     await waited.release();
   }
 }
-async function runItem(deps, plan, expected, key, round, variant, root, iso3, owned) {
+async function runItem(deps, plan, expected2, key, round, variant, root, iso3, owned) {
   const spec = SUITE[key];
   const itemToken = randomBytes7(12).toString("hex");
   const marker2 = `aq-exam-${itemToken}`;
@@ -20891,7 +20894,7 @@ async function runItem(deps, plan, expected, key, round, variant, root, iso3, ow
   await createWorkspace({ key, variant, publicCommand: deps.publicCommand, marker: { examId: deps.examId, item: key, itemToken }, dir: workspace.dir });
   await deps.crashAt?.("registered", key);
   await reportProgress(deps);
-  const gate = await openGate(deps, expected);
+  const gate = await openGate(deps, expected2);
   if (gate === "conditions_changed" || gate === "storage_busy") {
     await persist({ ...record, phase: "unmeasured", reason: gate, updatedAt: iso3() });
     await removeWorkspace(registered, root);
@@ -22952,9 +22955,9 @@ var TUNE_COPY = {
       A1: 'In {file}, set {key} under skillOverrides to "off" ({current}).',
       A2: "In {file}, set {key} under enabledPlugins to false ({current}).",
       A3: 'In {file}, add { "serverName": {key} } to the deniedMcpServers list.',
-      A4: "In {file}, write enabled = false in the [mcp_servers.{key}] table ({current})."
+      A4: "In {file}, set enabled = false where mcp_servers.{key} is already written ({current})."
     },
-    current: { none: "now not set", value: "now {value}", unexpected: "now an unexpected value" },
+    current: { none: "now not set", value: "now {value}", unexpected: "now an unexpected value", unknown: "its current value could not be read" },
     impact: {
       A1: "This name also turns off {user} {user:skill|skills} in user folders, {project} in projects and {plugin} in plugins. It applies to every project on this PC.",
       A2: "The plugin contains only {skills} {skills:skill|skills}.",
@@ -22963,6 +22966,7 @@ var TUNE_COPY = {
     },
     undo: "After applying, you can undo this with aq tune undo.",
     blocked: {
+      "on-elsewhere": "Your user settings already have this value, but another setting turns it back on, so it is not changed automatically.",
       "unverified-version": "This {tool} version is outside the range this tool has verified, so it is not changed automatically.",
       "file-missing": "The settings file does not exist, so it is not changed automatically.",
       "file-unreadable": "The settings file could not be read now, so it is not changed automatically.",
@@ -22977,6 +22981,7 @@ var TUNE_COPY = {
     byHand: {
       apply: "Change it yourself as described above.",
       unreadable: "Plan again in a moment, or change it yourself as described above.",
+      elsewhere: "Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.",
       undo: "Change it back yourself to the value before the apply."
     },
     notices: {
@@ -22999,9 +23004,9 @@ var TUNE_COPY = {
       A1: '{file}\uC758 skillOverrides\uC5D0\uC11C \uC774\uB984 {key}\uC758 \uAC12\uC744 "off"\uB85C \uBC14\uAFC9\uB2C8\uB2E4({current}).',
       A2: "{file}\uC758 enabledPlugins\uC5D0\uC11C \uC124\uCE58 ID {key}\uC758 \uAC12\uC744 false\uB85C \uBC14\uAFC9\uB2C8\uB2E4({current}).",
       A3: '{file}\uC758 deniedMcpServers \uBAA9\uB85D\uC5D0 { "serverName": {key} } \uD56D\uBAA9\uC744 \uB354\uD569\uB2C8\uB2E4.',
-      A4: "{file}\uC758 [mcp_servers.{key}] \uD45C\uC5D0 enabled = false\uB97C \uC801\uC2B5\uB2C8\uB2E4({current})."
+      A4: "{file}\uC5D0 \uC774\uBBF8 \uC801\uD78C mcp_servers.{key}\uC5D0\uC11C enabled\uB97C false\uB85C \uBC14\uAFC9\uB2C8\uB2E4({current})."
     },
-    current: { none: "\uC9C0\uAE08\uC740 \uC815\uD558\uC9C0 \uC54A\uC74C", value: "\uC9C0\uAE08\uC740 {value}", unexpected: "\uC9C0\uAE08\uC740 \uC608\uC0C1\uD558\uC9C0 \uBABB\uD55C \uAC12" },
+    current: { none: "\uC9C0\uAE08\uC740 \uC815\uD558\uC9C0 \uC54A\uC74C", value: "\uC9C0\uAE08\uC740 {value}", unexpected: "\uC9C0\uAE08\uC740 \uC608\uC0C1\uD558\uC9C0 \uBABB\uD55C \uAC12", unknown: "\uC9C0\uAE08 \uAC12\uC740 \uD655\uC778\uD558\uC9C0 \uBABB\uD568" },
     impact: {
       A1: "\uC774 \uC774\uB984\uC73C\uB85C \uC0AC\uC6A9\uC790 \uD3F4\uB354\uC758 \uC2A4\uD0AC {user}\uAC1C, \uD504\uB85C\uC81D\uD2B8\uC758 \uC2A4\uD0AC {project}\uAC1C, \uD50C\uB7EC\uADF8\uC778\uC758 \uC2A4\uD0AC {plugin}\uAC1C\uAC00 \uD568\uAED8 \uAEBC\uC9D1\uB2C8\uB2E4. \uC774 PC\uC758 \uBAA8\uB4E0 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uB4E3\uC2B5\uB2C8\uB2E4.",
       A2: "\uC774 \uD50C\uB7EC\uADF8\uC778\uC5D0\uB294 \uC2A4\uD0AC {skills}\uAC1C\uB9CC \uB4E4\uC5B4 \uC788\uC2B5\uB2C8\uB2E4.",
@@ -23010,6 +23015,7 @@ var TUNE_COPY = {
     },
     undo: "\uC801\uC6A9\uD55C \uB4A4 aq tune undo\uB85C \uB418\uB3CC\uB9B4 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
     blocked: {
+      "on-elsewhere": "\uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0\uB294 \uC774\uBBF8 \uC774 \uAC12\uC774 \uC788\uB294\uB370 \uB2E4\uB978 \uC124\uC815\uC774 \uB2E4\uC2DC \uCF1C\uACE0 \uC788\uC5B4 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       "unverified-version": "{tool}\uC758 \uBC84\uC804\uC774 \uC774 \uB3C4\uAD6C\uAC00 \uD655\uC778\uD55C \uBC94\uC704 \uBC16\uC774\uB77C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       "file-missing": "\uC124\uC815 \uD30C\uC77C\uC774 \uC5C6\uC5B4 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       "file-unreadable": "\uC124\uC815 \uD30C\uC77C\uC744 \uC9C0\uAE08 \uC77D\uC9C0 \uBABB\uD574 \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
@@ -23024,6 +23030,7 @@ var TUNE_COPY = {
     byHand: {
       apply: "\uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
       unreadable: "\uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uACC4\uD68D\uD558\uAC70\uB098, \uC704\uC5D0 \uC801\uC740 \uB300\uB85C \uC9C1\uC811 \uBC14\uAFB8\uC138\uC694.",
+      elsewhere: "\uB2E4\uC2DC \uCF20 \uACF3\uC5D0\uC11C \uC9C1\uC811 \uB044\uC138\uC694. \uB300\uAC1C \uD504\uB85C\uC81D\uD2B8\uC758 .claude/settings.json\uC774\uB098 .claude/settings.local.json\uC785\uB2C8\uB2E4.",
       undo: "\uC801\uC6A9\uD558\uAE30 \uC804 \uAC12\uC73C\uB85C \uC9C1\uC811 \uB418\uB3CC\uB9AC\uC138\uC694."
     },
     notices: {
@@ -23068,15 +23075,16 @@ function keyText(key) {
       return /^[A-Za-z0-9_-]+$/.test(key.table) ? key.table : tomlString(key.table);
   }
 }
+var BY_HAND = { "file-unreadable": "unreadable", "on-elsewhere": "elsewhere" };
 function blockedText(block, key, tool, kind, lang) {
   const { blocked, byHand } = TUNE_COPY[lang];
   const parent = key.kind === "toml-table-key" ? "mcp_servers" : key.parent;
   const reason = fill(blocked[block], { tool: TOOL_NAMES[tool][lang], parent, key: keyText(key) });
-  return `${reason} ${kind === "undo" ? byHand.undo : block === "file-unreadable" ? byHand.unreadable : byHand.apply}`;
+  return `${reason} ${byHand[kind === "undo" ? "undo" : BY_HAND[block] ?? "apply"]}`;
 }
 function tuneItemText(item2, lang) {
   const copy2 = TUNE_COPY[lang];
-  const current = item2.blocked === "value-shape" ? copy2.current.unexpected : "current" in item2 ? fill(copy2.current.value, { value: JSON.stringify(item2.current) }) : copy2.current.none;
+  const current = item2.currentIs !== void 0 ? copy2.current[item2.currentIs] : "current" in item2 ? fill(copy2.current.value, { value: JSON.stringify(item2.current) }) : copy2.current.none;
   const key = keyText(item2.key);
   return {
     title: fill(copy2.title[item2.unit], { name: item2.target }),
@@ -23571,21 +23579,21 @@ var define = (target, key, value) => {
   Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
 };
 function jsonMeaningOk(original, candidate, ops) {
-  let expected;
+  let expected2;
   let actual;
   try {
-    expected = original === null ? {} : JSON.parse(original);
+    expected2 = original === null ? {} : JSON.parse(original);
     actual = JSON.parse(candidate);
   } catch {
     return false;
   }
-  if (!isObject5(expected)) return false;
+  if (!isObject5(expected2)) return false;
   for (const op of ops) {
-    if (!Object.hasOwn(expected, op.parent)) {
+    if (!Object.hasOwn(expected2, op.parent)) {
       if (op.op === "delete" || op.op === "remove") return false;
-      define(expected, op.parent, op.op === "append" ? [] : {});
+      define(expected2, op.parent, op.op === "append" ? [] : {});
     }
-    const parent = expected[op.parent];
+    const parent = expected2[op.parent];
     if (op.op === "set" || op.op === "delete") {
       if (!isObject5(parent)) return false;
       if (op.op === "set") define(parent, op.name, op.value);
@@ -23602,7 +23610,7 @@ function jsonMeaningOk(original, candidate, ops) {
       }
     }
   }
-  return isDeepStrictEqual2(expected, actual);
+  return isDeepStrictEqual2(expected2, actual);
 }
 
 // src/tune/toml-edit.ts
@@ -23673,18 +23681,18 @@ function editToml(original, ops) {
   return text;
 }
 function tomlMeaningOk(original, candidate, ops) {
-  const expected = parseCodexConfig(original);
+  const expected2 = parseCodexConfig(original);
   const actual = parseCodexConfig(candidate);
-  if (expected === null || actual === null) return false;
+  if (expected2 === null || actual === null) return false;
   for (const op of ops) {
-    const servers = expected.mcp_servers;
+    const servers = expected2.mcp_servers;
     const table = isTable(servers) ? servers[op.table] : void 0;
     if (!isTable(table)) return false;
     if (op.op === "set") table.enabled = op.value;
     else if (!Object.hasOwn(table, "enabled")) return false;
     else delete table.enabled;
   }
-  return isDeepStrictEqual3(expected, actual);
+  return isDeepStrictEqual3(expected2, actual);
 }
 
 // src/tune/engine.ts

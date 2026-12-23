@@ -12,13 +12,13 @@ type Unit = TuneItem["unit"];
 interface TuneCopy {
   title: Record<Unit, string>;
   change: Record<Unit, string>;
-  current: { none: string; value: string; unexpected: string };
+  current: { none: string; value: string; unexpected: string; unknown: string };
   impact: Record<Unit, string>;
   undo: string;
   /** 자동으로 고칠 수 없는 까닭. 그 뒤에 byHand를 잇는다 */
   blocked: Record<TuneBlock, string>;
   /** 직접 고치는 법. 바꾸는 법은 계획에 적혀 있지만, 되돌리기에서 그대로 하라고 하면 다시 끄라는 말이 된다 */
-  byHand: { apply: string; unreadable: string; undo: string };
+  byHand: { apply: string; unreadable: string; elsewhere: string; undo: string };
   notices: Record<TuneRunNotice["kind"], string>;
   /** 읽지 못한 것의 경로나 이름을 앞의 몇 개만 적고 나머지를 세는 말 */
   morePaths: string;
@@ -31,9 +31,9 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       A1: 'In {file}, set {key} under skillOverrides to "off" ({current}).',
       A2: 'In {file}, set {key} under enabledPlugins to false ({current}).',
       A3: 'In {file}, add { "serverName": {key} } to the deniedMcpServers list.',
-      A4: "In {file}, write enabled = false in the [mcp_servers.{key}] table ({current}).",
+      A4: "In {file}, set enabled = false where mcp_servers.{key} is already written ({current}).",
     },
-    current: { none: "now not set", value: "now {value}", unexpected: "now an unexpected value" },
+    current: { none: "now not set", value: "now {value}", unexpected: "now an unexpected value", unknown: "its current value could not be read" },
     impact: {
       A1: "This name also turns off {user} {user:skill|skills} in user folders, {project} in projects and {plugin} in plugins. It applies to every project on this PC.",
       A2: "The plugin contains only {skills} {skills:skill|skills}.",
@@ -42,6 +42,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
     },
     undo: "After applying, you can undo this with aq tune undo.",
     blocked: {
+      "on-elsewhere": "Your user settings already have this value, but another setting turns it back on, so it is not changed automatically.",
       "unverified-version": "This {tool} version is outside the range this tool has verified, so it is not changed automatically.",
       "file-missing": "The settings file does not exist, so it is not changed automatically.",
       "file-unreadable": "The settings file could not be read now, so it is not changed automatically.",
@@ -56,6 +57,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
     byHand: {
       apply: "Change it yourself as described above.",
       unreadable: "Plan again in a moment, or change it yourself as described above.",
+      elsewhere: "Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.",
       undo: "Change it back yourself to the value before the apply.",
     },
     notices: {
@@ -78,9 +80,9 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       A1: '{file}의 skillOverrides에서 이름 {key}의 값을 "off"로 바꿉니다({current}).',
       A2: '{file}의 enabledPlugins에서 설치 ID {key}의 값을 false로 바꿉니다({current}).',
       A3: '{file}의 deniedMcpServers 목록에 { "serverName": {key} } 항목을 더합니다.',
-      A4: "{file}의 [mcp_servers.{key}] 표에 enabled = false를 적습니다({current}).",
+      A4: "{file}에 이미 적힌 mcp_servers.{key}에서 enabled를 false로 바꿉니다({current}).",
     },
-    current: { none: "지금은 정하지 않음", value: "지금은 {value}", unexpected: "지금은 예상하지 못한 값" },
+    current: { none: "지금은 정하지 않음", value: "지금은 {value}", unexpected: "지금은 예상하지 못한 값", unknown: "지금 값은 확인하지 못함" },
     impact: {
       A1: "이 이름으로 사용자 폴더의 스킬 {user}개, 프로젝트의 스킬 {project}개, 플러그인의 스킬 {plugin}개가 함께 꺼집니다. 이 PC의 모든 프로젝트에 듣습니다.",
       A2: "이 플러그인에는 스킬 {skills}개만 들어 있습니다.",
@@ -89,6 +91,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
     },
     undo: "적용한 뒤 aq tune undo로 되돌릴 수 있습니다.",
     blocked: {
+      "on-elsewhere": "사용자 설정에는 이미 이 값이 있는데 다른 설정이 다시 켜고 있어 자동으로 고치지 않습니다.",
       "unverified-version": "{tool}의 버전이 이 도구가 확인한 범위 밖이라 자동으로 고치지 않습니다.",
       "file-missing": "설정 파일이 없어 자동으로 고치지 않습니다.",
       "file-unreadable": "설정 파일을 지금 읽지 못해 자동으로 고치지 않습니다.",
@@ -103,6 +106,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
     byHand: {
       apply: "위에 적은 대로 직접 바꾸세요.",
       unreadable: "잠시 뒤 다시 계획하거나, 위에 적은 대로 직접 바꾸세요.",
+      elsewhere: "다시 켠 곳에서 직접 끄세요. 대개 프로젝트의 .claude/settings.json이나 .claude/settings.local.json입니다.",
       undo: "적용하기 전 값으로 직접 되돌리세요.",
     },
     notices: {
@@ -166,18 +170,21 @@ function keyText(key: TuneKey): string {
   }
 }
 
+/** 위에 적은 대로 바꾸라는 말이 맞지 않는 까닭과 그때의 직접 고치는 법 */
+const BY_HAND: Partial<Record<TuneBlock, Exclude<keyof TuneCopy["byHand"], "undo">>> = { "file-unreadable": "unreadable", "on-elsewhere": "elsewhere" };
+
 /** 자동으로 고칠 수 없는 까닭의 문장. 계획 항목과 작업 기록의 거절된 항목이 같이 쓴다 */
 function blockedText(block: TuneBlock, key: TuneKey, tool: TuneItem["tool"], kind: TuneWork["kind"], lang: Lang): string {
   const { blocked, byHand } = TUNE_COPY[lang];
   const parent = key.kind === "toml-table-key" ? "mcp_servers" : key.parent;
   const reason = fill(blocked[block], { tool: TOOL_NAMES[tool][lang], parent, key: keyText(key) });
-  return `${reason} ${kind === "undo" ? byHand.undo : block === "file-unreadable" ? byHand.unreadable : byHand.apply}`;
+  return `${reason} ${byHand[kind === "undo" ? "undo" : (BY_HAND[block] ?? "apply")]}`;
 }
 
 export function tuneItemText(item: TuneItem, lang: Lang): TuneItemText {
   const copy = TUNE_COPY[lang];
-  // 예상한 꼴이 아닌 지금 값은 적지 않는다(계획에도 없다)
-  const current = item.blocked === "value-shape" ? copy.current.unexpected : "current" in item ? fill(copy.current.value, { value: JSON.stringify(item.current) }) : copy.current.none;
+  // 예상한 꼴이 아니거나 보지 못한 지금 값은 적지 않는다(계획에도 없다)
+  const current = item.currentIs !== undefined ? copy.current[item.currentIs] : "current" in item ? fill(copy.current.value, { value: JSON.stringify(item.current) }) : copy.current.none;
   const key = keyText(item.key);
   return {
     title: fill(copy.title[item.unit], { name: item.target }),

@@ -21,7 +21,7 @@ const item = (input: Partial<TuneItem> = {}): TuneItem => ({
   blocked: null,
   ...input,
 });
-const BLOCKS: TuneBlock[] = ["unverified-version", "file-missing", "file-unreadable", "not-regular", "byte-order-mark", "not-json-object", "parent-shape", "value-shape", "not-toml", "table-shape"];
+const BLOCKS: TuneBlock[] = ["on-elsewhere", "unverified-version", "file-missing", "file-unreadable", "not-regular", "byte-order-mark", "not-json-object", "parent-shape", "value-shape", "not-toml", "table-shape"];
 
 describe("항목의 문장", () => {
   it("스킬 끄기는 무엇을, 어디를, 영향 범위, 되돌리는 법을 말한다. 지금 값이 없으면 정하지 않았다고 적는다", () => {
@@ -43,7 +43,7 @@ describe("항목의 문장", () => {
     expect([a3.title, a3.change, a3.impact]).toEqual(["안 쓰는 MCP 서버 막기: db", `${FILE}의 deniedMcpServers 목록에 { "serverName": "db" } 항목을 더합니다.`, "같은 이름의 로컬 범위 서버 1개, 프로젝트 범위 서버 0개, claude.ai 연결 2개도 함께 막힙니다. 이 PC에서 이 이름으로 정의된 서버 모두에 듣습니다."]);
     const codexFile = "/home/u/.codex/config.toml";
     const a4 = tuneItemText(item({ unit: "A4", tool: "codex", target: "db", file: codexFile, key: { kind: "toml-table-key", table: "db", key: "enabled" }, next: false, impact: { unit: "A4", projects: 1 } }), "en");
-    expect([a4.title, a4.change, a4.impact]).toEqual(["Turn off an unused Codex MCP server: db", `In ${codexFile}, write enabled = false in the [mcp_servers.db] table (now not set).`, "It applies to all of Codex. 1 trusted project that redefines this server is turned off too unless it sets enabled."]);
+    expect([a4.title, a4.change, a4.impact]).toEqual(["Turn off an unused Codex MCP server: db", `In ${codexFile}, set enabled = false where mcp_servers.db is already written (now not set).`, "It applies to all of Codex. 1 trusted project that redefines this server is turned off too unless it sets enabled."]);
   });
 
   it("자동으로 고칠 수 없는 항목은 그 까닭을 말하고 되돌리는 법은 없다", () => {
@@ -56,6 +56,14 @@ describe("항목의 문장", () => {
     expect(tuneItemText(item({ blocked: "parent-shape" }), "en").blocked).toBe("skillOverrides in the settings file is not in the expected shape, so it is not changed automatically. Change it yourself as described above.");
   });
 
+  it("이미 꺼 둔 것은 같은 값을 다시 쓰라고 하지 않고 다시 켠 곳을 말한다", () => {
+    const blocked = (block: TuneBlock) => [tuneItemText(item({ blocked: block }), "ko").blocked, tuneItemText(item({ blocked: block }), "en").blocked];
+    expect(blocked("on-elsewhere")).toEqual([
+      "사용자 설정에는 이미 이 값이 있는데 다른 설정이 다시 켜고 있어 자동으로 고치지 않습니다. 다시 켠 곳에서 직접 끄세요. 대개 프로젝트의 .claude/settings.json이나 .claude/settings.local.json입니다.",
+      "Your user settings already have this value, but another setting turns it back on, so it is not changed automatically. Turn it off yourself where it is turned on, usually .claude/settings.json or .claude/settings.local.json in a project.",
+    ]);
+  });
+
   it("두 언어 모두 단위마다, 까닭마다 문장이 있고 마침표로 끝나며 채우지 않은 자리가 남지 않는다", () => {
     for (const lang of ["en", "ko"] as const) {
       expect(Object.keys(TUNE_COPY[lang].blocked).sort()).toEqual([...BLOCKS].sort());
@@ -63,8 +71,8 @@ describe("항목의 문장", () => {
         const text = tuneItemText(item({ blocked: block }), lang).blocked!;
         expect(text, `${lang} ${block}`).toMatch(/[.!?]$/);
         expect(slots(text)).toEqual([]);
-        // 계획의 문장은 앞에 적은 바꾸는 법을 가리킨다. 되돌리기에서 그 말을 하면 다시 끄라는 뜻이 된다
-        expect(text.includes(lang === "ko" ? "위에 적은 대로" : "as described above"), `${lang} ${block}`).toBe(true);
+        // 계획의 문장은 앞에 적은 바꾸는 법을 가리킨다. 이미 그 값인 것은 바꿀 곳이 거기가 아니다. 되돌리기에서 그 말을 하면 다시 끄라는 뜻이 된다
+        expect(text.includes(lang === "ko" ? "위에 적은 대로" : "as described above"), `${lang} ${block}`).toBe(block !== "on-elsewhere");
         const did = (kind: TuneWork["kind"]) => workItemText({ ...item(), state: "rejected", reason: block, before: { present: false }, after: { present: true, value: "off" } }, kind, lang);
         const undo = did("undo");
         expect(undo, `${lang} ${block}`).toMatch(lang === "ko" ? /않습니다\. 적용하기 전 값으로 직접 되돌리세요\.$/ : /automatically\. Change it back yourself to the value before the apply\.$/);
@@ -75,12 +83,19 @@ describe("항목의 문장", () => {
   });
 });
 
-describe("예상한 꼴이 아닌 지금 값", () => {
+describe("싣지 않은 지금 값", () => {
   it("지금 값이 예상한 꼴이 아닌 항목은 지금 값을 적지 않고 그 까닭을 말한다(6단계 1부 계획 리뷰 1차)", () => {
-    const text = tuneItemText(item({ blocked: "value-shape" }), "ko");
+    const text = tuneItemText(item({ currentIs: "unexpected", blocked: "value-shape" }), "ko");
     expect(text.change).toBe(`${FILE}의 skillOverrides에서 이름 "idle"의 값을 "off"로 바꿉니다(지금은 예상하지 못한 값).`);
     expect([text.blocked, text.undo]).toEqual(["지금 값이 예상한 꼴이 아니라 자동으로 고치지 않습니다. 위에 적은 대로 직접 바꾸세요.", null]);
-    expect(tuneItemText(item({ blocked: "value-shape" }), "en").change).toBe(`In ${FILE}, set "idle" under skillOverrides to "off" (now an unexpected value).`);
+    expect(tuneItemText(item({ currentIs: "unexpected", blocked: "value-shape" }), "en").change).toBe(`In ${FILE}, set "idle" under skillOverrides to "off" (now an unexpected value).`);
+  });
+
+  it("보지 못한 지금 값을 정하지 않았다고 하지 않는다. 막힌 항목도 본 값은 적는다", () => {
+    const change = (input: Partial<TuneItem>) => [tuneItemText(item(input), "ko").change, tuneItemText(item(input), "en").change].map((text) => /\(([^()]*)\)\.$/.exec(text)![1]);
+    expect(change({ currentIs: "unknown", blocked: "file-unreadable" })).toEqual(["지금 값은 확인하지 못함", "its current value could not be read"]);
+    expect(change({ current: "on", blocked: "unverified-version" })).toEqual(['지금은 "on"', 'now "on"']);
+    expect(change({ blocked: "unverified-version" })).toEqual(["지금은 정하지 않음", "now not set"]);
   });
 });
 
@@ -89,14 +104,15 @@ describe("설정 글의 이름(6단계 1부 구현 검증)", () => {
   const a4 = (table: string, input: Partial<TuneItem> = {}) =>
     item({ unit: "A4", tool: "codex", target: table, file: codexFile, key: { kind: "toml-table-key", table, key: "enabled" }, next: false, impact: { unit: "A4", projects: 0 }, ...input });
 
-  it("TOML 표 이름은 맨 열쇠로 쓸 수 있으면 그대로 적고, 아니면 큰따옴표로 싸서 이스케이프한다. 적은 머리를 해석기에 넣으면 그 이름 하나가 나온다", () => {
-    expect(tuneItemText(a4("db.prod"), "ko").change).toBe(`${codexFile}의 [mcp_servers."db.prod"] 표에 enabled = false를 적습니다(지금은 정하지 않음).`);
+  // 표를 새로 더하라는 말로 읽히면 안 된다. 인라인 표로 적은 서버에 같은 이름의 표를 더하면 설정 전체가 풀리지 않는다(짝 11차)
+  it("TOML 표 이름은 맨 열쇠로 쓸 수 있으면 그대로 적고, 아니면 큰따옴표로 싸서 이스케이프한다. 적은 이름을 해석기에 넣으면 그 이름 하나가 나온다. 이미 적힌 곳에서 바꾸라고 한다", () => {
+    expect(tuneItemText(a4("db.prod"), "ko").change).toBe(`${codexFile}에 이미 적힌 mcp_servers."db.prod"에서 enabled를 false로 바꿉니다(지금은 정하지 않음).`);
     expect(tuneItemText(a4("db.prod", { blocked: "table-shape" }), "en").blocked).toBe(
       'The [mcp_servers."db.prod"] table is not written as one multi-line table (it uses an inline table or dotted keys), so it is not changed automatically. Change it yourself as described above.',
     );
-    expect(tuneItemText(a4("my_db-1"), "en").change).toBe(`In ${codexFile}, write enabled = false in the [mcp_servers.my_db-1] table (now not set).`);
+    expect(tuneItemText(a4("my_db-1"), "en").change).toBe(`In ${codexFile}, set enabled = false where mcp_servers.my_db-1 is already written (now not set).`);
     for (const name of ["db.prod", 'd"b', "a\\b", "d\tb", "데이터", "a b", "x\u007fy"]) {
-      const header = /\[mcp_servers\.(.+)\] 표에/.exec(tuneItemText(a4(name), "ko").change)![1];
+      const header = /mcp_servers\.(.+)에서 enabled를/.exec(tuneItemText(a4(name), "ko").change)![1];
       const servers = parseCodexConfig(`[mcp_servers.${header}]\ncommand = "x"\n`)?.mcp_servers as Record<string, unknown> | undefined;
       expect(Object.keys(servers ?? {}), name).toEqual([name]);
     }

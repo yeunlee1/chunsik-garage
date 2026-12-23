@@ -23,8 +23,11 @@ export type TuneImpact =
   | { unit: "A3"; sameName: { local: number; project: number; claudeAi: number } }
   | { unit: "A4"; projects: number };
 
-/** 자동으로 고칠 수 없는 까닭(16.3 검사표의 앞 두 줄과 16.2 끝의 버전). value-shape는 지금 값이 그 단위가 받는 꼴이 아닌 것이고, 그 값은 계획에 싣지 않는다 */
-export type TuneBlock = "unverified-version" | "file-missing" | "file-unreadable" | "not-regular" | "byte-order-mark" | "not-json-object" | "parent-shape" | "value-shape" | "not-toml" | "table-shape";
+/**
+ * 자동으로 고칠 수 없는 까닭(16.3 검사표의 앞 두 줄과 16.2 끝의 버전). value-shape는 지금 값이 그 단위가 받는 꼴이 아닌 것이고, 그 값은 계획에 싣지 않는다.
+ * on-elsewhere는 사용자 설정에 이미 그 값이 있는데 다른 설정이 다시 켠 것이다
+ */
+export type TuneBlock = "on-elsewhere" | "unverified-version" | "file-missing" | "file-unreadable" | "not-regular" | "byte-order-mark" | "not-json-object" | "parent-shape" | "value-shape" | "not-toml" | "table-shape";
 
 export interface TuneItem {
   id: string;
@@ -38,6 +41,8 @@ export interface TuneItem {
   key: TuneKey;
   /** 지금 값. 그 자리에 값이 없으면 이 칸이 없다(목록에 더하는 것은 늘 없다) */
   current?: unknown;
+  /** 지금 값을 싣지 않은 까닭. 그 단위가 받는 꼴이 아니거나(unexpected) 보지 못했다(unknown). 값이 없는 것이면 이 칸도 없다 */
+  currentIs?: "unexpected" | "unknown";
   next: string | boolean | { serverName: string };
   impact: TuneImpact;
   blocked: TuneBlock | null;
@@ -88,31 +93,25 @@ export async function readTarget(path: string): Promise<TargetRead> {
 
 const hasBom = (bytes: Buffer): boolean => bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
 
-interface State {
-  present: boolean;
-  value?: unknown;
-  blocked: TuneBlock | null;
-}
+/** 그 자리가 받는 꼴의 값인지. 스킬 끄기는 네 모드의 글, 플러그인 끄기와 서버 끄기는 참거짓이다. 그 밖의 값은 설정의 다른 값일 수 있어 싣지 않고 고치지 않는다(16.3, 16.5의 2번) */
+const expected = (key: Extract<TuneKey, { kind: "json-entry" | "toml-table-key" }>, value: unknown): boolean =>
+  key.kind === "json-entry" && key.parent === "skillOverrides" ? typeof value === "string" && SKILL_OVERRIDE_MODES.has(value) : typeof value === "boolean";
 
-/** JSON 설정에서 그 자리의 지금 값과 고칠 수 있는 모양인지. 표준 JSON.parse는 주석을 받지 않는다 */
-function jsonState(bytes: Buffer, key: Extract<TuneKey, { kind: "json-entry" | "json-list-add" }>): State {
-  if (hasBom(bytes)) return { present: false, blocked: "byte-order-mark" };
+/** JSON 설정에서 그 자리를 고칠 수 없는 까닭. 표준 JSON.parse는 주석을 받지 않는다 */
+function jsonBlock(bytes: Buffer, key: Extract<TuneKey, { kind: "json-entry" | "json-list-add" }>): TuneBlock | null {
+  if (hasBom(bytes)) return "byte-order-mark";
   let doc: unknown;
   try {
     doc = JSON.parse(bytes.toString("utf8"));
   } catch {
-    return { present: false, blocked: "not-json-object" };
+    return "not-json-object";
   }
-  if (!isObject(doc)) return { present: false, blocked: "not-json-object" };
+  if (!isObject(doc)) return "not-json-object";
   const parent = doc[key.parent];
-  if (parent === undefined) return { present: false, blocked: null };
-  if (key.kind === "json-list-add") return { present: false, blocked: Array.isArray(parent) ? null : "parent-shape" };
-  if (!isObject(parent)) return { present: false, blocked: "parent-shape" };
-  if (!Object.hasOwn(parent, key.name)) return { present: false, blocked: null };
-  // 지금 값은 그 단위가 받는 꼴(스킬 끄기는 네 모드의 글, 플러그인 끄기는 참거짓)일 때만 싣는다. 그 밖의 값은 설정의 다른 값일 수 있어 싣지 않고 고치지 않는다(16.3, 16.5의 2번)
-  const value = parent[key.name];
-  const ok = key.parent === "skillOverrides" ? typeof value === "string" && SKILL_OVERRIDE_MODES.has(value) : typeof value === "boolean";
-  return ok ? { present: true, value, blocked: null } : { present: false, blocked: "value-shape" };
+  if (parent === undefined) return null;
+  if (key.kind === "json-list-add") return Array.isArray(parent) ? null : "parent-shape";
+  if (!isObject(parent)) return "parent-shape";
+  return !Object.hasOwn(parent, key.name) || expected(key, parent[key.name]) ? null : "value-shape";
 }
 
 /** TOML 열쇠 한 조각(맨 열쇠, 큰따옴표 문자열, 작은따옴표 문자열)을 풀어 낸다. 풀지 못하면 null */
@@ -239,18 +238,16 @@ export function tableHeaderCount(text: string, server: string): number {
   return state === null ? count : -1;
 }
 
-/** Codex 설정에서 그 서버 표의 enabled 지금 값과 고칠 수 있는 모양인지. 표가 머리 하나로 여러 줄에 적혀 있어야 한다(16.3) */
-function tomlState(bytes: Buffer, server: string): State {
-  if (hasBom(bytes)) return { present: false, blocked: "byte-order-mark" };
+/** Codex 설정에서 그 서버 표의 enabled를 고칠 수 없는 까닭. 표가 머리 하나로 여러 줄에 적혀 있어야 한다(16.3) */
+function tomlBlock(bytes: Buffer, key: Extract<TuneKey, { kind: "toml-table-key" }>): TuneBlock | null {
+  if (hasBom(bytes)) return "byte-order-mark";
   const text = bytes.toString("utf8");
   const doc = parseCodexConfig(text);
-  if (doc === null) return { present: false, blocked: "not-toml" };
+  if (doc === null) return "not-toml";
   const servers = doc.mcp_servers;
-  const table = isTable(servers) ? servers[server] : undefined;
-  if (!isTable(table) || tableHeaderCount(text, server) !== 1) return { present: false, blocked: "table-shape" };
-  if (!Object.hasOwn(table, "enabled")) return { present: false, blocked: null };
-  // 지금 값은 참거짓일 때만 싣는다
-  return typeof table.enabled === "boolean" ? { present: true, value: table.enabled, blocked: null } : { present: false, blocked: "value-shape" };
+  const table = isTable(servers) ? servers[key.table] : undefined;
+  if (!isTable(table) || tableHeaderCount(text, key.table) !== 1) return "table-shape";
+  return !Object.hasOwn(table, "enabled") || expected(key, table.enabled) ? null : "value-shape";
 }
 
 function keyOf(candidate: Candidate): TuneKey {
@@ -305,17 +302,15 @@ export function impactOf(candidate: Pick<Candidate, "unit" | "target">, context:
   }
 }
 
-/** 파일의 상태와 모양으로 본 그 자리의 지금 값과 고칠 수 없는 까닭. 없는 JSON 설정은 그 폴더가 보통 폴더면 새로 만들 수 있다(2부 결정 4번) */
-function stateOf(read: TargetRead, key: TuneKey): State {
-  if (read.status === "missing") return key.kind !== "toml-table-key" && read.folder ? { present: false, blocked: null } : { present: false, blocked: "file-missing" };
-  if (read.status === "unreadable") return { present: false, blocked: "file-unreadable" };
-  if (!read.regular) return { present: false, blocked: "not-regular" };
-  return key.kind === "toml-table-key" ? tomlState(read.bytes, key.table) : jsonState(read.bytes, key);
-}
-
-/** 그 자리를 지금 바이트로 고칠 수 있는지(16.3 검사표의 앞 두 줄). 적용과 되돌리기가 바꾸기 바로 앞에서 다시 본다 */
+/**
+ * 그 자리를 지금 바이트로 고칠 수 없는 까닭. 파일의 상태와 모양으로 본다(16.3 검사표의 앞 두 줄). 적용과 되돌리기가 바꾸기 바로 앞에서 다시 본다.
+ * 없는 JSON 설정은 그 폴더가 보통 폴더면 새로 만들 수 있다(2부 결정 4번)
+ */
 export function blockOf(read: TargetRead, key: TuneKey): TuneBlock | null {
-  return stateOf(read, key).blocked;
+  if (read.status === "missing") return key.kind !== "toml-table-key" && read.folder ? null : "file-missing";
+  if (read.status === "unreadable") return "file-unreadable";
+  if (!read.regular) return "not-regular";
+  return key.kind === "toml-table-key" ? tomlBlock(read.bytes, key) : jsonBlock(read.bytes, key);
 }
 
 /** 그 자리의 지금 상태. 목록에 더하는 것은 이 도구가 더하는 항목이 목록에 있는지다 */
@@ -362,10 +357,24 @@ export function slotOf(read: TargetRead, key: TuneKey): Slot | SlotUnknown | nul
   return Object.hasOwn(parent, key.name) ? { present: true, value: parent[key.name] } : { present: false };
 }
 
-/** 후보 하나를 계획 항목 하나로 바꾼다. 고칠 수 없는 까닭은 버전, 파일의 상태, 모양의 차례로 본다 */
+/** 그 자리의 지금 값. 고칠 수 없는 까닭과 따로 본다. 막힌 항목은 사용자가 직접 고치므로, 적혀 있는 값을 정하지 않았다고 하면 안 된다(짝 11차) */
+function currentOf(read: TargetRead, key: TuneKey): Pick<TuneItem, "current" | "currentIs"> {
+  if (key.kind === "json-list-add") return {};
+  const slot = slotOf(read, key);
+  if (slot === null || typeof slot === "string") return { currentIs: "unknown" };
+  if (!slot.present) return {};
+  return expected(key, slot.value) ? { current: slot.value } : { currentIs: "unexpected" };
+}
+
+/**
+ * 후보 하나를 계획 항목 하나로 바꾼다. 고칠 수 없는 까닭은 이미 끈 것, 버전, 파일의 상태, 모양의 차례로 본다.
+ * 사용자 설정에 이미 그 값이 있는데 후보면 프로젝트의 설정 같은 것이 다시 켠 것이다. 같은 값을 또 써도 꺼지지 않는다. Codex의 서버(A4)는 사용자 설정만으로 고르므로 그럴 수 없다
+ */
 export function tuneItem(candidate: Candidate, context: ItemContext, read: TargetRead): TuneItem {
   const key = keyOf(candidate);
-  const state: State = context.versionOk ? stateOf(read, key) : { present: false, blocked: "unverified-version" };
+  const next = nextOf(candidate);
+  const current = currentOf(read, key);
+  const already = key.kind === "json-entry" && current.current === next;
   return {
     id: candidate.id,
     unit: candidate.unit,
@@ -375,9 +384,9 @@ export function tuneItem(candidate: Candidate, context: ItemContext, read: Targe
     file: targetPath(candidate, context.home),
     layer: "user",
     key,
-    ...(state.present ? { current: state.value } : {}),
-    next: nextOf(candidate),
+    ...current,
+    next,
     impact: impactOf(candidate, context),
-    blocked: state.blocked,
+    blocked: already ? "on-elsewhere" : context.versionOk ? blockOf(read, key) : "unverified-version",
   };
 }

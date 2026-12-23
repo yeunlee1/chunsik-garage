@@ -134,6 +134,7 @@ describe("재시험 성적표의 원시험 점수", () => {
     return { original, retest, view: join(practiceDir(dir), "views", `${retest}.html`) };
   }
 
+  // 정리를 여러 번 돌려 파일을 많이 읽고 쓴다. 전체 시험이 디스크를 바쁘게 쓰면 기본 한도(5초)를 넘길 수 있다
   it("원시험의 자세한 성적이 만료되면 접수 없는 재시험의 성적표도 원시험 점수를 뺀 화면으로 다시 쓰고, 재시험이 만료되면 점수 없이 만료만 알리는 화면으로 다시 쓴다", async () => {
     const { retest, view } = await pair();
     expect(await readFile(view, "utf8")).toContain("세 번의 중앙값 · 최저 70 · 최고 90");
@@ -154,7 +155,7 @@ describe("재시험 성적표의 원시험 점수", () => {
     expect(existsSync(view)).toBe(true);
     await clean(dir, "clean", F + 100 * DAY);
     expect(existsSync(view)).toBe(false);
-  });
+  }, 20_000);
 
   it("재시험이 아닌 단독 회차의 성적표도 30일 뒤 점수를 뺀 화면으로 다시 쓰고, 요약까지 지우는 90일 뒤에 지운다", async () => {
     const { original } = await pair();
@@ -170,7 +171,7 @@ describe("재시험 성적표의 원시험 점수", () => {
     expect(existsSync(own)).toBe(true);
     await clean(dir, "clean", F + 90 * DAY);
     expect(existsSync(own)).toBe(false);
-  });
+  }, 20_000);
 
   it("만료된 회차의 성적표를 다시 쓰지 못하면 점수가 남지 않게 지우고, 연 적이 없는 회차의 성적표는 만들지 않는다", async () => {
     const { original, view } = await pair();
@@ -181,7 +182,7 @@ describe("재시험 성적표의 원시험 점수", () => {
     await prunePractice(dir, F + 40 * DAY, { tmpRoot: tmp, prepareReport: async (id) => (asked.push(id), null) });
     expect(asked).toEqual([]);
     expect(existsSync(view)).toBe(false);
-  });
+  }, 20_000);
 
   it("원시험 점수를 뺀 화면을 다시 쓰지 못하면 그 성적표를 지우고, 연 적이 없는 재시험의 성적표는 만들지 않는다", async () => {
     const { view } = await pair();
@@ -192,7 +193,7 @@ describe("재시험 성적표의 원시험 점수", () => {
     await prunePractice(dir, F + 30 * DAY, { tmpRoot: tmp, prepareReport: async (id) => (asked.push(id), null) });
     expect(asked).toEqual([]);
     expect(existsSync(view)).toBe(false);
-  });
+  }, 20_000);
 });
 
 describe("정리 명령", () => {

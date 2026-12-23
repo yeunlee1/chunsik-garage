@@ -167,6 +167,15 @@ describe("머리말 값 읽기(YAML 한 줄 값)", () => {
     expect(nested.fields.name).toBe("idle");
     expect(nested.unreadable).toEqual([]);
   });
+  it("들여쓰지 않은 목록은 바로 앞의 빈 열쇠의 값이다. 이름은 그대로 읽는다. name의 값이 목록이거나 앞의 열쇠에 값이 있으면 이름을 모른다", () => {
+    const list = parseFrontmatter("---\nname: idle\nallowed-tools:\n- Read\n-\n  Grep\n- Bash(git log:*)\nmetadata: # 주석\n- a: 1\n  b: 2\ndescription: x\n---\n");
+    expect(list.unreadable).toEqual([]);
+    expect({ ...list.fields }).toEqual({ name: "idle", "allowed-tools": "", metadata: "", description: "x" });
+    for (const text of ["---\nname:\n- idle\n---\n", "---\n- name: idle\n---\n", "---\nname: idle\n- more\n---\n", "---\nname: idle\ndescription: x\n- more\n---\n", "---\nname: idle\nallowed-tools:\n-Read\n---\n"]) {
+      expect(parseFrontmatter(text).unreadable, text).toEqual(["name"]);
+    }
+    expect(parseFrontmatter("---\nname:\n- idle\n---\n").fields.name).toBeUndefined();
+  });
   it("이름에 붙은 주석은 셋팅 사실로 넘어가지 않고, 읽지 못한 name은 표시한다", async () => {
     await put(join(root, "c", "SKILL.md"), "---\nname: sample # PRIVATE-COMMENT-123\ndisable-model-invocation: true # off\n---\n");
     const commented = await readSkillFolder(join(root, "c"), "c");

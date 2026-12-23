@@ -7422,7 +7422,7 @@ function parseFrontmatter(text) {
   let nameSeen = false;
   for (const line of lines2.slice(1, end)) {
     if (line.trim() === "") continue;
-    if (/^\s/.test(line)) {
+    if (/^\s/.test(line) || /^-(\s|$)/.test(line) && previous !== null && fields[previous] === "") {
       if (line.trimStart().startsWith("#")) continue;
       if (previous === null) mark("name");
       if (previous === "name") {

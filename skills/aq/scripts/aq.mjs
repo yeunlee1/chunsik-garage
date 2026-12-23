@@ -10573,7 +10573,12 @@ async function listWorks(stateDir2) {
 var isPending = (item2) => item2.state === "planned" || item2.state === "writing";
 var unfinished = (work) => work.items.some(isPending);
 var isUndoable = (item2) => item2.state === "written" || item2.state === "verified";
-var isReverted = (item2) => item2.state === "written" || item2.reason === "already-set";
+var isReverted = (item2) => item2.state === "written" && item2.reason !== "unconfirmed" || item2.reason === "already-set";
+function writtenOr(now, item2) {
+  const slot = slotOf(now, item2.key);
+  if (typeof slot === "string") return ["written", "unconfirmed"];
+  return slot !== null && sameSlot(slot, item2.after) ? ["written", null] : ["not_applied", "overwritten"];
+}
 function isAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -10610,8 +10615,13 @@ async function takeLock(stateDir2, alive = isAlive) {
   }
   return null;
 }
+function seenState(now, item2) {
+  const slot = slotOf(now, item2.key);
+  if (typeof slot === "string" || slot === null) return "unknown";
+  return sameSlot(slot, item2.after) ? "written" : sameSlot(slot, item2.before) ? "not_applied" : "unknown";
+}
 async function reconcileWorks(stateDir2, read = readTarget) {
-  const done = [];
+  const done = /* @__PURE__ */ new Set();
   const works = await listWorks(stateDir2);
   for (const work of works) {
     if (!unfinished(work)) continue;
@@ -10620,7 +10630,7 @@ async function reconcileWorks(stateDir2, read = readTarget) {
     for (const file of work.files) {
       const pending = work.items.filter((item2) => item2.file === file.path && isPending(item2));
       if (pending.length === 0) continue;
-      let state = "not_applied";
+      let stateOf2 = (_) => "not_applied";
       if (file.candidate !== null) {
         const now = await read(file.path);
         if (now.status === "unreadable") {
@@ -10628,10 +10638,10 @@ async function reconcileWorks(stateDir2, read = readTarget) {
           continue;
         }
         const fingerprint = now.status === "ok" ? fingerprintOf(now.bytes) : null;
-        state = fingerprint === file.candidate ? "written" : fingerprint === file.before ? "not_applied" : "unknown";
+        stateOf2 = (item2) => fingerprint === file.candidate ? "written" : fingerprint === file.before ? "not_applied" : seenState(now, item2);
       }
       for (const item2 of pending) {
-        item2.state = state;
+        item2.state = stateOf2(item2);
         item2.reason = "interrupted";
       }
     }
@@ -10642,17 +10652,29 @@ async function reconcileWorks(stateDir2, read = readTarget) {
       item2.reason = "interrupted";
     }
     await saveWork(stateDir2, work);
-    done.push(work.workId);
+    done.add(work.workId);
   }
   for (const undo of works) {
     const target = undo.kind === "undo" ? works.find((work) => work.workId === undo.of) : void 0;
-    const left = target?.items.filter((item2) => isUndoable(item2) && undo.items.some((own) => own.id === item2.id && isReverted(own))) ?? [];
-    if (target === void 0 || left.length === 0) continue;
-    for (const item2 of left) item2.state = "undone";
+    if (target === void 0) continue;
+    const open9 = target.items.filter(isUndoable).map((item2) => ({ item: item2, own: undo.items.find((own) => own.id === item2.id) }));
+    let looked = false;
+    for (const { own } of open9) {
+      if (own?.state !== "written" || own.reason !== "unconfirmed") continue;
+      [own.state, own.reason] = writtenOr(await read(own.file), own);
+      looked ||= own.reason !== "unconfirmed";
+    }
+    if (looked) {
+      await saveWork(stateDir2, undo);
+      done.add(undo.workId);
+    }
+    const left = open9.filter(({ own }) => own !== void 0 && isReverted(own));
+    if (left.length === 0) continue;
+    for (const { item: item2 } of left) item2.state = "undone";
     await saveWork(stateDir2, target);
-    if (!done.includes(undo.workId) && !done.includes(target.workId)) done.push(target.workId);
+    if (!done.has(undo.workId)) done.add(target.workId);
   }
-  return done;
+  return [...done];
 }
 
 // src/practice/item-keys.ts
@@ -15768,14 +15790,14 @@ function trustRulesValid(rules) {
 function trustRuleBases(rules) {
   return Object.entries(rules).filter((entry) => typeof entry[1] === "string" && TRUST_LEVELS.has(entry[1])).map(([rulePath2, value]) => value === "TRUST_PARENT" ? dirname9(rulePath2) : rulePath2);
 }
-function geminiTrustOf(rules, root, platform = process.platform, realOf = (base) => base) {
+function geminiTrustOf(rules, root, platform = process.platform, realOf2 = (base) => base) {
   const norm = (path) => platform === "darwin" ? normalizePath(path, platform).toLowerCase() : normalizePath(path, platform);
   const target = norm(root);
   let longest = -1;
   let level = null;
   for (const [rulePath2, value] of Object.entries(rules)) {
     if (typeof value !== "string" || !TRUST_LEVELS.has(value)) continue;
-    const base = norm(realOf(value === "TRUST_PARENT" ? dirname9(rulePath2) : rulePath2));
+    const base = norm(realOf2(value === "TRUST_PARENT" ? dirname9(rulePath2) : rulePath2));
     const inside2 = target === base || target.startsWith(base.endsWith("/") ? base : `${base}/`);
     if (inside2 && rulePath2.length > longest) {
       longest = rulePath2.length;
@@ -16029,6 +16051,8 @@ function registeredDuring(before, after) {
   for (const record of after.records) for (const entry of record.entries) if (known6.get(keyOf2(record.examId, entry.item, entry.round)) !== JSON.stringify(entry)) tools2.add(record.tool);
   return [...tools2].sort();
 }
+var showsProject = (summary, dates) => summary.kind === "main" && summary.cwd !== null && Object.entries(summary.days).some(([date, day3]) => dates.has(date) && day3.responses > 0);
+var hidesProject = (summary, dates) => summary.kind === "main" && summary.missing.brokenLines + summary.missing.tooLongLines > 0 && !showsProject(summary, dates);
 async function gatherCheckupInput(options) {
   const collectOptions = { env: options.env, homedir: options.homedir, clock: options.clock, cacheDir: options.cacheDir, rescan: options.rescan };
   const origins = options.stateDir === void 0 ? null : await readOrigins(options.stateDir);
@@ -16042,8 +16066,10 @@ async function gatherCheckupInput(options) {
   const normalizedCwds = /* @__PURE__ */ Object.create(null);
   for (const summary of [...claude.summaries, ...codex.summaries, ...gemini.summaries]) {
     if (summary.cwd !== null) normalizedCwds[summary.cwd] = normalizePath(summary.cwd, options.platform);
-    if (summary.kind === "main" && summary.cwd !== null && Object.entries(summary.days).some(([date, day3]) => collectDates.has(date) && day3.responses > 0)) cwds.add(summary.cwd);
+    if (showsProject(summary, collectDates)) cwds.add(summary.cwd);
   }
+  const records = [[claude, unreadableCount(claude.read)], [codex, codexUnreadableCount(codex.read)], [gemini, unreadableCount(gemini.read)]];
+  const unreadRecords = records.filter(([{ summaries }, unread4]) => unread4 > 0 || summaries.some((summary) => hidesProject(summary, collectDates))).map(([{ tool }]) => tool);
   const claudeAiNames = /* @__PURE__ */ new Set();
   for (const summary of claude.summaries) {
     for (const day3 of Object.values(summary.days)) {
@@ -16158,7 +16184,7 @@ async function gatherCheckupInput(options) {
     ...during.length > 0 ? { registeredDuring: during } : {},
     ...usageTouched ? { claudeUsageTouched: true } : {}
   };
-  return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools: tools2, practice };
+  return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools: tools2, unreadRecords, practice };
 }
 
 // src/commands/practice.ts
@@ -22959,6 +22985,10 @@ var WORK_COPY = {
       apply: "Not changed because the file changed just before the write. Plan again.",
       undo: "Not changed because the file changed just before the write. Undo it again."
     },
+    overwritten: {
+      apply: "Another program wrote this value again right after the change, so the change is not in place now. Plan again.",
+      undo: "Another program wrote this value again right after the undo, so the undo is not in place now. Undo it again."
+    },
     writeFailed: "The file could not be replaced ({code}).",
     notices: {
       reconciled: "Reconciled {count} unfinished tune {count:run|runs} with the files.",
@@ -22967,7 +22997,8 @@ var WORK_COPY = {
       "new-session": "Claude Code sessions that are already open may not pick this up. Check in a new session.",
       "restart-codex": "Codex needs a restart to apply this.",
       "practice-unknown": "Practical exam records could not be told apart from your usual use, so whether it is still off is not checked yet. Check again after the exam records are sorted out.",
-      unjudged: "{tool}: some records or setup could not be read, so whether another settings layer turns it back on was not checked. The checkup report shows what was not read."
+      unjudged: "{tool}: some records or setup could not be read, so whether another settings layer turns it back on was not checked. The checkup report shows what was not read.",
+      "other-home": "{tool} uses a different settings folder here than at the apply, so whether it is off was not checked. Check again where the folder {path} is in use."
     },
     rewritten: {
       overwritten: {
@@ -23012,6 +23043,10 @@ var WORK_COPY = {
       apply: "\uBC14\uAFB8\uAE30 \uBC14\uB85C \uC55E\uC5D0\uC11C \uD30C\uC77C\uC774 \uBC14\uB00C\uC5B4 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
       undo: "\uBC14\uAFB8\uAE30 \uBC14\uB85C \uC55E\uC5D0\uC11C \uD30C\uC77C\uC774 \uBC14\uB00C\uC5B4 \uBC14\uAFB8\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uB418\uB3CC\uB9AC\uC138\uC694."
     },
+    overwritten: {
+      apply: "\uBC14\uAFBC \uBC14\uB85C \uB4A4\uC5D0 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC774 \uADF8 \uAC12\uC744 \uB2E4\uC2DC \uC368\uC11C \uC9C0\uAE08\uC740 \uC801\uC6A9\uB41C \uC0C1\uD0DC\uAC00 \uC544\uB2D9\uB2C8\uB2E4. \uB2E4\uC2DC \uACC4\uD68D\uD558\uC138\uC694.",
+      undo: "\uB418\uB3CC\uB9B0 \uBC14\uB85C \uB4A4\uC5D0 \uB2E4\uB978 \uD504\uB85C\uADF8\uB7A8\uC774 \uADF8 \uAC12\uC744 \uB2E4\uC2DC \uC368\uC11C \uC9C0\uAE08\uC740 \uB418\uB3CC\uB9B0 \uC0C1\uD0DC\uAC00 \uC544\uB2D9\uB2C8\uB2E4. \uB2E4\uC2DC \uB418\uB3CC\uB9AC\uC138\uC694."
+    },
     writeFailed: "\uD30C\uC77C\uC744 \uAC08\uC544 \uB07C\uC6B0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4({code}).",
     notices: {
       reconciled: "\uB05D\uB098\uC9C0 \uC54A\uC740 \uC815\uBE44 \uC791\uC5C5 {count}\uAC1C\uB97C \uC2E4\uC81C \uD30C\uC77C\uB85C \uB9DE\uCDC4\uC2B5\uB2C8\uB2E4.",
@@ -23020,7 +23055,8 @@ var WORK_COPY = {
       "new-session": "Claude Code\uB294 \uC9C0\uAE08 \uB5A0 \uC788\uB294 \uC138\uC158\uC5D0\uB294 \uBC14\uB85C \uC801\uC6A9\uB418\uC9C0 \uC54A\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC0C8 \uC138\uC158\uC5D0\uC11C \uD655\uC778\uD558\uC138\uC694.",
       "restart-codex": "Codex\uB294 \uB2E4\uC2DC \uC2DC\uC791\uD574\uC57C \uC801\uC6A9\uB429\uB2C8\uB2E4.",
       "practice-unknown": "\uC2E4\uC804 \uC2DC\uD5D8 \uAE30\uB85D\uACFC \uD3C9\uC18C \uC0AC\uC6A9\uC744 \uAC00\uB974\uC9C0 \uBABB\uD574 \uAEBC\uC9C4 \uCC44\uC778\uC9C0 \uC544\uC9C1 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC2DC\uD5D8 \uAE30\uB85D\uC774 \uC815\uB9AC\uB41C \uB4A4 \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694.",
-      unjudged: "{tool}\uC758 \uAE30\uB85D\uC774\uB098 \uC14B\uD305 \uAC00\uC6B4\uB370 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uB2E4\uB978 \uC124\uC815 \uCE35\uC5D0\uC11C\uB3C4 \uAEBC\uC838 \uC788\uB294\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uBB34\uC5C7\uC778\uC9C0\uB294 \uC810\uAC80 \uACB0\uACFC\uC5D0 \uB098\uC635\uB2C8\uB2E4."
+      unjudged: "{tool}\uC758 \uAE30\uB85D\uC774\uB098 \uC14B\uD305 \uAC00\uC6B4\uB370 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uB2E4\uB978 \uC124\uC815 \uCE35\uC5D0\uC11C\uB3C4 \uAEBC\uC838 \uC788\uB294\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uBB34\uC5C7\uC778\uC9C0\uB294 \uC810\uAC80 \uACB0\uACFC\uC5D0 \uB098\uC635\uB2C8\uB2E4.",
+      "other-home": "{tool}\uC758 \uC124\uC815 \uD3F4\uB354\uAC00 \uC801\uC6A9\uD560 \uB54C\uC640 \uB2EC\uB77C \uAEBC\uC838 \uC788\uB294\uC9C0 \uBCF4\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. {path} \uD3F4\uB354\uB97C \uC4F0\uB294 \uD658\uACBD\uC5D0\uC11C \uB2E4\uC2DC \uD655\uC778\uD558\uC138\uC694."
     },
     rewritten: {
       overwritten: {
@@ -23060,6 +23096,7 @@ function workItemText(item2, kind, lang) {
       return isBlock(item2.reason) ? blockedText(item2.reason, item2.key, item2.tool, kind, lang) : copy2.checkFailed;
     case "not_applied":
       if (item2.reason === "changed-before-write") return copy2.changedBeforeWrite[kind];
+      if (item2.reason === "overwritten") return copy2.overwritten[kind];
       return isNotAppliedReason(item2.reason) ? copy2.notApplied[item2.reason] : fill(copy2.writeFailed, { code: item2.reason ?? "unknown" });
     case "planned":
     case "writing":
@@ -23072,6 +23109,7 @@ function workNoticeText(notice, kind, lang) {
   if (notice.kind === "overwritten" || notice.kind === "unread") return fill(rewritten[notice.kind][kind], { path: notice.path });
   if (notice.kind === "record-unsaved") return fill(lines2["record-unsaved"], { code: notice.code });
   if (notice.kind === "unjudged") return fill(lines2.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
+  if (notice.kind === "other-home") return fill(lines2["other-home"], { tool: TOOL_NAMES[notice.tool][lang], path: notice.path });
   return lines2[notice.kind];
 }
 function verifyText(result, lang) {
@@ -23118,8 +23156,7 @@ async function judgeTune(options) {
     const context = { home, bundles: judged.skills, servers: judged.servers, versionOk: versionVerified(candidate.tool, highestMainVersion(input.summaries)) };
     items.push(tuneItem(candidate, context, reads.get(path)));
   }
-  const unreadRecords = gathered.tools.filter(({ read, codex }) => read.unreadableFiles.length + read.unreadableDirs.length + (codex?.skippedFiles.length ?? 0) > 0).map(({ tool }) => tool);
-  return { items, reads, evaluation, input: gathered.input, attributionUnknown: gathered.practice.attribution === "unknown", unreadRecords };
+  return { items, reads, evaluation, input: gathered.input, attributionUnknown: gathered.practice.attribution === "unknown", unreadRecords: gathered.unreadRecords };
 }
 async function runTunePlan(options) {
   const now = options.now ?? Date.now;
@@ -23154,7 +23191,8 @@ async function runTunePlan(options) {
 
 // src/commands/tune-run.ts
 import { randomBytes as randomBytes10 } from "node:crypto";
-import { join as join51 } from "node:path";
+import { realpath as realpath8 } from "node:fs/promises";
+import { dirname as dirname18, join as join51 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
 // src/tune/engine.ts
@@ -23553,10 +23591,12 @@ async function runFiles(work, io, planned) {
       await mark(ready, "not_applied", error.code ?? "write-failed");
       continue;
     }
-    await mark(ready, "written", null);
     await io.afterReplace?.(file.path);
-    const after = fingerprintRead(await io.read(file.path));
-    if (after !== file.candidate) notices2.push({ kind: after === void 0 ? "unread" : "overwritten", path: file.path });
+    const now = await io.read(file.path);
+    const after = fingerprintRead(now);
+    for (const item2 of ready) [item2.state, item2.reason] = after === file.candidate ? ["written", null] : writtenOr(now, item2);
+    unsaved = await trySave(io, work);
+    if (after !== file.candidate && ready.some((item2) => item2.state === "written")) notices2.push({ kind: after === void 0 ? "unread" : "overwritten", path: file.path });
   }
   if (unsaved !== null && work.items.some((item2) => item2.state === "written")) notices2.push({ kind: "record-unsaved", code: unsaved });
   return notices2;
@@ -23596,7 +23636,7 @@ var newWork = (options, kind, planId, of) => ({
   files: []
 });
 var engineIo = (options) => ({ read: readTarget, replace: replaceSetting, save: (work) => saveWork(options.stateDir, work), ...options.io });
-var REPLAN = /* @__PURE__ */ new Set(["no-longer-candidate", "plan-differs", "changed-since-plan", "changed-before-write"]);
+var REPLAN = /* @__PURE__ */ new Set(["no-longer-candidate", "plan-differs", "changed-since-plan", "changed-before-write", "overwritten"]);
 function noticesOf(work, engine, reconciled) {
   const notices2 = [];
   if (reconciled.length > 0) notices2.push({ kind: "reconciled", count: reconciled.length });
@@ -23699,6 +23739,11 @@ function foundOn(item2, tool, judged) {
       return tool.servers.some(({ server }) => server.name === item2.target && server.enabled);
   }
 }
+var realOf = (path) => realpath8(path).catch(() => path);
+async function inThisHome(item2, { env, homedir: homedir2 }) {
+  const home = item2.tool === "codex" ? codexHome(env, homedir2) : claudeHome(env, homedir2);
+  return await realOf(home) === await realOf(dirname18(item2.file));
+}
 async function runTuneVerify(options) {
   const now = options.now ?? Date.now;
   const started = now();
@@ -23709,30 +23754,34 @@ async function runTuneVerify(options) {
     settled3(target);
     const judged = await judgeTune({ ...options, cache: true });
     const results = [];
+    const elsewhere = /* @__PURE__ */ new Set();
     for (const item2 of target.items) {
       if (!isUndoable(item2)) continue;
       const slot = slotOf(await readTarget(item2.file), item2.key);
       const kept = typeof slot === "string" ? { kept: null, reason: slot } : { kept: slot !== null && sameSlot(slot, item2.after) };
-      const result = { id: item2.id, ...kept, stillOn: judged.attributionUnknown ? null : stillOn(item2, judged) };
+      if (!await inThisHome(item2, options)) elsewhere.add(item2);
+      const result = { id: item2.id, ...kept, stillOn: judged.attributionUnknown || elsewhere.has(item2) ? null : stillOn(item2, judged) };
       if (result.kept && result.stillOn === false) item2.state = "verified";
       results.push(result);
     }
     const unsaved = await trySave(engineIo(options), target);
     const notices2 = reconciled.length > 0 ? [{ kind: "reconciled", count: reconciled.length }] : [];
     if (unsaved !== null) notices2.push({ kind: "record-unsaved", code: unsaved });
+    const unseen = target.items.filter((item2) => results.some((result) => result.id === item2.id && result.kept === true && result.stillOn === null));
     if (judged.attributionUnknown) notices2.push({ kind: "practice-unknown" });
     else {
-      const unseen = target.items.filter((item2) => results.some((result) => result.id === item2.id && result.kept === true && result.stillOn === null));
-      const unread4 = unseen.flatMap((item2) => [...unjudged(judged, item2.tool, RULE_OF[item2.unit]) === null ? [] : [item2.tool], ...reopenable(item2) ? judged.unreadRecords : []]);
+      const unread4 = unseen.filter((item2) => !elsewhere.has(item2)).flatMap((item2) => [...unjudged(judged, item2.tool, RULE_OF[item2.unit]) === null ? [] : [item2.tool], ...reopenable(item2) ? judged.unreadRecords : []]);
       for (const tool of new Set(unread4)) notices2.push({ kind: "unjudged", tool });
     }
+    for (const item2 of unseen.filter((item3) => elsewhere.has(item3)))
+      if (!notices2.some((notice) => notice.kind === "other-home" && notice.tool === item2.tool)) notices2.push({ kind: "other-home", tool: item2.tool, path: dirname18(item2.file) });
     const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices2.map((notice) => workNoticeText(notice, target.kind, options.lang)) };
     return { work: target, run: { durationMs: now() - started, results, notices: notices2, text } };
   });
 }
 
 // src/commands/clean.ts
-import { lstat as lstat11, readdir as readdir11, realpath as realpath8 } from "node:fs/promises";
+import { lstat as lstat11, readdir as readdir11, realpath as realpath9 } from "node:fs/promises";
 import { join as join52 } from "node:path";
 var TURNED = [STATE_FILE, WEB_EXPORTS_FILE];
 var isMissing7 = (error) => error?.code === "ENOENT";
@@ -23818,7 +23867,7 @@ async function clean(dir, level, options) {
   const dirInfo = await lstatOrNull(dir);
   if (dirInfo === null) return report;
   const boundary = await expectedRealDir(dir);
-  if (dirInfo.isSymbolicLink() || normalizePath(await realpath8(dir)) !== boundary) {
+  if (dirInfo.isSymbolicLink() || normalizePath(await realpath9(dir)) !== boundary) {
     report.link = true;
     return report;
   }

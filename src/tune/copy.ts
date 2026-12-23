@@ -198,7 +198,8 @@ export type WorkNotice =
   | { kind: "new-session" }
   | { kind: "restart-codex" }
   | { kind: "practice-unknown" }
-  | { kind: "unjudged"; tool: ToolId };
+  | { kind: "unjudged"; tool: ToolId }
+  | { kind: "other-home"; tool: ToolId; path: string };
 
 /** 적용 안 됨의 까닭 가운데 문장이 따로 있는 것. 그 밖의 까닭은 쓰기의 오류 코드다 */
 type NotAppliedReason = "no-longer-candidate" | "not-judged" | "unreadable" | "record-unsaved" | "plan-differs" | "changed-since-plan" | "already-set" | "changed-since-apply" | "not-written" | "interrupted";
@@ -216,6 +217,7 @@ interface WorkCopy {
   practiceUnknown: string;
   notApplied: Record<NotAppliedReason, string>;
   changedBeforeWrite: ByKind;
+  overwritten: ByKind;
   writeFailed: string;
   notices: Record<Exclude<WorkNotice["kind"], "overwritten" | "unread">, string>;
   rewritten: Record<"overwritten" | "unread", ByKind>;
@@ -247,6 +249,10 @@ export const WORK_COPY: Texts<WorkCopy> = {
       apply: "Not changed because the file changed just before the write. Plan again.",
       undo: "Not changed because the file changed just before the write. Undo it again.",
     },
+    overwritten: {
+      apply: "Another program wrote this value again right after the change, so the change is not in place now. Plan again.",
+      undo: "Another program wrote this value again right after the undo, so the undo is not in place now. Undo it again.",
+    },
     writeFailed: "The file could not be replaced ({code}).",
     notices: {
       reconciled: "Reconciled {count} unfinished tune {count:run|runs} with the files.",
@@ -256,6 +262,7 @@ export const WORK_COPY: Texts<WorkCopy> = {
       "restart-codex": "Codex needs a restart to apply this.",
       "practice-unknown": "Practical exam records could not be told apart from your usual use, so whether it is still off is not checked yet. Check again after the exam records are sorted out.",
       unjudged: "{tool}: some records or setup could not be read, so whether another settings layer turns it back on was not checked. The checkup report shows what was not read.",
+      "other-home": "{tool} uses a different settings folder here than at the apply, so whether it is off was not checked. Check again where the folder {path} is in use.",
     },
     rewritten: {
       overwritten: {
@@ -300,6 +307,10 @@ export const WORK_COPY: Texts<WorkCopy> = {
       apply: "바꾸기 바로 앞에서 파일이 바뀌어 바꾸지 않았습니다. 다시 계획하세요.",
       undo: "바꾸기 바로 앞에서 파일이 바뀌어 바꾸지 않았습니다. 다시 되돌리세요.",
     },
+    overwritten: {
+      apply: "바꾼 바로 뒤에 다른 프로그램이 그 값을 다시 써서 지금은 적용된 상태가 아닙니다. 다시 계획하세요.",
+      undo: "되돌린 바로 뒤에 다른 프로그램이 그 값을 다시 써서 지금은 되돌린 상태가 아닙니다. 다시 되돌리세요.",
+    },
     writeFailed: "파일을 갈아 끼우지 못했습니다({code}).",
     notices: {
       reconciled: "끝나지 않은 정비 작업 {count}개를 실제 파일로 맞췄습니다.",
@@ -309,6 +320,7 @@ export const WORK_COPY: Texts<WorkCopy> = {
       "restart-codex": "Codex는 다시 시작해야 적용됩니다.",
       "practice-unknown": "실전 시험 기록과 평소 사용을 가르지 못해 꺼진 채인지 아직 확인하지 못했습니다. 시험 기록이 정리된 뒤 다시 확인하세요.",
       unjudged: "{tool}의 기록이나 셋팅 가운데 읽지 못한 것이 있어 다른 설정 층에서도 꺼져 있는지 보지 못했습니다. 무엇인지는 점검 결과에 나옵니다.",
+      "other-home": "{tool}의 설정 폴더가 적용할 때와 달라 꺼져 있는지 보지 못했습니다. {path} 폴더를 쓰는 환경에서 다시 확인하세요.",
     },
     rewritten: {
       overwritten: {
@@ -351,6 +363,7 @@ export function workItemText(item: WorkItem, kind: TuneWork["kind"], lang: Lang)
       return isBlock(item.reason) ? blockedText(item.reason, item.key, item.tool, kind, lang) : copy.checkFailed;
     case "not_applied":
       if (item.reason === "changed-before-write") return copy.changedBeforeWrite[kind];
+      if (item.reason === "overwritten") return copy.overwritten[kind];
       return isNotAppliedReason(item.reason) ? copy.notApplied[item.reason] : fill(copy.writeFailed, { code: item.reason ?? "unknown" });
     case "planned":
     case "writing":
@@ -364,6 +377,7 @@ export function workNoticeText(notice: WorkNotice, kind: TuneWork["kind"], lang:
   if (notice.kind === "overwritten" || notice.kind === "unread") return fill(rewritten[notice.kind][kind], { path: notice.path });
   if (notice.kind === "record-unsaved") return fill(lines["record-unsaved"], { code: notice.code });
   if (notice.kind === "unjudged") return fill(lines.unjudged, { tool: TOOL_NAMES[notice.tool][lang] });
+  if (notice.kind === "other-home") return fill(lines["other-home"], { tool: TOOL_NAMES[notice.tool][lang], path: notice.path });
   return lines[notice.kind];
 }
 

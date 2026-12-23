@@ -4,7 +4,7 @@ import { normalizePath } from "../adapters/claude/locate.ts";
 import { blockOf, fingerprintOf, sameSlot, slotOf, type TargetRead } from "./items.ts";
 import { editJson, jsonMeaningOk, type JsonOp } from "./json-edit.ts";
 import { editToml, tomlMeaningOk, type TomlOp } from "./toml-edit.ts";
-import { writeDurable, type TuneWork, type WorkItem } from "./work.ts";
+import { writeDurable, writtenOr, type TuneWork, type WorkItem } from "./work.ts";
 
 export interface EngineIo {
   read(path: string): Promise<TargetRead>;
@@ -27,7 +27,7 @@ export async function replaceSetting(path: string, data: string): Promise<void> 
   await writeDurable(path, data, mode);
 }
 
-/** overwritten은 갈아 끼운 뒤 다시 읽으니 후보와 다른 파일이다. 누군가 그 뒤에 다시 썼다(16.5의 3.9). unread는 갈아 끼웠는데 지금 다시 읽지 못한 파일이다. record-unsaved는 설정을 바꾼 뒤 작업 기록을 쓰지 못한 것이다 */
+/** overwritten은 갈아 끼운 뒤 다시 읽으니 후보와 다른 파일이다. 누군가 그 뒤에 다시 썼는데 이 도구가 쓴 값은 남아 있거나 볼 수 없다(16.5의 3.9). unread는 갈아 끼웠는데 지금 다시 읽지 못한 파일이다. record-unsaved는 설정을 바꾼 뒤 작업 기록을 쓰지 못한 것이다 */
 export type EngineNotice = { kind: "overwritten" | "unread"; path: string } | { kind: "record-unsaved"; code: string };
 
 /** 작업 기록을 쓴다. 쓰지 못하면 그 오류 코드다. 설정을 바꾼 뒤에 못 쓴 것은 오류로 끝내지 않고 알린다. 다음 정비 명령이 실제 파일로 맞춘다(reconcileWorks) */
@@ -149,10 +149,13 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
       await mark(ready, "not_applied", (error as NodeJS.ErrnoException).code ?? "write-failed");
       continue;
     }
-    await mark(ready, "written", null);
     await io.afterReplace?.(file.path);
-    const after = fingerprintRead(await io.read(file.path));
-    if (after !== file.candidate) notices.push({ kind: after === undefined ? "unread" : "overwritten", path: file.path });
+    const now = await io.read(file.path);
+    const after = fingerprintRead(now);
+    // 누가 그 뒤에 다시 썼으면 항목마다 쓴 값이 남았는지 본다. 남지 않은 것을 썼음으로 적으면 되돌리기를 끝낸 것이 되어 그 값을 다시 되돌릴 수 없다(짝 8차)
+    for (const item of ready) [item.state, item.reason] = after === file.candidate ? ["written", null] : writtenOr(now, item);
+    unsaved = await trySave(io, work);
+    if (after !== file.candidate && ready.some((item) => item.state === "written")) notices.push({ kind: after === undefined ? "unread" : "overwritten", path: file.path });
   }
   if (unsaved !== null && work.items.some((item) => item.state === "written")) notices.push({ kind: "record-unsaved", code: unsaved });
   return notices;

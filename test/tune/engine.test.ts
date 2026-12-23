@@ -89,12 +89,32 @@ describe("적용", () => {
     expect(await readFile(settings, "utf8")).toBe('{"other": true}\n');
   });
 
-  it("갈아 끼운 뒤 누가 다시 쓰면 알리고, 갈아 끼우기가 실패하면 적용 안 됨이며 원본은 그대로다", async () => {
-    await put(settings, SETTINGS);
-    const third = workOf([skillItem(settings)]);
-    expect(await runFiles(third, io({ afterReplace: async (path) => writeFile(path, "{}\n") }), await plannedOf(settings))).toEqual([{ kind: "overwritten", path: settings }]);
-    expect(third.items[0]!.state).toBe("written");
+  it.each(["apply", "undo"] as const)("갈아 끼운 뒤 누가 다시 썼으면 항목마다 쓴 값이 남았는지 본다. 남지 않았으면 적용 안 됨이고, 보지 못했으면 그렇다고 적어 둔다(%s)", async (kind) => {
+    const textOf = (idle: string, denied: string): string => `{ "skillOverrides": { "idle": "${idle}" }, "deniedMcpServers": ${denied} }\n`;
+    const [on, off] = [textOf("on", "[]"), textOf("off", '[{ "serverName": "db" }]')];
+    const [from, to] = kind === "apply" ? [on, off] : [off, on];
+    const after = async (text: string) => {
+      await put(settings, from);
+      saved = [];
+      const items = [skillItem(settings, { before: { present: true, value: "on" } }), denyItem(settings)];
+      const work = workOf(kind === "apply" ? items : items.map((item) => ({ ...item, before: item.after, after: item.before })), kind);
+      const notices = await runFiles(work, io({ afterReplace: async (path) => writeFile(path, text) }), kind === "apply" ? await plannedOf(settings) : null);
+      const states = work.items.map((item) => item.state);
+      // 다시 보기 전에 끊겨도 기록에 썼음이 남지 않게, 다시 본 뒤에 한 번만 적는다
+      expect(saved).toEqual([["writing", "writing"], states]);
+      return [work.items.map((item, index) => [states[index], item.reason]), notices];
+    };
+    const [kept, lost, unseen] = [["written", null], ["not_applied", "overwritten"], ["written", "unconfirmed"]];
+    const again = [{ kind: "overwritten", path: settings }];
+    expect(await after(to.replace("{", '{ "model": "opus",'))).toEqual([[kept, kept], again]);
+    expect(await after(textOf(kind === "apply" ? "off" : "on", kind === "apply" ? "[]" : '[{ "serverName": "db" }]'))).toEqual([[kept, lost], again]);
+    // 남은 것이 없으면 항목의 문장이 다 말하므로 확인하라고 따로 알리지 않는다
+    expect(await after(from)).toEqual([[lost, lost], []]);
+    expect(await after(textOf("name-only", "{}"))).toEqual([[lost, lost], []]);
+    expect(await after("{")).toEqual([[unseen, unseen], again]);
+  });
 
+  it("갈아 끼우기가 실패하면 적용 안 됨이며 원본은 그대로다", async () => {
     await put(settings, SETTINGS);
     const fourth = workOf([skillItem(settings)]);
     const busy = async (): Promise<void> => {
@@ -119,7 +139,7 @@ describe("적용", () => {
     }
     const work = workOf([skillItem(settings)]);
     expect(await runFiles(work, io({ read: unreadAt(3) }), await plannedOf(settings))).toEqual([{ kind: "unread", path: settings }]);
-    expect(work.items[0]!.state).toBe("written");
+    expect([work.items[0]!.state, work.items[0]!.reason]).toEqual(["written", "unconfirmed"]);
     expect(await readFile(settings, "utf8")).toContain('"idle": "off"');
   });
 

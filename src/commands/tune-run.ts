@@ -1,7 +1,10 @@
 // aq tune apply, aq tune undo, aq tune verify. 잠금을 잡고 끊긴 작업을 맞춘 뒤, 계획이나 작업 기록대로 파일마다 바꾸거나 되돌리거나 확인한다(설계 7.4, 16.4~16.7, 「6단계 2부 계획 전 결정」 6~10번)
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { realpath } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { claudeHome } from "../adapters/claude/locate.ts";
+import { codexHome } from "../adapters/codex/locate.ts";
 import { readText } from "../state/held.ts";
 import { verifyText, workItemText, workNoticeText, type WorkNotice } from "../tune/copy.ts";
 import { replaceSetting, runFiles, trySave, type EngineIo, type EngineNotice } from "../tune/engine.ts";
@@ -29,7 +32,7 @@ export interface VerifyResult {
   /** 그 자리의 지금 값이 이 작업이 쓴 값과 같다. 그 파일을 지금 읽지 못했거나 내용이 풀리지 않아 값을 보지 못했으면 null이고 까닭(reason)이 있다 */
   kept: boolean | null;
   reason?: SlotUnknown;
-  /** 다시 한 판정에서 그 대상이 아직 켜져 있다. 사용자 층을 바꿔도 다른 층(프로젝트 설정 같은 것)이 다시 켜면 켜진 것이다(16.7). 2교시 귀속 불명으로 판정하지 못했으면 null이다 */
+  /** 다시 한 판정에서 그 대상이 아직 켜져 있다. 사용자 층을 바꿔도 다른 층(프로젝트 설정 같은 것)이 다시 켜면 켜진 것이다(16.7). 판정하지 못했거나(2교시 귀속 불명 따위) 적용할 때와 다른 설정 폴더를 판정했으면 null이다 */
   stillOn: boolean | null;
 }
 
@@ -78,7 +81,7 @@ const newWork = (options: TuneRunOptions, kind: TuneWork["kind"], planId: string
 const engineIo = (options: TuneRunOptions): EngineIo => ({ read: readTarget, replace: replaceSetting, save: (work) => saveWork(options.stateDir, work), ...options.io });
 
 /** 다시 계획하라는 까닭(계획과 지금이 다른 것) */
-const REPLAN = new Set(["no-longer-candidate", "plan-differs", "changed-since-plan", "changed-before-write"]);
+const REPLAN = new Set(["no-longer-candidate", "plan-differs", "changed-since-plan", "changed-before-write", "overwritten"]);
 
 function noticesOf(work: TuneWork, engine: readonly EngineNotice[], reconciled: readonly string[]): WorkNotice[] {
   const notices: WorkNotice[] = [];
@@ -169,7 +172,8 @@ export async function runTuneUndo(options: TuneRunOptions & { workId: string | n
     await saveWork(options.stateDir, work);
     const io = engineIo(options);
     const engine = await runFiles(work, io, null);
-    // 되돌린 항목은 적용의 기록에도 되돌림으로 적는다. 이미 원래 값이던 항목도 그 적용은 더 남아 있지 않으므로 같게 적어, 번호 없는 되돌리기가 그 앞 정비로 가게 한다(0.1.1)
+    // 되돌린 항목은 적용의 기록에도 되돌림으로 적는다. 이미 원래 값이던 항목도 그 적용은 더 남아 있지 않으므로 같게 적어, 번호 없는 되돌리기가 그 앞 정비로 가게 한다(0.1.1).
+    // 쓴 뒤 값을 다시 보지 못한 항목은 다음 명령이 지금 값을 보고 적는다(reconcileWorks)
     for (const item of work.items) {
       if (!isReverted(item)) continue;
       const original = target.items.find((x) => x.id === item.id)!;
@@ -211,6 +215,15 @@ function foundOn(item: Pick<WorkItem, "unit" | "tool" | "target">, tool: Judged[
   }
 }
 
+/** 폴더의 실제 경로. 표기나 링크만 다른 것은 같은 폴더다. 폴더가 없어 알 수 없으면 적힌 경로다 */
+const realOf = (path: string): Promise<string> => realpath(path).catch(() => path);
+
+/** 항목을 바꾼 파일이 지금 환경이 쓰는 설정 폴더의 것인가. 설정 폴더는 환경 변수로 옮길 수 있고, 판정은 지금 쓰는 폴더의 셋팅을 본다 */
+async function inThisHome(item: Pick<WorkItem, "tool" | "file">, { env, homedir }: Pick<TuneRunOptions, "env" | "homedir">): Promise<boolean> {
+  const home = item.tool === "codex" ? codexHome(env, homedir) : claudeHome(env, homedir);
+  return (await realOf(home)) === (await realOf(dirname(item.file)));
+}
+
 /** aq tune verify <작업 ID>. 쓴 값이 그대로인지 보고, 다시 판정해 그 대상이 어느 층에서도 켜져 있지 않은지 본다(16.7의 바로 하는 확인). 둘 다 맞으면 확인됨으로 적는다 */
 export async function runTuneVerify(options: TuneRunOptions & { workId: string }): Promise<TuneVerifyOutcome> {
   const now = options.now ?? Date.now;
@@ -222,25 +235,31 @@ export async function runTuneVerify(options: TuneRunOptions & { workId: string }
     settled(target);
     const judged = await judgeTune({ ...options, cache: true });
     const results: VerifyResult[] = [];
+    /** 다른 설정 폴더에서 바꾼 항목. 지금 폴더의 셋팅으로는 꺼졌다고도 켜졌다고도 할 수 없다(짝 8차) */
+    const elsewhere = new Set<WorkItem>();
     for (const item of target.items) {
       if (!isUndoable(item)) continue;
       const slot = slotOf(await readTarget(item.file), item.key);
       const kept = typeof slot === "string" ? { kept: null, reason: slot } : { kept: slot !== null && sameSlot(slot, item.after) };
+      if (!(await inThisHome(item, options))) elsewhere.add(item);
       // 2교시 시험 기록의 귀속이 불명이면 동작을 판정하지 않고(null) 확인을 끝내지 않는다
-      const result: VerifyResult = { id: item.id, ...kept, stillOn: judged.attributionUnknown ? null : stillOn(item, judged) };
+      const result: VerifyResult = { id: item.id, ...kept, stillOn: judged.attributionUnknown || elsewhere.has(item) ? null : stillOn(item, judged) };
       if (result.kept && result.stillOn === false) item.state = "verified";
       results.push(result);
     }
     const unsaved = await trySave(engineIo(options), target);
     const notices: WorkNotice[] = reconciled.length > 0 ? [{ kind: "reconciled", count: reconciled.length }] : [];
     if (unsaved !== null) notices.push({ kind: "record-unsaved", code: unsaved });
+    const unseen = target.items.filter((item) => results.some((result) => result.id === item.id && result.kept === true && result.stillOn === null));
     if (judged.attributionUnknown) notices.push({ kind: "practice-unknown" });
     else {
       // 켜짐을 못 본 까닭이 셋팅이나 기록을 읽지 못한 것이면, 읽지 못한 도구마다 한 번 알린다
-      const unseen = target.items.filter((item) => results.some((result) => result.id === item.id && result.kept === true && result.stillOn === null));
-      const unread = unseen.flatMap((item) => [...(unjudged(judged, item.tool, RULE_OF[item.unit]) === null ? [] : [item.tool]), ...(reopenable(item) ? judged.unreadRecords : [])]);
+      const unread = unseen.filter((item) => !elsewhere.has(item)).flatMap((item) => [...(unjudged(judged, item.tool, RULE_OF[item.unit]) === null ? [] : [item.tool]), ...(reopenable(item) ? judged.unreadRecords : [])]);
       for (const tool of new Set(unread)) notices.push({ kind: "unjudged", tool });
     }
+    // 한 도구의 항목은 모두 같은 폴더에서 바꾼 것이다
+    for (const item of unseen.filter((item) => elsewhere.has(item)))
+      if (!notices.some((notice) => notice.kind === "other-home" && notice.tool === item.tool)) notices.push({ kind: "other-home", tool: item.tool, path: dirname(item.file) });
     const text = { items: Object.fromEntries(results.map((result) => [result.id, verifyText(result, options.lang)])), notices: notices.map((notice) => workNoticeText(notice, target.kind, options.lang)) };
     return { work: target, run: { durationMs: now() - started, results, notices, text } };
   });

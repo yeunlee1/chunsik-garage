@@ -1,6 +1,7 @@
 // aq tune apply·verify·undo를 임시 홈 폴더로 시험한다. 점검이 관측 기록을 남긴 뒤 계획하고, 그 계획대로 바꾸고, 확인하고, 되돌린다(설계 7.4, 16.4~16.7, 「6단계 2부 계획 전 결정」)
-import { mkdir, readFile, rename, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import zlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as zstdModule from "../../src/adapters/codex/zstd.ts";
 import { runCheckup, type CheckupOptions } from "../../src/commands/checkup.ts";
@@ -11,7 +12,7 @@ import { practiceDir } from "../../src/practice/state.ts";
 import { writeWebExports } from "../../src/state/web-exports.ts";
 import { loadWork, saveWork, takeLock } from "../../src/tune/work.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
-import { makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
+import { linkDir, makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 const NOW = Date.parse("2026-11-12T03:00:00Z");
 const DAY = 86_400_000;
@@ -199,6 +200,30 @@ describe("셋팅을 지금 읽지 못할 때", () => {
   });
 });
 
+describe("적용할 때와 다른 설정 폴더에서 한 확인", () => {
+  it("다른 폴더의 셋팅으로 꺼졌다고도 켜졌다고도 하지 않고 어디서 다시 볼지 알린다. 같은 폴더를 다른 표기나 링크로 부른 것은 같은 폴더다", async () => {
+    const { workId } = (await runTuneApply({ ...run(), planId: await planned(), itemIds: [ITEM] })).work;
+    const claude = join(home, ".claude");
+    const seen = async (env: Record<string, string>) => {
+      const { work, run: result } = await runTuneVerify({ ...run({ env }), workId });
+      return [result.results[0]!.kept, result.results[0]!.stillOn, result.text.notices, work.items[0]!.state];
+    };
+    const moved = [true, null, [`Claude Code의 설정 폴더가 적용할 때와 달라 꺼져 있는지 보지 못했습니다. ${claude} 폴더를 쓰는 환경에서 다시 확인하세요.`], "written"];
+    // 그 서버가 없는 폴더, 같은 이름의 서버가 켜져 있는 폴더
+    for (const servers of [{}, { "idle-db": { command: "another-server" } }]) {
+      const other = join(root, `claude-${Object.keys(servers).length}`);
+      await cp(join(claude, "projects"), join(other, "projects"), { recursive: true, preserveTimestamps: true });
+      await put(join(other, ".claude.json"), JSON.stringify({ mcpServers: servers }));
+      expect(await seen({ CLAUDE_CONFIG_DIR: other })).toEqual(moved);
+      // 그 폴더의 셋팅까지 읽지 못해도 할 일은 적용한 폴더에서 다시 보는 것 하나다
+      await writeFile(join(other, ".claude.json"), "{");
+      expect(await seen({ CLAUDE_CONFIG_DIR: other })).toEqual(moved);
+    }
+    await linkDir(claude, join(root, "claude-link"));
+    for (const same of [join(root, "claude-link"), `${claude}/`]) expect(await seen({ CLAUDE_CONFIG_DIR: same })).toEqual([true, false, [], "verified"]);
+  });
+});
+
 describe("바꾼 뒤 설정 파일의 꼴이 달라졌을 때", () => {
   const BOM = "\uFEFF";
 
@@ -251,8 +276,17 @@ describe("바꾼 뒤 설정 파일의 꼴이 달라졌을 때", () => {
   });
 });
 
+describe("적용하는 순간에 다른 프로그램이 같은 파일을 쓸 때", () => {
+  it("바꾼 바로 뒤에 옛 내용으로 다시 쓰였으면 적용한 것으로 적지 않고 다시 계획하라고 한다. 되돌릴 것도 없다", async () => {
+    const io = { afterReplace: async (path: string) => writeFile(path, ORIGINAL) };
+    const { work, run: result } = await runTuneApply({ ...run({ io }), planId: await planned(), itemIds: [ITEM] });
+    expect([work.items[0]!.state, result.text.items[ITEM], result.notices]).toEqual(["not_applied", "바꾼 바로 뒤에 다른 프로그램이 그 값을 다시 써서 지금은 적용된 상태가 아닙니다. 다시 계획하세요.", [{ kind: "replan" }]]);
+    await expect(runTuneUndo({ ...run({ random: () => "000002" }), workId: null, itemIds: [] })).rejects.toMatchObject({ code: "nothing-to-undo" });
+  });
+});
+
 describe("되돌리는 순간에 다른 프로그램이 같은 파일을 쓸 때", () => {
-  it("바꾸기 전이면 다시 되돌리라고 하고, 바꾼 뒤면 지금 설정을 보라고 한다. 되돌리기 번호로는 되지 않는 확인을 권하지 않는다", async () => {
+  it("바꾸기 전이거나 바꾼 뒤 끈 값이 돌아왔으면 다시 되돌리라고 하고, 다른 것만 바뀌었으면 지금 설정을 보라고 한다. 되돌리기 번호로는 되지 않는 확인을 권하지 않는다", async () => {
     const { workId } = (await runTuneApply({ ...run(), planId: await planned(), itemIds: [ITEM] })).work;
     const written = await readFile(settings, "utf8");
     let count = 2;
@@ -262,10 +296,50 @@ describe("되돌리는 순간에 다른 프로그램이 같은 파일을 쓸 때
     };
     const rewrite = async (path: string): Promise<void> => writeFile(path, `${written}\n`);
     expect(await undo({ beforeRecheck: rewrite })).toMatchObject({ item: "바꾸기 바로 앞에서 파일이 바뀌어 바꾸지 않았습니다. 다시 되돌리세요.", notice: undefined });
-    // 권한 대로 다시 하면 되돌려진다. 이번에는 되돌린 바로 뒤에 다른 프로그램이 쓴다
-    const again = await undo({ afterReplace: rewrite });
+    // 권한 대로 다시 했는데 이번에는 되돌린 바로 뒤에 다른 프로그램이 쓴다
+    expect(await undo({ afterReplace: rewrite })).toMatchObject({ item: "되돌린 바로 뒤에 다른 프로그램이 그 값을 다시 써서 지금은 되돌린 상태가 아닙니다. 다시 되돌리세요.", notice: undefined });
+    const again = await undo({ afterReplace: async (path) => writeFile(path, `${await readFile(path, "utf8")}\n`) });
     expect(again).toMatchObject({ item: "되돌렸습니다.", notice: `${settings}를 되돌린 뒤 다른 프로그램이 다시 썼습니다. 지금 설정을 확인하세요.` });
     await expect(runTuneVerify({ ...run(), workId: again.id })).rejects.toMatchObject({ code: "work-not-found" });
+  });
+
+  /** 서버를 하나씩 끈 두 정비. 번호 없는 되돌리기의 결과를 [되돌린 정비, 항목의 문장, 막힌 채 남은 서버]로 낸다 */
+  async function twice() {
+    const recent = (await runTuneApply({ ...run(), planId: await planned(), itemIds: [ITEM] })).work;
+    const older = { ...JSON.parse(JSON.stringify(recent).replaceAll("idle-db", "other-db")), workId: "2026-11-12T02-00-00-000Z-aaaaaa", createdAt: "2026-11-12T02:00:00.000Z" };
+    await saveWork(stateDir, older);
+    const both = (await readFile(settings, "utf8")).replace('{ "serverName": "idle-db" }', '{ "serverName": "other-db" },\n    { "serverName": "idle-db" }');
+    await writeFile(settings, both);
+    const denied = async () => (JSON.parse(await readFile(settings, "utf8")) as { deniedMcpServers: { serverName: string }[] }).deniedMcpServers.map((entry) => entry.serverName);
+    let count = 2;
+    const undo = async (io: TuneRunOptions["io"] = {}) => {
+      const { work, run: result } = await runTuneUndo({ ...run({ random: () => `00000${++count}`, io }), workId: null, itemIds: [] });
+      return [work.of, Object.values(result.text.items)[0]];
+    };
+    const states = async () => Promise.all([recent.workId, older.workId].map(async (id) => (await loadWork(stateDir, id))!.items[0]!.state));
+    return { recent: recent.workId, older: older.workId, both, denied, undo, states };
+  }
+
+  it("바꾼 뒤 끈 값이 돌아왔으면 그 정비는 되돌림이 아니다. 번호 없이 다시 되돌리면 그 앞의 정비가 아니라 같은 정비를 되돌린다", async () => {
+    const { recent, older, both, denied, undo, states } = await twice();
+    // 편집기가 열어 둔 옛 내용을 되돌린 바로 뒤에 저장한다
+    expect(await undo({ afterReplace: async (path) => writeFile(path, both) })).toEqual([recent, "되돌린 바로 뒤에 다른 프로그램이 그 값을 다시 써서 지금은 되돌린 상태가 아닙니다. 다시 되돌리세요."]);
+    expect([await denied(), await states()]).toEqual([["other-db", "idle-db"], ["written", "written"]]);
+    expect(await undo()).toEqual([recent, "되돌렸습니다."]);
+    expect([await denied(), await states()]).toEqual([["other-db"], ["undone", "written"]]);
+    expect(await undo()).toEqual([older, "되돌렸습니다."]);
+    expect([await denied(), await states()]).toEqual([[], ["undone", "undone"]]);
+  });
+
+  it.each([["그대로면 그 앞의 정비를 되돌린다", false], ["끈 값이 돌아왔으면 같은 정비를 다시 되돌린다", true]])("바꾼 뒤 다시 읽지 못했으면 다음 명령이 지금 값을 보고 정한다: %s", async (_, back) => {
+    const { recent, older, both, denied, undo, states } = await twice();
+    let open = async (): Promise<void> => undefined;
+    expect(await undo({ afterReplace: async (path) => void (open = await seal(path)) })).toEqual([recent, "되돌렸습니다."]);
+    expect(await states()).toEqual(["written", "written"]);
+    await open();
+    if (back) await writeFile(settings, both);
+    expect(await undo()).toEqual([back ? recent : older, "되돌렸습니다."]);
+    expect([await denied(), await states()]).toEqual(back ? [["other-db"], ["undone", "written"]] : [[], ["undone", "undone"]]);
   });
 });
 
@@ -273,7 +347,8 @@ describe("프로젝트가 다시 켠 Codex 서버", () => {
   const CODEX_ITEM = "A4:codex:idle";
   const NOTICE = "Codex의 기록이나 셋팅 가운데 읽지 못한 것이 있어 다른 설정 층에서도 꺼져 있는지 보지 못했습니다. 무엇인지는 점검 결과에 나옵니다.";
 
-  it("그 프로젝트의 기록을 읽지 못하면 꺼져 있다고 적지 않고 못 본 까닭을 알린다. 풀리면 켜져 있다고 한다", async () => {
+  /** 두 프로젝트에서 Codex를 쓰고 안 쓰는 서버를 끈 PC. 둘째 프로젝트의 설정이 그 서버를 다시 켠다 */
+  async function reopened() {
     const own = join(root, "work", "proj");
     const again = join(root, "work", "again");
     await put(join(again, ".git", "HEAD"), "ref: refs/heads/main\n");
@@ -301,11 +376,15 @@ describe("프로젝트가 다시 켠 Codex 서버", () => {
     expect(plan.items.map((item) => item.id)).toContain(CODEX_ITEM);
     const { work } = await runTuneApply({ ...run(), planId: plan.planId!, itemIds: [CODEX_ITEM] });
     expect(work.items.map((item) => item.state)).toEqual(["written"]);
-    const verify = async () => {
-      const { run: outcome } = await runTuneVerify({ ...run(), workId: work.workId });
+    const verify = async (env: Record<string, string> = {}) => {
+      const { run: outcome } = await runTuneVerify({ ...run({ env }), workId: work.workId });
       return [outcome.results[0]!.stillOn, outcome.text.notices, (await loadWork(stateDir, work.workId))!.items[0]!.state];
     };
+    return { records, again, verify };
+  }
 
+  it("그 프로젝트의 기록을 읽지 못하면 꺼져 있다고 적지 않고 못 본 까닭을 알린다. 풀리면 켜져 있다고 한다", async () => {
+    const { records, again, verify } = await reopened();
     for (const record of records) {
       const open = await seal(record.dir, "dir");
       // 켜 둔 프로젝트를 보았으면 다른 기록을 못 읽어도 켜져 있는 것이다
@@ -323,6 +402,39 @@ describe("프로젝트가 다시 켠 Codex 서버", () => {
     // 웹 채팅의 내보내기에는 작업 폴더가 없어, 읽지 못해도 못 본 프로젝트가 없다
     await writeWebExports(stateDir, [{ tool: "web-chatgpt", path: join(root, "export.zip"), addedAt: new Date(NOW).toISOString() }]);
     await put(join(root, "export.zip"), "not a zip");
+    await put(join(again, ".codex", "config.toml"), "");
+    expect(await verify()).toEqual([false, [], "verified"]);
+  });
+
+  it("다른 CODEX_HOME에서 꺼져 있는 같은 이름의 서버로 꺼졌다고 적지 않는다", async () => {
+    const { verify } = await reopened();
+    const [own, other] = [join(home, ".codex"), join(root, "codex-other")];
+    await cp(join(own, "sessions"), join(other, "sessions"), { recursive: true, preserveTimestamps: true });
+    await put(join(other, "config.toml"), '[mcp_servers.idle]\ncommand = "another-server"\nenabled = false\n');
+    expect(await verify({ CODEX_HOME: other })).toEqual([null, [`Codex의 설정 폴더가 적용할 때와 달라 꺼져 있는지 보지 못했습니다. ${own} 폴더를 쓰는 환경에서 다시 확인하세요.`], "written"]);
+    expect(await verify({ CODEX_HOME: `${own}/` })).toEqual([true, [], "written"]);
+  });
+
+  const zstd = (text: string): Buffer => (zlib as unknown as { zstdCompressSync(data: Buffer): Buffer }).zstdCompressSync(Buffer.from(text));
+  it.each<[string, string, (lines: string[]) => string | Buffer]>([
+    ["압축한 기록이 중간에 끊겨 앞부분만 읽었다", ".zst", ([meta, ...used]) => Buffer.concat([zstd(`${meta}\n`), zstd(`${used.join("\n")}\n`).subarray(0, 40)])],
+    ["응답이 든 줄이 풀리지 않는다", "", ([meta, used]) => `${meta}\n${used!.slice(0, 90)}\n`],
+    ["작업 폴더가 든 첫 줄이 풀리지 않는다", "", ([meta, ...used]) => `${[meta!.slice(0, 90), ...used].join("\n")}\n`],
+  ])("그 프로젝트의 기록을 다 읽지 못했을 때도 같다: %s", async (_, suffix, damage) => {
+    if (suffix !== "" && !zstdModule.zstdAvailable()) return;
+    const { records, again, verify } = await reopened();
+    expect(await verify()).toEqual([true, [], "written"]);
+    const [seen, hidden] = records as [(typeof records)[number], (typeof records)[number]];
+    await rm(hidden.path);
+    await put(`${hidden.path}${suffix}`, damage(hidden.lines));
+    await utimes(`${hidden.path}${suffix}`, FILE_TIME / 1000, FILE_TIME / 1000);
+    expect(await verify()).toEqual([null, [NOTICE], "written"]);
+    // 줄 하나가 풀리지 않아도 작업 폴더와 응답을 본 기록은 프로젝트를 놓친 것이 아니다
+    await put(hidden.path, `${hidden.lines.join("\n")}\n`);
+    if (suffix !== "") await rm(`${hidden.path}${suffix}`);
+    await put(seen.path, `${[...seen.lines, seen.lines[1]!.slice(0, 90)].join("\n")}\n`);
+    for (const record of records) await utimes(record.path, FILE_TIME / 1000, FILE_TIME / 1000);
+    expect(await verify()).toEqual([true, [], "written"]);
     await put(join(again, ".codex", "config.toml"), "");
     expect(await verify()).toEqual([false, [], "verified"]);
   });

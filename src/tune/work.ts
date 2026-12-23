@@ -3,7 +3,7 @@ import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { ToolId } from "../adapters/types.ts";
 import { open, orBusy, readdir, readFile, readText, rename, rm, StateBusy, unlink } from "../state/held.ts";
-import { fingerprintOf, readTarget, type Slot, type TargetRead, type TuneItem, type TuneKey } from "./items.ts";
+import { fingerprintOf, readTarget, sameSlot, slotOf, type Slot, type TargetRead, type TuneItem, type TuneKey } from "./items.ts";
 
 /** 확인됨(verified)과 되돌림(undone)은 확인과 되돌리기가 적는다 */
 export type WorkState = "planned" | "writing" | "written" | "rejected" | "not_applied" | "unknown" | "verified" | "undone";
@@ -19,7 +19,7 @@ export interface WorkItem {
   before: Slot;
   after: Slot;
   state: WorkState;
-  /** 거절됨, 적용 안 됨, 모름의 까닭. 고칠 수 없는 까닭(TuneBlock), 이 단계의 까닭, 쓰기의 오류 코드다 */
+  /** 거절됨, 적용 안 됨, 모름의 까닭. 고칠 수 없는 까닭(TuneBlock), 이 단계의 까닭, 쓰기의 오류 코드다. 썼음의 unconfirmed는 쓴 뒤 그 값을 다시 보지 못한 것이다 */
   reason: string | null;
 }
 
@@ -120,8 +120,15 @@ const isPending = (item: WorkItem): boolean => item.state === "planned" || item.
 export const unfinished = (work: TuneWork): boolean => work.items.some(isPending);
 /** 설정에 쓴 채 남아 있어 되돌릴 수 있는 항목 */
 export const isUndoable = (item: WorkItem): boolean => item.state === "written" || item.state === "verified";
-/** 되돌리기에서 원래 값이 된 항목. 쓴 것과, 사용자가 먼저 되돌려 놓아 이미 원래 값이던 것이다 */
-export const isReverted = (item: WorkItem): boolean => item.state === "written" || item.reason === "already-set";
+/** 되돌리기에서 원래 값이 된 항목. 쓴 것(다시 보지 못한 것은 아직 모른다)과, 사용자가 먼저 되돌려 놓아 이미 원래 값이던 것이다 */
+export const isReverted = (item: WorkItem): boolean => (item.state === "written" && item.reason !== "unconfirmed") || item.reason === "already-set";
+
+/** 쓴 뒤 다시 읽은 파일로 본 항목의 상태와 까닭. 쓴 값이 남았으면 썼음, 남지 않았으면 적용 안 됨이고, 값을 보지 못했으면 다시 보아야 하는 썼음이다 */
+export function writtenOr(now: TargetRead, item: WorkItem): [WorkState, string | null] {
+  const slot = slotOf(now, item.key);
+  if (typeof slot === "string") return ["written", "unconfirmed"];
+  return slot !== null && sameSlot(slot, item.after) ? ["written", null] : ["not_applied", "overwritten"];
+}
 
 export interface Lock {
   release(): Promise<void>;
@@ -167,13 +174,20 @@ export async function takeLock(stateDir: string, alive: (pid: number) => boolean
   return null;
 }
 
+/** 끊긴 뒤 다른 프로그램이 고친 파일에서 그 자리의 지금 값으로 본 상태. 쓸 값이면 썼음, 바꾸기 전 값이면 적용 안 됨, 어느 쪽도 아니거나 보지 못했으면 모름이다 */
+function seenState(now: TargetRead, item: WorkItem): WorkState {
+  const slot = slotOf(now, item.key);
+  if (typeof slot === "string" || slot === null) return "unknown";
+  return sameSlot(slot, item.after) ? "written" : sameSlot(slot, item.before) ? "not_applied" : "unknown";
+}
+
 /**
- * 끊긴 작업 맞추기(16.4). 예정이나 쓰는 중으로 남은 항목을 파일마다 실제 파일의 지문으로 맞추고 기록을 다시 쓴다. 맞춘 작업 ID를 돌려준다.
+ * 끊긴 작업 맞추기(16.4). 예정이나 쓰는 중으로 남은 항목을 파일마다 실제 파일로 맞추고 기록을 다시 쓴다. 맞춘 작업 ID를 돌려준다.
  * 그 파일을 지금 읽지 못했으면 그대로 둔다(모름으로 적으면 뒤에도 되돌릴 수 없다). 되돌리기를 끝냈는데 그 적용의 기록에 되돌림으로 적지 못한 것도 적는다.
- * 후보를 만들기 전에 끊겼으면 적용 안 됨, 지문이 후보와 같으면 썼음, 바꾸기 전과 같으면(없던 파일이 여전히 없는 것을 포함한다) 적용 안 됨, 어느 쪽도 아니면 모름이다
+ * 후보를 만들기 전에 끊겼으면 적용 안 됨, 지문이 후보와 같으면 썼음, 바꾸기 전과 같으면(없던 파일이 여전히 없는 것을 포함한다) 적용 안 됨, 어느 쪽도 아니면 그 자리의 지금 값을 본다
  */
 export async function reconcileWorks(stateDir: string, read: (path: string) => Promise<TargetRead> = readTarget): Promise<string[]> {
-  const done: string[] = [];
+  const done = new Set<string>();
   const works = await listWorks(stateDir);
   for (const work of works) {
     if (!unfinished(work)) continue;
@@ -182,7 +196,7 @@ export async function reconcileWorks(stateDir: string, read: (path: string) => P
     for (const file of work.files) {
       const pending = work.items.filter((item) => item.file === file.path && isPending(item));
       if (pending.length === 0) continue;
-      let state: WorkState = "not_applied";
+      let stateOf = (_: WorkItem): WorkState => "not_applied";
       if (file.candidate !== null) {
         const now = await read(file.path);
         if (now.status === "unreadable") {
@@ -190,10 +204,10 @@ export async function reconcileWorks(stateDir: string, read: (path: string) => P
           continue;
         }
         const fingerprint = now.status === "ok" ? fingerprintOf(now.bytes) : null;
-        state = fingerprint === file.candidate ? "written" : fingerprint === file.before ? "not_applied" : "unknown";
+        stateOf = (item) => (fingerprint === file.candidate ? "written" : fingerprint === file.before ? "not_applied" : seenState(now, item));
       }
       for (const item of pending) {
-        item.state = state;
+        item.state = stateOf(item);
         item.reason = "interrupted";
       }
     }
@@ -205,15 +219,28 @@ export async function reconcileWorks(stateDir: string, read: (path: string) => P
       item.reason = "interrupted";
     }
     await saveWork(stateDir, work);
-    done.push(work.workId);
+    done.add(work.workId);
   }
   for (const undo of works) {
     const target = undo.kind === "undo" ? works.find((work) => work.workId === undo.of) : undefined;
-    const left = target?.items.filter((item) => isUndoable(item) && undo.items.some((own) => own.id === item.id && isReverted(own))) ?? [];
-    if (target === undefined || left.length === 0) continue;
-    for (const item of left) item.state = "undone";
+    if (target === undefined) continue;
+    const open = target.items.filter(isUndoable).map((item) => ({ item, own: undo.items.find((own) => own.id === item.id) }));
+    // 되돌린 뒤 값을 다시 보지 못한 항목은 지금 값으로 맞춘다. 아직도 보지 못하면 그대로 둔다
+    let looked = false;
+    for (const { own } of open) {
+      if (own?.state !== "written" || own.reason !== "unconfirmed") continue;
+      [own.state, own.reason] = writtenOr(await read(own.file), own);
+      looked ||= own.reason !== "unconfirmed";
+    }
+    if (looked) {
+      await saveWork(stateDir, undo);
+      done.add(undo.workId);
+    }
+    const left = open.filter(({ own }) => own !== undefined && isReverted(own));
+    if (left.length === 0) continue;
+    for (const { item } of left) item.state = "undone";
     await saveWork(stateDir, target);
-    if (!done.includes(undo.workId) && !done.includes(target.workId)) done.push(target.workId);
+    if (!done.has(undo.workId)) done.add(target.workId);
   }
-  return done;
+  return [...done];
 }

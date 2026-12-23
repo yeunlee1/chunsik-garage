@@ -1,10 +1,11 @@
 // 점검의 입력 묶음을 모으는 것을 임시 홈 폴더로 시험한다. 기록 읽기와 셋팅 스캔에서 평가까지 이어 보고, 캐시를 켜고 끈 경우와 연달아 두 번 돌린 경우의 결과가 같은지 본다(설계 8, 12.1, 21.1 「결정성」)
-import { mkdir, utimes, writeFile } from "node:fs/promises";
+import { mkdir, truncate, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { CLAUDE_COVERAGE } from "../../src/adapters/claude/observation.ts";
 import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
+import { MAX_LINE_BYTES } from "../../src/adapters/common/lines.ts";
 import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
 import { gatherCheckupInput, type CheckupInputOptions } from "../../src/commands/checkup-input.ts";
 import { evaluate } from "../../src/core/evaluate.ts";
@@ -142,6 +143,25 @@ describe("gatherCheckupInput", () => {
     const { input, collected } = await gatherCheckupInput(options());
     expect(collected.claude.read.unreadableFiles).toHaveLength(1);
     expect(input.tools[0]!.complete).toEqual({ skills: false, mcp: false });
+  });
+  it("프로젝트를 놓쳤을 수 있는 기록이 있는 도구를 낸다. 풀지 못한 줄이 있어도 목록에 든 세션이나 하위 세션이면 놓친 것이 아니다", async () => {
+    const tools = async (): Promise<string[]> => (await gatherCheckupInput(options())).unreadRecords;
+    const opened = user({ at: "2026-11-11T02:00:00Z", content: "열어만 봤다", origin: "human", extra: { cwd: other } });
+    // 준비한 기록에는 응답이 없는 세션도 있지만 줄은 모두 풀린다
+    expect(await tools()).toEqual([]);
+    await session("p-proj", "s1", [...turn("a-1", proj), "{깨진 줄"]);
+    await session(join("p-other", "s3", "subagents"), "agent-x", [opened, "{깨진 줄"]);
+    expect(await tools()).toEqual([]);
+    await session("p-other", "s3", [opened, "{깨진 줄"]);
+    expect(await tools()).toEqual(["claude-code"]);
+    // 줄 상한보다 커서 풀지 않은 옛 꼴의 제미나이 기록
+    const chats = join(home, ".gemini", "tmp", "other");
+    await put(join(chats, ".project_root"), other);
+    const large = join(chats, "chats", "session-2026-11-11T04-00-g2000000.json");
+    await put(large, "{");
+    await truncate(large, MAX_LINE_BYTES + 1);
+    await utimes(large, FILE_TIME / 1000, FILE_TIME / 1000);
+    expect(await tools()).toEqual(["claude-code", "gemini"]);
   });
   it("기록 폴더가 없어도 입력 묶음을 만든다. 평가는 점수 없이 나온다", async () => {
     const { input, collected } = await gatherCheckupInput(options({ homedir: join(root, "nobody") }));

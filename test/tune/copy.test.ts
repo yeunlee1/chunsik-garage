@@ -114,14 +114,14 @@ describe("설정 글의 이름(6단계 1부 구현 검증)", () => {
 
 describe("되돌리기의 문장", () => {
   it("되돌리기에서 나올 수 있는 까닭과 알림은 계획·적용·확인을 다시 하라고 하지 않는다. 적용의 문장은 그대로다", () => {
-    const REASONS = ["unreadable", "record-unsaved", "changed-before-write", "already-set", "changed-since-apply", "not-written", "interrupted", ...BLOCKS];
+    const REASONS = ["unreadable", "record-unsaved", "changed-before-write", "overwritten", "already-set", "changed-since-apply", "not-written", "interrupted", ...BLOCKS];
     const NOTICES = [{ kind: "overwritten", path: FILE }, { kind: "unread", path: FILE }, { kind: "record-unsaved", code: "EBUSY" }, { kind: "reconciled", count: 1 }, { kind: "new-session" }, { kind: "restart-codex" }] as const;
     const did = (reason: string, kind: TuneWork["kind"], lang: "en" | "ko") =>
       workItemText({ ...item(), state: (BLOCKS as readonly string[]).includes(reason) ? "rejected" : "not_applied", reason, before: { present: false }, after: { present: true, value: "off" } }, kind, lang);
     for (const [lang, wrong] of [["ko", /계획하|다시 적용|aq tune (plan|apply|verify)/], ["en", /[Pp]lan again|[Aa]pply it again|aq tune (plan|apply|verify)/]] as const) {
       for (const reason of REASONS) expect(did(reason, "undo", lang), `${lang} ${reason}`).not.toMatch(wrong);
       for (const notice of NOTICES) expect(workNoticeText(notice, "undo", lang), `${lang} ${notice.kind}`).not.toMatch(wrong);
-      expect(did("changed-before-write", "apply", lang)).toMatch(wrong);
+      for (const reason of ["changed-before-write", "overwritten"]) expect(did(reason, "apply", lang)).toMatch(wrong);
       expect(NOTICES.slice(0, 2).map((notice) => wrong.test(workNoticeText(notice, "apply", lang)))).toEqual([true, true]);
     }
   });

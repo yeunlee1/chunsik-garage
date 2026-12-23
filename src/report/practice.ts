@@ -85,6 +85,7 @@ const states: Record<string, [string, string]> = {
   waiting_for_cleanup: ["앞 응시 종료 확인 대기", "Waiting for the earlier exam to stop"],
   writer_exit_unconfirmed: ["앞 도구의 응시 프로그램은 끝났습니다. 이 프로그램이 띄운 다른 프로그램은 아직 돌고 있을 수 있습니다.", "The earlier tool's exam program stopped. Programs it started may still be running."],
   earlier_writer_running: ["앞 도구의 응시 프로그램이 끝났는지 확인하지 못했습니다. 끝난 것이 확인되면 이어 갈 수 있습니다.", "Could not confirm that the earlier tool's exam program stopped. You can continue once it is confirmed."],
+  earlier_writer_unknown: ["앞 도구의 응시 프로그램이 끝났는지 알 수 있는 기록이 없습니다. 아직 돌고 있을 수 있습니다.", "No record shows whether the earlier tool's exam program stopped. It may still be running."],
   other_exam_running: ["다른 회차가 끝나기를 기다립니다.", "Waiting for another exam to finish."],
   storage_busy: ["상태 저장소가 잠겨 있습니다.", "The state store is busy."],
   locked: ["상태 저장소가 잠겨 있습니다.", "The state store is busy."],
@@ -92,7 +93,7 @@ const states: Record<string, [string, string]> = {
   launch_failed: ["감독 프로그램을 띄우지 못했습니다.", "Could not start the exam supervisor."],
   supervisor_stopped: ["감독 프로그램이 멈췄습니다.", "The exam supervisor stopped."],
   error: ["처리 중 오류가 났습니다.", "An error occurred."],
-  stale: ["조건이 바뀌었습니다. 새 계획이 필요합니다.", "Conditions changed. Create a new plan."],
+  stale: ["조건이 바뀌었습니다. 되돌리면 이어 갈 수 있고, 아니면 새 계획이 필요합니다.", "Conditions changed. Change them back to continue, or create a new plan."],
   superseded: ["새 계획으로 바뀌었습니다.", "Replaced by a newer plan."],
   policy_required: ["정책 확인이 먼저 필요합니다.", "The policy check is required first."],
   not_approved: ["응시 동의가 필요합니다.", "Exam approval is required."],
@@ -203,6 +204,9 @@ setInterval(showCurrent, 1000);
 const SCRIPT_HASH = createHash("sha256").update(screen, "utf8").digest("base64");
 const CSP = `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${SCRIPT_HASH}'; base-uri 'none'; form-action 'none'`;
 
+/** 다시 확인해도 풀리지 않는 대기의 까닭. 이때 보이는 명령은 앞 도구의 프로그램이 남았을 수 있음을 받아들이고 잇는 명령이다 */
+export const UNSETTLED_REASONS: readonly string[] = ["writer_exit_unconfirmed", "earlier_writer_unknown"];
+
 const ACTIVE = ["reserved", "running", "grading", "cancelling"];
 
 /**
@@ -227,8 +231,7 @@ export function practiceReportHtml({ id, asOf, lang, rows }: { id: string; asOf:
       ? (ko ? "처리한 문항 " : "Items processed ") + row.progress.done + "/" + row.progress.total : "";
     const reason = row.reason === null ? "" : "<p>" + esc(reasonPhrase(row.reason)) + "</p>";
     const exit = row.exitUnconfirmed > 0 ? "<p>" + esc(ko ? "응시 프로그램 종료 미확인 " + row.exitUnconfirmed + "문항" : "Exam program exit not confirmed for " + row.exitUnconfirmed + " item(s)") + "</p>" : "";
-    // 앞 도구가 띄운 다른 프로그램이 남았을 수 있는 대기에서 보이는 명령은 그 위험을 받아들이고 잇는 명령이다
-    const anyway = row.reason === "writer_exit_unconfirmed";
+    const anyway = UNSETTLED_REASONS.includes(row.reason ?? "");
     const label = row.next?.startsWith("practice cancel ")
       ? (row.phase === "cancelling" ? (ko ? "취소 끝내기 " : "Finish cancelling with ") : ko ? "취소하기 " : "Cancel with ")
       : ko ? (anyway ? "그래도 이어 가기 " : "이어 가기 ") : anyway ? "Continue anyway with " : "Continue with ";
@@ -245,11 +248,16 @@ export function practiceReportHtml({ id, asOf, lang, rows }: { id: string; asOf:
       (ko ? "입력 " : "Input ") + number(row.usage.inputTokens) + (ko ? " · 출력 " : " · Output ") + number(row.usage.outputTokens) + partial;
     // 큰 글자 자리와 그 아래 줄. 재시험은 점수 하나를 고르지 않고 중앙값이나 회차별 점수를 둔다
     const metric = (score: string, plain: boolean) => '<div class="metric' + (plain ? ' state' : '') + '">' + score + '</div>';
+    // 상태 문구가 두 문장이면 첫 문장만 크게 둔다
+    const stateOf = (text: string): string => {
+      const end = text.indexOf(". ") + 1;
+      return end === 0 ? metric(esc(text), true) : metric(esc(text.slice(0, end)), true) + "<p>" + esc(text.slice(end + 1)) + "</p>";
+    };
     const headOf = (comparison: Comparison | undefined): string => {
-      if (comparison === undefined) return row.total === null ? metric(esc(phrase(row.phase)), true) : metric(outOf(row.total), false);
+      if (comparison === undefined) return row.total === null ? stateOf(phrase(row.phase)) : metric(outOf(row.total), false);
       const { spread, reason: why } = comparison;
       if (spread !== null) return metric(outOf(spread.median), false) + "<p>" + esc(ko ? "세 번의 중앙값 · 최저 " + spread.min + " · 최고 " + spread.max : "Median of three runs · lowest " + spread.min + " · highest " + spread.max) + "</p>";
-      return metric(esc(row.phase === "done" ? (ko ? "회차별 점수" : "Scores by run") : phrase(row.phase)), true) + "<p>" + esc(noMedian[why ?? "no_total"][ko ? 0 : 1]) + "</p>";
+      return (row.phase === "done" ? metric(ko ? "회차별 점수" : "Scores by run", true) : stateOf(phrase(row.phase))) + "<p>" + esc(noMedian[why ?? "no_total"][ko ? 0 : 1]) + "</p>";
     };
     const runsOf = (comparison: Comparison | undefined) => comparison === undefined ? "" : '<ul class="runs">' + comparison.runs.map(run => "<li><span>" +
       esc((run.examId === row.examId ? roundName(run.round) : ko ? "원시험" : "Original exam") + " · " + new Date(run.finishedAt).toLocaleDateString(lang)) + "</span><strong>" +

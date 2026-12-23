@@ -55,12 +55,12 @@ export interface SupervisorDeps {
   onProgress?: () => Promise<void>;
   /** 성적에 남길 응시 조건(버전·모델·추론 강도·샌드박스). 실행 인수가 승인은 never로 고정한다 */
   setting?: ExamSetting;
-  /** 막힌 파일을 기다리는 한도(ms). 주지 않으면 WAIT_MS다 */
+  /** 막힌 파일을 기다리는 한도(ms). 주지 않으면 SUPERVISOR_WAIT_MS다 */
   waitMs?: number;
 }
 
-/** 감독자가 막힌 파일을 기다리는 한도. 기다리는 사람이 없고, 여기서 포기하면 풀던 문항의 응시를 잃는다 */
-const WAIT_MS = 30_000;
+/** 감독자가 막힌 파일을 기다리는 한도. 기다리는 사람이 없고, 여기서 포기하면 예약한 시험이 멈추거나 풀던 문항의 응시를 잃는다 */
+export const SUPERVISOR_WAIT_MS = 30_000;
 
 /** 설정 파일과 실행 인수에 적힌 응시 조건(실제 실행에서 관측한 값이 아니다) */
 export interface ExamSetting {
@@ -250,12 +250,17 @@ async function removeWorkspace(record: ItemRecord, root: string, options: { expi
 
 const isFinal = (phase: ItemRecord["phase"]): boolean => phase === "frozen" || phase === "graded" || phase === "cancelled" || phase === "unmeasured" || phase === "unknown";
 
-/** 문항 기록이 없거나 띄우지 않은 기록인데 인도했을 수 있는 흔적(스레드·끝난 시각이 적힌 출처, 고정 묶음, 영수증 장부, 깨진 등록부)이 있는지. 등록부를 지금 읽지 못하면 띄웠다고 짐작하지 않고 RecordUnread를 낸다 */
-async function deliveryTraces(deps: SupervisorDeps, key: PracticeItemKey, round: number): Promise<boolean> {
+/**
+ * 문항 기록이 없거나 띄우지 않은 기록인데 인도했을 수 있는 흔적(스레드·끝난 시각이 적힌 출처, 고정 묶음, 영수증 장부, 깨진 등록부)이 있는지. 등록부를 지금 읽지 못하면 띄웠다고 짐작하지 않고 RecordUnread를 낸다.
+ * Claude 문항의 세션 번호는 1교시가 시험 기록을 가르도록 띄우기 전에 등록한다. 문항 기록이 기동 시각을 적기 전이면 그 번호만으로는 보낸 것이 아니다
+ */
+async function deliveryTraces(deps: SupervisorDeps, key: PracticeItemKey, round: number, record: ItemRecord | null): Promise<boolean> {
   const origin = await readOrigin(deps.stateDir, deps.examId);
-  const entry = settled(origin)?.entries.find((item) => item.item === key && (item.round ?? 1) === round);
+  const registered = settled(origin);
   if (origin.status === "broken") return true;
-  if (entry !== undefined && (entry.threadId !== null || entry.endedAt !== null)) return true;
+  const entry = registered?.entries.find((item) => item.item === key && (item.round ?? 1) === round);
+  const planned = registered?.tool === "claude-code" && record?.launchedAt === null;
+  if (entry !== undefined && ((entry.threadId !== null && !planned) || entry.endedAt !== null)) return true;
   return (await exists(frozenPath(deps.stateDir, deps.examId, key, round))) || (await exists(ledgerPath(deps.stateDir, deps.examId, key, round)));
 }
 
@@ -281,13 +286,13 @@ async function reportProgress(deps: SupervisorDeps): Promise<void> {
 }
 
 /**
- * 감독자 본체. 순서는 조건 재검사 → 출처 등록 → (2교시 잠금 안에서) 취소 재확인·기동 → 인도 기록 → 공개 창구 열기 → 작성자 종료 → 제출 고정이다.
+ * 감독자 본체. 순서는 조건 재검사 → 문항·출처 등록 → (2교시 잠금 안에서) 취소 재확인·기동 → 인도 기록 → 공개 창구 열기 → 작성자 종료 → 제출 고정이다.
  * 띄운 증거가 없는 문항만 새로 시작한다. 띄운 뒤 끊겼거나 기록이 깨졌거나 인도 흔적이 있는 문항은 불명으로 두고 다시 보내지 않는다.
  * 작성자가 남았을 수 있으면 다음 문항을 멈추고 숨은 채점도 하지 않는다. 회차가 끝났을 때만 공통 숨은 난수를 한 번 만들고 채점한다.
  * 저장된 성적이 있으면 그것을 기준으로 마무리만 다시 한다. 모든 쓰기 앞에서 감독자 잠금이 아직 자기 것인지 확인한다
  */
 export function superviseExam(deps: SupervisorDeps): Promise<SuperviseOutcome> {
-  return waitingUpTo(deps.waitMs ?? WAIT_MS, () => supervise(deps));
+  return waitingUpTo(deps.waitMs ?? SUPERVISOR_WAIT_MS, () => supervise(deps));
 }
 
 async function supervise(deps: SupervisorDeps): Promise<SuperviseOutcome> {
@@ -351,7 +356,7 @@ async function supervise(deps: SupervisorDeps): Promise<SuperviseOutcome> {
             else stop ??= "writer_remains";
             continue;
           }
-          if (await deliveryTraces(deps, key, round)) {
+          if (await deliveryTraces(deps, key, round, slot.status === "ok" ? slot.value : null)) {
             // 기록은 없거나 띄우기 전 모양인데 인도 흔적이 있다
             await save({ ...(slot.status === "ok" ? slot.value : { examId: deps.examId, key, round }), phase: "unknown", reason: "record_missing", updatedAt: iso() } as ItemRecord);
             stop ??= "writer_remains";
@@ -511,14 +516,13 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, expected: string,
   const itemToken = randomBytes(12).toString("hex");
   const marker = `aq-exam-${itemToken}`;
   await owned();
-  // 폴더 자리를 출처와 문항 기록에 먼저 적고 나서 만든다. 만들다 끊겨도 다시 부르면 그 폴더를 지우고 새로 시작한다
+  // 폴더 자리를 문항 기록과 출처에 먼저 적고 나서 만든다. 만들다 끊겨도 다시 부르면 그 폴더를 지우고 새로 시작한다
   const workspace = await workspacePlace(key, root);
-  // 응시 CLI를 띄우기 전에 출처를 먼저 등록한다. 문항 기록은 한 줄로 차례대로 쓰고, 쓸 때마다 감독자 잠금을 확인한다
   const tool = plan.conditions.tool;
   const sessionId = tool === "claude-code" ? randomUUID() : null;
   // Claude 시험은 전역 집계의 스킬·플러그인 마지막 사용 시각을 바꿀 수 있다. 띄우기 전 모습을 함께 등록해 1교시가 시험 몫을 가른다
   const usageBefore = tool === "claude-code" ? await (deps.usageSnapshot ?? (() => readUsageSnapshot(deps.env, deps.homedir)))() : undefined;
-  await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker, registeredAt: iso(), ...(usageBefore === undefined ? {} : { usageBefore }) }, tool, sessionId);
+  // 문항 기록은 한 줄로 차례대로 쓰고, 쓸 때마다 감독자 잠금을 확인한다
   let record: ItemRecord = { examId: deps.examId, key, round, phase: "registered", updatedAt: iso(), reason: null, workspace: workspace.dir, itemToken, threadId: null, deliveredAt: null, frozen: null, run: null, launchedAt: null, writerPid: null };
   let chain: Promise<void> = Promise.resolve();
   const persist = (next: ItemRecord): Promise<void> => {
@@ -532,6 +536,8 @@ async function runItem(deps: SupervisorDeps, plan: PlanRecord, expected: string,
     return step;
   };
   await persist(record);
+  // 출처는 문항 기록 다음, 응시 CLI를 띄우기 전에 등록한다. 그래야 문항 기록 없이 세션 번호만 있는 출처가 기록을 잃은 문항이라는 뜻이 된다
+  await registerOrigin(deps.stateDir, deps.examId, { item: key, round, workspace: workspace.realDir, marker, registeredAt: iso(), ...(usageBefore === undefined ? {} : { usageBefore }) }, tool, sessionId);
   // 띄우기 전에 멈추면 이 등록 기록으로 폴더를 지운다(단계를 닫은 기록은 옛 형식 호환 때문에 띄웠을 수 있는 것으로 보여 지우지 않는다)
   const registered = record;
   await createWorkspace({ key, variant, publicCommand: deps.publicCommand, marker: { examId: deps.examId, item: key, itemToken }, dir: workspace.dir });
@@ -740,20 +746,32 @@ export async function keepWriterEvidence(stateDir: string, examId: string): Prom
   await writeDurable(evidencePath(stateDir, examId), `${JSON.stringify({ examId, evidence }, null, 2)}\n`);
 }
 
+/** 앞 회차가 띄운 작성자의 상태(걱정할 것이 많은 것부터). 여럿을 합치면 앞의 것이 남는다 */
+export const WRITER_STATES = ["running", "unknown", "children_unverified", "settled"] as const;
+export type WritersState = (typeof WRITER_STATES)[number];
+
+/** 직접 띄운 프로그램 하나의 상태. 번호가 있으면 지금 살아 있는지로 본다(회수하지 못한 프로그램도 그 뒤에 끝날 수 있다) */
+function writerState(entry: WriterEvidence): WritersState {
+  if (entry.pid !== null && isAlive(entry.pid)) return "running";
+  if (entry.pid === null && !entry.exited) return "unknown";
+  return entry.unverified ? "children_unverified" : "settled";
+}
+
 /**
  * 접수의 다음 도구를 띄우기 전에, 이 회차가 띄운 작성자(응시 프로그램과 그 자식)가 끝났는지 다시 본다.
- * settled는 남은 것이 없다. children_unverified는 직접 띄운 응시 프로그램은 끝났지만(끝난 것을 관측했고, 번호가 있으면 살아 있지 않다) 그 프로그램이 띄운 바깥 자식이 끝났는지 확인하지 못한 것이다.
- * running은 직접 띄운 프로그램이 끝난 증거가 없거나 회차·문항 기록이나 남긴 증거를 읽지 못한 것이다
+ * settled는 남은 것이 없다. children_unverified는 직접 띄운 응시 프로그램은 끝났지만 그 프로그램이 띄운 바깥 자식이 끝났는지 확인하지 못한 것이다.
+ * running은 직접 띄운 프로그램이 살아 있거나 기록을 지금 읽지 못한 것이라, 기다렸다 다시 보면 풀린다.
+ * unknown은 끝났는지 알 기록이 없는 것이다(번호를 적기 전에 끊겼거나 기록을 잃었다). 기다려도 풀리지 않는다
  */
-export async function writersState(stateDir: string, examId: string): Promise<"settled" | "children_unverified" | "running"> {
-  const evidence = await writerEvidence(stateDir, examId).catch(() => null);
-  if (evidence === null) return "running";
-  let children = false;
-  for (const entry of evidence) {
-    if (!entry.unverified || !entry.exited || (entry.pid !== null && isAlive(entry.pid))) return "running";
-    children = true;
+export async function writersState(stateDir: string, examId: string): Promise<WritersState> {
+  let evidence: WriterEvidence[] | null;
+  try {
+    evidence = await writerEvidence(stateDir, examId);
+  } catch {
+    return "running";
   }
-  return children ? "children_unverified" : "settled";
+  const states = evidence === null ? ["unknown"] : evidence.map(writerState);
+  return WRITER_STATES.find((state) => states.includes(state)) ?? "settled";
 }
 
 /**

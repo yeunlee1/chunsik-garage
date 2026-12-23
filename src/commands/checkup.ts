@@ -1,4 +1,5 @@
 // aq checkup을 돌린다. 상태를 열고, 입력 묶음을 모아 평가하고, 평가 결과와 결과 화면을 결과 폴더(저장하지 않는 실행이면 OS 임시 폴더)에 쓰고, 상태와 이력을 고치고, 오래된 결과와 원본이 없어진 캐시를 정리하고, 결과 화면을 연다. 상태 폴더에 쓰다가 막히면 남은 저장을 멈추고 저장 없는 실행으로 바꾼다(설계 7.4, 12.2, 12.3, 18.1, 19.2, 20.1, 20.2)
+import { release } from "node:os";
 import { basename, join } from "node:path";
 import type { EvalClock } from "../collect/claude.ts";
 import type { Lang } from "../core/copy/lang.ts";
@@ -212,7 +213,8 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
   const view = reportView(result, { saved, round, history });
   const repairs = view.findings.filter((finding) => finding.category === "repair").length;
   // 2교시 성적표 링크(가장 최근 접수나 단독 회차). 저장하는 점검은 상태 폴더의 성적표를 다시 써서 잇고, 저장하지 않는 점검은 상태 폴더에 쓰지 않고 임시 출력 옆에 사본을 둔다
-  const practical = await practiceLink({ stateDir: options.stateDir, lang: options.lang, nowMs: () => options.clock.nowMs }, saved).catch(() => null);
+  const environment = { env: options.env, homedir: options.homedir, platform: options.platform, osRelease: release(), tmpRoot: options.tmpdir };
+  const practical = await practiceLink({ stateDir: options.stateDir, lang: options.lang, nowMs: () => options.clock.nowMs, environment }, saved).catch(() => null);
   const art = await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs });
   let reportPath: string | null = null;
   if (saved) {

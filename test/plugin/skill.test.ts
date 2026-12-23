@@ -360,7 +360,7 @@ describe("알림 표", () => {
     const known = new Set<string>([...RUN_NOTICE_KINDS, ...NOTICE_KINDS]);
     const practice = section("## 13. Practical exam (pilot)");
     for (const kind of kindsIn(body.replace(practice, ""))) expect([kind, known.has(kind)]).toEqual([kind, true]);
-    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "supervisor_stopped", "retest_already_used", "retest_version_unsupported", "retest_source_not_done", "retest_source_expired", "retest_source_missing_result", "retest_source_is_retest", "consent_required", "choose_tools", "report_unwritten", "record_unreadable", "storage_error"]);
+    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "supervisor_stopped", "retest_already_used", "retest_version_unsupported", "retest_source_not_done", "retest_source_expired", "retest_source_missing_result", "retest_source_is_retest", "consent_required", "choose_tools", "report_unwritten", "record_unreadable", "storage_error", "writer_exit_unconfirmed", "earlier_writer_unknown", "config_unparsable", "missing_tool"]);
     for (const kind of kindsIn(practice)) expect([kind, practiceStatuses.has(kind)]).toEqual([kind, true]);
     expect(kindsIn(section("## 3. What to tell the user"))).toEqual(["score_withheld"]);
   });
@@ -387,6 +387,7 @@ describe("알림 표", () => {
     expect(practice).toMatch(/`phase` is `reserved`, `running`, `grading`, or `cancelling` has started\. Without a command it is going on by itself, so there is nothing to run\. With a command it stopped .*Any other tool that has neither a score nor a command, .*cannot go on with this plan;/);
     expect(practice).toMatch(/`broken` means a saved record could not be read, .*never that the exam is running, finished, or gone, and offer to run the same command again in a moment\./);
     expect(practice).toMatch(/In `cancellations`, .*`broken` means its records could not be read, so it was not cancelled;/);
+    expect(practice).toMatch(/`stale` means the settings changed since the plan, .*After the user changes them back, look again: the command to go on is listed again, and if it is not, offer a new plan\./);
   });
 
   it("상태 폴더의 파일이 쓰이고 있어 멈춘 명령은 바뀐 것이 없다고 하고 다시 부르자고 하게 한다", () => {

@@ -282,7 +282,7 @@ export async function prunePractice(stateDir: string, nowMs: number, options: { 
       const expired = exams.some(exam => detailExpired(exam) || originalExpired(exam));
       // 계획이 하나도 없는 접수는 앞선 정리가 계획까지 지우고 막힌 것이다
       const old = nowMs >= Date.parse(group.createdAt) + SUMMARY_KEEP_MS || !group.rows.some(row => hasPlan(row.planId) || hasPlan(row.initialPlanId));
-      const stale = old && exams.every(exam => report.examsRemoved.includes(exam.examId)) && group.rows.every(row => examUnread(index, row.planId) === null);
+      const stale = old && exams.every(exam => report.examsRemoved.includes(exam.examId)) && group.rows.every(row => examUnread(index, row.planId, row.examId) === null);
       if (!(await lock.held())) break;
       try {
         // 성적표는 파생 자료다. 만료된 행이 있으면 그 행의 상세를 뺀 화면을 만들어 둔다(다른 행은 살아 있다)
@@ -349,7 +349,7 @@ export interface PracticeCleanAll {
   bytes: number;
   /** 정리 전에 알릴 한계: 원본의 표식까지 손상된 과거 시험은 이후 일반 기록과 구분할 수 없다 */
   limit: "past_exam_records_may_count_as_general";
-  /** 끝나지 않아 정리를 막은 시험의 번호(접수에 속하면 접수 번호). active일 때만 있고, 기록을 읽지 못한 회차가 막았으면 없다 */
+  /** 끝나지 않아 정리를 막은 시험의 번호(접수에 속하면 접수 번호, 접수 기록을 잃었으면 회차 번호). active일 때만 있고, 기록을 읽지 못한 회차가 막았으면 없다 */
   id?: string;
 }
 
@@ -374,7 +374,7 @@ export async function cleanAllPractice(stateDir: string, options: { tmpRoot?: st
   try {
     const index = await readPracticeIndex(stateDir);
     if (index.listError !== null) throw new RecordUnread(index.listError);
-    const active = activeExamId(index);
+    const active = await activeExamId(stateDir, index);
     if (active !== null) return { ...base, status: "active", id: active };
     // 지금 읽지 못한 회차와, 기록이 깨졌는데 감독자가 남았을 수 있는 회차는 진행 중일 수 있다
     for (const [examId, code] of index.unread.exams) {
@@ -393,7 +393,14 @@ export async function cleanAllPractice(stateDir: string, options: { tmpRoot?: st
       return stuck.has(planOf.get(id) ?? "");
     };
     const rank = (name: string): number => (ALL_ORDER.includes(name) ? ALL_ORDER.indexOf(name) : ALL_ORDER.length);
-    const names = (await readdir(dir)).filter((name) => !["lock", "lock.break", "report.lock", "report.lock.break"].includes(name)).sort((a, b) => rank(a) - rank(b));
+    // 쥔 잠금은 풀 때 지운다. 버려진 잠금을 지금 치우는 쪽의 표시는 그쪽이 지우고, 치우다 꺼진 쪽의 표시는 여기서 지운다
+    const names: string[] = [];
+    for (const name of await readdir(dir)) {
+      if (["lock", "report.lock"].includes(name)) continue;
+      if (["lock.break", "report.lock.break"].includes(name) && (await lockHolder(join(dir, name))) !== "none") continue;
+      names.push(name);
+    }
+    names.sort((a, b) => rank(a) - rank(b));
     for (const name of names) {
       if (!(await lock.held())) return { ...base, files: eraser.total.files, bytes: eraser.total.bytes, status: "locked" };
       const path = join(dir, name);

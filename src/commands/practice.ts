@@ -7,22 +7,22 @@ import { collectClaude } from "../collect/claude.ts";
 import { collectCodex } from "../collect/codex.ts";
 import { makeWindows } from "../adapters/common/dates.ts";
 import { codexExclusion, readOrigins } from "../practice/origin.ts";
-import { activeExamId, createGroup, groupDir, groupReportPath, isGroupId, loadGroup, newGroupId, readGroups, updateGroupRows, type GroupRow, type PracticeGroup } from "../practice/group.ts";
+import { activeExamId, createGroup, groupDir, groupLost, groupReportPath, isGroupId, loadGroup, newGroupId, readGroups, updateGroupRows, type GroupRow, type PracticeGroup } from "../practice/group.ts";
 import { studioHtml } from "../studio/html.ts";
 import { assetsDirOf, loadArt } from "../report/assets.ts";
 import { openInBrowser } from "./open.ts";
-import { practiceReportHtml, reportCode, reportReason, type PracticeReportRow } from "../report/practice.ts";
+import { practiceReportHtml, reportCode, reportReason, UNSETTLED_REASONS, type PracticeReportRow } from "../report/practice.ts";
 import { CLAUDE_PERMISSION_MODE, claudePolicyQuery, VERIFIED_CLAUDE_VERSIONS } from "../practice/claude.ts";
 import { codexPolicyQuery, type Runner } from "../practice/codex.ts";
 import { defaultDialog, dialogRequest, runPolicyStep, runStartStep, START_CONSENT, policyConsent, type Dialog, type PolicyQuery } from "../practice/consent.ts";
-import { conditionsFrom, costCapEnforcement, makeLocalPlan, parseCostCap, readLocalFacts, unsupportedReason, type LocalFacts, type PlanEnvironment } from "../practice/plan.ts";
+import { conditionsFrom, costCapEnforcement, LOCAL_REASONS, makeLocalPlan, parseCostCap, readLocalFacts, unsupportedReason, type LocalFacts, type LocalReason, type PlanEnvironment } from "../practice/plan.ts";
 import { requestPublic } from "../practice/public.ts";
 import { expiryOf, measuredOf, resultView, summaryFields, SUMMARY_KEEP_MS } from "../practice/result.ts";
 import { loadSummary, prunePractice, retentionOf, summaryOf } from "../practice/retention.ts";
 import { cancelPlanExamLocked, DAMAGED, examDir, examUnread, findReservation, idTime, isPracticeId, loadExam, loadPlan, lockHolder, planFingerprint, practiceDir, readExam, readItems, readPlan, readPracticeIndex, readRecord, RecordUnread, settled, takeFileLock, takePracticeLock, takeReportLock, updateExam, type PlanCancel, type PracticeIndex } from "../practice/state.ts";
-import { readResult, requestCancel, superviseExam, writerMayRemain, writersState } from "../practice/supervisor.ts";
+import { readResult, requestCancel, superviseExam, SUPERVISOR_WAIT_MS, WRITER_STATES, writerMayRemain, writersState, type WritersState } from "../practice/supervisor.ts";
 import { ACTIVE_EXAM_PHASES, EXAM_RULES_VERSION, LEGACY_EXAM_RULES_VERSION, SUITE_VERSION, isPracticeTool, practiceToolName, type ExamRecord, type ItemRecord, type PlanRecord, type PracticeLang, type PracticeTool } from "../practice/types.ts";
-import { rm } from "../state/held.ts";
+import { HELD_WAIT_MS, rm, waitingUpTo } from "../state/held.ts";
 import { writeDurable } from "../tune/work.ts";
 
 /** 시험이 바꿔 끼우는 것. 주지 않으면 실제 확인창·실제 Codex·분리한 감독자 프로세스다 */
@@ -85,7 +85,7 @@ export function notesFrom(facts: LocalFacts, lang: PracticeLang, tool: PracticeT
 }
 
 /** 지금 로컬 조건으로 이 계획의 지문을 다시 계산한다(정책을 확인한 계획은 확인한 버전·정책을 그대로 얹는다) */
-async function currentFor(ctx: PracticeContext, plan: PlanRecord): Promise<{ fingerprint: string; blocked: string | null; notes: string[] }> {
+async function currentFor(ctx: Pick<PracticeContext, "environment" | "lang">, plan: PlanRecord): Promise<{ fingerprint: string; blocked: LocalReason | null; notes: string[] }> {
   const { tool, groupId } = plan.conditions;
   const facts = await readLocalFacts(ctx.environment, tool);
   const base = conditionsFrom(facts, { tool, groupId, lang: plan.conditions.lang, runs: plan.conditions.runs, costCap: plan.conditions.costCap, retestOf: plan.conditions.retestOf });
@@ -230,7 +230,7 @@ async function planOne(ctx: PracticeContext, options: { tool: PracticeTool; maxC
     const original = await seeExam(ctx, options.retestOf);
     const originalResult = settled(await readResult(ctx.stateDir, options.retestOf));
     if (original.state !== "ok" || originalResult === null) return { status: "retest_source_missing_result" };
-    if (original.plan === null || original.plan.conditions.retestOf !== null) return { status: "retest_source_is_retest" };
+    if ((originalResult.retestOf ?? null) !== null) return { status: "retest_source_is_retest" };
     if (original.tool !== options.tool) return { status: "retest_tool_mismatch" };
     if (await retestUsed(ctx, await readPracticeIndex(ctx.stateDir), options.retestOf, null)) return { status: "retest_already_used" };
     // 한 번뿐인 재시험은 원시험의 실제 채점 버전을 따라야 세 점수를 비교할 수 있다.
@@ -340,12 +340,17 @@ async function supervisorStopped(ctx: StoreContext, exam: ExamRecord): Promise<"
   return ctx.nowMs() - Date.parse(launch?.at ?? exam.createdAt) >= LAUNCH_PENDING_MS ? "supervisor_stopped" : null;
 }
 
-/** 감독자가 끊긴 회차를 이어 가는 명령과 취소하는 명령. 이미 받은 승인을 쓰므로 확인창이 다시 뜨지 않는다. 취소를 이미 적은 회차에는 취소를 끝내는 명령만 있다 */
-function recoveryOf(exam: ExamRecord, plan: PlanRecord | null): { resume?: string; cancel: string } {
+/**
+ * 감독자가 끊긴 회차를 이어 가는 명령과 취소하는 명령. 이미 받은 승인을 쓰므로 확인창이 다시 뜨지 않는다. 취소를 이미 적은 회차에는 취소를 끝내는 명령만 있다.
+ * 접수의 회차는 접수로만 이어 간다. 접수 기록을 잃었으면 회차 번호로 취소하는 명령만 있다
+ */
+async function recoveryOf(ctx: StoreContext, exam: ExamRecord, plan: PlanRecord | null): Promise<{ resume?: string; cancel: string }> {
+  const single = `practice cancel ${exam.examId}`;
   const group = plan?.conditions.groupId;
+  if (group !== undefined && (await groupLost(ctx.stateDir, group))) return { cancel: single };
   const tool = plan?.conditions.tool ?? "codex";
   const [resume, cancel] = group === undefined
-    ? [`practice start --plan ${exam.planId} --confirm`, `practice cancel ${exam.examId}`]
+    ? [`practice start --plan ${exam.planId} --confirm`, single]
     : [`practice start --group ${group} --tool ${tool} --confirm`, `practice cancel ${group} --tool ${tool}`];
   return exam.cancelRequestedAt === null ? { resume, cancel } : { cancel };
 }
@@ -408,7 +413,7 @@ async function settleCancel(ctx: PracticeContext, examId: string): Promise<{ sta
 /**
  * 시작 동의를 받고 회차를 예약해 감독자를 띄운다. approveOnly면 동의만 받아 둔다(접수가 차례로 시작한다).
  * noDialog면 확인창을 띄우지 않는다. 감독자가 접수의 다음 도구를 이을 때 쓰고, 저장된 승인이 지금 조건과 맞지 않으면 consent_required다.
- * 접수에서는 조건이 바뀐 것(stale, 새 계획이 필요함)과 승인만 비어 있는 것(consent_required, 다시 시작하면 확인창이 뜸)을 가른다. 단독 계획의 응답은 0.7.0처럼 둘 다 consent_required다
+ * 접수에서는 조건이 바뀐 것(stale, 되돌리거나 새 계획이 필요함)과 승인만 비어 있는 것(consent_required, 다시 시작하면 확인창이 뜸)을 가른다. 단독 계획의 응답은 0.7.0처럼 둘 다 consent_required다
  */
 export async function runPracticeStart(ctx: PracticeContext, options: { planId: string; confirm: boolean; groupId?: string; approveOnly?: boolean; noDialog?: boolean }) {
   if (!options.confirm) return { status: "confirm_required" };
@@ -446,9 +451,14 @@ export async function runPracticeStart(ctx: PracticeContext, options: { planId: 
 }
 
 export async function runPracticeSupervise(ctx: PracticeContext, examId: string, token: string) {
+  // 시작하며 읽는 기록부터 다음 도구를 잇는 것까지 감독자의 한도로 기다린다. 시작하다 포기하면 예약한 시험이 그대로 멈춘다
+  return waitingUpTo(SUPERVISOR_WAIT_MS, () => superviseLaunched(ctx, examId, token));
+}
+
+async function superviseLaunched(ctx: PracticeContext, examId: string, token: string) {
   if (!isPracticeId(examId)) return { status: "invalid" };
   // 표식 확인과 소비를 기동 잠금 안에서 한 번에 한다
-  const gate = await takeFileLock(join(examDir(ctx.stateDir, examId), "launch.lock"), { waitMs: 3000 });
+  const gate = await takeFileLock(join(examDir(ctx.stateDir, examId), "launch.lock"));
   if (gate === null) return { status: "busy" };
   try {
     const stored = await readLaunch(ctx.stateDir, examId);
@@ -486,9 +496,9 @@ export async function runPracticeSupervise(ctx: PracticeContext, examId: string,
   if (outcome.status === "done" || outcome.status === "cancelled") {
     // 다음 도구는 이 회차가 띄운 작성자가 끝난 것이 확인될 때만 잇는다(확인하지 못하면 그 행은 정리를 기다린다)
     try {
-      if (group !== undefined) await continueGroup(ctx, group, false);
+      if (group !== undefined) await continueGroup(ctx, group, null);
     } finally {
-      await refreshReport().catch(() => undefined);
+      await waitingUpTo(HELD_WAIT_MS, refreshReport).catch(() => undefined);
     }
     return { status: outcome.status, tool: outcome.result.tool };
   }
@@ -558,7 +568,7 @@ export async function runPracticeStatus(ctx: ViewContext, examId: string) {
           ? `${label} · ${position}/${total} · ${ITEM_TEXT[active.key]!.ko} ${working ? "수정 중" : "준비 중"}`
           : `${label} · ${position}/${total} · ${working ? "working on" : "preparing"} ${ITEM_TEXT[active.key]!.en}`;
   // 응시 도구는 Codex가 아닐 때만 싣는다(0.7.0 조회 응답 모양 그대로)
-  return { status: "ok", examId, ...(examinee === "codex" ? {} : { examinee }), phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item) => ({ key: item.key, round: item.round ?? 1, phase: codeText(item.phase), reason: codeText(item.reason) })), text, ...(stopped ? { next: recoveryOf(exam, plan) } : {}) };
+  return { status: "ok", examId, ...(examinee === "codex" ? {} : { examinee }), phase: exam.phase, cancelRequestedAt: exam.cancelRequestedAt, items: items.map((item) => ({ key: item.key, round: item.round ?? 1, phase: codeText(item.phase), reason: codeText(item.reason) })), text, ...(stopped ? { next: await recoveryOf(ctx, exam, plan) } : {}) };
 }
 
 export async function runPracticeCancel(ctx: PracticeContext, examId: string) {
@@ -580,7 +590,7 @@ export async function runPracticeResult(ctx: ViewContext, examId: string) {
   const { exam, plan } = seen;
   const now = ctx.nowMs();
   // 감독자가 끊긴 회차는 저절로 끝나지 않으므로 이어 가거나 취소하는 명령을 함께 낸다
-  const recovery = async () => ((await supervisorStopped(ctx, exam)) === null ? {} : { next: recoveryOf(exam, plan) });
+  const recovery = async () => ((await supervisorStopped(ctx, exam)) === null ? {} : { next: await recoveryOf(ctx, exam, plan) });
   const result = settled(await readResult(ctx.stateDir, examId));
   const expiry = result === null ? null : expiryOf(result.finishedAt);
   // 성적을 쓴 직후 끊긴 회차는 끝나지 않은 것이라, 성적의 기한이 지났으면 성적만 보이지 않고 없는 시험이라고 하지 않는다
@@ -674,25 +684,60 @@ async function changeGroupRow(ctx: PracticeContext, groupId: string, row: GroupR
 }
 
 /** 같은 접수의 다른 도구 회차가 띄운 작성자가 모두 끝났는지. 진행 중인 회차는 보지 않는다(그때는 다른 회차가 진행 중이라 시작하지 않는다) */
-async function earlierWriters(ctx: PracticeContext, group: PracticeGroup, row: GroupRow, index: PracticeIndex): Promise<"settled" | "children_unverified" | "running"> {
-  let children = false;
+async function earlierWriters(ctx: PracticeContext, group: PracticeGroup, row: GroupRow, index: PracticeIndex): Promise<WritersState> {
+  const states: WritersState[] = [];
   for (const other of group.rows) {
     if (other.tool === row.tool) continue;
     const exam = index.exams.find(entry => entry.planId === other.planId);
-    // 그 도구가 시작한 회차가 보관 기한으로 지워졌거나 지금 읽지 못하면 종료 증거가 없다
-    if (exam === undefined && (other.examId !== null || examUnread(index, other.planId) !== null)) return "running";
-    if (exam === undefined || ACTIVE_EXAM_PHASES.includes(exam.phase)) continue;
-    const state = await writersState(ctx.stateDir, exam.examId);
-    if (state === "running") return "running";
-    if (state === "children_unverified") children = true;
+    const code = exam === undefined ? examUnread(index, other.planId, other.examId) : null;
+    // 그 도구가 시작한 회차를 지금 읽지 못하면 다시 보고, 깨졌거나 보관 기한으로 지워졌으면 종료를 알 기록이 없다
+    if (code !== null && code !== DAMAGED) states.push("running");
+    else if (exam === undefined && (code !== null || other.examId !== null)) states.push("unknown");
+    if (exam !== undefined && !ACTIVE_EXAM_PHASES.includes(exam.phase)) states.push(await writersState(ctx.stateDir, exam.examId));
   }
-  return children ? "children_unverified" : "settled";
+  return WRITER_STATES.find((state) => states.includes(state)) ?? "settled";
 }
 
-/** 행의 계획: 정책을 확인한 계획이 없으면 처음 계획이다. 둘 다 없거나 보관 기한이 지났으면 null이다 */
+/** 앞 도구 때문에 기다리는 행에 적는 까닭 */
+const WRITER_REASONS: Record<Exclude<WritersState, "settled">, string> = { running: "earlier_writer_running", unknown: "earlier_writer_unknown", children_unverified: "writer_exit_unconfirmed" };
+
+/** 행의 계획(정책을 확인했으면 그때 확정한 것). 없거나 깨졌거나 보관 기한이 지났으면 null이고, 그 행은 이어 갈 수 없다 */
 async function rowPlan(ctx: StoreContext, row: GroupRow): Promise<PlanRecord | null> {
-  const plan = settled(await readPlan(ctx.stateDir, row.planId)) ?? settled(await readPlan(ctx.stateDir, row.initialPlanId));
+  const plan = settled(await readPlan(ctx.stateDir, row.planId));
   return plan !== null && planLive(ctx, plan) ? plan : null;
+}
+
+/** 이 PC의 지금 설정 때문에 이어 갈 수 없는 까닭 */
+type SettingsProblem = { status: "unsupported"; reason: LocalReason } | { status: "stale"; reason: null };
+
+/** 이 PC의 지금 설정 때문에 거절된 응답인가. 설정을 되돌리면 이어지므로 접수 행에 적지 않는다. 화면이 볼 때마다 다시 본다(settingsProblems) */
+const bySettings = (result: { status: string; reason?: string | null }): boolean =>
+  result.status === "stale" || (result.status === "unsupported" && (LOCAL_REASONS as readonly (string | null | undefined)[]).includes(result.reason));
+
+/**
+ * 접수에서 사용자가 이어 갈 수 있는 행(시작하지 않았거나 멈춘 것)의 계획을 지금 설정으로 다시 보아, 이어 갈 수 없는 계획의 번호마다 그 까닭을 준다.
+ * 실행 파일을 통째로 해시해 도구마다 0.5초쯤 걸리므로 2교시 잠금을 잡기 전에 부른다. 이 PC의 환경을 받지 않았거나(정리) 기록을 읽지 못한 행에는 까닭이 없다
+ */
+async function settingsProblems(ctx: ViewContext, id: string): Promise<ReadonlyMap<string, SettingsProblem>> {
+  const problems = new Map<string, SettingsProblem>();
+  const { environment, lang } = ctx;
+  if (environment === undefined) return problems;
+  const look = async (row: GroupRow, index: PracticeIndex): Promise<void> => {
+    const exam = index.exams.find(entry => entry.planId === row.planId);
+    if (exam === undefined ? FINAL_ROW_STATUSES.includes(row.status) : (await supervisorStopped(ctx, exam)) === null) return;
+    const plan = await rowPlan(ctx, row);
+    if (plan === null) return;
+    const now = await currentFor({ environment, lang }, plan);
+    if (now.blocked !== null) problems.set(row.planId, { status: "unsupported", reason: now.blocked });
+    else if (now.fingerprint !== plan.fingerprint) problems.set(row.planId, { status: "stale", reason: null });
+  };
+  const exam = isPracticeId(id) ? await loadExam(ctx.stateDir, id) : null;
+  const groupId = exam === null ? id : (await loadPlan(ctx.stateDir, exam.planId))?.conditions.groupId ?? id;
+  const group = isGroupId(groupId) ? await loadGroup(ctx.stateDir, groupId) : null;
+  if (group === null) return problems;
+  const index = await readPracticeIndex(ctx.stateDir);
+  await Promise.all(group.rows.map(row => look(row, index).catch(() => undefined)));
+  return problems;
 }
 
 /** 다른 기록을 읽지 못해 이 행을 어떻게 할지 지금 알 수 없다. 행의 상태는 그대로 두고 까닭만 적어, 같은 명령을 다시 부르면 이어지게 한다 */
@@ -702,11 +747,14 @@ const UNKNOWN_FOR_NOW: Partial<GroupRow> = { reason: "state_unknown" };
  * 접수의 도구마다 정책 확인이나 시작 동의를 받는다. 같은 접수의 동의 절차는 한 번에 하나만 돌아 확인창이 겹치지 않는다.
  * 비용 상한이나 재시험 기회 때문에 시작할 수 없는 행에는 확인창을 띄우지 않는다.
  * 한 행에서 오류가 나도 그 행에만 적고 다른 행은 이어 간다. 시작 단계에서는 앞 도구의 종료를 기다리던 행을 다시 확인하고, 동의를 받은 행을 차례로 시작한다.
- * acceptLeftovers는 사용자가 앞 도구가 띄운 다른 프로그램이 남았을 수 있음을 알고도 고른 도구(filter)를 이어 가겠다고 한 시작이다. 그 도구의 행에만 쓴다
+ * filter는 사용자가 고른 도구다. 다른 도구의 행은 묻지도 띄우지도 않고, 접수에 없는 도구면 아무것도 하지 않는다.
+ * acceptLeftovers는 사용자가 앞 도구의 응시 프로그램이나 그것이 띄운 다른 프로그램이 남았을 수 있음을 알고도 고른 도구(filter)를 이어 가겠다고 한 시작이다. 그 도구의 행에만 쓴다
  */
 async function consentGroup(ctx: PracticeContext, groupId: string, stage: "policy" | "start", confirm: boolean, filter: PracticeTool | null, acceptLeftovers = false) {
   if (!confirm) return { status: "confirm_required" };
-  if ((await loadGroup(ctx.stateDir, groupId)) === null) return { status: "missing" };
+  const chosen = await loadGroup(ctx.stateDir, groupId);
+  if (chosen === null) return { status: "missing" };
+  if (filter !== null && !chosen.rows.some(row => row.tool === filter)) return { status: "missing_tool" };
   const gate = await takeFileLock(join(groupDir(ctx.stateDir, groupId), "consent.lock"), { waitMs: 0 });
   if (gate === null) return { status: "busy", groupId };
   try {
@@ -717,13 +765,15 @@ async function consentGroup(ctx: PracticeContext, groupId: string, stage: "polic
       try {
         if (row.examId !== null || ["cancelled", "unsupported", "queued", "waiting_for_cleanup"].includes(row.status)) continue;
         const plan = await rowPlan(ctx, row);
-        const problem = plan === null ? null : await startProblem(ctx, plan);
+        if (plan === null) continue;
+        const problem = await startProblem(ctx, plan);
         if (problem !== null) {
           await changeGroupRow(ctx, groupId, row, { status: problem, reason: null });
           continue;
         }
-        const policyChecked = plan?.conditions.policy.status === "checked";
-        const change = (result: { status: string; reason?: string | null }): Partial<GroupRow> => (result.status === "broken" ? UNKNOWN_FOR_NOW : { status: result.status, reason: result.reason ?? null });
+        const policyChecked = plan.conditions.policy.status === "checked";
+        const change = (result: { status: string; reason?: string | null }): Partial<GroupRow> =>
+          result.status === "broken" ? UNKNOWN_FOR_NOW : bySettings(result) ? { reason: null } : { status: result.status, reason: result.reason ?? null };
         if (stage === "policy" && !policyChecked) {
           const result = await runPracticePolicy(ctx, { planId: row.initialPlanId, groupId, confirm });
           if (result.status === "checked" && "planId" in result && typeof result.planId === "string") {
@@ -740,40 +790,50 @@ async function consentGroup(ctx: PracticeContext, groupId: string, stage: "polic
         await changeGroupRow(ctx, groupId, row, error instanceof RecordUnread ? UNKNOWN_FOR_NOW : { status: "error", reason: safeCode(error) }).catch(() => undefined);
       }
     }
-    if (stage === "start") await continueGroup(ctx, groupId, true, acceptLeftovers ? filter : null);
+    if (stage === "start") await continueGroup(ctx, groupId, { tool: filter, acceptLeftovers });
   } finally {
     await gate.release();
   }
   return writeGroupReport(ctx, groupId, false);
 }
 
+/** 사람이 부른 접수 시작에서 고른 것. tool은 고른 도구(없으면 접수의 도구 모두)이고, acceptLeftovers는 앞 도구의 프로그램이 남았을 수 있음을 받아들인 것이다 */
+interface ManualStart {
+  tool: PracticeTool | null;
+  acceptLeftovers: boolean;
+}
+
 /**
- * 동의를 받아 둔 행을 차례로 시작한다. 감독자도 부르므로 확인창을 띄우지 않는다(저장된 승인이 지금 조건과 맞지 않으면 그 행은 동의를 다시 받는다).
- * 새 예약 직전에 같은 접수의 앞 회차가 띄운 작성자가 끝났는지 다시 본다. 직접 띄운 프로그램이 끝난 증거가 없으면 기다리고, 그 프로그램이 띄운 바깥 자식만 확인하지 못했으면
- * 그 사유를 적고 기다린다. 바깥 자식의 불확실성은 사용자가 받아들인다고 밝힌 사람의 시작만, 그때 고른 도구(acceptFor)의 행에서만 넘는다(저장해 둔 표시로 넘지 않아, 앞 응답을 받지 못한 재시도가 넘지 않는다).
+ * 동의를 받아 둔 행을 차례로 시작한다. 감독자도 부르므로(by가 null) 확인창을 띄우지 않는다(저장된 승인이 지금 조건과 맞지 않으면 그 행은 동의를 다시 받는다).
+ * 사람이 도구를 골랐으면 그 도구의 행만 시작하거나 잇는다(고르지 않은 도구가 사용량을 쓰지 않게). 이미 시작한 회차가 있는 행을 먼저 본다. 뒤에 있는 도구를 먼저 시작했다 멈췄을 때 앞 행이 그 회차를 기다리느라 잇지 못하는 일이 없다.
+ * 새 예약 직전에 같은 접수의 앞 회차가 띄운 작성자가 끝났는지 다시 본다. 직접 띄운 프로그램이 살아 있으면 끝날 때까지 기다린다. 그 프로그램이 끝났는지 알 기록이 없거나 그것이 띄운 바깥 자식만 확인하지 못했으면
+ * 그 사유를 적고 기다린다. 이 불확실성은 사용자가 받아들인다고 밝힌 사람의 시작만, 그때 고른 도구의 행에서만 넘는다(저장해 둔 표시로 넘지 않아, 앞 응답을 받지 못한 재시도가 넘지 않는다).
  * 다른 회차가 진행 중이거나 상태를 알 수 없으면 사유만 적고 멈춘다(다른 회차의 번호를 이 행에 넣지 않는다). 그 회차가 끝난 뒤 start --group을 다시 부르면 잇는다.
- * 예약을 만들기 전에 난 오류는 그 행에만 적고 다음 행을 잇는다. 이미 시작한 회차를 잇지 못하면(설정이 바뀌거나 깨진 것 따위) 시작한 행으로 두고 까닭만 적는다. 그래야 까닭이 풀린 뒤 다시 잇거나 취소할 수 있다
+ * 예약을 만들기 전에 난 오류는 그 행에만 적고 다음 행을 잇는다. 이미 시작한 회차를 잇지 못하면 시작한 행으로 두고 까닭만 적는다. 그래야 까닭이 풀린 뒤 다시 잇거나 취소할 수 있다.
+ * 지금 설정 때문에 잇지 못한 것은 적지 않는다(bySettings). 받은 승인이 그대로라 설정을 되돌리면 창 없이 이어진다
  */
-async function continueGroup(ctx: PracticeContext, groupId: string, manual: boolean, acceptFor: PracticeTool | null = null): Promise<void> {
+async function continueGroup(ctx: PracticeContext, groupId: string, by: ManualStart | null): Promise<void> {
   const current = await loadGroup(ctx.stateDir, groupId);
   if (current === null) return;
   const index = await readPracticeIndex(ctx.stateDir);
-  for (const row of current.rows) {
-    const exam = index.exams.find(entry => entry.planId === row.planId);
-    if (!["queued", "started", "launch_failed"].includes(row.status) && !(manual && row.status === "waiting_for_cleanup")) continue;
+  const examOf = (row: GroupRow) => index.exams.find(entry => entry.planId === row.planId);
+  const begun = (row: GroupRow): number => (ACTIVE_EXAM_PHASES.includes(examOf(row)?.phase ?? "done") ? 1 : 0);
+  for (const row of [...current.rows].sort((a, b) => begun(b) - begun(a))) {
+    const exam = examOf(row);
+    if (!["queued", "started", "launch_failed"].includes(row.status) && !(by !== null && row.status === "waiting_for_cleanup")) continue;
     if (exam && !ACTIVE_EXAM_PHASES.includes(exam.phase)) {
       await changeGroupRow(ctx, groupId, row, { status: exam.phase, examId: exam.examId, reason: exam.reason });
       continue;
     }
+    if (by !== null && by.tool !== null && by.tool !== row.tool) continue;
     if (exam === undefined) {
-      if (examUnread(index, row.planId) !== null) {
+      if (examUnread(index, row.planId, row.examId) !== null) {
         await changeGroupRow(ctx, groupId, row, UNKNOWN_FOR_NOW);
         return;
       }
       const writers = await earlierWriters(ctx, current, row, index);
-      const accepted = writers === "settled" || (manual && acceptFor === row.tool && writers === "children_unverified");
-      if (!accepted) {
-        await changeGroupRow(ctx, groupId, row, { status: "waiting_for_cleanup", reason: writers === "running" ? "earlier_writer_running" : "writer_exit_unconfirmed" });
+      if (writers !== "settled" && (writers === "running" || by?.acceptLeftovers !== true)) {
+        await changeGroupRow(ctx, groupId, row, { status: "waiting_for_cleanup", reason: WRITER_REASONS[writers] });
         return;
       }
     }
@@ -801,7 +861,8 @@ async function continueGroup(ctx: PracticeContext, groupId: string, manual: bool
       return;
     }
     const reason = "reason" in result ? result.reason ?? null : null;
-    await changeGroupRow(ctx, groupId, row, exam === undefined ? { status: result.status, reason } : { status: "started", examId: exam.examId, reason: reason ?? result.status });
+    const refused = bySettings(result) ? null : exam === undefined ? reason : reason ?? result.status;
+    await changeGroupRow(ctx, groupId, row, exam === undefined ? { status: bySettings(result) ? "queued" : result.status, reason: refused } : { status: "started", examId: exam.examId, reason: refused });
   }
 }
 
@@ -822,7 +883,7 @@ async function cancelGroup(ctx: PracticeContext, groupId: string, tool: Practice
   try {
     const index = await readPracticeIndex(ctx.stateDir);
     const examOf = (row: GroupRow) => index.exams.find(exam => exam.planId === row.planId);
-    const unknown = (row: GroupRow): boolean => examOf(row) === undefined && examUnread(index, row.planId) !== null;
+    const unknown = (row: GroupRow): boolean => examOf(row) === undefined && examUnread(index, row.planId, row.examId) !== null;
     // 이미 끝났거나 채점에 들어간 회차(완료·미측정·채점 중)의 행은 그대로 둔다(직접 취소와 같은 경계). 취소로 끝난 회차의 행은 취소로 맞춘다
     const finished = (row: GroupRow): boolean => {
       const phase = examOf(row)?.phase;
@@ -855,6 +916,7 @@ async function cancelGroup(ctx: PracticeContext, groupId: string, tool: Practice
  * 다른 쪽이 오래 쓰고 있어 차례를 받지 못하면 화면은 만들되 쓰지 않는다(조회·취소 응답은 원장에서 바로 나오고, 쓰던 쪽이 끝나면 다음 갱신이 다시 그린다)
  */
 export async function writeGroupReport(ctx: ViewContext, groupId: string, open: boolean) {
+  const settings = await settingsProblems(ctx, groupId);
   const order = await takeReportLock(ctx.stateDir);
   let result;
   try {
@@ -862,7 +924,7 @@ export async function writeGroupReport(ctx: ViewContext, groupId: string, open: 
     if (lock === null) return { status: "locked", reportPath: null };
     let built;
     try {
-      built = await buildPracticeReport(ctx, groupId);
+      built = await buildPracticeReport(ctx, groupId, settings);
     } finally {
       await lock.release();
     }
@@ -875,17 +937,17 @@ export async function writeGroupReport(ctx: ViewContext, groupId: string, open: 
   return { ...result, opened, ...(open && !opened ? { notice: "report_unopened" } : {}) };
 }
 
-/** 같은 계획으로는 다시 불러도 이어 갈 수 없는 상태. 비용 상한은 계획에 들어 있고, 재시험 기회는 원시험마다 한 번이며, 만료된 원시험은 되살아나지 않는다 */
-const FINAL_ROW_STATUSES = ["cancelled", "unsupported", "stale", "superseded", "cost_cap_unenforceable", "cost_cap_unknown", "retest_already_used", "retest_source_not_done", "retest_source_expired", "retest_source_missing_result"];
+/** 같은 계획으로는 다시 불러도 이어 갈 수 없는 행의 상태. unsupported는 계획할 때부터이거나 정책 조회가 낸 것이다. 비용 상한은 계획에 들어 있고, 재시험 기회는 원시험마다 한 번이며, 만료된 원시험은 되살아나지 않는다 */
+const FINAL_ROW_STATUSES = ["cancelled", "unsupported", "superseded", "cost_cap_unenforceable", "cost_cap_unknown", "retest_already_used", "retest_source_not_done", "retest_source_expired", "retest_source_missing_result"];
 
 /**
  * 접수 행을 이어 갈 명령. 취소·미지원이거나 새 계획이 필요한 행은 없다.
- * 앞 도구가 띄운 다른 프로그램만 확인하지 못해 기다리는 행은 다시 확인해도 풀리지 않으므로, 사용자가 그래도 이어 가겠다고 할 때 쓰는 명령을 보인다
+ * 앞 도구가 끝났는지 알 기록이 없거나 그것이 띄운 다른 프로그램만 확인하지 못해 기다리는 행은 다시 확인해도 풀리지 않으므로, 사용자가 그래도 이어 가겠다고 할 때 쓰는 명령을 보인다
  */
 function nextFor(groupId: string, row: GroupRow, policyChecked: boolean): string | null {
   if (FINAL_ROW_STATUSES.includes(row.status)) return null;
   const command = `practice ${policyChecked ? "start" : "policy"} --group ${groupId} --tool ${row.tool} --confirm`;
-  return policyChecked && row.status === "waiting_for_cleanup" && row.reason === "writer_exit_unconfirmed" ? `${command} --accept-leftovers` : command;
+  return policyChecked && row.status === "waiting_for_cleanup" && UNSETTLED_REASONS.includes(row.reason ?? "") ? `${command} --accept-leftovers` : command;
 }
 
 /** 다른 회차나 잠금 때문에 잠깐 있었던 까닭. 멈춘 회차를 이어 가지 못하는 까닭으로는 보이지 않는다 */
@@ -893,9 +955,9 @@ const PASSING_REASONS = ["other_exam_running", "state_unknown", "storage_busy"];
 
 /**
  * 성적표의 행과 화면을 만든다(쓰지는 않는다). 회차는 그 행의 계획에서 나온 것만 잇는다. 보일 것이 없으면 null이다.
- * 기록을 지금 읽지 못한 행은 점수나 진행을 짐작하지 않고 읽지 못했다고만 한다. 명령은 부르면 되는 것만 보인다
+ * 기록을 지금 읽지 못한 행은 점수나 진행을 짐작하지 않고 읽지 못했다고만 한다. 명령은 부르면 되는 것만 보인다. settings는 지금 설정 때문에 이어 갈 수 없는 계획이다
  */
-async function buildPracticeReport(ctx: ViewContext, id: string) {
+async function buildPracticeReport(ctx: ViewContext, id: string, settings: ReadonlyMap<string, SettingsProblem> = new Map()) {
   const alone = isPracticeId(id) ? await seeExam(ctx, id) : null;
   // 계획이 없는 단독 회차는 어느 도구의 것인지 몰라 화면을 만들지 않는다
   if (alone !== null && alone.state !== "ok") return null;
@@ -906,11 +968,12 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
   const index = await readPracticeIndex(ctx.stateDir);
   const rows: GroupRow[] = group?.rows ?? [{ tool: alone!.tool, initialPlanId: alone!.exam.planId, planId: alone!.exam.planId, examId: alone!.exam.examId, status: alone!.exam.phase, reason: alone!.exam.reason }];
   const summaries = await Promise.all(rows.map(async (row): Promise<PracticeReportRow> => {
+    const held = settings.get(row.planId);
     const blank: PracticeReportRow = { tool: row.tool, examId: null, phase: "missing", reason: null, items: [], total: null, measured: null, of: null, expiry: null, usage: null, usageItems: null, progress: null, exitUnconfirmed: 0, next: null };
     try {
       // 행에 적힌 회차는 그 행의 계획에서 나온 것일 때만 쓴다. 아니면 계획으로 찾는다
       const own = index.exams.find(entry => entry.examId === row.examId && entry.planId === row.planId) ?? index.exams.find(entry => entry.planId === row.planId);
-      const unread = own === undefined && group !== null ? examUnread(index, row.planId) : null;
+      const unread = own === undefined && group !== null ? examUnread(index, row.planId, row.examId) : null;
       if (unread !== null) throw new RecordUnread(unread);
       const seen = group === null ? alone : own === undefined ? null : await seeExam(ctx, own.examId);
       if (seen === null) {
@@ -918,15 +981,18 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
         const plan = ended ? null : await rowPlan(ctx, row);
         // 회차가 있었는데(행에 번호가 있거나 끝난 상태) 보관 기한이 지나 지워졌거나, 시작하지 않은 계획이 없거나 만든 지 90일이 지났으면 기록 없음이다. 옛 행 상태나 다시 시작 명령으로 되살리지 않는다
         if (row.examId !== null || ["done", "unmeasured"].includes(row.status) || (!ended && plan === null)) return blank;
+        // 번호를 붙인 직후 끊기고 그 연결의 내용까지 깨진 계획으로는 다시 불러도 시작되지 않는다. 띄운 것이 없으므로 취소로 닫을 수 있다
+        if (!ended && index.unread.links.has(row.planId)) return { ...blank, phase: "broken", next: `practice cancel ${groupId} --tool ${row.tool}` };
         const problem = plan === null ? null : await startProblem(ctx, plan).catch((error: unknown) => {
           if (error instanceof RecordUnread) return "state_unknown" as const;
           throw error;
         });
         // 다시 불러도 시작할 수 없는 행은 명령 대신 그 까닭을 보인다
         if (problem !== null && problem !== "state_unknown") return { ...blank, phase: problem };
+        if (held !== undefined) return { ...blank, phase: held.status, reason: held.reason };
         // 기다리는 회차가 멈춰 있으면 사용자가 그 번호로 상태를 보고 잇거나 취소해야 이 행도 풀린다. 같은 접수의 앞 도구를 기다리면 번호가 없고, 그 회차가 끝났으면 기다린다고 하지 않는다
         const waits = row.reason === "other_exam_running";
-        const waitingFor = waits ? activeExamId(index, groupId) : null;
+        const waitingFor = waits ? await activeExamId(ctx.stateDir, index, groupId) : null;
         const free = waits && ![...index.exams, ...index.reserved].some(entry => ACTIVE_EXAM_PHASES.includes(entry.phase));
         const reason = problem ?? (free ? null : reportReason(row.reason));
         return { ...blank, phase: reportCode(row.status), reason, next: nextFor(groupId, row, plan?.conditions.policy.status === "checked"), ...(waitingFor === null ? {} : { waitingFor }) };
@@ -942,11 +1008,11 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
       const phase = result.status === "expired" ? "expired" : result.status === "missing" ? "missing" : active && exam.cancelRequestedAt !== null ? "cancelling" : exam.phase;
       // 띄우기 전에 닫은 예약처럼 문항도 성적도 없는 취소는 성적이 사라진 것이 아니다
       const cancelledEmpty = result.status === "missing_result" && exam.phase === "cancelled" && items.length === 0;
-      // 감독자가 끊긴 회차는 진행 중으로만 보이지 않게 멈췄다고 하고 이어 가는 명령을 보인다. 취소를 적었거나 조건이 바뀌어 이을 수 없으면 취소 명령이다
+      // 감독자가 끊긴 회차는 진행 중으로만 보이지 않게 멈췄다고 하고 이어 가는 명령을 보인다. 취소를 적었거나 지금 설정으로 이을 수 없으면 취소 명령이다
       const stopped = await supervisorStopped(ctx, exam);
-      const recovery = recoveryOf(exam, seen.plan);
-      // 시작한 행에 적힌 까닭은 앞서 이으려다 막힌 까닭(바뀌거나 깨진 설정 따위)이다
-      const refused = row.status === "started" && row.reason !== null && !PASSING_REASONS.includes(row.reason) ? row.reason : null;
+      const recovery = stopped === null ? null : await recoveryOf(ctx, exam, seen.plan);
+      // 시작한 행에 적힌 까닭은 앞서 이으려다 막힌 까닭이다
+      const refused = held !== undefined ? held.reason ?? held.status : row.status === "started" && row.reason !== null && !PASSING_REASONS.includes(row.reason) ? row.reason : null;
       const reason = active ? (stopped === null ? null : refused ?? stopped)
         : cancelledEmpty ? "user_cancelled" : result.status === "missing_result" || result.status === "missing" ? "missing_result" : result.status === "unmeasured" && "reason" in result ? result.reason ?? null : exam.reason;
       const summaryExpiry = result.status === "expired" && "summary" in result && result.summary !== undefined ? expiryOf(result.summary.finishedAt) : null;
@@ -975,7 +1041,7 @@ async function buildPracticeReport(ctx: ViewContext, id: string) {
         // 진행 중인 문항의 응시 프로그램은 아직 도는 것이 정상이라 끝난 회차만 센다
         exitUnconfirmed: active ? 0 : items.filter(writerMayRemain).length,
         // 진행 중인 회차는 감독자가 잇는다. 감독자를 띄우지 못했거나 끊긴 행만 명령을 보인다
-        next: stopped === null ? null : ((row.reason === "stale" || row.status === "cancelled" ? undefined : recovery.resume) ?? recovery.cancel),
+        next: recovery === null ? null : ((held !== undefined || row.status === "cancelled" ? undefined : recovery.resume) ?? recovery.cancel),
       };
     } catch {
       return { ...blank, phase: "record_unreadable" };
@@ -1028,7 +1094,8 @@ const laterUnread = (index: PracticeIndex, at: string): boolean => [...index.unr
 /**
  * 1교시 결과 화면에 붙일 2교시 성적표. 보관 기한(90일) 안의 가장 최근 접수나 단독 회차(만든 시각, 같으면 번호 차례)를 저장된 사실로 다시 그린다.
  * save면 상태 폴더의 성적표를 다시 쓰고 결과 폴더에서 가는 상대 경로를 준다. 아니면 쓰지 않고 HTML만 준다(저장 없는 점검이 임시 출력 옆에 둔다). 없으면 null이다.
- * 어느 것이 가장 최근인지 지금 알 수 없으면(목록·접수·더 나중 회차를 읽지 못함) 옛 성적표를 잇지 않는다(null이나 RecordUnread)
+ * 어느 것이 가장 최근인지 지금 알 수 없으면(목록·접수·더 나중 회차를 읽지 못함) 옛 성적표를 잇지 않는다(null이나 RecordUnread).
+ * environment를 받으면 접수의 명령을 지금 설정으로 정한다(조회 명령과 같다)
  */
 export async function practiceLink(ctx: ViewContext, save: boolean): Promise<{ href: string | null; html: string } | null> {
   const index = await readPracticeIndex(ctx.stateDir);
@@ -1036,7 +1103,8 @@ export async function practiceLink(ctx: ViewContext, save: boolean): Promise<{ h
   if (index.listError !== null || unread.size > 0) return null;
   const now = ctx.nowMs();
   const fresh = (createdAt: string): boolean => now < Date.parse(createdAt) + SUMMARY_KEEP_MS;
-  const groupOf = (planId: string): string | undefined => index.plans.find(plan => plan.planId === planId)?.conditions.groupId;
+  // 접수 기록을 잃은 회차는 회차 번호로만 볼 수 있어 단독 회차처럼 다룬다
+  const groupOf = (planId: string): string | undefined => groups.find(group => group.groupId === index.plans.find(plan => plan.planId === planId)?.conditions.groupId)?.groupId;
   // 회차의 요약은 끝난 뒤(끝나지 않았으면 만든 뒤) 90일까지 있다
   const live = (exam: ExamRecord): boolean => fresh(exam.finishedAt ?? exam.createdAt);
   const candidates = [
@@ -1045,9 +1113,10 @@ export async function practiceLink(ctx: ViewContext, save: boolean): Promise<{ h
     ...index.exams.filter(exam => groupOf(exam.planId) === undefined && live(exam)).map(exam => ({ id: exam.examId, at: exam.createdAt })),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : -1));
   if (candidates.length === 0) return null;
+  const settings = await settingsProblems(ctx, candidates[0]!.id);
   const first = async () => {
     for (const candidate of candidates) {
-      const built = await buildPracticeReport(ctx, candidate.id);
+      const built = await buildPracticeReport(ctx, candidate.id, settings);
       if (built !== null) return laterUnread(index, candidate.at) ? null : built;
     }
     return null;

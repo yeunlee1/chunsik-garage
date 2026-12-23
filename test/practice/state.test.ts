@@ -7,9 +7,12 @@ import { stateDir } from "../../src/state/folder.ts";
 import { newState, saveState } from "../../src/state/state.ts";
 import {
   approvePlan,
+  cancelPlanExamLocked,
   cancelReservation,
   createPlan,
+  DAMAGED,
   examDir,
+  examUnread,
   findReservation,
   loadExam,
   loadItems,
@@ -202,6 +205,74 @@ describe("시작", () => {
     expect(await loadPlan(dir, "../plans/x")).toBeNull();
     expect(await loadExam(dir, "a/../../b")).toBeNull();
     expect(existsSync(dir)).toBe(false);
+  });
+});
+
+describe("시작 연결을 잃은 회차", () => {
+  const at = new Date(T0 + 1000).toISOString();
+  const cancel = (planId: string, known: string | null = null) => cancelPlanExamLocked(dir, planId, at, async () => true, known);
+  const startOther = async () => {
+    const other = await approvedPlan({ lang: "en" });
+    return startExam(dir, { planId: other.planId, fingerprint: other.fingerprint }, clock());
+  };
+  const finish = (examId: string) => updateExam(dir, examId, (exam) => ({ ...exam, phase: "done", finishedAt: at }));
+  /** 시작한 뒤 연결을 지우거나 깨뜨린다 */
+  const lost = async (how: "missing" | "damaged") => {
+    const plan = await approvedPlan();
+    const request = { planId: plan.planId, fingerprint: plan.fingerprint };
+    const started = await startExam(dir, request, clock());
+    if (started.status !== "started") throw new Error(started.status);
+    const link = startLinkPath(dir, plan.planId);
+    await (how === "missing" ? rm(link) : writeFile(link, "{"));
+    return { examId: started.examId, planId: plan.planId, request };
+  };
+
+  it.each(["missing", "damaged"] as const)("같은 계획은 이미 시작한 그 회차이고 끝난 뒤에도 다시 시작하지 않는다. 다른 계획은 그 회차가 진행 중일 때만 기다린다(%s)", async (how) => {
+    const { examId, planId, request } = await lost(how);
+    const again = { status: "started", examId, created: false };
+    expect(await startExam(dir, request, clock(1))).toEqual(again);
+    expect(await startOther()).toEqual({ status: "busy", examId });
+    // 회차 기록에서 찾은 번호를 넘기면 그 회차를 취소한다
+    expect(await cancel(planId, examId)).toEqual({ state: "requested", examId });
+    await finish(examId);
+    expect(await startExam(dir, request, clock(2))).toEqual(again);
+    expect(examUnread(await readPracticeIndex(dir), planId)).toBeNull();
+    expect(await startOther()).toMatchObject({ status: "started", created: true });
+    expect(await readdir(join(practiceDir(dir), "exams"))).toHaveLength(2);
+  });
+
+  it("연결이 깨지고 회차도 없으면 띄운 것이 없어 다른 계획을 막지 않고, 취소할 회차가 없다고 한다", async () => {
+    const { examId, planId, request } = await lost("damaged");
+    await rm(examDir(dir, examId), { recursive: true });
+    // 번호를 알 수 없으므로 그 계획으로는 새 번호도 붙이지 않는다
+    expect(await startExam(dir, request, clock(1))).toEqual({ status: "broken", examId: null });
+    expect(examUnread(await readPracticeIndex(dir), planId)).toBeNull();
+    expect(await cancel(planId)).toEqual({ state: "none", examId: null });
+    expect(await startOther()).toMatchObject({ status: "started", created: true });
+  });
+
+  it("깨진 연결의 회차일 수 있는 기록을 읽지 못하면 없는 회차로 다루지 않고, 다른 계획의 회차면 상관하지 않는다", async () => {
+    const other = await startOther();
+    if (other.status !== "started") throw new Error(other.status);
+    await finish(other.examId);
+    const { examId, planId, request } = await lost("damaged");
+    const codeOfPlan = async () => examUnread(await readPracticeIndex(dir), planId);
+    const record = (id: string) => join(examDir(dir, id), "exam.json");
+    const release = await seal(record(examId));
+    expect(await codeOfPlan()).toBe("EISDIR");
+    expect(await startExam(dir, request, clock(1))).toEqual({ status: "broken", examId });
+    await release();
+    const releaseOther = await seal(record(other.examId));
+    expect(await codeOfPlan()).toBeNull();
+    await releaseOther();
+    await writeFile(record(examId), "{");
+    expect(await codeOfPlan()).toBe(DAMAGED);
+    // 연결 자체를 지금 읽지 못하면 번호를 짐작하지 않는다
+    await writeFile(record(other.examId), "{");
+    const releaseLink = await seal(startLinkPath(dir, planId));
+    expect(await codeOfPlan()).toBe("EISDIR");
+    expect(await cancel(planId)).toEqual({ state: "broken", examId: null });
+    await releaseLink();
   });
 });
 

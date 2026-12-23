@@ -646,9 +646,17 @@ export async function readPracticeIndex(stateDir: string): Promise<PracticeIndex
   return index;
 }
 
-/** 이 계획의 회차가 있는지 알 수 없으면 그 까닭(목록이나 연결, 그 연결이 가리키는 회차를 읽지 못한 코드)이고, 알 수 있으면 null이다. null이 아니면 회차가 없는 것으로 다루지 않는다 */
-export function examUnread(index: PracticeIndex, planId: string): string | null {
-  return index.listError ?? index.unread.links.get(planId) ?? index.unread.exams.get(index.links.get(planId) ?? "") ?? null;
+/**
+ * 이 계획의 회차가 있는지 알 수 없으면 그 까닭(목록이나 연결, 그 회차를 읽지 못한 코드)이고, 알 수 있으면 null이다. null이 아니면 회차가 없는 것으로 다루지 않는다.
+ * known은 접수의 행에 적힌 회차 번호다. 연결을 잃었어도 그 회차를 본다. 연결의 내용이 깨져 번호를 모르면, 어느 연결도 가리키지 않는 읽지 못한 회차가 이 계획의 것일 수 있다
+ */
+export function examUnread(index: PracticeIndex, planId: string, known: string | null = null): string | null {
+  const link = index.unread.links.get(planId) ?? null;
+  if (index.listError !== null || (link !== null && link !== DAMAGED)) return index.listError ?? link;
+  const code = index.unread.exams.get(index.links.get(planId) ?? known ?? "") ?? null;
+  if (link === null || code !== null) return code;
+  const linked = new Set(index.links.values());
+  return [...index.unread.exams].find(([examId]) => !linked.has(examId))?.[1] ?? null;
 }
 
 /**
@@ -696,10 +704,12 @@ const readLink = (stateDir: string, planId: string): Promise<RecordRead<StartLin
   });
 
 /**
- * 진행 중인 회차를 모은다. 활성 단계의 시험 기록과, 연결만 게시되고 시험 기록이 아직 없는 예약(번호를 붙인 직후 끊긴 것)을 진행 중으로 센다.
+ * 회차 기록을 모두 읽고(exams) 진행 중인 회차를 모은다. 활성 단계의 시험 기록과, 연결만 게시되고 시험 기록이 아직 없는 예약(번호를 붙인 직후 끊긴 것)을 진행 중으로 센다.
  * 계획이 없거나 깨진 연결은 시작할 수 없고 한 번 돈 회차의 연결은 정리가 도중에 막혀 남은 것이라 세지 않는다. 시험 기록이 깨졌거나 모양이 어긋나 활성 여부를 알 수 없는 회차가 있으면 unknown에 담는다.
+ * 읽지 못한 연결은 그 계획의 회차 기록이 있으면 그것으로 안다. 내용이 깨진 연결에 회차 기록이 없으면 띄운 것이 없다(문항은 회차 기록을 쓴 뒤에 띄운다)
  */
-async function scanActive(stateDir: string): Promise<{ active: { examId: string; planId: string }[]; unknown: string[] }> {
+async function scanActive(stateDir: string): Promise<{ exams: ExamRecord[]; active: { examId: string; planId: string }[]; unknown: string[] }> {
+  const exams: ExamRecord[] = [];
   const active: { examId: string; planId: string }[] = [];
   const unknown: string[] = [];
   const seen = new Set<string>();
@@ -711,18 +721,23 @@ async function scanActive(stateDir: string): Promise<{ active: { examId: string;
     const read = await readExam(stateDir, id);
     if (read.status === "missing") continue;
     seen.add(id);
-    if (read.status === "broken") unknown.push(id);
-    else if (ACTIVE_EXAM_PHASES.includes(read.value.phase)) active.push({ examId: id, planId: read.value.planId });
+    if (read.status === "broken") {
+      unknown.push(id);
+      continue;
+    }
+    exams.push(read.value);
+    if (ACTIVE_EXAM_PHASES.includes(read.value.phase)) active.push({ examId: id, planId: read.value.planId });
   }
   for (const planId of typeof linkIds === "string" ? [] : linkIds) {
     const read = await readLink(stateDir, planId);
     if (read.status === "missing" || (read.status === "ok" && seen.has(read.value.examId))) continue;
+    if (read.status === "broken" && (read.code === DAMAGED || exams.some((exam) => exam.planId === planId))) continue;
     const plan = await readPlan(stateDir, planId);
     if (plan.status === "missing" || (plan.status === "broken" && plan.code === DAMAGED)) continue;
     if (read.status === "broken") unknown.push(`link:${planId}`);
     else if ((await readExam(stateDir, read.value.examId)).status === "missing" && !(await wasRun(stateDir, read.value.examId))) active.push({ examId: read.value.examId, planId });
   }
-  return { active, unknown };
+  return { exams, active, unknown };
 }
 
 export type StartOutcome =
@@ -741,7 +756,7 @@ export interface StartRequest {
 }
 
 /**
- * 확정한 계획으로 시험 번호를 받는다. 같은 계획은 언제 불러도 같은 번호를 돌려준다(created=false).
+ * 확정한 계획으로 시험 번호를 받는다. 같은 계획은 언제 불러도 같은 번호를 돌려준다(created=false). 시작 연결을 잃었거나 그 내용이 깨졌어도 회차 기록에 그 계획의 것이 있으면 그 번호다(받은 승인 하나로 두 번 응시하지 않는다).
  * 잠금 안에서 계획·승인·지문을 다시 확인하고, 다른 계획의 진행 중인 회차(연결만 남은 예약 포함)나 상태를 알 수 없는 회차가 있으면 새 예약을 하지 않는다.
  * 연결을 배타 게시한 뒤 시험 기록(예약)을 쓴다. 연결만 남고 시험 기록이 없으면 그 번호로 예약 하나를 만든다.
  * 이미 있는 시험 기록은 그 계획·지문의 것일 때만 돌려주고, 깨진 기록은 덮어쓰지 않는다.
@@ -761,7 +776,7 @@ export async function startExam(stateDir: string, request: StartRequest, clock: 
       if (request.verify !== undefined && (await request.verify()) !== plan.fingerprint) return { status: "consent_required" };
 
       const linked = await readLink(stateDir, plan.planId);
-      if (linked.status === "broken") return { status: "broken", examId: null };
+      if (linked.status === "broken" && linked.code !== DAMAGED) return { status: "broken", examId: null };
       if (linked.status === "ok") {
         const { examId, fingerprint } = linked.value;
         if (fingerprint !== plan.fingerprint) return { status: "broken", examId };
@@ -784,8 +799,11 @@ export async function startExam(stateDir: string, request: StartRequest, clock: 
       }
 
       const scan = await scanActive(stateDir);
+      const own = scan.exams.findLast((exam) => exam.planId === plan.planId);
+      if (own !== undefined) return own.planFingerprint === plan.fingerprint ? { status: "started", examId: own.examId, created: false } : { status: "broken", examId: own.examId };
       if (scan.unknown.length > 0) return { status: "broken", examId: isPracticeId(scan.unknown[0]) ? scan.unknown[0] : null };
-      const other = scan.active.find((entry) => entry.planId !== plan.planId);
+      if (linked.status === "broken") return { status: "broken", examId: null };
+      const other = scan.active.at(0);
       if (other !== undefined) return { status: "busy", examId: other.examId };
       await mkdir(startsDir(stateDir), { recursive: true });
       let examId = "";
@@ -820,14 +838,14 @@ export type PlanCancel =
 /**
  * 2교시 잠금을 쥔 쪽에서 부른다(held로 잠금이 아직 자기 것인지 쓰기 직전에 본다). 이 계획의 회차에 취소를 적는다.
  * 끝나지 않은 회차는 취소 시각을 적어 감독자가 처리하게 하고(requested), 연결만 게시되고 시험 기록이 없는 예약(띄우기 전에 끊긴 것)은
- * 취소된 회차로 닫아(closed) 다른 계획의 시작을 막지 않게 한다. 회차가 없으면 none, 이미 끝났으면 finished, 연결·기록이 깨졌거나 지금 읽지 못하면 broken이다.
- * known은 회차 기록에서 찾은 이 계획의 회차 번호다. 연결이 깨졌거나 읽히지 않아도 그 회차를 취소한다
+ * 취소된 회차로 닫아(closed) 다른 계획의 시작을 막지 않게 한다. 회차가 없으면 none, 이미 끝났으면 finished, 회차 기록이 깨졌거나 연결이나 회차 기록을 지금 읽지 못하면 broken이다.
+ * known은 회차 기록이나 접수의 행에서 찾은 이 계획의 회차 번호다. 연결이 없거나 깨졌거나 읽히지 않아도 그 회차를 취소한다.
+ * 번호를 모르는데 연결이 없거나 깨졌으면 시작한 회차가 없는 것이다(다른 회차 기록을 읽지 못해 알 수 없는 경우는 부르는 쪽이 examUnread로 먼저 가른다)
  */
 export async function cancelPlanExamLocked(stateDir: string, planId: string, at: string, held: () => Promise<boolean>, known: string | null = null): Promise<PlanCancel> {
   const linked = await readLink(stateDir, planId);
-  if (linked.status === "missing") return { state: "none", examId: null };
   const examId = linked.status === "ok" ? linked.value.examId : known;
-  if (examId === null) return { state: "broken", examId };
+  if (examId === null) return { state: linked.status === "broken" && linked.code !== DAMAGED ? "broken" : "none", examId };
   const existing = await readExam(stateDir, examId);
   if (existing.status === "broken") return { state: "broken", examId };
   if (existing.status === "ok") {
@@ -841,8 +859,8 @@ export async function cancelPlanExamLocked(stateDir: string, planId: string, at:
     }
     return { state: "requested", examId };
   }
-  // 정리가 회차를 지우고 막혀 남은 연결이면 취소할 회차가 없다
-  if (await wasRun(stateDir, examId)) return { state: "none", examId: null };
+  // 정리가 회차를 지우고 막혀 남은 연결이면 취소할 회차가 없다. 연결을 잃은 회차의 기록도 없으면 마찬가지다
+  if (linked.status !== "ok" || (await wasRun(stateDir, examId))) return { state: "none", examId: null };
   const plan = await readPlan(stateDir, planId);
   if (plan.status !== "ok") return { state: "broken", examId };
   if (!(await held())) throw Object.assign(new Error("practice lock lost"), { code: "ELOCKLOST" });

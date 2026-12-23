@@ -348,7 +348,8 @@ describe("지우다 막힌 시험의 계획과 조회", () => {
         expect([which, (await run()).failed.length]).toEqual([which, 1]);
         const plan = await loadPlan(dir, planId);
         expect([which, plan !== null]).toEqual([which, which === "plan"]);
-        // 계획이 남았으면 그 회차도 남아 있어, 같은 계획은 새 회차를 만들지 않고 끝난 그 회차를 가리킨다
+        // 계획이 남았으면 시작 연결과 그 회차도 남아 있어, 같은 계획은 새 회차를 만들지 않고 끝난 그 회차를 가리킨다
+        if (plan !== null) expect(existsSync(startLinkPath(dir, planId))).toBe(true);
         if (plan !== null) expect(await startExam(dir, { planId, fingerprint: plan.fingerprint }, { nowMs: F + 90 * DAY })).toEqual({ status: "started", examId, created: false });
         held = [];
         expect([which, (await run()).failed]).toEqual([which, []]);
@@ -398,6 +399,11 @@ describe("지금 읽지 못한 기록", () => {
     sealed = [];
     expect((await clean(dir, "clean", T + 91 * DAY)).failed).toEqual([]);
     expect(await rowOf(groupId, T + 91 * DAY)).toMatchObject({ phase: "reserved", reason: "supervisor_stopped" });
+    // 시작 연결까지 잃었으면 접수의 행에 적힌 번호로 안다
+    sealed = [join(examId, "exam.json")];
+    await fsp.rm(startLinkPath(dir, planId));
+    expect((await clean(dir, "clean", T + 91 * DAY)).failed).toEqual([{ name: `practice/${examId}`, code: "EBUSY" }]);
+    expect(existsSync(join(groupDir(dir, groupId), "group.json"))).toBe(true);
   }, 20_000);
 
   it("남은 문항 폴더의 표식이나 문항 기록을 읽지 못하면 그 자리를 적은 문항 기록을 남기고 알려, 다음 정리가 폴더를 마저 지운다", async () => {

@@ -39,6 +39,16 @@ describe("성적표 상태·사유 코드", () => {
     expect(html).toContain("확인할 수 없는 상태입니다.");
     expect(html).toContain("Codex 샌드박스가 읽기 전용이라 문제 폴더에 쓸 수 없습니다. 관리 정책이 무인 승인(never)을 허용하지 않습니다.");
   });
+
+  it.each([
+    ["ko", "stale", "조건이 바뀌었습니다.", "되돌리면 이어 갈 수 있고, 아니면 새 계획이 필요합니다."],
+    ["en", "stale", "Conditions changed.", "Change them back to continue, or create a new plan."],
+    ["ko", "custom_endpoint", "Anthropic에 직접 연결하는 Claude Code만 지원합니다.", "접속 주소나 제공자를 바꾸는 설정이 있습니다."],
+    ["ko", "config_unparsable", "설정 파일을 해석할 수 없습니다.", null],
+  ] as const)("상태 문구가 두 문장이면 첫 문장만 큰 글자로 두고 나머지는 그 아래에 작게 둔다(%s %s)", (lang, phase, head, rest) => {
+    const html = practiceReportHtml({ id: "fixture", asOf: "2026-12-05T00:00:00.000Z", lang, rows: [row(phase, null)] });
+    expect(html).toContain(`<div class="metric state">${head}</div>${rest === null ? "</template>" : `<p>${rest}</p>`}`);
+  });
 });
 
 describe("열어 둔 성적표", () => {

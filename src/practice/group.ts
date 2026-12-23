@@ -35,11 +35,11 @@ export const newGroupId = (nowMs: number): string => "g-" + newPracticeId({ nowM
  * 끝나지 않은 시험을 보거나 취소할 때 쓰는 번호(접수에 속하면 접수 번호). 없으면 null이다.
  * waiting을 주면 그 접수의 행이 기다리는 다른 회차를 찾는다. 이때는 번호를 붙인 직후 끊긴 예약도 새 시작을 막으므로 함께 본다
  */
-export function activeExamId(index: PracticeIndex, waiting: string | null = null): string | null {
+export async function activeExamId(stateDir: string, index: PracticeIndex, waiting: string | null = null): Promise<string | null> {
   for (const exam of waiting === null ? index.exams : [...index.exams, ...index.reserved]) {
     if (!ACTIVE_EXAM_PHASES.includes(exam.phase)) continue;
     const groupId = index.plans.find((plan) => plan.planId === exam.planId)?.conditions.groupId;
-    if (waiting === null || groupId !== waiting) return isGroupId(groupId) ? groupId : exam.examId;
+    if (waiting === null || groupId !== waiting) return isGroupId(groupId) && !(await groupLost(stateDir, groupId)) ? groupId : exam.examId;
   }
   return null;
 }
@@ -55,6 +55,12 @@ const readGroup = (stateDir: string, id: string): Promise<RecordRead<PracticeGro
 
 /** 접수를 읽는다. 없거나 깨졌으면 null이고, 지금 읽지 못하면 RecordUnread를 낸다 */
 export const loadGroup = async (stateDir: string, id: string): Promise<PracticeGroup | null> => (isGroupId(id) ? settled(await readGroup(stateDir, id)) : null);
+
+/** 접수 기록이 없거나 내용이 깨졌는가. 그 접수의 명령은 모두 missing이므로 회차 번호로 보고 취소하게 한다. 지금 읽지 못하는 것뿐이면 거짓이다 */
+export async function groupLost(stateDir: string, id: string): Promise<boolean> {
+  const read = await readGroup(stateDir, id);
+  return read.status === "missing" || (read.status === "broken" && read.code === DAMAGED);
+}
 
 export async function createGroup(stateDir: string, group: PracticeGroup): Promise<void> {
   if (!isGroupId(group.groupId)) throw new Error("invalid group");

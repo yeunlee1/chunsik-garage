@@ -1,6 +1,6 @@
 // 2교시 보관 기한(완료+30일 자세한 성적, +90일 요약)의 직전·정각, 진행 중 회차 보호, 링크 대상 보존, 일반·전체 정리, 전체 정리와 새 시작의 배타, 만료 뒤 조회를 합성 시계·임시 홈으로 시험한다
 import { existsSync } from "node:fs";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clean } from "../../src/commands/clean.ts";
@@ -224,5 +224,17 @@ describe("정리 명령", () => {
     expect((await cleanAllPractice(dir)).status).toBe("locked");
     await held!.release();
     expect(existsSync(examDir(dir, examId))).toBe(true);
+  });
+
+  it("전체 정리는 버려진 잠금을 치우다 꺼진 쪽의 표시도 지우고, 지금 치우는 쪽의 표시는 둔다", async () => {
+    await exam("done");
+    const breaker = (name: string, pid: number) => writeFile(join(practiceDir(dir), `${name}.break`), JSON.stringify({ pid, token: "t".repeat(32), at: FINISHED }));
+    await breaker("lock", 999_999_996);
+    await breaker("report.lock", process.pid);
+    expect((await cleanAllPractice(dir)).status).toBe("removed");
+    expect(await readdir(practiceDir(dir))).toEqual(["report.lock.break"]);
+    await breaker("report.lock", 999_999_996);
+    expect((await cleanAllPractice(dir)).status).toBe("removed");
+    expect(await readdir(practiceDir(dir))).toEqual([]);
   });
 });

@@ -685,11 +685,15 @@ export function expectedLoad(runs: number): { sessions: number; solveMs: number;
   return { sessions: 3 * runs, solveMs: BUDGETS.toolSolveMs * runs, totalMs: BUDGETS.toolTotalMs * runs, usage: "unmeasured" };
 }
 
-/** 지원 여부: Windows·codex.exe·설정을 읽을 수 있을 때만 이 시범의 대상이다 */
 /** Windows 11의 첫 빌드. 그보다 낮거나 알 수 없으면 시범 범위(Windows 11) 밖이다 */
 const WINDOWS_11_BUILD = 22000;
 
-export function unsupportedReason(facts: LocalFacts, platform: NodeJS.Platform, tool: PracticeTool = "codex"): string | null {
+/** 이 PC의 파일만 보고 정하는 미지원 사유. 설정을 되돌리면 풀린다(정책 조회가 내는 사유와 겹치지 않는다) */
+export const LOCAL_REASONS = ["os_not_supported_yet", "windows_version_not_supported", "codex_not_found", "claude_not_found", "config_unparsable", "config_unreadable", "custom_endpoint"] as const;
+export type LocalReason = (typeof LOCAL_REASONS)[number];
+
+/** 지원 여부: Windows·codex.exe·설정을 읽을 수 있을 때만 이 시범의 대상이다 */
+export function unsupportedReason(facts: LocalFacts, platform: NodeJS.Platform, tool: PracticeTool = "codex"): LocalReason | null {
   if (platform !== "win32") return "os_not_supported_yet";
   const build = /\b10\.0\.(\d+)\b/.exec(facts.os);
   if (build === null || Number(build[1]) < WINDOWS_11_BUILD) return "windows_version_not_supported";

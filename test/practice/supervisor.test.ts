@@ -167,6 +167,9 @@ function fakeClaude(examId: string, log: FakeLog, usage: Record<string, number>,
   };
 }
 
+const CLAUDE: Partial<PlanConditions> = { tool: "claude-code", executable: { path: "C:/tools/claude.exe", version: "2.1.336", fingerprint: "a".repeat(64), shellArgs: [] } };
+const CLAUDE_USAGE = { input_tokens: 1, cache_creation_input_tokens: 5, cache_read_input_tokens: 20, output_tokens: 3 };
+
 /** 빠른 가짜 채점: 준비·채점 횟수만 센다 */
 function fakeGrader(counts: { prepare: number; grade: number }): SupervisorDeps["grader"] {
   return {
@@ -266,10 +269,10 @@ describe("감독자", () => {
   }
 
   it("옛 개발 버전이 새 입력만 센 Claude 문항을 이어 간 회차는 그 문항의 사용량을 모름으로 두고 합계에 넣지 않는다", async () => {
-    const { examId, fingerprint } = await startedExam({ tool: "claude-code", executable: { path: "C:/tools/claude.exe", version: "2.1.336", fingerprint: "a".repeat(64), shellArgs: [] } });
+    const { examId, fingerprint } = await startedExam(CLAUDE);
     const log: FakeLog = { calls: [] };
     const counts = { prepare: 0, grade: 0 };
-    const usage = { input_tokens: 1, cache_creation_input_tokens: 5, cache_read_input_tokens: 20, output_tokens: 3 };
+    const usage = CLAUDE_USAGE;
     const crashAt = (at: CrashPoint) => {
       if (at === "before_result") throw new Error("crash");
     };
@@ -349,10 +352,10 @@ describe("감독자", () => {
     await expect(supervise("frozen")).rejects.toThrow("crash");
     expect(await superviseUnread(record(join("items", "ledger.json")))).toEqual({ status: "storage_error" });
     expect(await phases()).toEqual([["ledger", "frozen"]]);
-    // 출처 등록부: 띄웠다고 짐작하지 않는다. 띄운 흔적을 본 뒤 등록하다 막혀도 같다
+    // 출처 등록부: 띄웠다고 짐작하지 않는다. 띄운 흔적을 본 뒤 등록하다 막혀도 같다(문항 기록만 등록된 채 멈추고, 띄운 적이 없으니 다음에 띄운다)
     const origins = join(practiceDir(dir), "origins", `${examId}.json`);
     for (const readable of [0, 1]) expect(await superviseUnread(origins, readable)).toEqual({ status: "storage_error" });
-    expect([await phases(), log.calls.length]).toEqual([[["ledger", "frozen"]], 1]);
+    expect([await phases(), log.calls.length]).toEqual([[["ledger", "frozen"], ["queue", "registered"]], 1]);
     // 저장된 성적: 없는 것으로 보고 다시 채점하지 않는다
     await expect(supervise("before_finish")).rejects.toThrow("crash");
     expect([log.calls.length, counts.grade]).toEqual([3, 3]);
@@ -489,6 +492,59 @@ describe("감독자", () => {
     expect((await readdir(tmp)).length).toBe(1);
     expect((await prunePractice(dir, Date.parse("2027-01-02T09:00:00Z"), { tmpRoot: tmp })).failed).toEqual([]);
     expect(await readdir(tmp)).toEqual([]);
+  }, 30_000);
+
+  it("Claude 시험은 세션 번호를 미리 등록하지만, 띄우기 전에 어디서 끊겨도 다시 부르면 그 문항을 한 번 띄우고 나머지도 잇는다", async () => {
+    let cut = 0;
+    for (let reached = true; reached; cut++) {
+      const { examId, fingerprint } = await startedExam(CLAUDE);
+      const log: FakeLog = { calls: [] };
+      const run = fakeClaude(examId, log, CLAUDE_USAGE, { publicRequest: false });
+      const grader = fakeGrader({ prepare: 0, grade: 0 });
+      let left = cut;
+      let launching = false;
+      reached = false;
+      // 기록 하나가 제자리에 놓이기 직전마다 끊는다. 기동 시각을 적으려던 때까지가 띄우기 전이다
+      disk.fault = (name, path) => {
+        if (name !== "rename" || log.calls.length > 0 || launching || left-- > 0) return;
+        reached = true;
+        throw new Error(`crash ${path}`);
+      };
+      const crashAt = (at: CrashPoint) => { if (at === "launching") launching = true; };
+      const first = await superviseExam(deps(examId, fingerprint, { run, grader, crashAt })).catch((error: Error) => error.message.slice(0, 5));
+      disk.fault = null;
+      if (reached) expect([cut, first, log.calls.length]).toEqual([cut, "crash", 0]);
+      const outcome = reached ? await superviseExam(deps(examId, fingerprint, { run, grader })) : first;
+      expect([cut, typeof outcome === "string" ? outcome : outcome.status]).toEqual([cut, "done"]);
+      expect([cut, log.calls.map((call) => call.key)]).toEqual([cut, ["ledger", "queue", "settle"]]);
+      expect((await loadItems(dir, examId)).map((item) => [cut, item.key, item.phase, item.reason])).toEqual(["ledger", "queue", "settle"].map((key) => [cut, key, "graded", null]));
+      expect(await readdir(tmp)).toEqual([]);
+    }
+    // 회차 상태 → 문항 등록 → 출처 등록 → 기동 시각이 차례로 놓인다
+    expect(cut).toBeGreaterThan(4);
+  }, 60_000);
+
+  it("띄운 뒤 끊겼거나 기록을 잃은 Claude 문항은 미리 등록한 세션 번호가 있어도 다시 보내지 않는다", async () => {
+    for (const [point, lost, reason] of [["launching", false, "interrupted"], ["launching", true, "record_missing"], ["frozen", true, "record_missing"]] as const) {
+      const { examId, fingerprint } = await startedExam(CLAUDE);
+      const log: FakeLog = { calls: [] };
+      const run = fakeClaude(examId, log, CLAUDE_USAGE, { publicRequest: false });
+      const crashAt = (at: CrashPoint) => { if (at === point) throw new Error("crash"); };
+      await expect(superviseExam(deps(examId, fingerprint, { run, crashAt, grader: fakeGrader({ prepare: 0, grade: 0 }) }))).rejects.toThrow("crash");
+      const sent = log.calls.length;
+      if (lost) {
+        // 문항 기록과 고정 묶음, 영수증 장부를 함께 잃어 남은 흔적은 출처뿐이다
+        const { readdir, rm } = await import("node:fs/promises");
+        const names = (await readdir(examDir(dir, examId))).filter((name) => name === "frozen" || name.startsWith("receipts-"));
+        for (const name of [join("items", "ledger.json"), ...names]) await rm(join(examDir(dir, examId), name), { recursive: true });
+        const file = join(practiceDir(dir), "origins", `${examId}.json`);
+        const origin = JSON.parse(await readFile(file, "utf8")) as { entries: { endedAt: string | null }[] };
+        await writeFile(file, JSON.stringify({ ...origin, entries: origin.entries.map((entry) => ({ ...entry, endedAt: null })) }));
+      }
+      expect((await superviseExam(deps(examId, fingerprint, { run, grader: fakeGrader({ prepare: 0, grade: 0 }) }))).status).toBe("done");
+      expect([point, log.calls.length]).toEqual([point, sent]);
+      expect((await loadItems(dir, examId)).map((item) => [item.phase, item.reason])).toEqual([["unknown", reason], ["unmeasured", "writer_remains"], ["unmeasured", "writer_remains"]]);
+    }
   }, 30_000);
 
   it("띄운 뒤 끊긴 문항의 작성자가 끝났는지 모르면(프로세스 번호 없음) 폴더를 두고 다음 문항을 멈춘다", async () => {

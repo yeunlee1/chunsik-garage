@@ -15,8 +15,8 @@ export interface DoctorReport {
   codex: { home: string; sessionsFound: boolean; recordFiles: number; compressedOnly: number; unreadable: number };
   /** 기록 파일은 주 세션과 하위 에이전트 세션의 파일이다(macOS 샌드박스의 <홈>/.cache/.gemini 것도 든다). 같은 이름의 .jsonl로 옮겨 적은 옛 .json은 세지 않는다 */
   gemini: { home: string; tmpFound: boolean; sessionFiles: number; unreadable: number };
-  /** 넣은 웹 채팅 내보내기 파일이나 폴더(0.5.0). 목록이 깨졌으면 list가 broken이다. 열지 않고 있는지와 파일의 크기만 본다 */
-  web: { list: "missing" | "ok" | "broken"; exports: { tool: string; path: string; exists: boolean; bytes: number | null }[] };
+  /** 넣은 웹 채팅 내보내기 파일이나 폴더(0.5.0). 목록이 깨졌으면 list가 broken, 지금 읽지 못했으면 unread다. 열지 않고 있는지와 파일의 크기만 본다 */
+  web: { list: "missing" | "ok" | "broken" | "unread"; exports: { tool: string; path: string; exists: boolean; bytes: number | null }[] };
   state: { dir: string; writable: boolean };
 }
 
@@ -74,7 +74,7 @@ export async function doctor(input: {
       unreadable: records.unreadableDirs.length + records.files.filter((file) => file.size === null).length,
     },
     gemini: { home: gemini, tmpFound: geminiList.tmpFound, sessionFiles: geminiList.files.length, unreadable: geminiList.unreadableDirs.length + geminiList.unreadableFiles.length },
-    web: { list: web.status, exports },
+    web: { list: web.status === "broken" && web.unread !== undefined ? "unread" : web.status, exports },
     state: { dir: input.stateDir, writable: await canWrite(input.stateDir) },
   };
 }

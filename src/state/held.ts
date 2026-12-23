@@ -32,6 +32,25 @@ export async function whenFree<T>(act: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * 상태 폴더의 기록을 지금 읽거나 쓰지 못해 그만둔다. 없거나 깨진 것으로 답하면 멀쩡한 기록을 덮거나 없다고 하게 된다.
+ * code는 파일 오류의 코드다. 명령줄에는 state-busy로 나간다(src/cli.ts)
+ */
+export class StateBusy extends Error {
+  constructor(readonly code: string) {
+    super(`a file in the state folder could not be read or written now (${code}); nothing was changed`);
+  }
+}
+
+/** act 안에서 상태 폴더의 파일이 한도가 지나도 막혀 있으면 StateBusy를 낸다 */
+export async function orBusy<T>(act: () => Promise<T>): Promise<T> {
+  try {
+    return await act();
+  } catch (error) {
+    throw isHeldError(error) ? new StateBusy((error as NodeJS.ErrnoException).code!) : error;
+  }
+}
+
 const patient = <K extends keyof typeof fs>(name: K): (typeof fs)[K] =>
   ((...args: unknown[]) => whenFree(() => (fs[name] as (...given: unknown[]) => Promise<unknown>)(...args))) as unknown as (typeof fs)[K];
 
@@ -49,3 +68,15 @@ export const rmdir = patient("rmdir");
 export const stat = patient("stat");
 export const unlink = patient("unlink");
 export const writeFile = patient("writeFile");
+
+/** 기록 파일의 글. 없으면 null이고, 있는데 지금 읽지 못하면 StateBusy를 낸다 */
+export async function readText(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+    // 위 폴더 자리에 파일이 있으면(ENOTDIR) 그 안에 기록이 있을 수 없다
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw new StateBusy(code);
+  }
+}

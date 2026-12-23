@@ -64,6 +64,18 @@ describe("runImportAdd", () => {
     ]);
   });
 
+  it("두 서비스를 동시에 넣어도 둘 다 남고, 동시에 빼도 둘 다 빠진다", async () => {
+    const gptPath = await put("chatgpt.json", JSON.stringify([gpt("a")]));
+    const claudePath = await put("conversations.json", JSON.stringify([claude("c")]));
+    await Promise.all([runImportAdd(gptPath, options()), runImportAdd(claudePath, options())]);
+    expect((await readWebExports(state)).entries.map((entry) => [entry.tool, entry.path])).toEqual([
+      ["web-chatgpt", gptPath],
+      ["web-claude", claudePath],
+    ]);
+    await Promise.all([runImportRemove("chatgpt", options()), runImportRemove("claude", options())]);
+    expect((await readWebExports(state)).entries).toEqual([]);
+  });
+
   it("압축을 푼 폴더도 넣는다(짝 검토 3 필수 1)", async () => {
     const folder = join(home, "extracted");
     await mkdir(folder, { recursive: true });

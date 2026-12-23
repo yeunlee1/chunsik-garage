@@ -1,0 +1,58 @@
+// 상태 폴더 바로 아래의 기록(state.json, web-exports.json)을 읽고 고쳐 쓰는 차례. 동시에 부른 두 명령이 서로의 설정을 옛 내용으로 덮지 않게 한다
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { open, orBusy, stat, StateBusy, unlink, waitLimit } from "./held.ts";
+
+/** 차례 표시. 고쳐 쓰는 동안만 있다 */
+export const TURN_FILE = "state.lock";
+/** 고쳐 쓰는 데는 몇 초면 되므로, 이보다 오래된 표시는 쓰다 꺼진 명령이 남긴 것이다 */
+const STALE_MS = 30_000;
+
+/** 차례 표시를 배타로 만든다. 다른 명령의 것이 있으면 거짓이다 */
+async function claim(path: string): Promise<boolean> {
+  try {
+    await (await open(path, "wx")).close();
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const at = await stat(path).then(({ mtimeMs }) => mtimeMs, () => Date.now());
+  if (Date.now() - at > STALE_MS) await unlink(path).catch(() => undefined);
+  return false;
+}
+
+const inTurn = <T>(stateDir: string, act: () => Promise<T>): Promise<T> =>
+  orBusy(async () => {
+    const path = join(stateDir, TURN_FILE);
+    // 앞 명령도 막힌 파일을 읽을 때와 바꿔칠 때 한 번씩 기다린다
+    const until = Date.now() + 3 * waitLimit();
+    await mkdir(stateDir, { recursive: true });
+    while (!(await claim(path))) {
+      if (Date.now() >= until) throw new StateBusy("ELOCKED");
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    try {
+      return await act();
+    } finally {
+      await unlink(path).catch(() => undefined);
+    }
+  });
+
+/** 고쳐 쓸 기록 하나. change가 null을 돌려주면 고칠 것이 없는 것이다 */
+export interface Rewrite<Now, Next> {
+  read(): Promise<Now>;
+  change(now: Now): Next | null;
+  write(next: Next): Promise<void>;
+}
+
+/** 기록을 읽어 고쳐 쓴다. 차례가 온 뒤 다시 읽은 것(now)과 쓴 것(next)을 돌려준다. 고칠 것이 없으면 폴더도 차례 표시도 만들지 않는다 */
+export async function rewrite<Now, Next>(stateDir: string, record: Rewrite<Now, Next>): Promise<{ now: Now; next: Next | null }> {
+  const seen = await record.read();
+  if (record.change(seen) === null) return { now: seen, next: null };
+  return inTurn(stateDir, async () => {
+    const now = await record.read();
+    const next = record.change(now);
+    if (next !== null) await record.write(next);
+    return { now, next };
+  });
+}

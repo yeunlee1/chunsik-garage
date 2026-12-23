@@ -1,4 +1,4 @@
-// 실행 기록의 알림 아홉 종류의 문장. 오류 코드와 정해진 낱말만 넣고 경로는 넣지 않는다(순수 함수, 설계 12.3, 20.2)
+// 실행 기록의 알림 열 종류의 문장. 오류 코드와 정해진 낱말만 넣고 경로는 넣지 않는다(순수 함수, 설계 12.3, 20.2)
 import type { Lang, Texts } from "../core/copy/lang.ts";
 import { fill } from "../core/copy/format.ts";
 import type { RunNotice } from "./checkup.ts";
@@ -8,6 +8,18 @@ const STEP: Record<"result" | "state" | "history", Texts<string>> = {
   result: { en: "the result file", ko: "평가 결과 파일을" },
   state: { en: "the state file", ko: "상태 파일을" },
   history: { en: "the score history", ko: "점수 이력을" },
+};
+
+/** 지금 읽지 못해 빼고 점검한 것 */
+const UNREAD: Record<"state" | "web_exports", Texts<string>> = {
+  state: {
+    en: "Could not read the state file ({code}), so this checkup went without the record of watched installs and the items kept as you chose. Check again in a moment.",
+    ko: "상태 파일을 읽지 못해({code}) 설치를 지켜본 기록과 그대로 두기로 한 항목 없이 점검했습니다. 잠시 뒤 다시 점검하세요.",
+  },
+  web_exports: {
+    en: "Could not read the list of added web chat exports ({code}), so web chats were left out. Check again in a moment.",
+    ko: "넣은 웹 채팅 내보내기의 목록을 읽지 못해({code}) 웹 채팅을 빼고 셌습니다. 잠시 뒤 다시 점검하세요.",
+  },
 };
 
 /** 점검 때 정리하는 것 */
@@ -23,7 +35,7 @@ const FOLDER: Record<"state" | "reports" | "cache", Texts<string>> = {
   cache: { en: "cache", ko: "캐시" },
 };
 
-const LINES: Texts<Record<RunNotice["kind"], string>> = {
+const LINES: Texts<Record<Exclude<RunNotice["kind"], "read_failed">, string>> = {
   en: {
     save_failed: "Could not write {step} to the state folder ({code}), so the rest was not saved.",
     prune_failed: "Could not clean up {what} ({code}). Saving itself finished.",
@@ -49,7 +61,7 @@ const LINES: Texts<Record<RunNotice["kind"], string>> = {
 };
 
 /** 실행 알림의 종류(문장 표의 차례). 스킬 본문이 종류마다 어떻게 전할지 적었는지 시험이 본다 */
-export const RUN_NOTICE_KINDS = Object.keys(LINES.en) as RunNotice["kind"][];
+export const RUN_NOTICE_KINDS: readonly RunNotice["kind"][] = [...(Object.keys(LINES.en) as (keyof typeof LINES.en)[]), "read_failed"];
 
 export function runNoticeText(notice: RunNotice, lang: Lang): string {
   const lines = LINES[lang];
@@ -64,6 +76,8 @@ export function runNoticeText(notice: RunNotice, lang: Lang): string {
       return lines.not_saved;
     case "practice_unknown":
       return lines.practice_unknown;
+    case "read_failed":
+      return fill(UNREAD[notice.what][lang], { code: notice.code });
     case "result_unwritten":
       return fill(lines.result_unwritten, { code: notice.code });
     case "report_failed":

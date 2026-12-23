@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Axis } from "../core/rules.ts";
 import { AXES, type AxisScore, type Overall } from "../core/scoreboard.ts";
-import { appendFile, open, readFile } from "./held.ts";
+import { appendFile, open, readText } from "./held.ts";
 
 export const HISTORY_FILE = "history.jsonl";
 
@@ -55,13 +55,7 @@ export async function appendHistory(stateDir: string, entry: HistoryEntry): Prom
 
 /** 이력의 줄 수(빈 줄은 세지 않는다). 파일이 없으면 0이다. 결과 화면의 회차다(설계 13.1) */
 export async function historyCount(stateDir: string): Promise<number> {
-  let text;
-  try {
-    text = await readFile(join(stateDir, HISTORY_FILE), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
-    throw error;
-  }
+  const text = (await readText(join(stateDir, HISTORY_FILE))) ?? "";
   return text.split("\n").filter((line) => line.trim() !== "").length;
 }
 
@@ -72,14 +66,9 @@ export interface HistoryPoint {
   rulesVersion: string;
 }
 
-/** 최근 점검의 시각, AQ, 규칙 버전(오래된 것부터, 많아야 limit개). 깨진 줄은 건너뛰고, 파일이 없거나 읽지 못하면 빈 목록이다(결과 화면의 점검 이력 그래프, 설계 13.1, 18.1) */
+/** 최근 점검의 시각, AQ, 규칙 버전(오래된 것부터, 많아야 limit개). 깨진 줄은 건너뛰고, 파일이 없으면 빈 목록이다. 지금 읽지 못한 것이면 StateBusy를 낸다(결과 화면의 점검 이력 그래프, 설계 13.1, 18.1) */
 export async function recentAq(stateDir: string, limit = 12): Promise<HistoryPoint[]> {
-  let text: string;
-  try {
-    text = await readFile(join(stateDir, HISTORY_FILE), "utf8");
-  } catch {
-    return [];
-  }
+  const text = (await readText(join(stateDir, HISTORY_FILE))) ?? "";
   const entries: HistoryPoint[] = [];
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;

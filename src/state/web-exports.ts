@@ -3,7 +3,8 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { WebToolId } from "../adapters/web/conversation.ts";
 import { WEB_TOOLS } from "../adapters/web/observation.ts";
-import { readFile, rename } from "./held.ts";
+import { readText, rename, StateBusy } from "./held.ts";
+import { rewrite } from "./turn.ts";
 
 export const WEB_EXPORTS_FILE = "web-exports.json";
 export const WEB_EXPORTS_SCHEMA = 1;
@@ -16,19 +17,20 @@ export interface WebExportEntry {
   addedAt: string;
 }
 
-export type WebExportsLoad = { status: "missing" | "ok"; entries: WebExportEntry[] } | { status: "broken"; entries: [] };
+/** broken의 unread는 내용이 깨진 것이 아니라 지금 읽지 못한 것의 오류 코드다. 멀쩡한 목록일 수 있어 새 목록으로 덮으면 안 된다 */
+export type WebExportsLoad = { status: "missing" | "ok"; entries: WebExportEntry[] } | { status: "broken"; entries: []; unread?: string };
 
 const isTool = (value: unknown): value is WebToolId => (WEB_TOOLS as readonly unknown[]).includes(value);
 
 /** 읽는다. 파일이 없으면 missing, 모양이 어긋나면 broken(점검은 웹 채팅 없이 이어 간다)이다. 같은 도구가 둘이면 broken이다 */
 export async function readWebExports(stateDir: string): Promise<WebExportsLoad> {
-  let text: string;
+  let text: string | null;
   try {
-    text = await readFile(join(stateDir, WEB_EXPORTS_FILE), "utf8");
+    text = await readText(join(stateDir, WEB_EXPORTS_FILE));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "missing", entries: [] };
-    return { status: "broken", entries: [] };
+    return { status: "broken", entries: [], unread: (error as StateBusy).code };
   }
+  if (text === null) return { status: "missing", entries: [] };
   try {
     const value = JSON.parse(text) as { schema?: unknown; exports?: unknown };
     if (value === null || typeof value !== "object" || value.schema !== WEB_EXPORTS_SCHEMA || !Array.isArray(value.exports)) return { status: "broken", entries: [] };
@@ -44,6 +46,18 @@ export async function readWebExports(stateDir: string): Promise<WebExportsLoad> 
   } catch {
     return { status: "broken", entries: [] };
   }
+}
+
+/** 목록으로 답하거나 목록을 고치는 명령이 읽는다. 지금 읽지 못한 것이면 StateBusy를 낸다 */
+export async function openWebExports(stateDir: string): Promise<WebExportsLoad> {
+  const loaded = await readWebExports(stateDir);
+  if (loaded.status === "broken" && loaded.unread !== undefined) throw new StateBusy(loaded.unread);
+  return loaded;
+}
+
+/** 목록을 읽어 고쳐 쓴다. 읽는 것부터 바꿔치기까지 한 명령씩 한다. change가 null을 돌려주면 쓰지 않는다. 고치기 전의 목록을 돌려준다 */
+export async function updateWebExports(stateDir: string, change: (loaded: WebExportsLoad) => readonly WebExportEntry[] | null): Promise<WebExportsLoad> {
+  return (await rewrite(stateDir, { read: () => openWebExports(stateDir), change, write: (entries) => writeWebExports(stateDir, entries) })).now;
 }
 
 /** 쓴다. 비면 파일을 지운다. 임시 파일에 쓰고 이름을 바꾼다 */

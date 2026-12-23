@@ -28,6 +28,7 @@ A program on this PC computes the AQ score. Run it and relay its summary. The pr
 - The shell cannot find `node`, or the program stops with exit code 2 and says Node.js 22 or later is required: tell the user the checkup needs Node.js 22 or later, then stop.
 - The program stops with exit code 1 and prints `{"error": {"code": ..., "message": ...}}`: tell the user the checkup stopped with an error and give `error.code`. Do not retry with other options unless the user asks.
 - After the program fails, your whole reply is one line as Chunsik with the error face `(;_;)`. Do not guess the cause, and do not add anything the program did not print, such as the options you passed, files, or what to do next.
+- For the commands in the sections below, the code `state-busy` means a file the program needs could not be read or saved, because another program was using it or because the command may not write to `~/.chunsik-garage`, for example in a sandbox. Nothing was changed. Say that, and offer to run the same command again in a moment.
 
 ## 3. What to tell the user
 
@@ -78,6 +79,7 @@ Notice line. Find the first kind in this table that is in the notices and do wha
 | `report_failed` | the sentence of `report_failed` |
 | `save_failed` | the sentence of `save_failed` |
 | `practice_unknown` | the sentence of `practice_unknown` |
+| `read_failed` | the sentence of `read_failed` |
 | `result_unwritten` | the sentence of `result_unwritten` |
 | `not_saved` | the sentence of `not_saved`, unless the user asked not to save |
 | `report_unwritten` | none (the report line already says it) |

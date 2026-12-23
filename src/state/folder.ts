@@ -24,6 +24,8 @@ export const STATE_ENTRIES: readonly StateEntrySpec[] = [
   { name: "reports", kind: "dir", removedBy: "clean" },
   { name: "history.jsonl", kind: "file", removedBy: "all" },
   { name: "state.json", kind: "file", removedBy: "all" },
+  // 상태 파일과 웹 채팅 목록을 고치는 차례 표시. 고치는 동안만 있고, 쓰다 꺼지면 남는다
+  { name: "state.lock", kind: "file", removedBy: "all" },
   { name: "notified", kind: "dir", removedBy: "all" },
   { name: "tune", kind: "dir", removedBy: "all" },
   // AQ 배지 그림(0.2.0). 가장 최근 것 하나만 둔다

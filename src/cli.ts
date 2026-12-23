@@ -16,6 +16,7 @@ import { clean } from "./commands/clean.ts";
 import { doctor } from "./commands/doctor.ts";
 import { where } from "./commands/where.ts";
 import { stateDir } from "./state/folder.ts";
+import { StateBusy } from "./state/held.ts";
 import { ID_PATTERN } from "./tune/work.ts";
 import { PROGRAM_VERSION } from "./version.ts";
 
@@ -295,7 +296,7 @@ export async function main(argv: string[], context: CliContext = { env: process.
     code = await run(command, rest, context);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-    printJson({ error: { code: err.code ?? "unexpected", message: err instanceof Error ? err.message : String(error) } });
+    printJson({ error: { code: error instanceof StateBusy ? "state-busy" : (err.code ?? "unexpected"), message: err instanceof Error ? err.message : String(error) } });
     return 1;
   }
   if (code !== null) return code;

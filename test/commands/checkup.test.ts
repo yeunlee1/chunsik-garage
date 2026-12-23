@@ -1,5 +1,5 @@
 // aq checkup의 실행(상태 열기, 입력 모으기, 평가, 결과 조립, 저장 또는 임시 폴더, 실행 기록)을 임시 홈 폴더로 시험한다(설계 7.4, 12.2, 12.3, 18.1, 19.2, 20.1, 20.2)
-import { existsSync, mkdirSync, renameSync, rmdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { appendHistory } from "../../src/state/history.ts";
 import { resultStamp, writeReport, writeResult } from "../../src/state/reports.ts";
 import { loadState, newState, saveState } from "../../src/state/state.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
-import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
+import { linkDir, makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 const NOW = Date.parse("2026-11-12T03:00:00Z");
 const FILE_TIME = Date.parse("2026-11-11T12:00:00Z");
@@ -143,6 +143,47 @@ describe("저장하는 점검", () => {
     expect(outcome.run.notices).toEqual([{ kind: "save_failed", step: "state", code: "EISDIR" }]);
     expect(outcome.result.notices.map((notice) => notice.kind)).not.toContain("state_reset");
     expect(await loadState(stateDir)).toEqual({ status: "ok", state: kept });
+  });
+
+  it("점검이 도는 동안 바꾼 알림과 그대로 두기로 한 항목이 점검의 저장 뒤에도 남는다", async () => {
+    await saveState(stateDir, { ...newState(), notify: { on: true, lang: "ko", names: [] }, ignoredRules: ["S2"] });
+    // 상태를 연 뒤 처음 시계를 볼 때 다른 명령이 저장한 것처럼 바꾼다
+    let changed = false;
+    const clock = {
+      timeZone: "Asia/Seoul",
+      get nowMs() {
+        const path = join(stateDir, "state.json");
+        if (!changed) writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), notify: { on: false, lang: "ko", names: [] }, ignoredRules: ["F1", "E1"] }));
+        changed = true;
+        return NOW;
+      },
+    };
+    expect((await runCheckup(options({ clock }))).run.saved).toBe(true);
+    expect(await loadState(stateDir)).toMatchObject({ status: "ok", state: { lastCheckupAt: "2026-11-12T03:00:00.000Z", notify: { on: false }, ignoredRules: ["E1", "F1"] } });
+    // 그 사이 모두 다시 넣은 것도 되살리지 않는다
+    changed = false;
+    const cleared = {
+      timeZone: "Asia/Seoul",
+      get nowMs() {
+        const path = join(stateDir, "state.json");
+        if (!changed) writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), ignoredRules: undefined }));
+        changed = true;
+        return NOW;
+      },
+    };
+    expect((await runCheckup(options({ clock: cleared }))).run.saved).toBe(true);
+    const after = await loadState(stateDir);
+    expect(after.status === "ok" && after.state.ignoredRules).toBeUndefined();
+  });
+
+  it("넣은 웹 채팅 내보내기의 목록을 지금 읽지 못했으면 깨졌다고 하지 않고, 웹 채팅을 빼고 셌다고 알린다", async () => {
+    const path = join(stateDir, "web-exports.json");
+    await put(path, JSON.stringify({ schema: 1, exports: [{ tool: "web-chatgpt", path: join(root, "chatgpt.zip"), addedAt: "2026-11-10T00:00:00.000Z" }] }));
+    await seal(path);
+    const outcome = await runCheckup(options({ lang: "ko" }));
+    expect(outcome.run.notices).toEqual([{ kind: "read_failed", what: "web_exports", code: "EISDIR" }]);
+    expect(outcome.run.text.notices).toEqual(["넣은 웹 채팅 내보내기의 목록을 읽지 못해(EISDIR) 웹 채팅을 빼고 셌습니다. 잠시 뒤 다시 점검하세요."]);
+    expect(outcome.result.notices.map((notice) => notice.kind)).not.toContain("web_exports_reset");
   });
 
   it("결과 폴더에는 최근 20번의 점검만 남고, 원본이 없어진 캐시 항목은 지운다", async () => {
@@ -287,6 +328,13 @@ describe("저장하지 않는 점검", () => {
     const outcome = await runCheckup(options({ save: false, clock: { nowMs: NOW + 86_400_000, timeZone: "Asia/Seoul" } }));
     expect(await readFile(join(stateDir, "state.json"), "utf8")).toBe(before);
     expect(outcome.result.notices.map((notice) => notice.kind)).not.toContain("state_reset");
+  });
+
+  it("상태 파일을 지금 읽지 못했으면 관측 기록 없이 점검했다고 알린다", async () => {
+    await saveState(stateDir, newState());
+    await seal(join(stateDir, "state.json"));
+    const outcome = await runCheckup(options({ save: false }));
+    expect(outcome.run.notices).toEqual([{ kind: "read_failed", what: "state", code: "EISDIR" }, { kind: "not_saved" }]);
   });
 
   it("임시 폴더에도 쓰지 못하면 결과 파일 없이 요약만 내고 알린다", async () => {

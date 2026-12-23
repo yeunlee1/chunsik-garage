@@ -2,8 +2,10 @@
 import type { LocalDate } from "../adapters/common/dates.ts";
 import { codexInstallKeysOf, codexUnseenInUnreadablePlace, installKeysOf, unseenInUnreadablePlace } from "../scan/identity.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts } from "../scan/types.ts";
+import { StateBusy } from "./held.ts";
 import { updateInstalls } from "./observations.ts";
-import { loadState, newState, type StateFile } from "./state.ts";
+import { loadState, newState, saveState, type StateFile } from "./state.ts";
+import { rewrite } from "./turn.ts";
 
 export interface OpenedState {
   state: StateFile;
@@ -19,6 +21,19 @@ export async function openState(stateDir: string): Promise<OpenedState> {
   const loaded = await loadState(stateDir);
   if (loaded.status === "ok") return { state: loaded.state, fresh: false, broken: false };
   return { state: newState(), fresh: loaded.status === "missing", broken: loaded.status === "broken", ...(loaded.status === "broken" && loaded.unread !== undefined ? { unread: loaded.unread } : {}) };
+}
+
+/** 상태로 답하거나 상태를 고치는 명령이 연다. 지금 읽지 못한 것이면 StateBusy를 낸다(꺼짐이나 빈 목록으로 답하지 않는다) */
+export async function openReadable(stateDir: string): Promise<OpenedState> {
+  const opened = await openState(stateDir);
+  if (opened.unread !== undefined) throw new StateBusy(opened.unread);
+  return opened;
+}
+
+/** 상태 파일을 읽어 고쳐 쓴다. 읽는 것부터 바꿔치기까지 한 명령씩 한다. change가 null을 돌려주면 쓰지 않는다. 쓴(안 썼으면 읽은) 상태를 돌려준다 */
+export async function updateState(stateDir: string, change: (opened: OpenedState) => StateFile | null): Promise<StateFile> {
+  const { now, next } = await rewrite(stateDir, { read: () => openReadable(stateDir), change, write: (state) => saveState(stateDir, state) });
+  return next ?? now.state;
 }
 
 /** 설치 열쇠의 도구 칸(installKey로 만든 목록의 둘째 칸). 읽지 못하면 null이다 */

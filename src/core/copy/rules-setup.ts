@@ -41,6 +41,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       why: "This looks at whether each tool has something that can stop a shell command you did not mean to run. In Claude Code that is permission checks in the default mode or a confirming hook that can block commands, in Codex it is asking for approval or a sandbox limit, and in Gemini CLI it is asking before each shell command or a sandbox. What a hook actually filters is not checked.",
       fix: "Add a safeguard on shell commands",
       problem: "Tools with a safeguard account for {value} of measured responses. A tool can run shell commands without asking first.",
+      problemNamed: "Tools with a safeguard account for {value} of measured responses. {tools} can run shell commands without asking first. AQ stays below 90 until every tool has a safeguard.",
       prescription: "Add a check before shell commands in each tool that has no safeguard.",
       prescriptionByTool: {
         "claude-code":
@@ -65,6 +66,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       why: "도구마다 뜻하지 않은 셸 명령을 멈출 자리가 있는지 봅니다. Claude Code는 기본 모드의 권한 확인이나 실행을 막을 수 있는 확인 훅이고, Codex는 승인 요청이나 샌드박스 제한이고, Gemini CLI는 셸 명령마다 묻는 확인이나 샌드박스입니다. 훅이 무엇을 걸러 내는지는 보지 않습니다.",
       fix: "셸 명령에 안전장치 두기",
       problem: "측정한 응답 중 안전장치가 있는 도구의 비중은 {value}입니다. 묻지 않고 셸 명령을 실행할 수 있는 도구가 있습니다.",
+      problemNamed: "측정한 응답 중 안전장치가 있는 도구의 비중은 {value}입니다. {tools}는 묻지 않고 셸 명령을 실행할 수 있습니다. 모든 도구에 안전장치를 두어야 AQ가 90점 이상이 될 수 있습니다.",
       prescription: "안전장치가 없는 도구마다 셸 명령 앞에 확인을 두세요.",
       prescriptionByTool: {
         "claude-code":

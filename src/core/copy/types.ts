@@ -23,6 +23,8 @@ export interface RuleCopy {
   fix: string;
   /** 정비할 때의 설명. 지금 무엇이 문제인지 적는다. {value}에 단위가 붙은 잰 값이 들어간다 */
   problem: string;
+  /** 걸린 도구를 알 때 problem 대신 쓰는 설명(S2). {tools}에 그 도구의 이름이 들어간다 */
+  problemNamed?: string;
   /** 처방. 직접 고치는 방법이다. 정비할 것과 보통에 보인다 */
   prescription: string;
   /** 도구마다의 처방(S2). 있으면 그 규칙에 걸린 도구마다의 문장을 도구의 차례로 이어 처방으로 쓴다(설계 「5단계 4부 계획 전 결정」 6번) */

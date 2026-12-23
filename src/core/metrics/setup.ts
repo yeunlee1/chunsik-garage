@@ -86,6 +86,10 @@ export interface ToolSafeguard {
   permissionChecks: boolean | null;
 }
 
+/** 안전장치가 없다고 확인된 도구(도구 식별자 차례). 설정을 읽지 못해 모르는 도구는 넣지 않는다 */
+export const unguardedTools = (safeguards: readonly ToolSafeguard[]): ToolId[] =>
+  [...new Set(safeguards.filter((safeguard) => safeguard.guardHook === false && safeguard.permissionChecks === false).map((safeguard) => safeguard.tool))].sort();
+
 /** 훅을 제한하는 설정에 막히지 않는지(설계 11.3의 제한 표). 제한이 둘 이상이면 하나라도 막는 훅은 돌지 않는다 */
 function guardRuns(guard: ShellGuard, hooks: ClaudeHooksFacts): boolean {
   if (hooks.managedDisableAll) return false;

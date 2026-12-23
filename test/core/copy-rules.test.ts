@@ -99,6 +99,8 @@ describe.each(AXES)("%s 규칙 문구", (axis, copy) => {
       for (const field of [...TITLES, "why", "prescription", "method"] as const) expect(slots(text[field]), `${id} ${lang} ${field}`).toEqual([]);
       expect(unitOk(text.unit), `${id} ${lang} unit: ${text.unit}`).toBe(true);
       expect(slots(text.problem), `${id} ${lang} problem`).toEqual(["value"]);
+      if (text.problemNamed !== undefined) expect(slots(text.problemNamed), `${id} ${lang} problemNamed`).toEqual(["value", "tools"]);
+      expect(text.problemNamed === undefined, `${id} ${lang} problemNamed`).toBe(id !== "S2");
       expect(slots(text.evidence).sort(), `${id} ${lang} evidence`).toEqual(EVIDENCE_KEYS[id]);
       for (const [reason, reasonCopy] of Object.entries(text.reasons ?? {})) {
         for (const slot of slots(reasonCopy!.text)) expect(EVIDENCE_KEYS[id], `${id} ${lang} ${reason}`).toContain(slot);
@@ -114,6 +116,7 @@ describe.each(AXES)("%s 규칙 문구", (axis, copy) => {
       const text = copy[id]![lang];
       for (const field of [...TITLES, "evidence", "unit"] as const) expect(endsAsTitle(text[field]), `${id} ${lang} ${field}: ${text[field]}`).toBe(true);
       for (const field of SENTENCES) expect(endsAsSentence(text[field]), `${id} ${lang} ${field}: ${text[field]}`).toBe(true);
+      if (text.problemNamed !== undefined) expect(endsAsSentence(text.problemNamed), `${id} ${lang} problemNamed`).toBe(true);
       for (const [reason, reasonCopy] of Object.entries(text.reasons ?? {})) {
         expect(endsAsSentence(reasonCopy!.text), `${id} ${lang} ${reason}`).toBe(true);
         if (reasonCopy!.word !== undefined) expect(endsAsTitle(reasonCopy!.word), `${id} ${lang} ${reason} word`).toBe(true);

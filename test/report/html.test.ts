@@ -15,8 +15,8 @@ import { REPORT_COPY, SCENE_ALT } from "../../src/report/copy.ts";
 import { reportHtml } from "../../src/report/html.ts";
 import { REPORT_SCRIPT, SCRIPT_IDS, type ClientData } from "../../src/report/script.ts";
 import { reportView, type ReportRun, type ReportView } from "../../src/report/view.ts";
-import { mcpServer, project } from "../helpers/facts.ts";
-import { ladderInput } from "../helpers/ladder.ts";
+import { codexSafety, mcpServer, project } from "../helpers/facts.ts";
+import { cliTool, ladderInput, rootsOf } from "../helpers/ladder.ts";
 import { claudeTool, codexTool, evaluationInput, type ClaudeToolInput } from "../helpers/evaluation.ts";
 
 const collected = (input: Partial<CollectedTool> = {}): CollectedTool => ({
@@ -111,7 +111,7 @@ describe("reportHtml", () => {
     const checked = result({ sessions, setup: { projects, mcpServers: [local] } }, { collected: collected({ read: { ...collected().read, unreadableFiles: ["C:/SECRET-PARENT/logs/s.jsonl"], unreadableDirs: ["C:/SECRET-PARENT/logs"] } }) });
     const html = reportHtml(viewOf(checked), art);
     expect(html.toLowerCase()).not.toContain("secret-parent");
-    expect(html).toContain("<li>MyApp</li>");
+    expect(html).toContain("<li>MyApp<small>");
     expect(html).toContain("<code>local-db</code><small>MyApp</small>");
   });
 
@@ -142,7 +142,7 @@ describe("reportHtml", () => {
         { tool: "claude-code", name: evil("connector"), scope: "claude-ai", projectName: null, why: "no_definition", daysUntil: null },
       ],
       setupProblems: [{ tool: "claude-code", kind: "unparsable", place: evil("place") }],
-      missingInstructions: [evil("missing")],
+      missingInstructions: { named: [{ name: evil("missing"), days: 4 }], rest: 0 },
       worstOverlap: evil("overlap"),
       notices: [{ kind: "record_unreadable", tool: "claude-code", text: hostile("notice") }, { kind: "credentials_in_config", tool: "claude-code", text: hostile("secrets") }],
       credentialPlaces: [{ tool: "claude-code", scope: "local", server: evil("spot-server"), projectName: evil("spot-project"), field: "env", key: evil("spot-key") }],
@@ -275,9 +275,15 @@ describe("reportHtml", () => {
 
   it("S3의 위치, F3의 프로젝트, F4의 프로젝트를 이름 칩으로 그린다", () => {
     const view = viewOf(result());
-    const html = reportHtml({ ...view, setupProblems: [{ tool: "claude-code", kind: "unparsable", place: "~/.claude/settings.json" }], missingInstructions: ["web", "web (2)"], worstOverlap: "api" }, art);
+    const html = reportHtml({ ...view, setupProblems: [{ tool: "claude-code", kind: "unparsable", place: "~/.claude/settings.json" }], missingInstructions: { named: [{ name: "web", days: 12 }, { name: "web (2)", days: 1 }], rest: 3 }, worstOverlap: "api" }, art);
     expect(html).toContain('<li>~/.claude/settings.json<small><span lang="en" data-l="en">unparsable settings file</span><span lang="ko" data-l="ko">풀리지 않는 설정 파일</span></small></li>');
-    expect(html).toContain("<li>web</li><li>web (2)</li>");
+    // 프로젝트마다 지침 없이 일한 날 수를 붙이고, 이름을 들지 않은 것은 수만 적는다
+    const days = (en: string, ko: string) => `<small><span lang="en" data-l="en">${en}</span><span lang="ko" data-l="ko">${ko}</span></small>`;
+    expect(html).toContain(`<li>web${days("12 days", "12일")}</li><li>web (2)${days("1 day", "1일")}</li><li class="etc">`);
+    expect(html).toContain("그 밖에 하루 이틀 쓴 프로젝트 3개");
+    expect(html).toContain("and 3 more projects used for only a day or two");
+    const all = reportHtml({ ...view, missingInstructions: { named: [{ name: "web", days: 12 }], rest: 0 } }, art);
+    expect(all).not.toContain('<li class="etc">');
     expect(html).toContain("<li>api</li>");
   });
 
@@ -395,6 +401,45 @@ describe("다음 등급으로 가는 셋팅 방법(0.3.0, 사용자 추가 요�
     expect(section).toContain(esc("Codex 지금 100% → 목표 60% · 95%보다 줄여야 점수가 오르기 시작합니다."));
   });
 
+  it("도구를 합쳐 채점하는 오류율은 합친 값 한 줄에 도구별 현황을 붙이고, 이미 만점인 도구나 도구마다의 목표를 적지 않는다", () => {
+    // 오류 0/60과 18/60을 합쳐 18/120 = 15%다
+    const sessions = (errors: number, tool: string) => [0, 1, 2].map((index) => ({ days: { [`2026-11-1${index}`]: { responses: 50, humanRequests: 10, tools: { [tool]: { calls: 20, results: 20, errors } } } } }));
+    const checkedWith = (errors: number): CheckupResult => {
+      const input = evaluationInput([claudeTool({ sessions: sessions(0, "Read") }), codexTool({ sessions: sessions(errors, "apply_patch") })]);
+      return checkupResult({ input, evaluation: evaluate(input), collected: [collected(), collected({ tool: "codex" })], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false }, ignored: RULES.map((spec) => spec.id).filter((id) => id !== "E2") });
+    };
+    const checked = checkedWith(6);
+    const e2 = checked.findings.find((f) => f.ruleId === "E2")!;
+    expect([e2.value, e2.score, e2.tools.map((tool) => tool.value)]).toEqual([0.15, 0, [0, 0.3]]);
+    const html = reportHtml(viewOf(checked), art);
+    const section = between(html, '<section class="next"', "</section>");
+    expect(section).toContain(esc("지금 모두 합쳐 15%(Claude Code 0%·Codex 30%) → 목표 2% · 12%보다 줄여야 점수가 오르기 시작합니다."));
+    expect(section).toContain(esc("Now 15% combined (Claude Code 0% and Codex 30%) → aim for 2% · The score starts to rise below 12%."));
+    expect(section).not.toContain("Codex 지금");
+    expect(between(html, REPORT_COPY.fixFirst.ko, "</div>")).toContain(esc("지금 모두 합쳐 15%(Claude Code 0%·Codex 30%), 12% 아래로 줄여야 오르기 시작"));
+    // Codex를 20%로 줄이면 도구마다의 기준(12%)은 아직 넘지만 합이 10%라 안내대로 점수가 오른다
+    expect(checkedWith(4).findings.find((f) => f.ruleId === "E2")!.score).toBeCloseTo(0.2, 9);
+  });
+
+  it("드물게 쓴 도구 하나에만 안전장치가 없으면 100%나 +0으로 보이지 않고 그 도구와 천장을 적는다", () => {
+    const base = { days: 24, requestsPerDay: 100, callsPerRequest: 8, projects: 2, global: true, project: true, mcpDays: 24, errorShare: 0 };
+    const codex = cliTool({ ...base, tool: "codex", days: 1, requestsPerDay: 1 }, rootsOf(2));
+    if (codex.tool !== "codex") throw new Error("Codex 입력이 아니다");
+    codex.setup.safety = codexSafety({ approval: "never", sandbox: "danger-full-access", fullAccess: true });
+    const input = ladderInput(base, [codex]);
+    const checked = checkupResult({ input, evaluation: evaluate(input), collected: [collected(), collected({ tool: "codex" })], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false } });
+    const s2 = checked.findings.find((f) => f.ruleId === "S2")!;
+    expect([s2.category, s2.gain, checked.score.ceiling]).toEqual(["repair", 0, 89]);
+    const html = reportHtml(viewOf(checked), art);
+    const item = html.slice(html.indexOf('id="it-S2"')).split('<div class="it"')[0]!;
+    expect(item).toContain('class="fig">99.9%<small>안전장치</small>');
+    expect(item).toContain("Codex는 묻지 않고 셸 명령을 실행할 수 있습니다. 모든 도구에 안전장치를 두어야 AQ가 90점 이상이 될 수 있습니다.");
+    expect(html).not.toMatch(/\+0(?!\d)/);
+    // 먼저 고칠 것이 안전장치뿐이면 진단 칸도 도구와 천장을 적는다
+    const only = reportHtml({ ...viewOf(checked), findings: viewOf(checked).findings.filter((f) => f.ruleId === "S2") }, art);
+    expect(between(only, REPORT_COPY.fixFirst.ko, "</div>")).toContain("안전장치 없는 도구 Codex, 모두 갖춰야 AQ 90 이상");
+  });
+
   it("요청당 한 번이면 충분하고 여러 번 호출하라는 안내가 없다", () => {
     // I3(요청 하나에 도구 호출)이 0회로 0점 기준과 같다. 다른 차례 후보는 그대로 두기로 해 I3만 남긴다
     const input = evaluationInput([claudeTool({ sessions: enough })]);
@@ -421,7 +466,9 @@ describe("점수 매기는 법(0.3.0, 사용자 추가 요청)", () => {
       const name = RULE_COPY[spec.id].ko.name;
       const pair = (en: string, ko: string): string => `<span lang="en" data-l="en">${esc(en)}</span><span lang="ko" data-l="ko">${esc(ko)}</span>`;
       const mark = (value: number): string => pair(ruleValueText(spec.id, value, "en"), ruleValueText(spec.id, value, "ko"));
-      expect(section).toContain(`<tr class="rule"><th scope="row">${pair(RULE_COPY[spec.id].en.name, name)}</th><td class="n">${spec.weight}</td><td>${mark(spec.zeroAt)}</td><td>${mark(spec.fullAt)}</td></tr>`);
+      // 오류율의 무게는 셸 밖 결과가 50개가 될 때까지 표본에 비례하므로 표의 값은 가장 클 때의 무게다
+      const weight = spec.id === "E2" ? pair("up to 3", "최대 3") : String(spec.weight);
+      expect(section).toContain(`<tr class="rule"><th scope="row">${pair(RULE_COPY[spec.id].en.name, name)}</th><td class="n">${weight}</td><td>${mark(spec.zeroAt)}</td><td>${mark(spec.fullAt)}</td></tr>`);
     }
     // 위 비교는 같은 함수의 출력과 견주므로, 반올림으로 바뀌기 쉬운 E7의 두 기준은 글자 그대로 본다(짝 3차 필수 3번)
     expect(section).toContain('<td><span lang="en" data-l="en">0.15 stops per request</span><span lang="ko" data-l="ko">0.15회/요청</span></td><td><span lang="en" data-l="en">0.02 stops per request</span><span lang="ko" data-l="ko">0.02회/요청</span></td>');

@@ -97,6 +97,7 @@ h2 .cnt{font-family:var(--mono);margin-left:10px;color:var(--ink2);font-weight:7
 .chips li{font-family:var(--mono);padding:2px 8px;border:1px solid var(--hair);border-radius:12px;background:#fff}
 .chips li.k{font-family:var(--font);font-weight:700;color:var(--ink2);border:0;background:none;padding:2px 0}
 .chips li small{font-family:var(--font);color:var(--ink2);margin-left:4px}
+.chips li.etc{font-family:var(--font);color:var(--ink2);border:0;background:none;padding:2px 0}
 details{margin-top:2px}
 summary{font-size:13px;color:var(--ink2);cursor:pointer;width:max-content;max-width:100%;min-height:44px;padding:12px 0;line-height:20px}
 .how p{font-size:13px;background:var(--wash);border-radius:4px;padding:8px 10px;margin-top:4px;color:var(--ink)}

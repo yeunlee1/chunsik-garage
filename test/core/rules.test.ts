@@ -32,7 +32,8 @@ describe("규칙 표", () => {
   });
 
   it("설계의 기준값 그대로다", () => {
-    expect(ruleSpec("E1")).toEqual({ id: "E1", axis: "efficiency", kind: "share", zeroAt: 0.5, fullAt: 0.9, weight: 3, unit: "perTool", role: "hygiene", tunable: false });
+    expect(ruleSpec("E1")).toEqual({ id: "E1", axis: "efficiency", kind: "share", zeroAt: 0.5, fullAt: 0.9, weight: 3, unit: "pooled", role: "hygiene", tunable: false });
+    expect(RULES.filter((spec) => spec.unit === "pooled").map((spec) => spec.id)).toEqual(["E1", "E2"]);
     expect(ruleSpec("E4")).toMatchObject({ kind: "amount", zeroAt: 16000, fullAt: 4000, weight: 2, unit: "perTool" });
     expect(ruleSpec("F1")).toMatchObject({ zeroAt: 0.95, fullAt: 0.6, weight: 1 });
     expect(ruleSpec("S3")).toMatchObject({ kind: "count", zeroAt: 3, fullAt: 0, unit: "merged" });

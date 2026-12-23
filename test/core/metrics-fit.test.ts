@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { CLAUDE_COVERAGE } from "../../src/adapters/claude/observation.ts";
 import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
 import { makeWindows } from "../../src/adapters/common/dates.ts";
-import { fitToolRules, mergedFitRules } from "../../src/core/metrics/fit.ts";
+import { fitToolRules, mergedFitRules, projectsToName } from "../../src/core/metrics/fit.ts";
 import type { ToolSetup } from "../../src/core/metrics/setup.ts";
 import { projectLookup, projectUsage } from "../../src/core/projects.ts";
 import { toolTotals } from "../../src/core/totals.ts";
@@ -77,12 +77,12 @@ describe("F3 일한 프로젝트에 지침이 있다", () => {
     const projects = [withGuide("/work/a"), project("/work/b"), withGuide("/work/c"), project("/work/rare")];
     const result = merged(tool({ projects }, [...at("/work/a", 3), ...at("/work/b", 4), ...at("/work/c", 5), ...at("/work/rare", 2)]));
     expect(result.F3).toEqual({ status: "scored", value: 8 / 14, evidence: { targets: 4, withInstructions: 2, unreadTargets: 0 } });
-    expect(result.missingInstructions).toEqual([{ normRoot: "/work/b", name: "b", tools: ["claude-code"] }, { normRoot: "/work/rare", name: "rare", tools: ["claude-code"] }]);
+    expect(result.missingInstructions).toEqual([{ normRoot: "/work/b", name: "b", tools: ["claude-code"], days: 4 }, { normRoot: "/work/rare", name: "rare", tools: ["claude-code"], days: 2 }]);
   });
   it("지침이 없는 프로젝트에는 폴더 이름을 함께 싣는다. 정규화하기 전 뿌리의 마지막 이름이라 대소문자가 그대로다", () => {
     const mixed = project("C:/Work/MyApp", { normRoot: "c:/work/myapp", cwds: ["c:/work/myapp"] });
     const result = merged(tool({ projects: [mixed] }, at("c:/work/myapp", 3)));
-    expect(result.missingInstructions).toEqual([{ normRoot: "c:/work/myapp", name: "MyApp", tools: ["claude-code"] }]);
+    expect(result.missingInstructions).toEqual([{ normRoot: "c:/work/myapp", name: "MyApp", tools: ["claude-code"], days: 3 }]);
   });
   it("대상은 깃 저장소 뿌리이거나, 깃이 아니어도 프로젝트 지침이나 설정이 이미 있는 폴더다", () => {
     const projects = [
@@ -117,6 +117,26 @@ describe("F3 일한 프로젝트에 지침이 있다", () => {
     const result = merged(tool({ projects }, projects.flatMap((p) => at(p.normRoot, 3))));
     expect(result.F3).toMatchObject({ status: "scored", value: 0.03, evidence: { targets: 2, withInstructions: 0, unreadTargets: 1 } });
     expect(result.missingInstructions.map((m) => m.normRoot)).toEqual(["/work/a", "/work/c"]);
+  });
+  it("모자란 프로젝트는 지침 없이 많이 일한 차례로 싣는다. 지침이 있는 도구로 일한 날은 세지 않는다", () => {
+    const projects = [project("/work/a-once"), withGuide("/work/both"), project("/work/z-main")];
+    const claude = tool({ projects }, [...at("/work/a-once", 1), ...at("/work/both", 9), ...at("/work/z-main", 9)]);
+    const codex = codexTool({ projects: [codexProject("/work/both"), codexProject("/work/z-main")] }, [...at("/work/both", 2), ...at("/work/z-main", 2)]);
+    // both는 Claude Code 지침이 충분하고 Codex로 이틀만 지침 없이 일했다. z-main은 두 도구 모두 지침이 없고 겹친 날은 하루로 센다
+    expect(merged(claude, codex).missingInstructions.map((m) => [m.name, m.tools, m.days])).toEqual([["z-main", ["claude-code", "codex"], 9], ["both", ["codex"], 2], ["a-once", ["claude-code"], 1]]);
+  });
+  it("이름은 사흘 이상 일한 것만 들고 나머지는 수로 알린다. 사흘 이상이 없으면 많이 쓴 셋을 들고, 만점이면 짧게 쓴 것은 알리지 않는다", () => {
+    const lacking = (...days: number[]) => days.map((n, index) => ({ normRoot: `/w/${index}`, name: `p${index}`, tools: ["claude-code"], days: n }));
+    const names = (missing: ReturnType<typeof lacking>, score: number | null) => {
+      const { named, rest } = projectsToName(missing, score);
+      return [named.map((p) => p.name), rest];
+    };
+    expect(names(lacking(24, 3, 2, 1, 1), 0)).toEqual([["p0", "p1"], 3]);
+    expect(names(lacking(2, 2, 1, 1, 1), 0.4)).toEqual([["p0", "p1", "p2"], 2]);
+    expect(names(lacking(1), 0.9)).toEqual([["p0"], 0]);
+    expect(names(lacking(1, 1), 1)).toEqual([[], 0]);
+    expect(names(lacking(5, 1), 1)).toEqual([["p0"], 0]);
+    expect(names([], null)).toEqual([[], 0]);
   });
   it("전역 지침과 같은 파일은 프로젝트 전용 내용에서 뺀다", () => {
     const linked = instructions({ files: [instructionFile("/work/a/CLAUDE.md", { sameAsGlobal: true })] });
@@ -154,7 +174,7 @@ describe("F3 일한 프로젝트에 지침이 있다", () => {
       const codex = codexTool({ projects: [codexProject("/work/a")] }, at("/work/a", 3));
       const result = merged(claude, codex);
       expect(result.F3).toMatchObject({ status: "scored", value: 0.5, evidence: { targets: 1, withInstructions: 0 } });
-      expect(result.missingInstructions).toEqual([{ normRoot: "/work/a", name: "a", tools: ["codex"] }]);
+      expect(result.missingInstructions).toEqual([{ normRoot: "/work/a", name: "a", tools: ["codex"], days: 3 }]);
     });
     it("20일을 쓴 도구와 하루를 쓴 도구를 일수에 맞게 반영한다", () => {
       const claude = tool({ projects: claudeOnly("/work/a") }, at("/work/a", 20));
@@ -166,17 +186,17 @@ describe("F3 일한 프로젝트에 지침이 있다", () => {
       expect(more.F3).toMatchObject({ status: "scored", value: 2 / 3 });
       const tie = merged(tool({ projects: claudeOnly("/work/a") }, at("/work/a", 2)), codexTool({ projects: [codexProject("/work/a")] }, at("/work/a", 2, 2)));
       expect(tie.F3).toMatchObject({ status: "scored", value: 0.5 });
-      expect(tie.missingInstructions).toEqual([{ normRoot: "/work/a", name: "a", tools: ["codex"] }]);
+      expect(tie.missingInstructions).toEqual([{ normRoot: "/work/a", name: "a", tools: ["codex"], days: 2 }]);
     });
     it("그 도구의 셋팅 사실에 그 프로젝트가 없으면 그 도구의 지침은 없는 것이다", () => {
       const result = merged(tool({ projects: claudeOnly("/work/a") }, at("/work/a", 3)), codexTool({ projects: [] }, at("/work/a", 3)));
-      expect(result.missingInstructions).toEqual([{ normRoot: "/work/a", name: "a", tools: ["codex"] }]);
+      expect(result.missingInstructions).toEqual([{ normRoot: "/work/a", name: "a", tools: ["codex"], days: 3 }]);
     });
     it("Codex가 주로 쓴 도구이면 Codex가 읽는 프로젝트 지침을 본다. 읽지 않은 프로젝트의 것은 없는 것이다(설계 「5단계 3부 계획 전 결정」 7번)", () => {
       const claude = tool({ projects: claudeOnly("/work/a") }, at("/work/a", 3));
       expect(merged(claude, codexTool({ projects: [codexGuide("/work/a")] }, at("/work/a", 3))).F3).toMatchObject({ status: "scored", value: 1 });
       const unscanned = codexGuide("/work/a", [], { scanned: false });
-      expect(merged(claude, codexTool({ projects: [unscanned] }, at("/work/a", 3))).missingInstructions).toEqual([{ normRoot: "/work/a", name: "a", tools: ["codex"] }]);
+      expect(merged(claude, codexTool({ projects: [unscanned] }, at("/work/a", 3))).missingInstructions).toEqual([{ normRoot: "/work/a", name: "a", tools: ["codex"], days: 3 }]);
       // 내용이 없는 지침 파일은 지침이 아니다
       const empty = codexProject("/work/a", { instructions: instructions({ files: [instructionFile("/work/a/AGENTS.md", { hasContent: false })] }) });
       expect(merged(claude, codexTool({ projects: [empty] }, at("/work/a", 3))).F3).toMatchObject({ status: "scored", value: 0.5 });

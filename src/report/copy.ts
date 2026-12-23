@@ -50,6 +50,8 @@ export const REPORT_COPY = {
   targets: { en: "To clean up", ko: "정리할 것" },
   places: { en: "Where", ko: "고칠 곳" },
   missingProjects: { en: "Projects below the instruction target", ko: "전용 지침이 부족한 프로젝트" },
+  missingDays: { en: "{n} {n:day|days}", ko: "{n}일" },
+  missingRest: { en: "and {n} more {n:project|projects} used for only a day or two", ko: "그 밖에 하루 이틀 쓴 프로젝트 {n}개" },
   failedServers: { en: "Servers that failed to connect", ko: "연결에 실패한 서버" },
   nextTitle: { en: "How to reach grade {grade}", ko: "{grade}등급으로 가는 셋팅 방법" },
   kept: { en: "Kept as you chose", ko: "그대로 두기로 함" },
@@ -89,6 +91,8 @@ export const REPORT_COPY = {
   howTable: { en: "Weights and marks of the {n} rules", ko: "규칙 {n}개의 무게와 기준" },
   thRule: { en: "Rule", ko: "규칙" },
   thWeight: { en: "Weight", ko: "무게" },
+  // 셸 밖 결과가 50개보다 적으면 그만큼 줄어드는 무게(E2)
+  weightUpTo: { en: "up to {n}", ko: "최대 {n}" },
   thZero: { en: "Zero mark", ko: "0점 기준" },
   thFull: { en: "Full mark", ko: "만점 기준" },
   failedSessions: { en: "{n} {n:session|sessions}", ko: "세션 {n}개" },

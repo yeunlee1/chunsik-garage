@@ -11,7 +11,7 @@ export type MergedRuleId = "S1" | "S2" | "S3" | "S6" | "F3" | "F4" | "F6" | "I1"
 export type ToolRuleId = Exclude<RuleId, MergedRuleId>;
 
 const isMerged = (id: RuleId): id is MergedRuleId => RULES.some((spec) => spec.id === id && spec.unit === "merged");
-/** 도구를 합쳐 한 번 재는 규칙과 도구마다 재는 규칙(규칙 표의 차례) */
+/** 도구를 합쳐 한 번 재는 규칙과 도구별 값이 있는 규칙(합산과 도구별, 규칙 표의 차례) */
 export const MERGED_RULES: readonly MergedRuleId[] = RULES.map((spec) => spec.id).filter(isMerged);
 export const TOOL_RULES: readonly ToolRuleId[] = RULES.map((spec) => spec.id).filter((id): id is ToolRuleId => !isMerged(id));
 
@@ -110,7 +110,7 @@ function rateTools(spec: RuleSpec, id: ToolRuleId, tools: readonly ToolMeasured[
   });
   const measured = values.filter((value) => value.status === "scored");
   if (measured.length === 0) return { status: "unmeasured", reason: ruleReason(values.map((value) => value.reason!)), value: null, score: null, evidence: {}, tools: values };
-  if (id === "E1" || id === "E2") {
+  if (spec.unit === "pooled") {
     let numerator = 0;
     let denominator = 0;
     for (const { tool, evidence: e } of measured) {

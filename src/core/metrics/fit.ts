@@ -5,6 +5,7 @@ import type { ProjectFact } from "../../scan/types.ts";
 import { scored, unmeasured, type Measurement } from "../measure.ts";
 import type { ProjectUsage } from "../projects.ts";
 import { projectSettingsUnread, unread } from "../readability.ts";
+import { settleScore } from "../score.ts";
 import { MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type ToolSetup } from "./setup.ts";
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -50,6 +51,25 @@ export interface MissingInstructions {
   /** 프로젝트 폴더의 이름(ProjectFact.name) */
   name: string;
   tools: string[];
+  /** 그 도구들로 일한 서로 다른 날 수. 같은 프로젝트라도 지침이 충분한 도구로 일한 날은 넣지 않는다 */
+  days: number;
+}
+
+/** 이만큼 일한 프로젝트부터 이름을 들어 지침을 권한다 */
+export const NAMED_PROJECT_DAYS = 3;
+/** 그만큼 일한 프로젝트가 하나도 없을 때 이름을 드는 수 */
+export const SHORT_PROJECT_LIMIT = 3;
+
+/**
+ * 지침을 권할 프로젝트. 점수는 하루 연 프로젝트도 일한 날만큼 세지만, 그런 폴더마다 지침을 두라고 하면 오래 쓴 프로젝트가 묻힌다.
+ * 사흘 이상 일한 것만 이름을 들고 나머지는 수로 알린다. 사흘 이상이 하나도 없으면 많이 쓴 셋을 들고, 점수가 이미 만점이면 짧게 쓴 것은 알리지 않는다.
+ * 받는 목록은 많이 일한 차례다
+ */
+export function projectsToName(missing: readonly MissingInstructions[], score: number | null): { named: MissingInstructions[]; rest: number } {
+  const often = missing.filter((project) => project.days >= NAMED_PROJECT_DAYS);
+  if (score !== null && settleScore(score) >= 1) return { named: often, rest: 0 };
+  const named = often.length > 0 ? often : missing.slice(0, SHORT_PROJECT_LIMIT);
+  return { named, rest: missing.length - named.length };
 }
 
 /** 전역 지침과 가장 많이 겹치는 프로젝트 지침 */
@@ -96,8 +116,10 @@ function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Me
       continue;
     }
     targets++;
-    if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without });
+    if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without, days: new Set(without.flatMap((tool) => use.days[tool]!)).size });
   }
+  // 고칠 차례가 보이게 지침 없이 많이 일한 프로젝트부터 둔다
+  missing.sort((a, b) => b.days - a.days || byText(a.normRoot, b.normRoot));
   const withInstructions = targets - missing.length;
   const evidence = { targets, withInstructions, unreadTargets };
   // 대상이 없는 것은 기록이 모자란 것이 아니라 해당하지 않는 것이다(설계 11.4 「F3과 I4」)

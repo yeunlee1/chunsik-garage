@@ -71,8 +71,8 @@ export const FIT_COPY: Record<"F1" | "F2" | "F3" | "F4" | "F5" | "F6", Texts<Rul
     en: {
       name: "Project instructions",
       good: "Projects you use often have their own instructions",
-      why: "Project instructions give the tool a reference for how a project is built and run. This rule checks whether often-used projects have those instructions.",
-      fix: "Add instructions to projects you use often",
+      why: "Project instructions give the tool a reference for how a project is built and run. This rule checks whether the projects you worked in have those instructions, and counts each project by its days of work.",
+      fix: "Add instructions, starting with your most-used projects",
       problem: "Project instruction coverage is {value}, weighted by active days.",
       prescription: "In a project you use often, run /init to create a CLAUDE.md, then keep only what that project needs.",
       method: "Each project counts from day one, weighted by days worked. Count up to 200 non-whitespace bytes of project instructions. Text copied from global instructions (four or more words in a row) or repeated in another file does not count. Weight each tool by its days on that project. Omit tool-days with unreadable instructions.",
@@ -80,14 +80,14 @@ export const FIT_COPY: Record<"F1" | "F2" | "F3" | "F4" | "F5" | "F6", Texts<Rul
       unit: "%",
       reasons: {
         not_applicable: { text: "No target project was worked in in the scoring window. Folders that are gone or not treated as projects are not targets." },
-        unreadable: { text: "The instruction files of the projects used often could not be read, so this was not measured." },
+        unreadable: { text: "The instruction files of the projects you worked in could not be read, so this was not measured." },
       },
     },
     ko: {
       name: "프로젝트 지침",
       good: "자주 쓰는 프로젝트에 지침을 둠",
-      why: "프로젝트 지침은 프로젝트를 어떻게 빌드하고 실행하는지 참고할 내용을 줍니다. 이 항목은 자주 쓰는 프로젝트에 그런 지침이 있는지 봅니다.",
-      fix: "자주 쓰는 프로젝트에 지침 두기",
+      why: "프로젝트 지침은 프로젝트를 어떻게 빌드하고 실행하는지 참고할 내용을 줍니다. 이 항목은 일한 프로젝트에 그런 지침이 있는지 보고, 일한 날이 많은 프로젝트를 더 크게 셉니다.",
+      fix: "많이 쓰는 프로젝트부터 지침 두기",
       problem: "작업일 수를 반영한 프로젝트 지침 충족도는 {value}입니다.",
       prescription: "자주 쓰는 프로젝트에서 /init으로 CLAUDE.md를 만들고 그 프로젝트에 필요한 것만 남기세요.",
       method: "첫날부터 프로젝트마다 일한 날 수로 가중합니다. 공백을 뺀 프로젝트 지침을 200바이트까지 분량에 비례해 반영합니다. 전역 지침과 네 낱말 이상 이어서 같은 곳과 다른 파일에 되풀이한 곳은 세지 않습니다. 한 프로젝트에서 여러 도구를 썼다면 도구마다 작업일 수를 셉니다. 지침을 읽지 못해 판단할 수 없는 도구의 작업일은 뺍니다.",
@@ -95,7 +95,7 @@ export const FIT_COPY: Record<"F1" | "F2" | "F3" | "F4" | "F5" | "F6", Texts<Rul
       unit: "%",
       reasons: {
         not_applicable: { text: "점수 구간에 일한 대상 프로젝트가 없습니다. 작업 폴더가 지금 없거나 프로젝트로 보지 않는 폴더는 대상에서 뺍니다." },
-        unreadable: { text: "자주 쓰는 프로젝트의 지침 파일을 읽지 못해 재지 않았습니다." },
+        unreadable: { text: "일한 프로젝트의 지침 파일을 읽지 못해 재지 않았습니다." },
       },
     },
   },

@@ -38,9 +38,6 @@ function decimalText(value, places) {
   const rest = places === 0 ? "" : String(scaled % scale).padStart(places, "0").replace(/0+$/, "");
   return rest === "" ? whole : `${whole}.${rest}`;
 }
-function oneDecimal(value) {
-  return decimalText(value, 1);
-}
 function placesOf(value) {
   for (let places = 0; places < 6; places++) {
     const scaled = value * 10 ** places;
@@ -52,8 +49,12 @@ function rulePlaces(spec) {
   const scale = spec.kind === "share" ? 100 : 1;
   return Math.max(1, placesOf(spec.zeroAt * scale), placesOf(spec.fullAt * scale));
 }
+function shareText(value, places) {
+  const text = decimalText(value * 100, places);
+  return text === "100" && settleScore(value) < 1 ? decimalText(100 - 10 ** -places, places) : text;
+}
 function formatValue(kind, value, places = 1) {
-  if (kind === "share") return decimalText(value * 100, places);
+  if (kind === "share") return shareText(value, places);
   if (kind === "rate") return decimalText(value, places);
   return groupDigits(roundHalfUp(value));
 }
@@ -219,8 +220,8 @@ var RULES = [
   rule("S4", "setup", "share", 0.1, 0.01, 2, "perTool", "hygiene"),
   rule("S5", "setup", "share", 0.3, 0.02, 2, "perTool", "hygiene"),
   rule("S6", "setup", "rate", 0, 2, 3, "merged", "earn"),
-  rule("E1", "efficiency", "share", 0.5, 0.9, 3, "perTool", "hygiene"),
-  rule("E2", "efficiency", "share", 0.12, 0.02, 3, "perTool", "hygiene"),
+  rule("E1", "efficiency", "share", 0.5, 0.9, 3, "pooled", "hygiene"),
+  rule("E2", "efficiency", "share", 0.12, 0.02, 3, "pooled", "hygiene"),
   rule("E3", "efficiency", "rate", 3, 0.2, 3, "perTool", "hygiene"),
   rule("E4", "efficiency", "amount", 16e3, 4e3, 2, "perTool", "hygiene"),
   rule("E5", "efficiency", "share", 0.8, 0.2, 2, "perTool", "hygiene", true),
@@ -265,7 +266,7 @@ function rateTools(spec, id, tools2) {
   });
   const measured2 = values.filter((value) => value.status === "scored");
   if (measured2.length === 0) return { status: "unmeasured", reason: ruleReason(values.map((value) => value.reason)), value: null, score: null, evidence: {}, tools: values };
-  if (id === "E1" || id === "E2") {
+  if (spec.unit === "pooled") {
     let numerator = 0;
     let denominator = 0;
     for (const { tool, evidence: e } of measured2) {
@@ -946,6 +947,7 @@ var PROJECT_BYPASS_IGNORED_FROM = [2, 1, 257];
 function highestMainVersion(summaries) {
   return maxVersion(summaries.filter((summary) => summary.kind === "main").map((summary) => summary.version));
 }
+var unguardedTools = (safeguards) => [...new Set(safeguards.filter((safeguard) => safeguard.guardHook === false && safeguard.permissionChecks === false).map((safeguard) => safeguard.tool))].sort();
 function guardRuns(guard, hooks) {
   if (hooks.managedDisableAll) return false;
   const fromManaged = guard.source === "managed" || guard.source === "managed-plugin";
@@ -1060,6 +1062,14 @@ function toolProjects(tool) {
   const projects = tool.tool === "codex" ? tool.setup.projects.filter((project) => project.scanned).map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.configStatus !== null && project.configStatus !== "missing" })) : tool.tool === "gemini" ? tool.setup.projects.filter((project) => project.scanned).map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.settingsStatus !== null && project.settingsStatus !== "missing" })) : tool.setup.projects.filter(scanned).map((project) => ({ normRoot: project.normRoot, name: project.name, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings }));
   return projects.sort((a, b) => byText5(a.normRoot, b.normRoot));
 }
+var NAMED_PROJECT_DAYS = 3;
+var SHORT_PROJECT_LIMIT = 3;
+function projectsToName(missing, score) {
+  const often = missing.filter((project) => project.days >= NAMED_PROJECT_DAYS);
+  if (score !== null && settleScore(score) >= 1) return { named: often, rest: 0 };
+  const named2 = often.length > 0 ? often : missing.slice(0, SHORT_PROJECT_LIMIT);
+  return { named: named2, rest: missing.length - named2.length };
+}
 function hasInstructionFiles(set) {
   return set.files.length > 0 || set.unreadable.length > 0 || set.unreadableDirs.length > 0;
 }
@@ -1092,8 +1102,9 @@ function f3(tools2, usage2) {
       continue;
     }
     targets++;
-    if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without });
+    if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without, days: new Set(without.flatMap((tool) => use.days[tool])).size });
   }
+  missing.sort((a, b) => b.days - a.days || byText5(a.normRoot, b.normRoot));
   const withInstructions = targets - missing.length;
   const evidence = { targets, withInstructions, unreadTargets };
   if (targets === 0 && unreadTargets > 0) return { measurement: unmeasured("unreadable", evidence), missing };
@@ -1750,8 +1761,8 @@ var AXIS_NAMES = {
   intensity: { en: "Intensity", ko: "\uAC15\uB3C4" }
 };
 var SUMMARY_COPY = {
-  en: { credentials: "{count} {count:place in your settings has|places in your settings have} an API key or token written as it is. See where in the report page and move {count:it|them} into environment variables.", best: "{name} {value}", gain: "{axis} up to +{gain}", gainBelow: "{axis} up to +{gain} \xB7 now {now}, rises only below {start}", gainAbove: "{axis} up to +{gain} \xB7 now {now}, rises only above {start}", gainBelowTools: "{axis} up to +{gain} \xB7 now {now}, each rises only below {start}", gainAboveTools: "{axis} up to +{gain} \xB7 now {now}, each rises only above {start}", hintBelow: "now {now}, rises only below {start}", hintAbove: "now {now}, rises only above {start}", hintBelowTools: "now {now}, each rises only below {start}", hintAboveTools: "now {now}, each rises only above {start}", aim: "now {now} \u2192 full marks at {full}", toolJoin: " and ", unmeasured: "{candidates} to clean up \xB7 share not measured", otherTools: "{candidates} to clean up \xB7 share for {tools} not measured", candidates: "{candidates} to clean up", stage: "setup stage {stage} (ceiling {ceiling})", stageTop: "setup stage 4 (no ceiling)", stageCapped: "{base}, average {mean} held at the ceiling" },
-  ko: { credentials: "\uC124\uC815 {count}\uACF3\uC5D0 API \uD0A4\uB098 \uD1A0\uD070\uC774 \uADF8\uB300\uB85C \uC801\uD600 \uC788\uC2B5\uB2C8\uB2E4. \uACB0\uACFC \uD654\uBA74\uC5D0\uC11C \uC704\uCE58\uB97C \uBCF4\uACE0 \uD658\uACBD \uBCC0\uC218\uB85C \uC62E\uAE30\uC138\uC694.", best: "{name} {value}", gain: "{axis} \uCD5C\uB300 +{gain}", gainBelow: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAbove: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainBelowTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAboveTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintBelow: "\uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintAbove: "\uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintBelowTools: "\uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintAboveTools: "\uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", aim: "\uC9C0\uAE08 {now} \u2192 \uB9CC\uC810 {full}", toolJoin: "\xB7", unmeasured: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", otherTools: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 {tools}\uC758 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", candidates: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C", stage: "\uC14B\uD305 {stage}\uB2E8\uACC4(\uCC9C\uC7A5 {ceiling}\uC810)", stageTop: "\uC14B\uD305 4\uB2E8\uACC4(\uCC9C\uC7A5 \uC5C6\uC74C)", stageCapped: "{base}, \uD3C9\uADE0 {mean}\uC810\uC774 \uCC9C\uC7A5\uC5D0 \uAC78\uB9BC" }
+  en: { credentials: "{count} {count:place in your settings has|places in your settings have} an API key or token written as it is. See where in the report page and move {count:it|them} into environment variables.", best: "{name} {value}", gain: "{axis} up to +{gain}", gainBelow: "{axis} up to +{gain} \xB7 now {now}, rises only below {start}", gainAbove: "{axis} up to +{gain} \xB7 now {now}, rises only above {start}", gainBelowTools: "{axis} up to +{gain} \xB7 now {now}, each rises only below {start}", gainAboveTools: "{axis} up to +{gain} \xB7 now {now}, each rises only above {start}", hintBelow: "now {now}, rises only below {start}", hintAbove: "now {now}, rises only above {start}", hintBelowTools: "now {now}, each rises only below {start}", hintAboveTools: "now {now}, each rises only above {start}", aim: "now {now} \u2192 full marks at {full}", pooled: "{value} combined ({tools})", unguarded: "no safeguard in {tools}, and AQ 90 needs one in every tool", toolJoin: " and ", unmeasured: "{candidates} to clean up \xB7 share not measured", otherTools: "{candidates} to clean up \xB7 share for {tools} not measured", candidates: "{candidates} to clean up", stage: "setup stage {stage} (ceiling {ceiling})", stageTop: "setup stage 4 (no ceiling)", stageCapped: "{base}, average {mean} held at the ceiling" },
+  ko: { credentials: "\uC124\uC815 {count}\uACF3\uC5D0 API \uD0A4\uB098 \uD1A0\uD070\uC774 \uADF8\uB300\uB85C \uC801\uD600 \uC788\uC2B5\uB2C8\uB2E4. \uACB0\uACFC \uD654\uBA74\uC5D0\uC11C \uC704\uCE58\uB97C \uBCF4\uACE0 \uD658\uACBD \uBCC0\uC218\uB85C \uC62E\uAE30\uC138\uC694.", best: "{name} {value}", gain: "{axis} \uCD5C\uB300 +{gain}", gainBelow: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAbove: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainBelowTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", gainAboveTools: "{axis} \uCD5C\uB300 +{gain} \xB7 \uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintBelow: "\uC9C0\uAE08 {now}, {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintAbove: "\uC9C0\uAE08 {now}, {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintBelowTools: "\uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC544\uB798\uB85C \uC904\uC5EC\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", hintAboveTools: "\uC9C0\uAE08 {now}, \uB3C4\uAD6C\uB9C8\uB2E4 {start} \uC704\uB85C \uC62C\uB824\uC57C \uC624\uB974\uAE30 \uC2DC\uC791", aim: "\uC9C0\uAE08 {now} \u2192 \uB9CC\uC810 {full}", pooled: "\uBAA8\uB450 \uD569\uCCD0 {value}({tools})", unguarded: "\uC548\uC804\uC7A5\uCE58 \uC5C6\uB294 \uB3C4\uAD6C {tools}, \uBAA8\uB450 \uAC16\uCDB0\uC57C AQ 90 \uC774\uC0C1", toolJoin: "\xB7", unmeasured: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", otherTools: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C \xB7 {tools}\uC758 \uBE44\uC728\uC740 \uC7B4 \uC218 \uC5C6\uC74C", candidates: "\uC815\uB9AC\uD560 \uAC83 {candidates}\uAC1C", stage: "\uC14B\uD305 {stage}\uB2E8\uACC4(\uCC9C\uC7A5 {ceiling}\uC810)", stageTop: "\uC14B\uD305 4\uB2E8\uACC4(\uCC9C\uC7A5 \uC5C6\uC74C)", stageCapped: "{base}, \uD3C9\uADE0 {mean}\uC810\uC774 \uCC9C\uC7A5\uC5D0 \uAC78\uB9BC" }
 };
 var REASON_COPY = {
   unsupported: {
@@ -2202,8 +2213,8 @@ var FIT_COPY = {
     en: {
       name: "Project instructions",
       good: "Projects you use often have their own instructions",
-      why: "Project instructions give the tool a reference for how a project is built and run. This rule checks whether often-used projects have those instructions.",
-      fix: "Add instructions to projects you use often",
+      why: "Project instructions give the tool a reference for how a project is built and run. This rule checks whether the projects you worked in have those instructions, and counts each project by its days of work.",
+      fix: "Add instructions, starting with your most-used projects",
       problem: "Project instruction coverage is {value}, weighted by active days.",
       prescription: "In a project you use often, run /init to create a CLAUDE.md, then keep only what that project needs.",
       method: "Each project counts from day one, weighted by days worked. Count up to 200 non-whitespace bytes of project instructions. Text copied from global instructions (four or more words in a row) or repeated in another file does not count. Weight each tool by its days on that project. Omit tool-days with unreadable instructions.",
@@ -2211,14 +2222,14 @@ var FIT_COPY = {
       unit: "%",
       reasons: {
         not_applicable: { text: "No target project was worked in in the scoring window. Folders that are gone or not treated as projects are not targets." },
-        unreadable: { text: "The instruction files of the projects used often could not be read, so this was not measured." }
+        unreadable: { text: "The instruction files of the projects you worked in could not be read, so this was not measured." }
       }
     },
     ko: {
       name: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68",
       good: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uC9C0\uCE68\uC744 \uB460",
-      why: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC740 \uD504\uB85C\uC81D\uD2B8\uB97C \uC5B4\uB5BB\uAC8C \uBE4C\uB4DC\uD558\uACE0 \uC2E4\uD589\uD558\uB294\uC9C0 \uCC38\uACE0\uD560 \uB0B4\uC6A9\uC744 \uC90D\uB2C8\uB2E4. \uC774 \uD56D\uBAA9\uC740 \uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uADF8\uB7F0 \uC9C0\uCE68\uC774 \uC788\uB294\uC9C0 \uBD05\uB2C8\uB2E4.",
-      fix: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uC9C0\uCE68 \uB450\uAE30",
+      why: "\uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC740 \uD504\uB85C\uC81D\uD2B8\uB97C \uC5B4\uB5BB\uAC8C \uBE4C\uB4DC\uD558\uACE0 \uC2E4\uD589\uD558\uB294\uC9C0 \uCC38\uACE0\uD560 \uB0B4\uC6A9\uC744 \uC90D\uB2C8\uB2E4. \uC774 \uD56D\uBAA9\uC740 \uC77C\uD55C \uD504\uB85C\uC81D\uD2B8\uC5D0 \uADF8\uB7F0 \uC9C0\uCE68\uC774 \uC788\uB294\uC9C0 \uBCF4\uACE0, \uC77C\uD55C \uB0A0\uC774 \uB9CE\uC740 \uD504\uB85C\uC81D\uD2B8\uB97C \uB354 \uD06C\uAC8C \uC149\uB2C8\uB2E4.",
+      fix: "\uB9CE\uC774 \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uBD80\uD130 \uC9C0\uCE68 \uB450\uAE30",
       problem: "\uC791\uC5C5\uC77C \uC218\uB97C \uBC18\uC601\uD55C \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uCDA9\uC871\uB3C4\uB294 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C /init\uC73C\uB85C CLAUDE.md\uB97C \uB9CC\uB4E4\uACE0 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694.",
       method: "\uCCAB\uB0A0\uBD80\uD130 \uD504\uB85C\uC81D\uD2B8\uB9C8\uB2E4 \uC77C\uD55C \uB0A0 \uC218\uB85C \uAC00\uC911\uD569\uB2C8\uB2E4. \uACF5\uBC31\uC744 \uBE80 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 200\uBC14\uC774\uD2B8\uAE4C\uC9C0 \uBD84\uB7C9\uC5D0 \uBE44\uB840\uD574 \uBC18\uC601\uD569\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68\uACFC \uB124 \uB0B1\uB9D0 \uC774\uC0C1 \uC774\uC5B4\uC11C \uAC19\uC740 \uACF3\uACFC \uB2E4\uB978 \uD30C\uC77C\uC5D0 \uB418\uD480\uC774\uD55C \uACF3\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD55C \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC5EC\uB7EC \uB3C4\uAD6C\uB97C \uC37C\uB2E4\uBA74 \uB3C4\uAD6C\uB9C8\uB2E4 \uC791\uC5C5\uC77C \uC218\uB97C \uC149\uB2C8\uB2E4. \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uD310\uB2E8\uD560 \uC218 \uC5C6\uB294 \uB3C4\uAD6C\uC758 \uC791\uC5C5\uC77C\uC740 \uBE8D\uB2C8\uB2E4.",
@@ -2226,7 +2237,7 @@ var FIT_COPY = {
       unit: "%",
       reasons: {
         not_applicable: { text: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC77C\uD55C \uB300\uC0C1 \uD504\uB85C\uC81D\uD2B8\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. \uC791\uC5C5 \uD3F4\uB354\uAC00 \uC9C0\uAE08 \uC5C6\uAC70\uB098 \uD504\uB85C\uC81D\uD2B8\uB85C \uBCF4\uC9C0 \uC54A\uB294 \uD3F4\uB354\uB294 \uB300\uC0C1\uC5D0\uC11C \uBE8D\uB2C8\uB2E4." },
-        unreadable: { text: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC758 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." }
+        unreadable: { text: "\uC77C\uD55C \uD504\uB85C\uC81D\uD2B8\uC758 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." }
       }
     }
   },
@@ -2479,6 +2490,7 @@ var SETUP_COPY = {
       why: "This looks at whether each tool has something that can stop a shell command you did not mean to run. In Claude Code that is permission checks in the default mode or a confirming hook that can block commands, in Codex it is asking for approval or a sandbox limit, and in Gemini CLI it is asking before each shell command or a sandbox. What a hook actually filters is not checked.",
       fix: "Add a safeguard on shell commands",
       problem: "Tools with a safeguard account for {value} of measured responses. A tool can run shell commands without asking first.",
+      problemNamed: "Tools with a safeguard account for {value} of measured responses. {tools} can run shell commands without asking first. AQ stays below 90 until every tool has a safeguard.",
       prescription: "Add a check before shell commands in each tool that has no safeguard.",
       prescriptionByTool: {
         "claude-code": "In Claude Code, add an enabled PreToolUse hook in your user settings that can block shell commands (Bash or PowerShell) before they run, or choose a default mode that does not bypass permissions. If you keep bypassing permissions, use the blocking hook.",
@@ -2499,6 +2511,7 @@ var SETUP_COPY = {
       why: "\uB3C4\uAD6C\uB9C8\uB2E4 \uB73B\uD558\uC9C0 \uC54A\uC740 \uC178 \uBA85\uB839\uC744 \uBA48\uCD9C \uC790\uB9AC\uAC00 \uC788\uB294\uC9C0 \uBD05\uB2C8\uB2E4. Claude Code\uB294 \uAE30\uBCF8 \uBAA8\uB4DC\uC758 \uAD8C\uD55C \uD655\uC778\uC774\uB098 \uC2E4\uD589\uC744 \uB9C9\uC744 \uC218 \uC788\uB294 \uD655\uC778 \uD6C5\uC774\uACE0, Codex\uB294 \uC2B9\uC778 \uC694\uCCAD\uC774\uB098 \uC0CC\uB4DC\uBC15\uC2A4 \uC81C\uD55C\uC774\uACE0, Gemini CLI\uB294 \uC178 \uBA85\uB839\uB9C8\uB2E4 \uBB3B\uB294 \uD655\uC778\uC774\uB098 \uC0CC\uB4DC\uBC15\uC2A4\uC785\uB2C8\uB2E4. \uD6C5\uC774 \uBB34\uC5C7\uC744 \uAC78\uB7EC \uB0B4\uB294\uC9C0\uB294 \uBCF4\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       fix: "\uC178 \uBA85\uB839\uC5D0 \uC548\uC804\uC7A5\uCE58 \uB450\uAE30",
       problem: "\uCE21\uC815\uD55C \uC751\uB2F5 \uC911 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBE44\uC911\uC740 {value}\uC785\uB2C8\uB2E4. \uBB3B\uC9C0 \uC54A\uACE0 \uC178 \uBA85\uB839\uC744 \uC2E4\uD589\uD560 \uC218 \uC788\uB294 \uB3C4\uAD6C\uAC00 \uC788\uC2B5\uB2C8\uB2E4.",
+      problemNamed: "\uCE21\uC815\uD55C \uC751\uB2F5 \uC911 \uC548\uC804\uC7A5\uCE58\uAC00 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBE44\uC911\uC740 {value}\uC785\uB2C8\uB2E4. {tools}\uB294 \uBB3B\uC9C0 \uC54A\uACE0 \uC178 \uBA85\uB839\uC744 \uC2E4\uD589\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uBAA8\uB4E0 \uB3C4\uAD6C\uC5D0 \uC548\uC804\uC7A5\uCE58\uB97C \uB450\uC5B4\uC57C AQ\uAC00 90\uC810 \uC774\uC0C1\uC774 \uB420 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
       prescription: "\uC548\uC804\uC7A5\uCE58\uAC00 \uC5C6\uB294 \uB3C4\uAD6C\uB9C8\uB2E4 \uC178 \uBA85\uB839 \uC55E\uC5D0 \uD655\uC778\uC744 \uB450\uC138\uC694.",
       prescriptionByTool: {
         "claude-code": "Claude Code\uC5D0\uC11C \uC178 \uBA85\uB839(Bash \uB610\uB294 PowerShell)\uC758 \uC2E4\uD589 \uC804\uC5D0 \uACB0\uACFC\uB97C \uAE30\uB2E4\uB9AC\uBA70 \uC2E4\uD589\uC744 \uB9C9\uC744 \uC218 \uC788\uB294 PreToolUse \uD6C5\uC744 \uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0 \uB450\uACE0 \uCF1C\uAC70\uB098, \uAE30\uBCF8 \uBAA8\uB4DC\uB97C \uAD8C\uD55C \uC6B0\uD68C\uAC00 \uC544\uB2CC \uAC83\uC73C\uB85C \uBC14\uAFB8\uC138\uC694. \uAD8C\uD55C \uC6B0\uD68C \uBAA8\uB4DC\uB97C \uACC4\uC18D \uC4F0\uB824\uBA74 \uC2E4\uD589\uC744 \uB9C9\uC744 \uC218 \uC788\uB294 \uD655\uC778 \uD6C5\uC744 \uB450\uC138\uC694.",
@@ -2663,7 +2676,7 @@ function reasonEvidence(finding) {
   return finding.tools.find((value) => value.reason === finding.reason)?.evidence ?? {};
 }
 var candidateSources = (finding) => finding.tools.filter((value) => value.status === "unmeasured" && value.candidates.length > 0 && (value.reason === "too_little" || value.reason === "watching"));
-function description(finding, copy2, lang, shown2) {
+function description(finding, copy2, details, lang, shown2) {
   if (finding.category === "strength" || finding.category === "average") return copy2.why;
   if (finding.category === "unmeasured") return fillEvidence(reasonOf(copy2, finding.reason, lang).text, reasonEvidence(finding));
   const sources = candidateSources(finding);
@@ -2675,7 +2688,9 @@ function description(finding, copy2, lang, shown2) {
     return sentences.length > 0 ? sentences.join(" ") : fillEvidence(reasonOf(copy2, finding.reason, lang).text, reasonEvidence(finding));
   }
   const others = sources.map((value) => fillEvidence(OTHER_TOOL_COPY[value.reason][lang], value.evidence, { tool: TOOL_NAMES[value.tool][lang], candidates: value.candidates.length }));
-  return [fill(copy2.problem, { value: joinValue(shown2.value, shown2.unit, lang) }), ...others].join(" ");
+  const named2 = finding.ruleId === "S2" ? unguardedTools(details.safeguards).map((tool) => TOOL_NAMES[tool][lang]).join(SUMMARY_COPY[lang].toolJoin) : "";
+  const problem = named2 !== "" && copy2.problemNamed !== void 0 ? copy2.problemNamed : copy2.problem;
+  return [fill(problem, { value: joinValue(shown2.value, shown2.unit, lang), tools: named2 }), ...others].join(" ");
 }
 function safeguardCondition(safeguard, copy2) {
   const { guardHook, permissionChecks } = safeguard;
@@ -2691,7 +2706,7 @@ function safeguardLine(safeguard, lang) {
 function prescriptionOf(finding, copy2, details) {
   const byTool = copy2.prescriptionByTool;
   if (byTool === void 0) return copy2.prescription;
-  const pointed = finding.ruleId === "S2" ? details.safeguards.filter((safeguard) => safeguard.guardHook === false && safeguard.permissionChecks === false).map((safeguard) => safeguard.tool) : finding.ruleId === "E6" ? finding.tools.filter((value) => value.candidates.length > 0).map((value) => value.tool) : [];
+  const pointed = finding.ruleId === "S2" ? unguardedTools(details.safeguards) : finding.ruleId === "E6" ? finding.tools.filter((value) => value.candidates.length > 0).map((value) => value.tool) : [];
   const sentences = [...new Set(pointed)].sort().map((tool) => byTool[tool]).filter((sentence) => sentence !== void 0);
   return sentences.length > 0 ? sentences.join(" ") : copy2.prescription;
 }
@@ -2740,7 +2755,7 @@ function findingText(finding, details, lang) {
     value: shown2?.value ?? null,
     unit: shown2?.unit ?? null,
     reason: finding.status === "unmeasured" ? reasonOf(copy2, finding.reason, lang).word : null,
-    description: description(finding, copy2, lang, shown2),
+    description: description(finding, copy2, details, lang, shown2),
     prescription: finding.category === "average" || finding.category === "repair" ? prescriptionOf(finding, copy2, details) : null,
     method,
     notes: finding.ruleId === "E6" ? unjudgedNotes(details.unjudgedServers, lang) : []
@@ -3725,15 +3740,27 @@ function beyondZeroMark(ruleId, value) {
   const mark = settleScore(spec.zeroAt);
   return spec.zeroAt > spec.fullAt ? now > mark : now < mark;
 }
+var judgedPerTool = (ruleId, tools2) => ruleSpec(ruleId).unit === "perTool" && tools2.length >= 2;
+function nowText(ruleId, value, tools2, lang) {
+  const total = ruleValueText(ruleId, value, lang);
+  if (tools2.length < 2) return total;
+  const each = tools2.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(ruleId, tool.value, lang)}`).join(SUMMARY_COPY[lang].toolJoin);
+  return judgedPerTool(ruleId, tools2) ? each : fill(SUMMARY_COPY[lang].pooled, { value: total, tools: each });
+}
 function fixDetail(fix, lang) {
   const copy2 = SUMMARY_COPY[lang];
   const spec = ruleSpec(fix.ruleId);
   const below = spec.zeroAt > spec.fullAt;
-  const perTool = fix.tools.length >= 2;
+  const perTool = judgedPerTool(fix.ruleId, fix.tools);
   const beyond = perTool ? fix.tools.some((tool) => beyondZeroMark(fix.ruleId, tool.value)) : fix.value !== null && beyondZeroMark(fix.ruleId, fix.value);
-  const now = fix.value === null ? null : perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy2.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang);
+  const now = fix.value === null ? null : nowText(fix.ruleId, fix.value, fix.tools, lang);
   const hint = now !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond ? { now, start: ruleValueText(fix.ruleId, spec.zeroAt, lang) } : null;
-  if (fix.gain !== null) {
+  const gains = fix.gain !== null && fix.gain > 0;
+  if (fix.ruleId === "S2" && fix.unguarded.length > 0) {
+    const named2 = fill(copy2.unguarded, { tools: fix.unguarded.map((tool) => TOOL_NAMES[tool][lang]).join(copy2.toolJoin) });
+    return gains ? `${fill(copy2.gain, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain })} \xB7 ${named2}` : named2;
+  }
+  if (gains) {
     if (hint !== null) return fill(perTool ? below ? copy2.gainBelowTools : copy2.gainAboveTools : below ? copy2.gainBelow : copy2.gainAbove, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain, ...hint });
     return fill(copy2.gain, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain });
   }
@@ -3746,12 +3773,14 @@ function fixDetail(fix, lang) {
 function targetsOf(finding, result) {
   const names2 = (() => {
     switch (finding.ruleId) {
+      case "S2":
+        return unguardedTools(result.details.safeguards).map((tool) => TOOL_NAMES[tool][result.lang]);
       case "S3":
         return result.details.setupProblems.map((problem) => problem.place);
       case "S5":
         return result.details.failedMcpServers.map((server) => server.name);
       case "F3":
-        return result.details.missingInstructions.map((project) => project.name);
+        return projectsToName(result.details.missingInstructions, finding.score).named.map((project) => project.name);
       case "F4":
         return result.details.worstOverlap === null ? [] : [result.details.worstOverlap.name];
       default:
@@ -3802,7 +3831,7 @@ function checkupSummary(result, reportPath) {
       diagnosis: result.text[lang].diagnosis,
       best: strength === null ? null : { title: strength.text[lang].title, detail: fill(SUMMARY_COPY[lang].best, { name: strength.text[lang].name, value: joinValue(strength.text[lang].value, strength.text[lang].unit, lang) }) },
       noBest: result.text[lang].noStrengths,
-      fixFirst: repairs.map((finding, index) => ({ title: finding.text[lang].title, detail: fixDetail(fixFirst[index], lang) })),
+      fixFirst: repairs.map((finding, index) => ({ title: finding.text[lang].title, detail: fixDetail({ ...fixFirst[index], unguarded: unguardedTools(result.details.safeguards) }, lang) })),
       noFixFirst: result.text[lang].noRepairs,
       nextGrade: result.nextGrade?.text[lang] ?? null,
       stage: stageText(result.score, lang),
@@ -3920,6 +3949,8 @@ var REPORT_COPY = {
   targets: { en: "To clean up", ko: "\uC815\uB9AC\uD560 \uAC83" },
   places: { en: "Where", ko: "\uACE0\uCE60 \uACF3" },
   missingProjects: { en: "Projects below the instruction target", ko: "\uC804\uC6A9 \uC9C0\uCE68\uC774 \uBD80\uC871\uD55C \uD504\uB85C\uC81D\uD2B8" },
+  missingDays: { en: "{n} {n:day|days}", ko: "{n}\uC77C" },
+  missingRest: { en: "and {n} more {n:project|projects} used for only a day or two", ko: "\uADF8 \uBC16\uC5D0 \uD558\uB8E8 \uC774\uD2C0 \uC4F4 \uD504\uB85C\uC81D\uD2B8 {n}\uAC1C" },
   failedServers: { en: "Servers that failed to connect", ko: "\uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD55C \uC11C\uBC84" },
   nextTitle: { en: "How to reach grade {grade}", ko: "{grade}\uB4F1\uAE09\uC73C\uB85C \uAC00\uB294 \uC14B\uD305 \uBC29\uBC95" },
   kept: { en: "Kept as you chose", ko: "\uADF8\uB300\uB85C \uB450\uAE30\uB85C \uD568" },
@@ -3959,6 +3990,8 @@ var REPORT_COPY = {
   howTable: { en: "Weights and marks of the {n} rules", ko: "\uADDC\uCE59 {n}\uAC1C\uC758 \uBB34\uAC8C\uC640 \uAE30\uC900" },
   thRule: { en: "Rule", ko: "\uADDC\uCE59" },
   thWeight: { en: "Weight", ko: "\uBB34\uAC8C" },
+  // 셸 밖 결과가 50개보다 적으면 그만큼 줄어드는 무게(E2)
+  weightUpTo: { en: "up to {n}", ko: "\uCD5C\uB300 {n}" },
   thZero: { en: "Zero mark", ko: "0\uC810 \uAE30\uC900" },
   thFull: { en: "Full mark", ko: "\uB9CC\uC810 \uAE30\uC900" },
   failedSessions: { en: "{n} {n:session|sessions}", ko: "\uC138\uC158 {n}\uAC1C" },
@@ -4044,7 +4077,7 @@ var SCENE_ALT = {
 
 // src/report/format.ts
 function percent(share2) {
-  return `${oneDecimal(share2 * 100)}%`;
+  return `${formatValue("share", share2)}%`;
 }
 function shortTokens(value, lang) {
   if (lang === "ko") {
@@ -4504,6 +4537,7 @@ h2 .cnt{font-family:var(--mono);margin-left:10px;color:var(--ink2);font-weight:7
 .chips li{font-family:var(--mono);padding:2px 8px;border:1px solid var(--hair);border-radius:12px;background:#fff}
 .chips li.k{font-family:var(--font);font-weight:700;color:var(--ink2);border:0;background:none;padding:2px 0}
 .chips li small{font-family:var(--font);color:var(--ink2);margin-left:4px}
+.chips li.etc{font-family:var(--font);color:var(--ink2);border:0;background:none;padding:2px 0}
 details{margin-top:2px}
 summary{font-size:13px;color:var(--ink2);cursor:pointer;width:max-content;max-width:100%;min-height:44px;padding:12px 0;line-height:20px}
 .how p{font-size:13px;background:var(--wash);border-radius:4px;padding:8px 10px;margin-top:4px;color:var(--ink)}
@@ -4689,7 +4723,9 @@ function ruleChips(finding, view, lang, withTargets) {
   const targets = withTargets ? chips(lang, REPORT_COPY.targets, finding.targets.map((name) => `<li>${esc(name)}</li>`)) : "";
   const places = finding.ruleId === "S3" ? chips(lang, REPORT_COPY.places, view.setupProblems.map((problem) => `<li>${esc(problem.place)}<small>${both(PROBLEM_KIND_COPY[problem.kind])}</small></li>`)) : "";
   const failed = finding.ruleId === "S5" ? chips(lang, REPORT_COPY.failedServers, view.failedServers.map((server) => `<li>${esc(server.name)}<small>${both(copy("failedSessions", { n: server.sessions }))}</small></li>`)) : "";
-  const missing = finding.ruleId === "F3" ? chips(lang, REPORT_COPY.missingProjects, view.missingInstructions.map((name) => `<li>${esc(name)}</li>`)) : "";
+  const { named: named2, rest } = view.missingInstructions;
+  const projects = named2.map((project) => `<li>${esc(project.name)}<small>${both(copy("missingDays", { n: project.days }))}</small></li>`);
+  const missing = finding.ruleId === "F3" ? chips(lang, REPORT_COPY.missingProjects, rest > 0 ? [...projects, `<li class="etc">${both(copy("missingRest", { n: rest }))}</li>`] : projects) : "";
   const overlap = finding.ruleId === "F4" && view.worstOverlap !== null ? chips(lang, REPORT_COPY.overlapProject, [`<li>${esc(view.worstOverlap)}</li>`]) : "";
   return `${targets}${places}${failed}${missing}${overlap}`;
 }
@@ -4711,8 +4747,9 @@ function nextPath(view, lang) {
       if (settleScore(score) !== 0 || !beyondZeroMark(step.ruleId, value)) return line;
       return `${line} \xB7 ${fill((spec.zeroAt > spec.fullAt ? REPORT_COPY.nextBelow : REPORT_COPY.nextAbove)[l], { start: ruleValueText(step.ruleId, spec.zeroAt, l) })}`;
     };
-    const short = finding.tools.length >= 2 ? finding.tools.filter((tool) => settleScore(tool.score) < 1) : [];
-    const lines2 = short.length > 0 ? short.map((tool) => textsOf2((l) => nowLine(l, ruleValueText(step.ruleId, tool.value, l), tool.value, tool.score, tool.tool))) : finding.value === null || finding.score === null || finding.text.en.value === null ? [] : [textsOf2((l) => nowLine(l, joinValue(finding.text[l].value, finding.text[l].unit, l), finding.value, finding.score, null))];
+    const short = judgedPerTool(step.ruleId, finding.tools) ? finding.tools.filter((tool) => settleScore(tool.score) < 1) : [];
+    const pooled = spec.unit === "pooled" && finding.tools.length >= 2;
+    const lines2 = short.length > 0 ? short.map((tool) => textsOf2((l) => nowLine(l, ruleValueText(step.ruleId, tool.value, l), tool.value, tool.score, tool.tool))) : finding.value === null || finding.score === null || finding.text.en.value === null ? [] : [textsOf2((l) => nowLine(l, pooled ? nowText(step.ruleId, finding.value, finding.tools, l) : joinValue(finding.text[l].value, finding.text[l].unit, l), finding.value, finding.score, null))];
     const fix = finding.text.en.prescription !== null ? `<p class="fix">\u2192 ${both(textsOf2((l) => finding.text[l].prescription ?? ""))}</p>` : "";
     return `<li class="step"><div class="sh"><b>${both(textsOf2((l) => finding.text[l].title))}</b><span class="aq">${both(copy("nextAfter", { aq: step.aq }))}</span></div>${lines2.map((line) => `<p class="now">${both(line)}</p>`).join("")}${fix}${ruleChips(finding, view, lang, true)}</li>`;
   }).join("");
@@ -4723,7 +4760,7 @@ function howScore() {
   const lines2 = [REPORT_COPY.howAq, REPORT_COPY.howAxis, REPORT_COPY.howRule, REPORT_COPY.howRounded, REPORT_COPY.howGrades, copy("howWithheld", { days: SCORE_WINDOW_DAYS, requests: MIN_REQUESTS_FOR_AQ, active: MIN_DAYS_FOR_AQ })];
   const mark = (ruleId, value) => both(textsOf2((l) => ruleValueText(ruleId, value, l)));
   const rows = AXES.map(
-    (axis) => `<tr class="grp"><th colspan="4" scope="colgroup">${both(AXIS_NAMES[axis])}</th></tr>` + RULES.filter((spec) => spec.axis === axis).map((spec) => `<tr class="rule"><th scope="row">${both(textsOf2((l) => RULE_COPY[spec.id][l].name))}</th><td class="n">${spec.weight}</td><td>${mark(spec.id, spec.zeroAt)}</td><td>${mark(spec.id, spec.fullAt)}</td></tr>`).join("")
+    (axis) => `<tr class="grp"><th colspan="4" scope="colgroup">${both(AXIS_NAMES[axis])}</th></tr>` + RULES.filter((spec) => spec.axis === axis).map((spec) => `<tr class="rule"><th scope="row">${both(textsOf2((l) => RULE_COPY[spec.id][l].name))}</th><td class="n">${spec.id === "E2" ? both(copy("weightUpTo", { n: spec.weight })) : spec.weight}</td><td>${mark(spec.id, spec.zeroAt)}</td><td>${mark(spec.id, spec.fullAt)}</td></tr>`).join("")
   ).join("");
   const table = `<table class="tv rules"><thead><tr><th scope="col">${both(REPORT_COPY.thRule)}</th><th scope="col" class="n">${both(REPORT_COPY.thWeight)}</th><th scope="col">${both(REPORT_COPY.thZero)}</th><th scope="col">${both(REPORT_COPY.thFull)}</th></tr></thead><tbody>${rows}</tbody></table>`;
   const stageRows = [0, 1, 2, 3, 4].map((stage) => `<tr><th scope="row" class="n">${stage}</th><td>${both(REPORT_COPY[`stage${stage}`])}</td><td class="n">${stage < 2 ? CEILINGS[stage] : `${CEILINGS[stage - 1] + 1}\u2013${CEILINGS[stage]}`}</td></tr>`).join("");
@@ -4733,7 +4770,7 @@ function howScore() {
 function item(finding, view, lang) {
   const status = statusOf(finding);
   const repair = finding.category === "repair";
-  const gain = repair && view.score.aq !== null && finding.gain !== null ? finding.gain : null;
+  const gain = repair && view.score.aq !== null && finding.gain !== null && finding.gain > 0 ? finding.gain : null;
   const tag = gain === null ? `<span class="tag">${both(AXIS_NAMES[finding.axis])}</span>` : `<span class="tag up">${both(textsOf2((l) => fill(SUMMARY_COPY[l].gain, { axis: AXIS_NAMES[finding.axis][l], gain })))}</span>`;
   const kept = view.ignored.includes(finding.ruleId) ? `<span class="tag kept">${both(REPORT_COPY.kept)}</span>` : "";
   const description2 = finding.text.en.description || finding.text.ko.description ? `<p>${both(textsOf2((l) => finding.text[l].description))}</p>` : "";
@@ -4776,7 +4813,7 @@ function hero(view, art, lang) {
   )}</span></div>`;
   const next = scored2 && view.nextGrade !== null ? `<span class="nx">${pairHtml(textsOf2((l) => keepArrows(esc(view.nextGrade[l]))))}</span>` : "";
   const fixLine = first === null ? next === "" ? "" : `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.nextGrade)}</b>${next}</span></div>` : `<div class="pt">${ICONS[statusOf(first)]}<span><b>${both(REPORT_COPY.fixFirst)}</b>${both(
-    textsOf2((l) => `${first.text[l].title} \xB7 ${fixDetail({ ruleId: first.ruleId, axis: first.axis, gain: first.gain, measured: first.measured, candidates: first.targets.length, unmeasuredTools: first.unmeasuredTools, value: first.value, score: first.score, tools: first.tools }, l)}`)
+    textsOf2((l) => `${first.text[l].title} \xB7 ${fixDetail({ ruleId: first.ruleId, axis: first.axis, gain: first.gain, measured: first.measured, candidates: first.targets.length, unmeasuredTools: first.unmeasuredTools, value: first.value, score: first.score, tools: first.tools, unguarded: view.unguarded }, l)}`)
   )}${next}</span></div>`;
   const stage = view.score.stage;
   const stageLine = scored2 && stage !== null && view.score.ceiling !== null ? `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.stageLabel)}</b>${both(
@@ -4965,6 +5002,7 @@ ${cardDialog(client.card !== null)}
 // src/report/view.ts
 function reportView(result, run2) {
   const targetsOf2 = (finding) => finding.candidates.map((id) => result.candidates.find((candidate) => candidate.id === id)?.target ?? id);
+  const missing = projectsToName(result.details.missingInstructions, result.findings.find((finding) => finding.ruleId === "F3")?.score ?? null);
   const withheld = result.score.aq === null ? result.notices.find((notice) => notice.kind === "score_withheld")?.text ?? null : null;
   return {
     lang: result.lang,
@@ -5007,7 +5045,8 @@ function reportView(result, run2) {
       daysUntil: server.judgeFrom === null ? null : daysBefore(server.judgeFrom, result.window.today)
     })),
     setupProblems: result.details.setupProblems,
-    missingInstructions: result.details.missingInstructions.map((project) => project.name),
+    unguarded: unguardedTools(result.details.safeguards),
+    missingInstructions: { named: missing.named.map((project) => ({ name: project.name, days: project.days })), rest: missing.rest },
     worstOverlap: result.details.worstOverlap?.name ?? null,
     nextGrade: result.nextGrade?.text ?? null,
     ignored: [...result.ignored],

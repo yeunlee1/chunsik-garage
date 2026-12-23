@@ -1,11 +1,11 @@
 // 평가 결과의 규칙 하나에서 문장(제목, 설명, 처방, 어떻게 쟀나)을 만든다. 분류와 상태에 따라 문구 표에서 고르고 숫자를 끼운다. 이름과 경로는 넣지 않는다(순수 함수, 설계 11.5, 12.2, 13.1, 19.1)
 import type { Coverage, ToolId } from "../../adapters/types.ts";
 import type { Evidence } from "../measure.ts";
-import type { ToolSafeguard } from "../metrics/setup.ts";
+import { unguardedTools, type ToolSafeguard } from "../metrics/setup.ts";
 import type { Reason } from "../reasons.ts";
 import type { ResultFinding, ResultToolValue, UnjudgedServer } from "../result/assemble.ts";
 import { ruleSpec, type RuleId, type ValueKind } from "../rules.ts";
-import { OTHER_TOOL_COPY, PROXY_LINE, REASON_COPY, SAFEGUARD_COPY, TOOL_CALL_GRAIN, TOOL_CALL_GRAIN_JOIN, TOOL_LINE, TOOL_NAMES, UNJUDGED_COPY } from "./common.ts";
+import { OTHER_TOOL_COPY, PROXY_LINE, REASON_COPY, SAFEGUARD_COPY, SUMMARY_COPY, TOOL_CALL_GRAIN, TOOL_CALL_GRAIN_JOIN, TOOL_LINE, TOOL_NAMES, UNJUDGED_COPY } from "./common.ts";
 import { fill, formatValue, rulePlaces, slots } from "./format.ts";
 import type { Lang, Texts } from "./lang.ts";
 import { EFFICIENCY_COPY } from "./rules-efficiency.ts";
@@ -91,7 +91,7 @@ function reasonEvidence(finding: FindingInput): Evidence {
 const candidateSources = (finding: FindingInput): (ResultToolValue & { reason: "too_little" | "watching" })[] =>
   finding.tools.filter((value): value is ResultToolValue & { reason: "too_little" | "watching" } => value.status === "unmeasured" && value.candidates.length > 0 && (value.reason === "too_little" || value.reason === "watching"));
 
-function description(finding: FindingInput, copy: RuleCopy, lang: Lang, shown: { value: string; unit: string } | null): string {
+function description(finding: FindingInput, copy: RuleCopy, details: FindingDetails, lang: Lang, shown: { value: string; unit: string } | null): string {
   if (finding.category === "strength" || finding.category === "average") return copy.why;
   if (finding.category === "unmeasured") return fillEvidence(reasonOf(copy, finding.reason!, lang).text, reasonEvidence(finding));
   const sources = candidateSources(finding);
@@ -103,7 +103,10 @@ function description(finding: FindingInput, copy: RuleCopy, lang: Lang, shown: {
     return sentences.length > 0 ? sentences.join(" ") : fillEvidence(reasonOf(copy, finding.reason!, lang).text, reasonEvidence(finding));
   }
   const others = sources.map((value) => fillEvidence(OTHER_TOOL_COPY[value.reason][lang], value.evidence, { tool: TOOL_NAMES[value.tool][lang], candidates: value.candidates.length }));
-  return [fill(copy.problem, { value: joinValue(shown!.value, shown!.unit, lang) }), ...others].join(" ");
+  // 안전장치가 없는 도구는 이름으로 알린다. 거의 쓰지 않은 도구라도 비중(99.9%)만으로는 어느 도구인지 알 수 없다
+  const named = finding.ruleId === "S2" ? unguardedTools(details.safeguards).map((tool) => TOOL_NAMES[tool][lang]).join(SUMMARY_COPY[lang].toolJoin) : "";
+  const problem = named !== "" && copy.problemNamed !== undefined ? copy.problemNamed : copy.problem;
+  return [fill(problem, { value: joinValue(shown!.value, shown!.unit, lang), tools: named }), ...others].join(" ");
 }
 
 /** 도구마다 안전장치가 인정된 조건. Codex는 확인 훅을 안전장치로 치지 않고, 승인 없음과 전면 해제를 함께 쓰는 곳이 없는 것으로 본다(설계 「5단계 3부 계획 전 결정」 5번) */
@@ -130,7 +133,7 @@ function prescriptionOf(finding: FindingInput, copy: RuleCopy, details: FindingD
   if (byTool === undefined) return copy.prescription;
   const pointed =
     finding.ruleId === "S2"
-      ? details.safeguards.filter((safeguard) => safeguard.guardHook === false && safeguard.permissionChecks === false).map((safeguard) => safeguard.tool)
+      ? unguardedTools(details.safeguards)
       : finding.ruleId === "E6"
         ? finding.tools.filter((value) => value.candidates.length > 0).map((value) => value.tool)
         : [];
@@ -200,7 +203,7 @@ export function findingText(finding: FindingInput, details: FindingDetails, lang
     value: shown?.value ?? null,
     unit: shown?.unit ?? null,
     reason: finding.status === "unmeasured" ? reasonOf(copy, finding.reason!, lang).word : null,
-    description: description(finding, copy, lang, shown),
+    description: description(finding, copy, details, lang, shown),
     prescription: finding.category === "average" || finding.category === "repair" ? prescriptionOf(finding, copy, details) : null,
     method,
     notes: finding.ruleId === "E6" ? unjudgedNotes(details.unjudgedServers, lang) : [],

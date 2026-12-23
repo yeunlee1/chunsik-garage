@@ -169,6 +169,18 @@ describe("규칙마다 덧붙는 것", () => {
     expect(gemini(null)).toBe("Gemini CLI: 안전장치를 정하는 설정 파일을 읽지 못해 빼고 쟀음");
   });
 
+  it("S2의 설명은 안전장치가 없는 도구의 이름과 천장을 적고, 드물게 쓴 도구가 빠져도 100%로 보이지 않는다", () => {
+    const s2 = finding("S2", { axis: "setup", value: 2400 / 2401, score: 2400 / 2401, category: "repair", severity: "info", evidence: { guarded: 1, tools: 2, unreadTools: 0 } });
+    const guarded: ToolSafeguard = { tool: "claude-code", guardHook: false, permissionChecks: true };
+    const none = (tool: ToolSafeguard["tool"]): ToolSafeguard => ({ tool, guardHook: false, permissionChecks: false });
+    const text = (lang: "en" | "ko", ...safeguards: ToolSafeguard[]) => findingText(s2, { safeguards, unjudgedServers: [] }, lang);
+    expect(text("ko", guarded, none("codex"))).toMatchObject({ value: "99.9", description: "측정한 응답 중 안전장치가 있는 도구의 비중은 99.9%입니다. Codex는 묻지 않고 셸 명령을 실행할 수 있습니다. 모든 도구에 안전장치를 두어야 AQ가 90점 이상이 될 수 있습니다." });
+    expect(text("en", guarded, none("codex")).description).toBe("Tools with a safeguard account for 99.9% of measured responses. Codex can run shell commands without asking first. AQ stays below 90 until every tool has a safeguard.");
+    expect(text("ko", none("gemini"), none("codex")).description).toContain("Codex·Gemini CLI는 묻지 않고");
+    // 읽지 못해 모르는 도구는 안전장치가 없다고 적지 않는다
+    expect(text("ko", { tool: "codex", guardHook: null, permissionChecks: null }).description).toBe("측정한 응답 중 안전장치가 있는 도구의 비중은 99.9%입니다. 묻지 않고 셸 명령을 실행할 수 있는 도구가 있습니다.");
+  });
+
   it("S2의 처방은 안전장치가 없는 도구마다의 문장을 도구의 차례로 잇는다", () => {
     const s2 = finding("S2", { axis: "setup", value: 0, score: 0, category: "repair", evidence: { guarded: 0, tools: 2, unreadTools: 0 } });
     const prescription = (safeguards: ToolSafeguard[]) => findingText(s2, { safeguards, unjudgedServers: [] }, "ko").prescription;

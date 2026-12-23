@@ -100,6 +100,22 @@ describe("분류", () => {
     const result = board({ S2: at(0.98, { tools: 2, guarded: 1, unreadTools: 0 }) });
     expect(finding(result, "S2")).toMatchObject({ category: "repair", value: 0.98 });
   });
+  it("도구 실행 결과가 50건에 못 미치면 오류율의 무게를 결과 수에 비례해 줄인다. 잰 값과 규칙 점수는 그대로다", () => {
+    const errors = (results: number, count: number) => at(count / results, { results, errors: count });
+    const one = (results: number, count: number) => board({}, [tool("claude-code", 100, { E1: at(0.9), E2: errors(results, count) })]);
+    for (const [results, count, weight, efficiency, severity] of [[5, 1, 0.3, 91, "info"], [25, 3, 1.5, 67, "info"], [40, 6, 2.4, 56, "caution"], [50, 6, 3, 50, "critical"], [100, 12, 3, 50, "critical"]] as const) {
+      const result = one(results, count);
+      expect(finding(result, "E2"), String(results)).toMatchObject({ value: count / results, score: 0, severity });
+      expect(finding(result, "E2").weight, String(results)).toBeCloseTo(weight, 9);
+      expect(finding(result, "E2").gain, String(results)).toBe(100 - efficiency);
+      expect(result.axes.find((axis) => axis.axis === "efficiency")!.score, String(results)).toBe(efficiency);
+      // 다른 규칙의 무게는 줄지 않는다
+      expect(finding(result, "E1").weight).toBe(3);
+    }
+    // 결과 수는 점수에 넣는 도구를 더해 센다
+    const two = board({}, [tool("claude-code", 100, { E1: at(0.9), E2: errors(25, 3) }), tool("codex", 100, { E1: at(0.9), E2: errors(25, 3) })]);
+    expect(finding(two, "E2").weight).toBe(3);
+  });
   it("규칙 점수가 0.8 이상이면 잘하고 있는 것, 0.6 이상이면 보통, 그 아래는 정비할 것, 못 쟀으면 잴 수 없음이다", () => {
     const result = board({ S1: at(0.8), S2: at(0.79), F3: at(0.5), F4: not("unreadable") });
     expect(["S1", "S2", "F3", "F4"].map((id) => finding(result, id).category)).toEqual(["strength", "average", "repair", "unmeasured"]);

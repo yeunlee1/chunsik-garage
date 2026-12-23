@@ -11,6 +11,7 @@ import { evaluate } from "../../src/core/evaluate.ts";
 import { checkupResult, type ResultFinding } from "../../src/core/result/assemble.ts";
 import { NOTICE_KINDS } from "../../src/core/result/notices.ts";
 import { checkupSummary } from "../../src/core/result/summary.ts";
+import { RULES } from "../../src/core/rules.ts";
 import type { CollectedTool } from "../../src/core/result/tools.ts";
 import { claudeTool, evaluationInput } from "../helpers/evaluation.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
@@ -439,6 +440,17 @@ describe("정비의 되돌리기(0.1.1)", () => {
     // 같은 줄 안에서 조건(작업 ID가 없음)과 할 일(ID 없이 돌림)이 이어져야 한다
     expect(tune).toMatch(/no work ID[^\n]*run the same command without the work ID/);
     expect(tune).toMatch(/`nothing-to-undo` means/);
+  });
+});
+
+describe("고칠 것의 값과 기준을 견주는 법", () => {
+  it("합산해 채점하는 규칙은 합친 값을 기준과 견주라고 하고, 그 목록은 규칙 표와 같다", () => {
+    const fixing = section("## 10. Fixing what the checkup found");
+    const pooled = /Pooled rules \(([^)]*)\)[^\n]*/.exec(fixing)!;
+    expect(pooled[1]!.split(", ")).toEqual(RULES.filter((spec) => spec.unit === "pooled").map((spec) => spec.id));
+    expect(pooled[0]).toContain("Compare `value` with `zeroAt` and `fullAt`");
+    // 나머지 규칙은 평균값을 기준과 견주지 않는다
+    expect(/For the other rules[^\n]*/.exec(fixing)![0]).toContain("do not compare it with `zeroAt` or `fullAt`");
   });
 });
 

@@ -1,6 +1,6 @@
 // 문장에 끼우는 숫자의 서식과 문구 틀의 자리 채우기. 실행 환경의 로캘에 기대지 않아 같은 입력이면 늘 같은 글이다(순수 함수, 설계 11.4의 반올림, 12.2)
 import type { RuleSpec, ValueKind } from "../rules.ts";
-import { roundHalfUp } from "../score.ts";
+import { roundHalfUp, settleScore } from "../score.ts";
 
 /** 세지 못한 근거 숫자의 자리에 넣는 글 */
 export const UNCOUNTED = "—";
@@ -39,9 +39,15 @@ export function rulePlaces(spec: Pick<RuleSpec, "kind" | "zeroAt" | "fullAt">): 
   return Math.max(1, placesOf(spec.zeroAt * scale), placesOf(spec.fullAt * scale));
 }
 
+/** 몫의 백분율. 100은 빠진 것이 없다는 말이므로, 하나라도 빠졌는데 반올림하면 100이 되는 값은 바로 아래 값(99.9)으로 적는다 */
+function shareText(value: number, places: number): string {
+  const text = decimalText(value * 100, places);
+  return text === "100" && settleScore(value) < 1 ? decimalText(100 - 10 ** -places, places) : text;
+}
+
 /** 잰 값을 종류에 맞춰 적는다. 몫은 백분율, 횟수는 소수 places 자리(기본 한 자리)이고, 개수와 양은 정수다 */
 export function formatValue(kind: ValueKind, value: number, places = 1): string {
-  if (kind === "share") return decimalText(value * 100, places);
+  if (kind === "share") return shareText(value, places);
   if (kind === "rate") return decimalText(value, places);
   return groupDigits(roundHalfUp(value));
 }

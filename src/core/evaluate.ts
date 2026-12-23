@@ -80,7 +80,7 @@ export interface Evaluation {
   candidates: Candidate[];
   /** S2의 근거. 점수에 넣는 도구마다 안전장치가 있는지와 인정된 조건 */
   safeguards: ToolSafeguard[];
-  /** F3에서 지침이 없다고 센 프로젝트 */
+  /** F3에서 전용 지침이 모자란 프로젝트(지침 없이 많이 일한 차례). 화면과 요약에 이름을 들 것은 projectsToName이 고른다 */
   missingInstructions: MissingInstructions[];
   /** F4에서 전역 지침과 가장 많이 겹친 프로젝트 지침 */
   worstOverlap: WorstOverlap | null;

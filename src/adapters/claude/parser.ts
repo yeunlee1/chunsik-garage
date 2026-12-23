@@ -110,8 +110,11 @@ export class ClaudeSessionParser {
   private readonly toolNames = new Map<string, string>();
   /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 거절이 아닌 결과를 받은 것만 부른 것으로 센다(짝 7·8차) */
   private readonly pendingSkills = new Map<string, { date: LocalDate; name: string }>();
-  /** 마지막 Skill 도구 호출이 아직 성공하지 않은 스킬. 이때의 귀속은 쓴 근거가 아니다. 그 뒤의 성공, 슬래시 입력, 주입이 지운다. 날짜가 바뀌어도 이어진다 */
-  private readonly unprovenSkills = new Set<string>();
+  /**
+   * 마지막 Skill 도구 호출이 아직 성공하지 않은 스킬(이름 → 그 호출의 tool_use id). 이때의 귀속은 쓴 근거가 아니다.
+   * 그 호출의 성공, 그 뒤의 슬래시 입력과 주입이 지운다. 겹쳐 부른 앞 호출의 성공은 지우지 않는다. 날짜가 바뀌어도 이어진다
+   */
+  private readonly unprovenSkills = new Map<string, string>();
   private readonly pendingMcp = new Map<string, { date: LocalDate; server: string }>();
   private pendingCommand: { date: LocalDate; mode: string | null } | null = null;
   private readonly slashCommands: Array<{ name: string; date: LocalDate }> = [];
@@ -336,7 +339,7 @@ export class ClaudeSessionParser {
         if (skill !== null) {
           this.skillSignal(day, skill).tool++;
           this.pendingSkills.set(blockId, { date, name: skill });
-          this.unprovenSkills.add(skill);
+          this.unprovenSkills.set(skill, blockId);
         }
       }
     }
@@ -398,7 +401,7 @@ export class ClaudeSessionParser {
       this.pendingSkills.delete(id);
       if (skill && success) {
         bump(this.day(skill.date).skillSuccesses, skill.name);
-        this.unprovenSkills.delete(skill.name);
+        if (this.unprovenSkills.get(skill.name) === id) this.unprovenSkills.delete(skill.name);
       }
       const pending = this.pendingMcp.get(id);
       this.pendingMcp.delete(id);

@@ -83,6 +83,20 @@ describe("도구", () => {
     const failed = parseLines([call("a", before, "fix"), user({ at: result, content: [toolResult("a", true)] }), reply("a", after, "fix")]);
     expect([failed.days[D0]!.skillSignals.fix!.tool, failed.days[D1]!.skillSignals.fix!.attribution]).toEqual([1, 1]);
   });
+  it("같은 스킬을 겹쳐 부르면 결과가 온 차례가 아니라 마지막에 부른 호출의 성공만 뒤의 귀속을 쓴 근거로 만든다", () => {
+    const [before, first, second, after] = ["2026-11-10T23:59:53Z", "2026-11-10T23:59:54Z", "2026-11-10T23:59:55Z", "2026-11-11T00:00:05Z"];
+    const calls = assistant({ id: "calls", at: before, content: [toolUse("a", "Skill", { skill: "fix" }), toolUse("b", "Skill", { skill: "fix" })] });
+    const result = (id: string, time: string, failed: boolean) => user({ at: time, content: [toolResult(id, failed)] });
+    const nextDay = (...results: string[]) => parseLines([calls, ...results, assistant({ id: "m1", at: after, skill: "fix" })]).days[D1]!.skillSuccesses;
+    expect(nextDay(result("a", first, false), result("b", second, true))).toEqual({});
+    expect(nextDay(result("b", first, true), result("a", second, false))).toEqual({});
+    expect(nextDay(result("a", first, false))).toEqual({});
+    expect(nextDay(result("a", first, true), result("b", second, false))).toEqual({ fix: 1 });
+    expect(nextDay(result("b", first, false), result("a", second, true))).toEqual({ fix: 1 });
+    // 두 호출을 다른 줄로 이어 불러도 같다
+    const apart = [assistant({ id: "c1", at: before, content: [toolUse("a", "Skill", { skill: "fix" })] }), assistant({ id: "c2", at: before, content: [toolUse("b", "Skill", { skill: "fix" })] })];
+    expect(parseLines([...apart, result("a", first, false), result("b", second, true), assistant({ id: "m1", at: after, skill: "fix" })]).days[D1]!.skillSuccesses).toEqual({});
+  });
   it("슬래시 입력이나 주입으로 쓴 스킬은 같은 날의 다른 호출이 실패해도 쓴 것이다", () => {
     const call = (id: string, minute: number) => assistant({ id: `call-${id}`, at: at(minute), content: [toolUse(id, "Skill", { skill: "fix" })] });
     const failure = (id: string, minute: number) => user({ at: at(minute), content: [toolResult(id, true)] });

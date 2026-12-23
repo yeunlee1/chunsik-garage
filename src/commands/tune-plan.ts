@@ -132,11 +132,20 @@ export async function judgeTune(options: JudgeOptions): Promise<Judged> {
   return { items, reads, evaluation, input, facts, attributionUnknown: gathered.practice.attribution === "unknown", stateBroken, folders, unplaced };
 }
 
-/**
- * 안 쓰는 것이 후보에서 빠졌을 수 있는 까닭과, 그 까닭이 걸리는 단위. 하나라도 있으면 빠진 것을 쓴다거나 끌 것이 없다고 하지 않는다.
- * 계획은 그 알림을 내고, 적용은 빠진 항목을 확인하지 못한 것으로 적는다(설계 16.5)
- */
-export function gapsOf(judged: Judged, { env, homedir, stateDir }: Pick<JudgeOptions, "env" | "homedir" | "stateDir">): { units: readonly Unit[]; notice: TuneRunNotice }[] {
+/** 안 쓰는 것이 후보에서 빠졌을 수 있는 까닭 */
+export interface Gap {
+  /** 그 까닭이 걸리는 단위 */
+  units: readonly Unit[];
+  /** 그 단위 가운데 걸리는 대상. 없으면 모두다 */
+  targets?: readonly string[];
+  notice: TuneRunNotice;
+}
+
+/** 이 항목이 후보에서 빠진 것이 그 까닭 때문일 수 있는가 */
+export const hides = ({ units, targets }: Gap, { unit, target }: Pick<TuneItem, "unit" | "target">): boolean => units.includes(unit) && (targets === undefined || targets.includes(target));
+
+/** 후보가 빠졌을 수 있는 까닭 모두. 계획은 그 알림을 내고, 적용은 그 까닭에 걸린 항목을 더는 후보가 아니라고 하지 않고 확인하지 못한 것으로 적는다(설계 16.5) */
+export function gapsOf(judged: Judged, { env, homedir, stateDir }: Pick<JudgeOptions, "env" | "homedir" | "stateDir">): Gap[] {
   const { claude, codex } = judged.facts;
   const claudeJson = claudeJsonPath(env, homedir);
   const { global, settings, skillDirs, plugins, json, servers } = claudeUnread(claude, claudeJson);
@@ -145,7 +154,7 @@ export function gapsOf(judged: Judged, { env, homedir, stateDir }: Pick<JudgeOpt
     "claude-code": [global, settings, skillDirs, plugins, json, servers, claude.claudeJson === "missing" ? [claudeJson] : []].flat(),
     codex: Object.values(codexUnread(codex, claude.projects)).flat(),
   };
-  const gaps: { units: readonly Unit[]; notice: TuneRunNotice }[] = [];
+  const gaps: Gap[] = [];
   const add = (units: readonly Unit[], notice: TuneRunNotice): void => void (units.length > 0 && gaps.push({ units, notice }));
   if (judged.stateBroken) add(["A1", "A2", "A3", "A4"], { kind: "state_broken", path: join(stateDir, STATE_FILE) });
   for (const [tool, units] of [["claude-code", ["A1", "A2", "A3"]], ["codex", ["A4"]]] as const) {
@@ -158,8 +167,9 @@ export function gapsOf(judged: Judged, { env, homedir, stateDir }: Pick<JudgeOpt
       const unseen = unseenPlugins(claude);
       // 스킬 폴더를 읽지 못한 플러그인은 그 스킬을 세지 못해 그 플러그인만 고르지 않는다
       const uncountable = claude.plugins.filter((plugin) => plugin.enabled && claude.unreadableSkillPlaces.plugins.includes(plugin.id)).map((plugin) => plugin.id);
-      const names = [...new Set([...unseen, ...uncountable])].sort();
-      if (names.length > 0) add(unseen.length > 0 ? ["A1", "A2"] : ["A2"], { kind: "plugins_unread", tool, plugins: names });
+      const notice = { kind: "plugins_unread", tool, plugins: [...new Set([...unseen, ...uncountable])].sort() } as const;
+      if (unseen.length > 0) add(["A1", "A2"], notice);
+      else if (uncountable.length > 0) gaps.push({ units: ["A2"], targets: uncountable, notice });
     }
     add(why("records"), { kind: "unjudged", tool });
   }

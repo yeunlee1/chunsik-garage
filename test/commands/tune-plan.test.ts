@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runCheckup, type CheckupOptions } from "../../src/commands/checkup.ts";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
-import { gapsOf, runTunePlan, unjudged, type TunePlanOptions } from "../../src/commands/tune-plan.ts";
+import { gapsOf, hides, runTunePlan, unjudged, type Gap, type TunePlanOptions } from "../../src/commands/tune-plan.ts";
 import type { ClaudeSetupFacts } from "../../src/scan/types.ts";
 import { resultStamp } from "../../src/state/reports.ts";
 import { FOLDERS_FILE } from "../../src/tune/folders.ts";
@@ -308,19 +308,27 @@ describe("안 쓰는 것을 판정하지 못한 까닭", () => {
 
 describe("후보가 빠졌을 수 있는 까닭과 그것이 걸리는 단위", () => {
   const gaps = (claude: Partial<ClaudeSetupFacts>, { stateBroken = false, scored = true } = {}) =>
-    gapsOf({ facts: { claude: facts(claude), codex: codexFacts() }, evaluation: { findings: [], tools: [{ tool: "claude-code", scored }] }, input: { tools: [] }, stateBroken } as unknown as Parameters<typeof gapsOf>[0], { env: {}, homedir: "/home/u", stateDir: "/home/u/.chunsik-garage" }).map(({ units, notice }) => [
-      units.join(),
+    gapsOf({ facts: { claude: facts(claude), codex: codexFacts() }, evaluation: { findings: [], tools: [{ tool: "claude-code", scored }] }, input: { tools: [] }, stateBroken } as unknown as Parameters<typeof gapsOf>[0], { env: {}, homedir: "/home/u", stateDir: "/home/u/.chunsik-garage" }).map(({ units, targets, notice }) => [
+      [...units, ...(targets === undefined ? [] : [targets.join("+")])].join(),
       notice.kind,
       "plugins" in notice ? notice.plugins : null,
     ]);
 
-  it("다 보지 못한 켜진 플러그인은 스킬과 플러그인에, 스킬 폴더를 읽지 못한 플러그인은 플러그인에만 걸린다. 꺼 둔 것은 상관없다", () => {
+  it("다 보지 못한 켜진 플러그인은 스킬과 플러그인 모두에, 스킬 폴더를 읽지 못한 플러그인은 그 플러그인에만 걸린다. 꺼 둔 것은 상관없다", () => {
     const places = (...plugins: string[]) => ({ user: false, projects: [], plugins });
     const unknown = { compositionKnown: false, hooksUnreadable: true };
     expect(gaps({ plugins: [plugin("a@m"), plugin("b@m", { mcpUnreadable: true })] })).toEqual([]);
     expect(gaps({ plugins: [plugin("a@m", { enabled: false, ...unknown }), plugin("b@m", { enabled: false })], unreadableSkillPlaces: places("b@m") })).toEqual([]);
-    expect(gaps({ plugins: [plugin("a@m"), plugin("b@m")], unreadableSkillPlaces: places("b@m") })).toEqual([["A2", "plugins_unread", ["b@m"]]]);
+    expect(gaps({ plugins: [plugin("a@m"), plugin("b@m")], unreadableSkillPlaces: places("b@m") })).toEqual([["A2,b@m", "plugins_unread", ["b@m"]]]);
     expect(gaps({ plugins: [plugin("c@m", unknown), plugin("b@m", { hooksUnreadable: true })], pluginsWithoutInstall: ["a@m"], unreadableSkillPlaces: places("b@m") })).toEqual([["A1,A2", "plugins_unread", ["a@m", "b@m", "c@m"]]]);
+  });
+
+  it("대상을 적은 까닭은 그 대상에만, 적지 않은 까닭은 그 단위 모두에 걸린다", () => {
+    const notice: Gap["notice"] = { kind: "plugins_unread", tool: "claude-code", plugins: ["b@m"] };
+    const hidden = (gap: Pick<Gap, "units" | "targets">) => ([["A2", "b@m"], ["A2", "a@m"], ["A1", "b@m"]] as const).map(([unit, target]) => hides({ ...gap, notice }, { unit, target }));
+    expect(hidden({ units: ["A2"], targets: ["b@m"] })).toEqual([true, false, false]);
+    expect(hidden({ units: ["A2"] })).toEqual([true, true, false]);
+    expect(hidden({ units: ["A1", "A2"] })).toEqual([true, true, true]);
   });
 
   it("이름을 모르는 스킬은 스킬에만, 깨진 상태 파일은 네 단위에 걸린다. 쓰지 않는 도구의 플러그인과 스킬은 상관없다", () => {

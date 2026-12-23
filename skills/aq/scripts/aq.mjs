@@ -23314,6 +23314,7 @@ async function judgeTune(options) {
   const { input, facts, folders, unplaced, stateBroken } = gathered;
   return { items, reads, evaluation, input, facts, attributionUnknown: gathered.practice.attribution === "unknown", stateBroken, folders, unplaced };
 }
+var hides = ({ units, targets }, { unit, target }) => units.includes(unit) && (targets === void 0 || targets.includes(target));
 function gapsOf(judged, { env, homedir: homedir2, stateDir: stateDir2 }) {
   const { claude, codex } = judged.facts;
   const claudeJson = claudeJsonPath(env, homedir2);
@@ -23334,8 +23335,9 @@ function gapsOf(judged, { env, homedir: homedir2, stateDir: stateDir2 }) {
       if (unnamed.length > 0) add(["A1"], { kind: "skills_unnamed", tool, paths: unnamed });
       const unseen = unseenPlugins(claude);
       const uncountable = claude.plugins.filter((plugin) => plugin.enabled && claude.unreadableSkillPlaces.plugins.includes(plugin.id)).map((plugin) => plugin.id);
-      const names2 = [.../* @__PURE__ */ new Set([...unseen, ...uncountable])].sort();
-      if (names2.length > 0) add(unseen.length > 0 ? ["A1", "A2"] : ["A2"], { kind: "plugins_unread", tool, plugins: names2 });
+      const notice = { kind: "plugins_unread", tool, plugins: [.../* @__PURE__ */ new Set([...unseen, ...uncountable])].sort() };
+      if (unseen.length > 0) add(["A1", "A2"], notice);
+      else if (uncountable.length > 0) gaps.push({ units: ["A2"], targets: uncountable, notice });
     }
     add(why("records"), { kind: "unjudged", tool });
   }
@@ -23888,7 +23890,7 @@ async function runTuneApply(options) {
       let state = "planned";
       let reason = null;
       if (attributionUnknown) [state, reason] = ["rejected", "practice-attribution-unknown"];
-      else if (now === void 0) [state, reason] = ["not_applied", gaps.some(({ units }) => units.includes(planned.unit)) ? "not-judged" : "no-longer-candidate"];
+      else if (now === void 0) [state, reason] = ["not_applied", gaps.some((gap) => hides(gap, planned)) ? "not-judged" : "no-longer-candidate"];
       else if (now.blocked !== null) [state, reason] = ["rejected", now.blocked];
       else if (now.file !== planned.file || !isDeepStrictEqual4(now.key, planned.key) || !isDeepStrictEqual4(now.next, planned.next)) [state, reason] = ["not_applied", "plan-differs"];
       work.items.push({ id, unit: base.unit, tool: base.tool, target: base.target, file: base.file, key: base.key, before: "current" in base ? { present: true, value: base.current } : { present: false }, after: afterOf(base), state, reason });

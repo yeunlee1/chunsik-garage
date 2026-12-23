@@ -2,7 +2,7 @@
 import type { ObservationReason } from "../../adapters/claude/observation.ts";
 import { compareVersions, parseVersion } from "../../adapters/common/version.ts";
 import type { ToolId } from "../../adapters/types.ts";
-import type { CodexSetupFacts, FileStatus, GeminiSetupFacts, ProjectFact, SetupProblem, SecretFact } from "../../scan/types.ts";
+import type { CodexSetupFacts, FileStatus, GeminiSetupFacts, ProjectFact, SetupProblem, SecretFact, SkillFact } from "../../scan/types.ts";
 import { setupTools, type Evaluation, type EvaluationInput } from "../evaluate.ts";
 import type { Withheld } from "../scoreboard.ts";
 import type { WebExportState } from "../../collect/web.ts";
@@ -38,7 +38,8 @@ export type UnreadableSetup =
   | "skill_dirs"
   | "instructions"
   | "hook_settings"
-  | "skill_files";
+  | "skill_files"
+  | "skill_names";
 /** 켜져 있는 플러그인을 세지 않은 까닭. 이 차례로 싣는다(설계 10 「구성을 모르는 플러그인」, 11.3 E5·E6, 16.2) */
 export type UncountedPlugin = "composition_unknown" | "not_installed" | "skills_unreadable" | "mcp_unreadable" | "hooks_unreadable";
 
@@ -132,6 +133,12 @@ function unscoredProblems(tool: ToolId, problems: readonly SetupProblem[]): Noti
   return unscored.length > 0 ? [{ kind: "setup_problems_unscored", tool, problems: unscored.sort((a, b) => byText(a.path, b.path) || byText(a.kind, b.kind)) }] : [];
 }
 
+/** 읽지 못한 SKILL.md와, 읽었지만 머리말의 이름을 읽지 못한 것. 이름을 모르면 쓴 날(S6)과 안 쓴 것(E5)을 정하지 못한다 */
+const skillFileNotices = (skills: readonly SkillFact[]): [UnreadableSetup, boolean, string[]][] => [
+  ["skill_files", false, skills.filter((skill) => !skill.readable).map((skill) => skill.path)],
+  ["skill_names", false, skills.filter((skill) => skill.readable && skill.nameUnreadable).map((skill) => skill.path)],
+];
+
 /**
  * Codex의 셋팅 쪽 알림. 읽지 못한 사용자 config.toml과 신뢰한 프로젝트의 설정, 스킬 폴더, 지침, SKILL.md, 켜져 있는데 세지 않은 플러그인, 점수에 세지 않는 플러그인 안의 문제다.
  * Codex에는 설치 기록 파일과 플러그인 훅이 없다. 프로젝트의 경로는 입력 묶음의 프로젝트 목록에서 얻는다(설계 「5단계 4부 계획 전 결정」 5번)
@@ -144,7 +151,7 @@ function codexSetupNotices(setup: CodexSetupFacts, projects: readonly ProjectFac
     ["codex_project_config", false, setup.projects.filter((project) => project.trust === "trusted" && unread(project.configStatus)).map((project) => rootOf.get(project.normRoot) ?? project.normRoot)],
     ["skill_dirs", false, setup.unreadableDirs],
     ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
-    ["skill_files", false, setup.skills.filter((skill) => !skill.readable).map((skill) => skill.path)],
+    ...skillFileNotices(setup.skills),
   ];
   for (const [what, whole, targets] of unreadable) {
     if (whole || targets.length > 0) notices.push({ kind: "setup_unreadable", tool: "codex", what, targets: sortedUnique(targets) });
@@ -214,7 +221,7 @@ export function setupNotices(input: EvaluationInput, evaluation: Evaluation, run
       ["skill_dirs", false, setup.unreadableDirs],
       ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
       ["hook_settings", false, setup.hooks.unreadableSettings],
-      ["skill_files", false, setup.skills.filter((skill) => !skill.readable).map((skill) => skill.path)],
+      ...skillFileNotices(setup.skills),
     ];
     for (const [what, whole, targets] of unreadable) {
       if (whole || targets.length > 0) notices.push({ kind: "setup_unreadable", tool: id, what, targets: sortedUnique(targets) });

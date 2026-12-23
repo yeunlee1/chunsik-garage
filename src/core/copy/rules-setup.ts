@@ -197,7 +197,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 0.1 per additional day of use from day 3 through day 12, counting days with any of the three. With no kind used on 2 or more days, the total is 0. The total is capped at 2. Failed hooks and MCP calls do not count. For Claude skills a slash command alone is insufficient. A recorded Skill call needs a successful result. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show that skill's header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers that are not set up or are turned off in the project where they ran, skills turned off in that project, and MCP calls that were declined, blocked, or cancelled are not counted. Whether something is on is read from your current settings.",
       evidence: "Days with hooks {hookDays} · days with skills {skillDays} · days with MCP servers {mcpDays} · days with any of them {setupDays} · kinds used on 2 or more days {steadyKinds} · hook runs with an unclear owner {ambiguousHookRuns} · hook runs with an unknown owner {unknownHookRuns}",
       unit: "{value:point|points} of 2",
-      reasons: { no_data: NO_TOOL.en },
+      reasons: { no_data: NO_TOOL.en, incomplete: { word: "Not all read", text: "The records or the setup could not all be read, so some days of use may be missing. See the notices as well." } },
     },
     ko: {
       name: "손에 맞춘 도구를 꾸준히 씀",
@@ -209,7 +209,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       method: "점수 구간 30일 가운데 직접 맞춘 도구(훅·스킬·MCP 서버)를 2일 이상 쓴 종류의 수에, 셋을 합쳐 쓴 날이 3일부터 12일까지 늘 때마다 하루에 0.1점씩 더합니다. 이틀 이상 쓴 종류가 없으면 0점입니다. 최대 2점입니다. 훅과 MCP는 성공한 기록만 셉니다. Claude 스킬은 슬래시 입력만으로 세지 않으며 호출이 기록된 경우에는 성공 결과를 확인합니다. Claude Code는 세 종류를 다 봅니다. Codex는 깔린 스킬의 SKILL.md를 읽고 출력에 그 스킬의 머리말이 나온 명령으로 스킬을 보고(달리 스킬을 쓴 표지가 없어 읽기만 한 것도 셉니다. 경로를 찍거나 찾거나 옮기거나 있는지만 본 것, 읽기에 실패한 것은 세지 않습니다) MCP 서버를 봅니다. Gemini CLI는 켠 스킬(내장 스킬은 뺌)과 MCP 서버를 봅니다. 주인을 가릴 수 없는 훅, 쓴 프로젝트의 설정에 없거나 꺼져 있는 훅과 MCP 서버, 쓴 프로젝트에서 꺼 둔 스킬, 거절했거나 막혔거나 취소한 MCP 호출은 세지 않습니다. 켜져 있는지는 지금 설정으로 봅니다.",
       evidence: "훅을 쓴 날 {hookDays} · 스킬을 쓴 날 {skillDays} · MCP 서버를 쓴 날 {mcpDays} · 하나라도 쓴 날 {setupDays} · 2일 이상 쓴 종류 {steadyKinds} · 주인이 모호한 훅 실행 {ambiguousHookRuns} · 주인을 모르는 훅 실행 {unknownHookRuns}",
       unit: "점/2",
-      reasons: { no_data: NO_TOOL.ko },
+      reasons: { no_data: NO_TOOL.ko, incomplete: { word: "다 읽지 못함", text: "기록이나 셋팅을 다 읽지 못해 쓴 날을 놓쳤을 수 있습니다. 알림도 함께 보세요." } },
     },
   },
 };

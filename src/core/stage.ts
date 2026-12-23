@@ -162,6 +162,9 @@ const serverInScope = (server: McpFact, root: string | null): boolean => server.
 const skillInScope = (tool: ToolSetup["tool"], skill: SkillFact, root: string | null): boolean =>
   isOnIn(skill.enabledPlaces, root) || (tool === "claude-code" && skill.scope !== "user" && !skill.enabledPlaces.outside);
 
+/** 이름을 모르는 스킬인가. SKILL.md를 읽지 못했거나 머리말의 이름을 읽지 못했다. 스캐너는 폴더 이름을 대신 적는다(installs/verdict.ts의 E5와 같은 뜻) */
+const nameUnknown = (skill: SkillFact): boolean => !skill.readable || skill.nameUnreadable;
+
 /**
  * 이 이름의 서버가 답한 성공의 수. Gemini CLI의 도구 이름(mcp_<서버>_<도구>)은 서버 이름이 어디서 끝나는지 알려 주지 않아, 기록에는 서버 이름이 될 수 있는 앞부분마다 수가 있다(adapters/gemini/parser.ts).
  * 설정에 있는 더 긴 이름과도 맞는 성공은 그 서버의 것으로 보고 뺀다. 꺼 둔 서버도 전에 켜 두고 썼을 수 있어 names에 넣는다. 설정에서 지운 서버의 이름은 알 수 없어 가르지 못한다
@@ -194,7 +197,8 @@ export function customUse(
     const owners = new Map<string, HookCommandOwner>(tool.tool === "claude-code" ? tool.setup.hooks.commandOwners.map((owner) => [owner.fingerprint, owner]) : []);
     const installed = tool.setup.skills.filter((skill) => skill.enabled);
     const selfSkills = installed.filter((skill) => isSelfSkill(skill, ids, self));
-    const otherSkills = installed.filter((skill) => !isSelfSkill(skill, ids, self));
+    // Codex는 읽은 파일의 머리말 이름으로 맞춘다. 이름을 모르는 스킬에 폴더 이름을 대면 이름을 바꾸기 전의 사용이나 다른 스킬의 사용이 맞는다(짝 12차)
+    const otherSkills = installed.filter((skill) => !isSelfSkill(skill, ids, self) && (tool.tool !== "codex" || !nameUnknown(skill)));
     if (tool.tool === "claude-code") observable.hooks = true;
     observable.skills = true;
     observable.mcp = true;
@@ -247,7 +251,8 @@ export function customUse(
  * 도구 하나에서 사용자가 맞춘 도구를 쓴 날을 빠짐없이 볼 수 있었는가. 기록 관측이 끝까지 됐고, 쓴 것을 주인에게 잇는 설정(훅 설정과 훅을 가진 플러그인, 스킬 자리)을 다 읽었어야 한다.
  * MCP 관측(읽지 못한 기록 파일을 포함)은 세 도구에 다 있다. 스킬 관측은 Claude Code만 따로 있다(Codex·Gemini CLI는 늘 not-recorded라 보지 않는다).
  * Gemini CLI는 스킬을 설치 목록이 아니라 activate_skill 성공 기록으로 세므로 스킬 자리 대신 너무 길어 버린 스킬 줄을 본다(짝 5차).
- * 서버·훅을 적는 설정 파일을 읽지 못했거나 풀지 못했으면 호출의 주인을 가를 수 없어 볼 수 없었던 것이다(짝 6차)
+ * 서버·훅을 적는 설정 파일을 읽지 못했거나 풀지 못했으면 호출의 주인을 가를 수 없어 볼 수 없었던 것이다(짝 6차).
+ * 켜진 스킬 가운데 이름을 모르는 것이 있으면 그 이름으로 쓴 날을 놓쳤을 수 있다(짝 12차)
  */
 export function useObservationComplete(tool: ToolSetup, input: { complete: { skills: boolean; mcp: boolean }; summaries: readonly SessionSummary[] }): boolean {
   const bad = (status: FileStatus | null): boolean => status === "unparsable" || status === "unreadable";
@@ -259,6 +264,7 @@ export function useObservationComplete(tool: ToolSetup, input: { complete: { ski
   }
   const places = tool.setup.unreadableSkillPlaces;
   if (places.user || places.projects.length > 0 || places.plugins.length > 0) return false;
+  if (tool.setup.skills.some((skill) => skill.enabled && nameUnknown(skill))) return false;
   // Codex는 스킬 읽기를 출력의 머리말로 확인하므로, 읽기의 출력 줄을 상한 때문에 버렸으면 그 읽기를 확인하지 못한 것이다(짝 7차)
   if (tool.tool === "codex") return !bad(tool.setup.config) && !tool.setup.projects.some((project) => bad(project.configStatus)) && input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
   const setup = tool.setup;

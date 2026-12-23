@@ -189,6 +189,15 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     }
     expect(days(claude, { outside: true, except: ["/work/a"] }, { scope: "plugin" })).toEqual([[B, C, UNKNOWN], [B, C, UNKNOWN]]);
   });
+  it("이름을 모르는 Codex 스킬은 폴더 이름으로 쓴 날을 만들지 않는다. Claude Code의 폴더 이름은 스킬을 부르는 이름이라 그대로 센다(짝 12차)", () => {
+    const key = codexReadKey(codexSkillPlace("/home/u/.codex/skills/reply")!, "reply");
+    const days = (input: Parameters<typeof skill>[1]) => {
+      const skills = [skill("reply", { path: "/home/u/.codex/skills/reply", ...input })];
+      const cell = on("2026-11-10", { skillReads: { [key]: 1 }, skillSignals: { reply: { injected: 1 } } });
+      return [codex, claude].map((tool) => customUse([tool({ skills }, [cell])], windows, SELF).days.skills.length);
+    };
+    expect([days({}), days({ readable: false }), days({ nameUnreadable: true })]).toEqual([[1, 1], [0, 1], [0, 1]]);
+  });
   it("점수 구간 밖의 날은 세지 않는다", () => {
     const use = customUse([claude({ mcpServers: [mcpServer("ctx")] }, [on("2026-10-01", { mcpSuccesses: { ctx: 1 } })])], windows, SELF);
     expect(use.days.mcp).toEqual([]);
@@ -319,6 +328,12 @@ describe("쓴 날을 볼 수 있었는가(짝 5·6차)", () => {
     expect(useObservationComplete(claude({ settings: { ...ok.settings, user: "missing" } }).setup, seen())).toBe(true);
     expect(useObservationComplete(codex({ config: "unparsable" }).setup, seen())).toBe(false);
     expect(useObservationComplete(codex({ projects: [codexProject("/work/a", { configStatus: "unparsable" })] }).setup, seen())).toBe(false);
+  });
+  it("이름을 모르는 스킬(읽지 못한 SKILL.md, 정할 수 없는 이름)은 쓴 날을 이을 수 없다. 꺼 둔 스킬은 상관없다(짝 12차)", () => {
+    for (const tool of [codex, claude]) {
+      const complete = (input: Parameters<typeof skill>[1]) => useObservationComplete(tool({ skills: [skill("fine"), skill("reply", input)] }).setup, seen());
+      expect([complete({}), complete({ readable: false }), complete({ nameUnreadable: true }), complete({ readable: false, enabled: false })]).toEqual([true, false, false, true]);
+    }
   });
   it("Gemini CLI는 설정을 풀지 못했거나 너무 길어 버린 스킬 줄이 있으면 볼 수 없었던 것이다(짝 6차)", () => {
     const gemini = (settings: "ok" | "unparsable", trust: { folderTrust: boolean; trustedFolders: "ok" | "missing" | "unparsable" } = { folderTrust: true, trustedFolders: "ok" }) =>

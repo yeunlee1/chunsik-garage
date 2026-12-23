@@ -42,6 +42,7 @@ const UNREADABLE_SETUP: Record<UnreadableSetup, Texts<string>> = {
   instructions: { en: "instruction files", ko: "지침 파일" },
   hook_settings: { en: "settings with hooks", ko: "훅을 적은 설정" },
   skill_files: { en: "SKILL.md files", ko: "SKILL.md" },
+  skill_names: { en: "names in SKILL.md files", ko: "SKILL.md의 이름" },
 };
 
 const UNCOUNTED: Record<UncountedPlugin, Texts<string>> = {

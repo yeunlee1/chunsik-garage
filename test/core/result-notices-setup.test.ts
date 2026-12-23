@@ -46,7 +46,7 @@ describe("셋팅 쪽 알림의 Codex 몫(설계 「5단계 4부 계획 전 결�
         projects: [codexProject("/work/a", { configStatus: "unreadable" }), codexProject("/work/b", { trust: "untrusted", configStatus: null })],
         unreadableDirs: ["/h/.agents/skills/deep"],
         globalInstructions: instructions({ unreadable: ["/h/.codex/AGENTS.md"] }),
-        skills: [skill("odd", { readable: false, path: "/h/.agents/skills/odd" })],
+        skills: [skill("odd", { readable: false, path: "/h/.agents/skills/odd" }), skill("block", { nameUnreadable: true, path: "/h/.agents/skills/block" })],
       },
       [project("/work/a"), project("/work/b")],
     );
@@ -56,6 +56,7 @@ describe("셋팅 쪽 알림의 Codex 몫(설계 「5단계 4부 계획 전 결�
       { kind: "setup_unreadable", tool: "codex", what: "skill_dirs", targets: ["/h/.agents/skills/deep"] },
       { kind: "setup_unreadable", tool: "codex", what: "instructions", targets: ["/h/.codex/AGENTS.md"] },
       { kind: "setup_unreadable", tool: "codex", what: "skill_files", targets: ["/h/.agents/skills/odd"] },
+      { kind: "setup_unreadable", tool: "codex", what: "skill_names", targets: ["/h/.agents/skills/block"] },
     ]);
   });
 
@@ -101,7 +102,7 @@ describe("셋팅 쪽 알림", () => {
         unreadableDirs: [`${HOME}/skills`],
         globalInstructions: instructions({ unreadable: [`${HOME}/CLAUDE.md`], unreadableDirs: [`${HOME}/rules`] }),
         hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: ["/etc/managed/b.json"], commandOwners: [] },
-        skills: [skill("locked", { readable: false }), skill("fine")],
+        skills: [skill("locked", { readable: false }), skill("fine"), skill("block", { nameUnreadable: true })],
         projects: [project("/work/app", { settingsStatus: "unparsable", localSettingsStatus: "unreadable", mcpJsonStatus: "unparsable", instructions: instructions({ unreadable: ["/work/app/CLAUDE.md"] }) })],
       },
     });
@@ -117,6 +118,7 @@ describe("셋팅 쪽 알림", () => {
       { kind: "setup_unreadable", tool: "claude-code", what: "instructions", targets: [`${HOME}/CLAUDE.md`, `${HOME}/rules`, "/work/app/CLAUDE.md"] },
       { kind: "setup_unreadable", tool: "claude-code", what: "hook_settings", targets: ["/etc/managed/b.json"] },
       { kind: "setup_unreadable", tool: "claude-code", what: "skill_files", targets: [`${HOME}/skills/locked`] },
+      { kind: "setup_unreadable", tool: "claude-code", what: "skill_names", targets: [`${HOME}/skills/block`] },
     ]);
   });
 

@@ -1463,6 +1463,7 @@ function hookVerdict(fingerprint, owners, ids, self, root) {
 var isOnIn = ({ outside: outside2, except }, root) => outside2 !== (root !== null && except.includes(root));
 var serverInScope = (server, root) => server.scope !== "claude-ai" && isOnIn(server.enabledPlaces, root);
 var skillInScope = (tool, skill, root) => isOnIn(skill.enabledPlaces, root) || tool === "claude-code" && skill.scope !== "user" && !skill.enabledPlaces.outside;
+var nameUnknown = (skill) => !skill.readable || skill.nameUnreadable;
 function ownSuccesses(name, successes, names2) {
   const longer = names2.filter((other) => other.startsWith(`${name}_`));
   const next = longer.filter((other) => !longer.some((middle) => other.startsWith(`${middle}_`)));
@@ -1480,7 +1481,7 @@ function customUse(tools2, windows, self, lookup = () => null) {
     const owners = new Map(tool.tool === "claude-code" ? tool.setup.hooks.commandOwners.map((owner) => [owner.fingerprint, owner]) : []);
     const installed = tool.setup.skills.filter((skill) => skill.enabled);
     const selfSkills = installed.filter((skill) => isSelfSkill(skill, ids, self));
-    const otherSkills = installed.filter((skill) => !isSelfSkill(skill, ids, self));
+    const otherSkills = installed.filter((skill) => !isSelfSkill(skill, ids, self) && (tool.tool !== "codex" || !nameUnknown(skill)));
     if (tool.tool === "claude-code") observable.hooks = true;
     observable.skills = true;
     observable.mcp = true;
@@ -1535,6 +1536,7 @@ function useObservationComplete(tool, input) {
   }
   const places = tool.setup.unreadableSkillPlaces;
   if (places.user || places.projects.length > 0 || places.plugins.length > 0) return false;
+  if (tool.setup.skills.some((skill) => skill.enabled && nameUnknown(skill))) return false;
   if (tool.tool === "codex") return !bad(tool.setup.config) && !tool.setup.projects.some((project) => bad(project.configStatus)) && input.summaries.every((summary) => (summary.missing.tooLongSkillLines ?? 0) === 0);
   const setup = tool.setup;
   if (!input.complete.skills || setup.hooks.unreadableSettings.length > 0 || setup.hooks.unreadablePlugins.length > 0) return false;
@@ -2771,7 +2773,7 @@ var SETUP_COPY = {
       method: "Kinds of tools you set up (hooks, skills, MCP servers) that were used on 2 or more days in the 30-day scoring window, plus 0.1 per additional day of use from day 3 through day 12, counting days with any of the three. With no kind used on 2 or more days, the total is 0. The total is capped at 2. Failed hooks and MCP calls do not count. For Claude skills a slash command alone is insufficient. A recorded Skill call needs a successful result. Claude Code shows all three kinds. Codex shows skills by commands that read the SKILL.md of an installed skill and show that skill's header in the output (it has no other sign of a skill in use, so reading it also counts; printing, searching for, copying, or checking the path does not, nor does a failed read) and MCP servers. Gemini CLI shows skills it activated (built-in skills aside) and MCP servers. Hooks whose owner cannot be told, hooks and MCP servers that are not set up or are turned off in the project where they ran, skills turned off in that project, and MCP calls that were declined, blocked, or cancelled are not counted. Whether something is on is read from your current settings.",
       evidence: "Days with hooks {hookDays} \xB7 days with skills {skillDays} \xB7 days with MCP servers {mcpDays} \xB7 days with any of them {setupDays} \xB7 kinds used on 2 or more days {steadyKinds} \xB7 hook runs with an unclear owner {ambiguousHookRuns} \xB7 hook runs with an unknown owner {unknownHookRuns}",
       unit: "{value:point|points} of 2",
-      reasons: { no_data: NO_TOOL.en }
+      reasons: { no_data: NO_TOOL.en, incomplete: { word: "Not all read", text: "The records or the setup could not all be read, so some days of use may be missing. See the notices as well." } }
     },
     ko: {
       name: "\uC190\uC5D0 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uAFB8\uC900\uD788 \uC500",
@@ -2783,7 +2785,7 @@ var SETUP_COPY = {
       method: "\uC810\uC218 \uAD6C\uAC04 30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958\uC758 \uC218\uC5D0, \uC14B\uC744 \uD569\uCCD0 \uC4F4 \uB0A0\uC774 3\uC77C\uBD80\uD130 12\uC77C\uAE4C\uC9C0 \uB298 \uB54C\uB9C8\uB2E4 \uD558\uB8E8\uC5D0 0.1\uC810\uC529 \uB354\uD569\uB2C8\uB2E4. \uC774\uD2C0 \uC774\uC0C1 \uC4F4 \uC885\uB958\uAC00 \uC5C6\uC73C\uBA74 0\uC810\uC785\uB2C8\uB2E4. \uCD5C\uB300 2\uC810\uC785\uB2C8\uB2E4. \uD6C5\uACFC MCP\uB294 \uC131\uACF5\uD55C \uAE30\uB85D\uB9CC \uC149\uB2C8\uB2E4. Claude \uC2A4\uD0AC\uC740 \uC2AC\uB798\uC2DC \uC785\uB825\uB9CC\uC73C\uB85C \uC138\uC9C0 \uC54A\uC73C\uBA70 \uD638\uCD9C\uC774 \uAE30\uB85D\uB41C \uACBD\uC6B0\uC5D0\uB294 \uC131\uACF5 \uACB0\uACFC\uB97C \uD655\uC778\uD569\uB2C8\uB2E4. Claude Code\uB294 \uC138 \uC885\uB958\uB97C \uB2E4 \uBD05\uB2C8\uB2E4. Codex\uB294 \uAE54\uB9B0 \uC2A4\uD0AC\uC758 SKILL.md\uB97C \uC77D\uACE0 \uCD9C\uB825\uC5D0 \uADF8 \uC2A4\uD0AC\uC758 \uBA38\uB9AC\uB9D0\uC774 \uB098\uC628 \uBA85\uB839\uC73C\uB85C \uC2A4\uD0AC\uC744 \uBCF4\uACE0(\uB2EC\uB9AC \uC2A4\uD0AC\uC744 \uC4F4 \uD45C\uC9C0\uAC00 \uC5C6\uC5B4 \uC77D\uAE30\uB9CC \uD55C \uAC83\uB3C4 \uC149\uB2C8\uB2E4. \uACBD\uB85C\uB97C \uCC0D\uAC70\uB098 \uCC3E\uAC70\uB098 \uC62E\uAE30\uAC70\uB098 \uC788\uB294\uC9C0\uB9CC \uBCF8 \uAC83, \uC77D\uAE30\uC5D0 \uC2E4\uD328\uD55C \uAC83\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4) MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. Gemini CLI\uB294 \uCF20 \uC2A4\uD0AC(\uB0B4\uC7A5 \uC2A4\uD0AC\uC740 \uBE8C)\uACFC MCP \uC11C\uBC84\uB97C \uBD05\uB2C8\uB2E4. \uC8FC\uC778\uC744 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uD6C5, \uC4F4 \uD504\uB85C\uC81D\uD2B8\uC758 \uC124\uC815\uC5D0 \uC5C6\uAC70\uB098 \uAEBC\uC838 \uC788\uB294 \uD6C5\uACFC MCP \uC11C\uBC84, \uC4F4 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uAEBC \uB454 \uC2A4\uD0AC, \uAC70\uC808\uD588\uAC70\uB098 \uB9C9\uD614\uAC70\uB098 \uCDE8\uC18C\uD55C MCP \uD638\uCD9C\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uCF1C\uC838 \uC788\uB294\uC9C0\uB294 \uC9C0\uAE08 \uC124\uC815\uC73C\uB85C \uBD05\uB2C8\uB2E4.",
       evidence: "\uD6C5\uC744 \uC4F4 \uB0A0 {hookDays} \xB7 \uC2A4\uD0AC\uC744 \uC4F4 \uB0A0 {skillDays} \xB7 MCP \uC11C\uBC84\uB97C \uC4F4 \uB0A0 {mcpDays} \xB7 \uD558\uB098\uB77C\uB3C4 \uC4F4 \uB0A0 {setupDays} \xB7 2\uC77C \uC774\uC0C1 \uC4F4 \uC885\uB958 {steadyKinds} \xB7 \uC8FC\uC778\uC774 \uBAA8\uD638\uD55C \uD6C5 \uC2E4\uD589 {ambiguousHookRuns} \xB7 \uC8FC\uC778\uC744 \uBAA8\uB974\uB294 \uD6C5 \uC2E4\uD589 {unknownHookRuns}",
       unit: "\uC810/2",
-      reasons: { no_data: NO_TOOL.ko }
+      reasons: { no_data: NO_TOOL.ko, incomplete: { word: "\uB2E4 \uC77D\uC9C0 \uBABB\uD568", text: "\uAE30\uB85D\uC774\uB098 \uC14B\uD305\uC744 \uB2E4 \uC77D\uC9C0 \uBABB\uD574 \uC4F4 \uB0A0\uC744 \uB193\uCCE4\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC54C\uB9BC\uB3C4 \uD568\uAED8 \uBCF4\uC138\uC694." } }
     }
   }
 };
@@ -3083,7 +3085,8 @@ var UNREADABLE_SETUP = {
   skill_dirs: { en: "skill folders", ko: "\uC2A4\uD0AC \uD3F4\uB354" },
   instructions: { en: "instruction files", ko: "\uC9C0\uCE68 \uD30C\uC77C" },
   hook_settings: { en: "settings with hooks", ko: "\uD6C5\uC744 \uC801\uC740 \uC124\uC815" },
-  skill_files: { en: "SKILL.md files", ko: "SKILL.md" }
+  skill_files: { en: "SKILL.md files", ko: "SKILL.md" },
+  skill_names: { en: "names in SKILL.md files", ko: "SKILL.md\uC758 \uC774\uB984" }
 };
 var UNCOUNTED2 = {
   composition_unknown: { en: "contents unknown", ko: "\uAD6C\uC131\uC744 \uBAA8\uB984" },
@@ -3472,6 +3475,10 @@ function unscoredProblems(tool, problems) {
   const unscored = problems.filter((problem) => problem.owner === "plugin" || problem.owner === "managed").map((problem) => ({ kind: problem.kind, path: problem.path }));
   return unscored.length > 0 ? [{ kind: "setup_problems_unscored", tool, problems: unscored.sort((a, b) => byText10(a.path, b.path) || byText10(a.kind, b.kind)) }] : [];
 }
+var skillFileNotices = (skills) => [
+  ["skill_files", false, skills.filter((skill) => !skill.readable).map((skill) => skill.path)],
+  ["skill_names", false, skills.filter((skill) => skill.readable && skill.nameUnreadable).map((skill) => skill.path)]
+];
 function codexSetupNotices(setup, projects) {
   const notices2 = [];
   const rootOf2 = new Map(projects.map((project) => [project.normRoot, project.root]));
@@ -3480,7 +3487,7 @@ function codexSetupNotices(setup, projects) {
     ["codex_project_config", false, setup.projects.filter((project) => project.trust === "trusted" && unread2(project.configStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
     ["skill_dirs", false, setup.unreadableDirs],
     ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
-    ["skill_files", false, setup.skills.filter((skill) => !skill.readable).map((skill) => skill.path)]
+    ...skillFileNotices(setup.skills)
   ];
   for (const [what, whole, targets] of unreadable) {
     if (whole || targets.length > 0) notices2.push({ kind: "setup_unreadable", tool: "codex", what, targets: sortedUnique(targets) });
@@ -3542,7 +3549,7 @@ function setupNotices(input, evaluation, run2) {
       ["skill_dirs", false, setup.unreadableDirs],
       ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
       ["hook_settings", false, setup.hooks.unreadableSettings],
-      ["skill_files", false, setup.skills.filter((skill) => !skill.readable).map((skill) => skill.path)]
+      ...skillFileNotices(setup.skills)
     ];
     for (const [what, whole, targets] of unreadable) {
       if (whole || targets.length > 0) notices2.push({ kind: "setup_unreadable", tool: id, what, targets: sortedUnique(targets) });

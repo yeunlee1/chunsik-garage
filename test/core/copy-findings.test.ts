@@ -96,6 +96,12 @@ describe("분류마다의 문장", () => {
     const unsupported = findingText(finding("E1", { status: "unmeasured", reason: "unsupported", value: null, score: null, category: "unmeasured", tools: [toolValue({ status: "unmeasured", reason: "unsupported", value: null, score: null, evidence: { cacheRead: null, cacheWrite: null, input: null } })] }), NONE, "en");
     expect(unsupported).toMatchObject({ reason: "Not recorded", description: "This tool or record format does not record what this rule needs." });
     expect(unsupported.method[1]).toBe("Claude Code: not measured (Not recorded) · Cache reads — · input — · cache writes — (tokens)");
+    // S6은 셋팅을 다 읽지 못해도 못 잰다. 기록 탓이라고만 하지 않는다(짝 12차)
+    const setup = (["ko", "en"] as const).map((lang) => findingText(finding("S6", { status: "unmeasured", reason: "incomplete", value: null, score: null, category: "unmeasured", tools: [] }), NONE, lang));
+    expect(setup.map(({ reason, description }) => [reason, description])).toEqual([
+      ["다 읽지 못함", "기록이나 셋팅을 다 읽지 못해 쓴 날을 놓쳤을 수 있습니다. 알림도 함께 보세요."],
+      ["Not all read", "The records or the setup could not all be read, so some days of use may be missing. See the notices as well."],
+    ]);
   });
 
   it("E4의 기록 없음은 지침이 없다고 하지 않는다", () => {

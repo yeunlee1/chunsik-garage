@@ -2,12 +2,14 @@
 import * as fsp from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { mcpMapOf, readPluginInstall, readSkillsDirPlugins, scanPlugins } from "../../src/scan/plugins.ts";
+import { scanSkillPath } from "../../src/scan/skills.ts";
 import { linkDir, makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...real, readdir: vi.fn(real.readdir), readFile: vi.fn(real.readFile), stat: vi.fn(real.stat), readlink: vi.fn(real.readlink) };
+  return { ...real, readdir: vi.fn(real.readdir), readFile: vi.fn(real.readFile), stat: vi.fn(real.stat), readlink: vi.fn(real.readlink), lstat: vi.fn(real.lstat), realpath: vi.fn(real.realpath) };
 });
 const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
 
@@ -183,12 +185,12 @@ describe("scanPlugins", () => {
     const fromFolder = async (text: string) => {
       const p = join(root, "folder");
       await put(join(p, ".claude-plugin", "plugin.json"), text);
-      return (await readPluginInstall({ id: "p@skills-dir", installPath: p, scopes: new Set(["user"]), projectPaths: new Set() }, { file: "missing", markets: new Map() })).defaultEnabled;
+      return (await readPluginInstall({ id: "p@skills-dir", installPath: p, records: [] }, { file: "missing", markets: new Map() })).defaultEnabled;
     };
     expect([await fromFolder(json({ name: "p" })), await fromFolder(json({ name: "p", defaultEnabled: true })), await fromFolder(json({ name: "p", defaultEnabled: false })), await fromFolder("{")]).toEqual([true, true, false, true]);
   });
 
-  it("같은 id·같은 설치 위치의 기록은 범위를 합쳐 하나로 본다. 기록의 차례와 상관없이 같다", async () => {
+  it("같은 id·같은 설치 위치의 기록은 범위를 합쳐 하나로 본다. 기록의 차례는 따로 남기고, 나머지는 차례와 상관없이 같다", async () => {
     const p = join(root, "p");
     await put(join(p, "skills", "s", "SKILL.md"), "---\nname: s\n---\n");
     await writeMarket("m", [entry("p")]);
@@ -198,7 +200,10 @@ describe("scanPlugins", () => {
     const b = await scanPlugins(home);
     expect(a.plugins).toHaveLength(1);
     expect(a.plugins[0]!.scopes).toEqual(["project", "user"]);
-    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+    const [user, project] = [{ scope: "user", projectPath: null }, { scope: "project", projectPath: normalizePath(join(root, "proj")) }];
+    expect([a, b].map(({ plugins }) => plugins[0]!.records)).toEqual([[{ order: 0, ...user }, { order: 1, ...project }], [{ order: 0, ...project }, { order: 1, ...user }]]);
+    const rest = ({ plugins }: typeof a): string => JSON.stringify(plugins.map((plugin) => ({ ...plugin, records: [] })));
+    expect(rest(a)).toBe(rest(b));
   });
 
   it("뿌리의 문서(.md, SKILL.md 제외)와 보조 폴더 일곱(대소문자를 가리지 않음)은 소개 쪽이다. 꼴이 다르면 알아보지 못한 것이다", async () => {
@@ -320,7 +325,7 @@ describe("scanPlugins", () => {
 
   it("MCP 서버는 기본 .mcp.json 다음에 매니페스트의 선언을 적은 차례대로 읽고 같은 이름은 나중 것이 그 자리에서 통째로 대신한다. 목록에 경로와 인라인을 섞을 수 있고 주소는 읽지 못한다", async () => {
     const p = join(root, "p");
-    await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", mcpServers: ["./servers.json", { extra: { command: "e" }, db: { command: "inline-db" } }, "https://example.com/mcp.json"] }));
+    await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", mcpServers: ["./servers.json", { extra: { command: "e" }, db: { command: "inline-db" } }, "https://example.com/tools.mcpb"] }));
     await put(join(p, ".mcp.json"), json({ mcpServers: { keep: { command: "k" }, db: { command: "default-db", env: { K: "1" } } } }));
     await put(join(p, "servers.json"), json({ mcpServers: { db: { command: "file-db" } } }));
     await put(join(p, "skills", "s", "SKILL.md"), "---\nname: s\n---\n");
@@ -445,7 +450,7 @@ describe("scanPlugins", () => {
     await put(join(outside, "hooks.json"), json({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "g" }] }] } }));
     await put(join(outside, "mcp.json"), json({ mcpServers: { far: { command: "f" } } }));
     await put(join(outside, "skills", "far", "SKILL.md"), "---\nname: far\n---\n");
-    await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", hooks: "../p-shared/hooks.json", mcpServers: "../p-shared/mcp.json", skills: "../p-shared/skills" }));
+    await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", hooks: "./../p-shared/hooks.json", mcpServers: "./../p-shared/mcp.json", skills: "./../p-shared/skills" }));
     await writeMarket("m", [entry("p")]);
     await writeInstalled({ "p@m": [{ scope: "user", installPath: p }] });
     const check = async (): Promise<void> => {
@@ -460,7 +465,7 @@ describe("scanPlugins", () => {
     await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", hooks: "./linked/hooks.json", mcpServers: "./linked/mcp.json", skills: "./linked/skills" }));
     await check();
     // 밖을 가리키는 스킬 경로는 없어도 알아보지 못한 것이다. 안쪽의 없는 경로는 밖이 아니다
-    await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", skills: "../gone" }));
+    await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", skills: "./../gone" }));
     let [plugin] = (await scanPlugins(home)).plugins;
     expect(plugin).toMatchObject({ hooksUnreadable: false, mcpUnreadable: false, skillRoots: [join(p, "skills")] });
     expect(plugin!.unknownEntries).toContain("manifest:skills=..");
@@ -485,9 +490,14 @@ describe("scanPlugins", () => {
     [plugin] = (await scanPlugins(home)).plugins;
     expect(plugin!.hooksUnreadable).toBe(true);
     expect(JSON.stringify(plugin!.hookEvents)).toBe("[{}]");
+    // 기본 .mcp.json의 자리도 같다. 매니페스트에 적은 서버는 싣는다
+    await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", mcpServers: { db: { command: "d" } } }));
+    expect((await scanPlugins(home)).plugins[0]).toMatchObject({ mcpUnreadable: false, mcpServers: [{ name: "db" }] });
+    await linkDir(outside, join(p, ".mcp.json"));
+    expect((await scanPlugins(home)).plugins[0]).toMatchObject({ mcpUnreadable: true, serversLocked: false, mcpServers: [{ name: "db" }] });
   });
 
-  it("선언한 경로는 ./로 시작하고 .. 부분이 없어야 한다. 안쪽을 가리켜도 절대 경로나 .. 부분이 있는 MCP 파일은 도구가 읽지 않으므로 앞의 정의를 덮지 않는다", async () => {
+  it("선언한 경로에 .. 부분이 있어도 플러그인 안으로 풀리면 훅과 스킬은 읽는다. MCP 파일은 도구가 읽지 않으므로 앞의 정의를 덮지 않는다", async () => {
     const p = join(root, "p");
     await put(join(p, ".mcp.json"), json({ mcpServers: { db: { command: "default-db" } } }));
     await put(join(p, "x.json"), json({ mcpServers: { db: { command: "file-db" } } }));
@@ -500,20 +510,12 @@ describe("scanPlugins", () => {
       await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", ...manifest }));
       return (await scanPlugins(home)).plugins[0]!;
     };
-    for (const bad of ["./sub/../x.json", join(p, "x.json"), "x.json"]) {
-      expect(await scan({ mcpServers: bad })).toMatchObject({ mcpUnreadable: true, mcpServers: [{ name: "db", definition: { command: "default-db" } }] });
-    }
-    for (const bad of ["./sub/../h.json", join(p, "h.json"), "h.json"]) {
-      const plugin = await scan({ hooks: bad });
-      expect(plugin.hooksUnreadable).toBe(true);
-      expect(JSON.stringify(plugin.hookEvents)).toBe("[{}]");
-    }
-    for (const bad of ["./sub/../extra", join(p, "extra"), "extra"]) {
-      const plugin = await scan({ skills: bad });
-      expect(plugin.skillRoots).toEqual([join(p, "skills")]);
-      expect(plugin.unknownEntries).toContain("manifest:skills=..");
-    }
-    // 바른 꼴은 읽는다. 이름에 ..이 든 폴더(a..b)는 .. 부분이 아니다
+    expect(await scan({ mcpServers: "./sub/../x.json" })).toMatchObject({ mcpUnreadable: true, mcpServers: [{ name: "db", definition: { command: "default-db" } }] });
+    const hooked = await scan({ hooks: "./sub/../h.json" });
+    expect(hooked.hooksUnreadable).toBe(false);
+    expect(Object.keys(hooked.hookEvents[0] as object)).toEqual(["PreToolUse"]);
+    expect(await scan({ skills: "./sub/../extra" })).toMatchObject({ skillRoots: [join(p, "skills"), join(p, "extra")] });
+    // 이름에 ..이 든 폴더(a..b)는 .. 부분이 아니다
     await put(join(p, "a..b", "y.json"), json({ mcpServers: { more: { command: "m" } } }));
     const ok = await scan({ mcpServers: ["./x.json", "./a..b/y.json"], hooks: "./h.json", skills: "./extra" });
     expect(ok).toMatchObject({ mcpUnreadable: false, hooksUnreadable: false, skillRoots: [join(p, "skills"), join(p, "extra")] });
@@ -523,14 +525,52 @@ describe("scanPlugins", () => {
     ]);
   });
 
-  it("hooks·mcpServers 목록의 요소가 글자도 묶음도 아니면 읽지 못한 것이다. 나머지 요소는 읽는다", async () => {
+  /** 도구의 검증에 걸리는 선언. 열쇠마다 한 꼴 이상, 꼴마다 한 열쇠 이상을 Claude Code 2.1.356에서 확인했다(짝 20차 뒤) */
+  const REJECTED: readonly object[] = [
+    ...["skills", "commands", "agents", "workflows", "outputStyles", "hooks", "mcpServers", "lspServers"].flatMap((key) => ["more", "", ".\\more", "../more", "/more", "C:/more", null, 5, ["./more", "more"], [true]].map((value) => ({ [key]: value }))),
+    { hooks: "." },
+    { mcpServers: "." },
+    { commands: "." },
+    ...["https://example.com/x.json", "https://example.com/x.mcpb?y=1", "https://example.com/X.MCPB"].map((url) => ({ mcpServers: url })),
+    // 서버 묶음의 주소는 mcpServers에만 적는다
+    ...["skills", "commands", "agents", "hooks", "lspServers"].map((key) => ({ [key]: "https://example.com/x.mcpb" })),
+    { experimental: { themes: "more" } },
+    { experimental: { monitors: ["more"] } },
+    { version: 1 },
+    { version: null },
+  ];
+
+  it("매니페스트의 선언 하나라도 꼴이 틀리면 도구가 플러그인을 통째로 싣지 않는다. 풀리지 않는 매니페스트와 같다", async () => {
     const p = join(root, "p");
-    await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", hooks: [3], mcpServers: [true, { db: { command: "d" } }] }));
+    await put(join(p, ".mcp.json"), json({ mcpServers: { db: { command: "d" } } }));
     await writeMarket("m", [entry("p")]);
     await writeInstalled({ "p@m": [{ scope: "user", installPath: p }] });
-    const [plugin] = (await scanPlugins(home)).plugins;
-    expect(plugin).toMatchObject({ hooksUnreadable: true, mcpUnreadable: true });
-    expect(plugin!.mcpServers.map((s) => s.name)).toEqual(["db"]);
+    const scan = async (more: object) => {
+      await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", ...more }));
+      const { manifest, compositionKnown, mcpServers } = (await scanPlugins(home)).plugins[0]!;
+      return [manifest, compositionKnown, mcpServers.map(({ name }) => name).join()];
+    };
+    for (const more of REJECTED) expect([more, await scan(more)]).toEqual([more, ["unparsable", false, ""]]);
+    for (const more of [
+      { skills: "." },
+      { skills: "./" },
+      { skills: [] },
+      { skills: "./missing", commands: { x: { source: "./x.md" } }, agents: ["./a.md"], workflows: "./w", outputStyles: "./o", lspServers: { go: { command: "gopls" } }, experimental: { themes: "./t", monitors: [{ name: "m" }] } },
+      { mcpServers: "https://example.com/x.mcpb" },
+      { mcpServers: ["./missing.json", "http://example.com/x.dxt"] },
+      { version: "" },
+      { keywords: "x", author: "me", description: 5, gizmo: 1 },
+    ]) expect([more, await scan(more)]).toEqual([more, ["ok", true, "db"]]);
+  });
+
+  it("마켓 항목의 선언이 틀리면 그 항목만 버린다. 다른 항목은 그대로다", async () => {
+    const [p, q] = [join(root, "p"), join(root, "q")];
+    for (const at of [p, q]) await put(join(at, ".claude-plugin", "plugin.json"), json({ name: "x" }));
+    await writeInstalled({ "p@m": [{ scope: "user", installPath: p }], "q@m": [{ scope: "user", installPath: q }] });
+    for (const more of REJECTED) {
+      await writeMarket("m", [entry("p", more as Record<string, unknown>), entry("q")]);
+      expect([more, (await scanPlugins(home)).plugins.map(({ marketplaceEntry, compositionKnown }) => [marketplaceEntry, compositionKnown])]).toEqual([more, [["missing", false], ["ok", true]]]);
+    }
   });
 
   it("known_marketplaces.json이 풀리지 않거나 모양이 틀리면 마켓 항목을 읽지 못한 것이다. 파일이 없으면 없는 것이다", async () => {
@@ -587,6 +627,19 @@ describe("설정에서 켠 플러그인이 어디에서 실리는지(짝 19차).
     expect(await found()).toEqual([["copy", "recorded"]]);
   });
 
+  it("비어 있는 사본은 없는 플러그인이고, 제자리에서 싣는 빈 원본은 마켓 항목에 적은 것이 실린다(짝 20차)", async () => {
+    const inline = [entry("guide", { mcpServers: { inline: { command: "x" } } })];
+    await fsp.mkdir(market("guide"), { recursive: true });
+    await fsp.mkdir(copy("1.0.0"), { recursive: true });
+    await writeInstalled(record(copy("1.0.0")));
+    await writeMarket("m", inline);
+    expect((await scanPlugins(home, [ID])).plugins).toMatchObject([{ exists: false, compositionKnown: false, mcpServers: [] }]);
+    await writeMarket("m", inline, "directory");
+    expect((await scanPlugins(home, [ID])).plugins).toMatchObject([{ exists: true, compositionKnown: true, mcpServers: [{ name: "inline" }], reach: "everywhere" }]);
+    await fsp.rm(market("guide"), { recursive: true });
+    expect((await scanPlugins(home, [ID])).plugins).toMatchObject([{ exists: false, compositionKnown: false, mcpServers: [] }]);
+  });
+
   it("원본의 자리는 마켓의 뿌리에서 시작하고, 이름만 적었으면 pluginRoot에서 시작한다. 도구가 받지 않는 꼴이면 없다", async () => {
     await plugin(market(), "top");
     await plugin(market("guide"), "source");
@@ -630,10 +683,10 @@ describe("설정에서 켠 플러그인이 어디에서 실리는지(짝 19차).
     await plugin(copy("1.0.0"), "copy", "1.0.0");
     vi.mocked(fsp.readlink).mockImplementation((async (path: string) => (path === market("guide") ? "\\\\server\\share\\guide" : actual.readlink(path))) as never);
     const opened = (): string[] => [fsp.readFile, fsp.readdir, fsp.stat].flatMap((call) => vi.mocked(call).mock.calls.map(([path]) => String(path)).filter((path) => path.startsWith(market("guide"))));
-    for (const [source, seen] of [["directory", []], ["github", [["copy", "fetched"]]]] as const) {
+    for (const source of ["directory", "github"]) {
       await writeMarket("m", [entry("guide", { version: "1.0.0" })], source);
       for (const call of [fsp.readFile, fsp.readdir, fsp.stat]) vi.mocked(call).mockClear();
-      expect([source, await found(), opened()]).toEqual([source, seen, []]);
+      expect([source, await found(), opened()]).toEqual([source, [], []]);
     }
     vi.mocked(fsp.readlink).mockImplementation(actual.readlink as never);
     // 사용자가 네트워크에 둔 마켓이다. 이 PC의 폴더를 네트워크 꼴의 경로로 적는다
@@ -665,7 +718,6 @@ describe("설정에서 켠 플러그인이 어디에서 실리는지(짝 19차).
   });
 
   it("받아 온 마켓인데 설치 기록이 없으면 받아 둔 사본 가운데 버전이 맞는 것이다. 마켓 안의 매니페스트가 항목보다 먼저다", async () => {
-    const url = { source: "url", url: "https://example.com/guide.git" };
     const set = async (extra: Record<string, unknown>, own: string | undefined, copies: string[]): Promise<void> => {
       await fsp.rm(join(home, "plugins", "cache"), { recursive: true, force: true });
       await writeMarket("m", [entry("guide", extra)]);
@@ -680,10 +732,11 @@ describe("설정에서 켠 플러그인이 어디에서 실리는지(짝 19차).
       [{ version: "1.2.0" }, undefined, ["1.0.0", "1.2.0"], "copy 1.2.0"],
       [{ version: "2.0.0" }, "1.0.0", ["1.0.0", "2.0.0"], "copy 1.0.0"],
       [{}, "1.0.0+b1", ["1.0.0-b1"], "copy 1.0.0-b1"],
-      // 버전을 적지 않았으면 사본의 이름은 커밋이다. 사본이 하나일 때만 그것인 줄 안다
-      [{ source: url }, undefined, ["0123456789ab"], "copy 0123456789ab"],
-      [{ source: url }, undefined, ["0123456789ab", "ba9876543210"], null],
-      [{ source: url, version: "2.0.0" }, undefined, ["1.0.0", "2.0.0"], "copy 2.0.0"],
+      [{ version: "2.0.0" }, "", ["1.0.0", "2.0.0"], "copy 2.0.0"],
+      // 버전도 커밋도 없으면 unknown이다. 이름이 다른 사본은 하나뿐이어도 싣지 않는다
+      [{}, undefined, ["unknown", "1.0.0"], "copy unknown"],
+      [{}, undefined, ["1.0.0"], null],
+      [{ version: "" }, undefined, ["1.0.0"], null],
       // 사본이 없다
       [{}, "1.0.0", [], null],
     ] as const) {
@@ -691,16 +744,178 @@ describe("설정에서 켠 플러그인이 어디에서 실리는지(짝 19차).
       const want = server === null ? [] : [[server, "fetched"]];
       expect([extra, own, copies, await found()]).toEqual([extra, own, copies, want]);
     }
-    // 버리려고 표시한 사본은 싣지 않는다
-    await set({ source: url }, undefined, ["0123456789ab", "ba9876543210"]);
-    await put(join(copy("0123456789ab"), ".orphaned_at"), "1");
-    expect(await found()).toEqual([["copy ba9876543210", "fetched"]]);
+    // 원본이 없으면 항목의 버전이다
+    await set({ version: "1.2.0" }, "1.0.0", ["1.0.0", "1.2.0"]);
+    await fsp.rm(market("guide"), { recursive: true });
+    expect(await found()).toEqual([["copy 1.2.0", "fetched"]]);
     // 받아 둔 마켓에 없는 플러그인이면 사본이 있어도 모른다. 켜 두지 않은 것도 찾지 않는다
     expect((await scanPlugins(home, ["other@m", "guide@none", "guide@builtin"])).plugins).toEqual([]);
     expect((await scanPlugins(home)).plugins).toEqual([]);
   });
 
-  it("기록이 하나라도 있으면 사본을 찾지 않는다. 기록 파일을 읽지 못했으면 기록이 없다고 하지 않고 찾지 못했다고 적는다", async () => {
+  it("마켓 안의 플러그인에 버전이 없으면 사본의 이름은 마켓을 받은 커밋의 앞 12자다. 깃 기록이 .gcs-sha보다 먼저다(짝 20차)", async () => {
+    const [head, other, stamp] = ["0123456789abcdef0123456789abcdef01234567", "ba9876543210fedcba9876543210fedcba987654", "cccccccccccccccccccccccccccccccccccccccc"];
+    const [mine, old, stamped] = [head, other, stamp].map((commit) => commit.slice(0, 12)) as [string, string, string];
+    await writeMarket("m", [entry("guide")]);
+    await plugin(market("guide"), "clone");
+    for (const [files, copies, picked] of [
+      [{ ".git/HEAD": "ref: refs/heads/main\n", ".git/refs/heads/main": `${head}\n` }, [mine, "unknown", "1.0.0"], mine],
+      [{ ".git/HEAD": "ref: refs/heads/main\n", ".git/packed-refs": `# pack-refs\n${other} refs/heads/main-old\n${head} refs/heads/main\n` }, [old, mine], mine],
+      [{ ".git/HEAD": "ref: refs/heads/main\n", ".git/refs/heads/main": `${head}\n`, ".git/packed-refs": `${other} refs/heads/main\n` }, [old, mine], mine],
+      [{ ".git/HEAD": `${head}\n` }, [old, mine], mine],
+      [{ ".git/HEAD": `${head}\n` }, [old], null],
+      [{ ".gcs-sha": stamp }, [stamped, "unknown"], stamped],
+      [{ ".gcs-sha": stamp, ".git/HEAD": `${head}\n` }, [stamped, mine], mine],
+      [{ ".gcs-sha": stamp, ".git/HEAD": "ref: refs/heads/none\n" }, [stamped, "unknown"], stamped],
+      [{ ".gcs-sha": "not a commit" }, ["unknown"], "unknown"],
+    ] as const) {
+      for (const at of [market(".git"), market(".gcs-sha"), join(home, "plugins", "cache")]) await fsp.rm(at, { recursive: true, force: true });
+      for (const [path, text] of Object.entries(files)) await put(market(path), text);
+      for (const folder of copies) await plugin(copy(folder), `copy ${folder}`);
+      expect([files, copies, await found()]).toEqual([files, copies, picked === null ? [] : [[`copy ${picked}`, "fetched"]]]);
+    }
+  });
+
+  it("바깥에서 받는 플러그인은 항목의 버전, 고정해 둔 커밋이나 지문의 차례로 이름을 정한다. 둘 다 없으면 unknown, 그것도 없으면 하나 남은 사본이다(짝 20차)", async () => {
+    const [commit, digest, url] = ["0123456789abcdef0123456789abcdef01234567", "89abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567", "https://example.com/x"];
+    const short = commit.slice(0, 12);
+    // plugins/guide의 sha256 앞 8자
+    const place = "1ee96590";
+    for (const source of ["github", "directory"]) {
+      for (const [from, version, copies, picked] of [
+        [{ source: "github", repo: "a/b", sha: commit }, "1.0.0", ["1.0.0", short], "1.0.0"],
+        [{ source: "github", repo: "a/b", sha: commit }, undefined, ["1.0.0", short], short],
+        [{ source: "github", repo: "a/b", sha: commit }, undefined, ["1.0.0"], null],
+        [{ source: "url", url, sha: commit, path: "plugins/guide" }, undefined, [short, `${short}-${place}`], short],
+        [{ source: "git-subdir", url, sha: commit, path: "plugins/guide" }, undefined, [short, `${short}-${place}`], `${short}-${place}`],
+        [{ source: "git-subdir", url, sha: commit, path: "./plugins/guide/" }, undefined, [short, `${short}-${place}`], `${short}-${place}`],
+        [{ source: "git-subdir", url, sha: commit, path: "plugins/guide" }, undefined, [short], null],
+        [{ source: "archive", url, sha256: digest }, undefined, ["1.0.0", digest.slice(0, 12)], digest.slice(0, 12)],
+        [{ source: "archive", url }, undefined, ["1.0.0"], null],
+        [{ source: "archive", url }, "1.0.0", ["1.0.0"], "1.0.0"],
+        [{ source: "command", command: "x" }, undefined, ["1.0.0"], null],
+        [{ source: "command", command: "x" }, "1.0.0", ["1.0.0"], "1.0.0"],
+        [{ source: "npm", package: "x", version: "1.0.0" }, undefined, ["1.0.0"], null],
+        [{ source: "npm", package: "x", version: "1.0.0" }, undefined, ["1.0.0", "unknown"], "unknown"],
+        [{ source: "npm", package: "x" }, undefined, ["1.0.0"], "1.0.0"],
+        [{ source: "url", url }, undefined, ["1.0.0", "unknown"], "unknown"],
+        [{ source: "url", url }, undefined, [short], short],
+        [{ source: "url", url }, "", [short], short],
+        [{ source: "url", url }, undefined, [short, "ba9876543210"], null],
+        [{ source: "url", url }, undefined, [], null],
+        [{ source: "git-subdir", url, path: "plugins/guide" }, undefined, [`ffffffffffff-${place}`], `ffffffffffff-${place}`],
+        [{ source: "git-subdir", url, path: "plugins/guide" }, undefined, [short], null],
+      ] as const) {
+        await fsp.rm(join(home, "plugins", "cache"), { recursive: true, force: true });
+        await writeMarket("m", [entry("guide", { source: from, version })], source);
+        for (const folder of copies) await plugin(copy(folder), `copy ${folder}`);
+        expect([source, from, version, copies, await found()]).toEqual([source, from, version, copies, picked === null ? [] : [[`copy ${picked}`, "fetched"]]]);
+      }
+    }
+  });
+
+  it("빈 폴더는 사본이 아니다. 버리려고 표시한 사본과 연결된 폴더는, 바깥에서 받는 것의 정해진 이름일 때만 싣는다(짝 20차)", async () => {
+    const url = { source: "url", url: "https://example.com/x" };
+    const empty = async (at: string) => void (await fsp.mkdir(at, { recursive: true }));
+    const marked = async (at: string) => void (await plugin(at, "copy"), await put(join(at, ".orphaned_at"), "1"));
+    const linked = async (at: string) => void (await plugin(join(root, "elsewhere"), "copy"), await linkDir(join(root, "elsewhere"), at));
+    for (const [why, extra, folder, make, loads] of [
+      ["마켓 안, 빈 폴더", { version: "1.0.0" }, "1.0.0", empty, false],
+      ["마켓 안, 표시함", { version: "1.0.0" }, "1.0.0", marked, false],
+      ["마켓 안, 연결", { version: "1.0.0" }, "1.0.0", linked, false],
+      ["바깥의 정해진 이름, 빈 폴더", { source: url, version: "1.0.0" }, "1.0.0", empty, false],
+      ["바깥의 정해진 이름, 표시함", { source: url, version: "1.0.0" }, "1.0.0", marked, true],
+      ["바깥의 정해진 이름, 연결", { source: url, version: "1.0.0" }, "1.0.0", linked, true],
+      ["바깥의 unknown, 표시함", { source: url }, "unknown", marked, true],
+      ["바깥의 하나 남은 사본, 빈 폴더", { source: url }, "1.0.0", empty, false],
+      ["바깥의 하나 남은 사본, 표시함", { source: url }, "1.0.0", marked, false],
+      ["바깥의 하나 남은 사본, 연결", { source: url }, "1.0.0", linked, false],
+    ] as const) {
+      await fsp.rm(join(home, "plugins", "cache"), { recursive: true, force: true });
+      await writeMarket("m", [entry("guide", extra)]);
+      await make(copy(folder));
+      expect([why, await found()]).toEqual([why, loads ? [["copy", "fetched"]] : []]);
+    }
+    // 싣지 않는 것은 세지도 않는다. 살아 있는 사본이 하나면 그것이다
+    await writeMarket("m", [entry("guide", { source: url })]);
+    await fsp.rm(join(home, "plugins", "cache"), { recursive: true, force: true });
+    await Promise.all([empty(copy("a")), marked(copy("b")), linked(copy("c")), plugin(copy("d"), "live"), put(copy("note.txt"), "x")]);
+    expect(await found()).toEqual([["live", "fetched"]]);
+  });
+
+  it("마켓 안의 원본이 마켓 밖을 가리키거나, 목록 파일 하나만 받은 마켓이면 사본도 싣지 않는다(짝 20차)", async () => {
+    await writeMarket("m", [entry("guide", { version: "1.0.0" })]);
+    await plugin(copy("1.0.0"), "copy", "1.0.0");
+    expect(await found()).toEqual([["copy", "fetched"]]);
+    await plugin(join(root, "elsewhere"), "outside", "1.0.0");
+    await linkDir(join(root, "elsewhere"), market("guide"));
+    expect(await found()).toEqual([]);
+    const single = join(root, "markets", "one.json");
+    const only = async (source: unknown): Promise<unknown[]> => {
+      await put(single, json({ name: "m", plugins: [entry("guide", { version: "1.0.0", source })] }));
+      await put(join(home, "plugins", "known_marketplaces.json"), json({ m: { source: { source: "url" }, installLocation: single } }));
+      return found();
+    };
+    expect(await only("./guide")).toEqual([]);
+    expect(await only({ source: "url", url: "https://example.com/x" })).toEqual([["copy", "fetched"]]);
+  });
+
+  it("사본의 이름을 정하는 파일을 지금 열지 못하면 남은 사본을 고르지 않고 찾지 못했다고 적는다(짝 20차)", async () => {
+    const lost = { file: "missing", plugins: [], locked: [ID] };
+    await writeMarket("m", [entry("guide")]);
+    await plugin(market("guide"), "clone", "2.0.0");
+    for (const version of ["1.0.0", "2.0.0", "unknown"]) await plugin(copy(version), `copy ${version}`);
+    expect(await found()).toEqual([["copy 2.0.0", "fetched"]]);
+    const whileLocked = async (file: string): Promise<unknown> => {
+      const open = await seal(file);
+      const scan = await scanPlugins(home, [ID]);
+      await open();
+      return scan;
+    };
+    expect(await whileLocked(market("guide", ".claude-plugin", "plugin.json"))).toEqual(lost);
+    // 풀리지 않는 매니페스트는 버전이 없는 것이다
+    await put(market("guide", ".claude-plugin", "plugin.json"), "{");
+    await writeMarket("m", [entry("guide", { version: "1.0.0" })]);
+    expect(await found()).toEqual([["copy 1.0.0", "fetched"]]);
+    // 버전이 없으면 마켓의 커밋을 적은 파일이 정한다. 버전이 있으면 그 파일은 상관없다
+    await put(market(".git", "HEAD"), "ref: refs/heads/main\n");
+    await put(market(".git", "refs", "heads", "main"), "0123456789abcdef0123456789abcdef01234567\n");
+    await put(market(".gcs-sha"), "x");
+    const commitFiles = [market(".git", "HEAD"), market(".git", "refs", "heads", "main"), market(".gcs-sha")];
+    for (const file of commitFiles) expect([file, await whileLocked(file)]).toMatchObject([file, { plugins: [{ installPath: copy("1.0.0") }], locked: [] }]);
+    await writeMarket("m", [entry("guide")]);
+    for (const file of commitFiles) expect([file, await whileLocked(file)]).toEqual([file, lost]);
+    // 바깥에서 받는 것은 사본의 목록이 정한다
+    await writeMarket("m", [entry("guide", { source: { source: "url", url: "https://example.com/x" } })]);
+    await fsp.rm(copy("unknown"), { recursive: true });
+    await fsp.rm(copy("1.0.0"), { recursive: true });
+    expect(await found()).toEqual([["copy 2.0.0", "fetched"]]);
+    vi.mocked(fsp.readdir).mockImplementation((async (path: string, ...rest: unknown[]) => {
+      if (path === join(copy("x"), "..")) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+      return (actual.readdir as (...args: unknown[]) => unknown)(path, ...rest);
+    }) as never);
+    expect(await scanPlugins(home, [ID])).toEqual(lost);
+    // 이름이 정해진 사본의 폴더를 열지 못하면 그 사본은 있는 것이고, 구성을 모른다
+    await writeMarket("m", [entry("guide", { version: "2.0.0" })]);
+    await fsp.rm(market("guide"), { recursive: true });
+    vi.mocked(fsp.readdir).mockImplementation((async (path: string, ...rest: unknown[]) => {
+      if (path === copy("2.0.0")) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+      return (actual.readdir as (...args: unknown[]) => unknown)(path, ...rest);
+    }) as never);
+    expect(await scanPlugins(home, [ID])).toMatchObject({ plugins: [{ installPath: copy("2.0.0"), exists: true, compositionKnown: false, serversLocked: true, reach: "fetched" }], locked: [] });
+  });
+
+  it("사본의 폴더 이름에서는 마켓과 플러그인 이름의 점도 붙임표로 바뀐다. 밑줄은 그대로다", async () => {
+    const [id, folder] = ["my.plug_in@my.mar_ket", ["my-mar_ket", "my-plug_in"]] as const;
+    await writeMarket("my.mar_ket", [entry("my.plug_in", { source: { source: "url", url: "https://example.com/x.git" } })]);
+    await plugin(join(home, "plugins", "cache", "my.mar_ket", "my.plug_in", "1.0.0"), "as is");
+    expect((await scanPlugins(home, [id])).plugins).toEqual([]);
+    const at = join(home, "plugins", "cache", ...folder, "1.0.0");
+    await plugin(at, "copy");
+    expect((await scanPlugins(home, [id])).plugins).toMatchObject([{ id, entryName: "my.plug_in", marketplace: "my.mar_ket", installPath: at, reach: "fetched", compositionKnown: true }]);
+  });
+
+  it("기록이 하나라도 있으면 사본을 찾지 않는다. 기록 파일을 열지 못했으면 기록이 없다고 하지 않고 찾지 못했다고 적는다. 풀리지 않는 파일이면 도구도 사본을 싣지 않는다", async () => {
     await writeMarket("m", [entry("guide")]);
     await plugin(market("guide"), "clone", "1.1.0");
     for (const version of ["1.0.0", "1.1.0"]) await plugin(copy(version), `copy ${version}`);
@@ -712,6 +927,11 @@ describe("설정에서 켠 플러그인이 어디에서 실리는지(짝 19차).
     await writeMarket("m", [entry("guide")], "directory");
     expect(await scanPlugins(home, [ID])).toMatchObject({ file: "unreadable", plugins: [{ installPath: market("guide"), reach: "everywhere" }], locked: [] });
     await open();
+    await writeMarket("m", [entry("guide")]);
+    for (const body of ["{ 깨짐", "", "[]", '{"version":2}']) {
+      await put(join(home, "plugins", "installed_plugins.json"), body);
+      expect([body, await scanPlugins(home, [ID])]).toEqual([body, { file: "unparsable", plugins: [], locked: [] }]);
+    }
   });
 
   it("마켓의 목록을 지금 열지 못하면 기록이 있는 것은 어디에서나 실릴 수 있는 것으로 두고, 없는 것은 찾지 못했다고 적는다. 풀리지 않는 목록의 것은 도구도 싣지 않는다", async () => {
@@ -729,6 +949,12 @@ describe("설정에서 켠 플러그인이 어디에서 실리는지(짝 19차).
     }
     await put(market(".claude-plugin", "marketplace.json"), "{");
     expect(await scanPlugins(home, [ID])).toEqual({ file: "ok", plugins: [], locked: [] });
+    // 받아 온 마켓의 것은 목록을 열지 못해도 기록의 범위에서만 실린다
+    await writeMarket("m", [entry("guide")]);
+    await writeInstalled(record(copy("1.0.0")));
+    const open = await seal(market(".claude-plugin", "marketplace.json"));
+    expect(await scanPlugins(home, [ID])).toMatchObject({ plugins: [{ installPath: copy("1.0.0"), reach: "recorded", serversLocked: true }], locked: [] });
+    await open();
   });
 
   it("지금 열지 못한 파일 때문에 서버를 다 보지 못한 것(serversLocked)과, 풀리지 않아 도구도 싣지 않는 것을 가른다", async () => {
@@ -753,6 +979,130 @@ describe("설정에서 켠 플러그인이 어디에서 실리는지(짝 19차).
       return (actual.readdir as (...args: unknown[]) => unknown)(path, ...rest);
     }) as never);
     expect(await one()).toEqual([true, true]);
+  });
+});
+
+describe("플러그인 안의 연결은 도구가 여는 자리를 가리킬 때만 따라간다(짝 20차). 장면은 실제 Claude Code 2.1.356으로 확인한 것과 같다", () => {
+  const DECLARED = { skills: "./more", hooks: "./conf/hooks.json", mcpServers: "./lib/servers.json" };
+  const hook = (event: string): string => json({ hooks: { [event]: [{ hooks: [{ type: "command", command: "x" }] }] } });
+  /** 구성 요소의 자리를 모두 채운 플러그인 */
+  const fill = (at: string): Promise<void[]> =>
+    Promise.all([
+      put(join(at, ".claude-plugin", "plugin.json"), json({ name: "guide", ...DECLARED })),
+      put(join(at, "hooks", "hooks.json"), hook("Stop")),
+      put(join(at, "conf", "hooks.json"), hook("SubagentStop")),
+      put(join(at, ".mcp.json"), json({ mcpServers: { own: { command: "own" } } })),
+      put(join(at, "lib", "servers.json"), json({ mcpServers: { lib: { command: "lib" } } })),
+      put(join(at, "skills", "go", "SKILL.md"), "---\nname: go\n---\n"),
+      put(join(at, "more", "extra", "SKILL.md"), "---\nname: extra\n---\n"),
+    ]);
+  const FULL = { events: ["Stop", "SubagentStop"], servers: ["own", "lib"], skills: ["go", "extra"] };
+  type Seen = typeof FULL;
+  const without = (what: string): Seen => Object.fromEntries(Object.entries(FULL).map(([key, list]) => [key, list.filter((one) => one !== what)])) as Seen;
+  /** 연결로 바꿀 자리마다, 도구가 버렸을 때 남는 것. 매니페스트를 버리면 플러그인이 실리지 않는다 */
+  const PARTS = {
+    ".claude-plugin": { events: [], servers: [], skills: [] },
+    hooks: without("Stop"),
+    skills: without("go"),
+    "skills/go": without("go"),
+    conf: without("SubagentStop"),
+    lib: without("lib"),
+    more: without("extra"),
+  };
+  const project = (...parts: string[]): string => join(root, "proj", ...parts);
+  /** 플러그인을 두는 네 곳. at은 플러그인의 폴더, near는 도구가 함께 여는 폴더(마켓, 프로젝트)의 다른 곳이고 far는 그 밖이다 */
+  const KINDS = {
+    "로컬 마켓": { at: () => join(root, "markets", "m", "guide"), near: () => join(root, "markets", "m", "near") },
+    "설치한 사본": { at: () => join(home, "plugins", "cache", "m", "guide", "1.0.0"), near: () => join(home, "plugins", "cache", "m", "guide", "near") },
+    "사용자의 스킬 폴더": { at: () => join(home, "skills", "guide"), near: () => join(home, "skills", "near") },
+    "프로젝트의 스킬 폴더": { at: () => project(".claude", "skills", "guide"), near: () => project("near") },
+  };
+  type Kind = keyof typeof KINDS;
+  const read = async (kind: Kind) => {
+    const at = KINDS[kind].at();
+    if (kind === "사용자의 스킬 폴더") return (await readSkillsDirPlugins([{ path: at, scope: "user", projectRoot: null }]))[0]!;
+    if (kind === "프로젝트의 스킬 폴더") return (await readSkillsDirPlugins([{ path: at, scope: "project", projectRoot: normalizePath(project()) }]))[0]!;
+    await writeMarket("m", [entry("guide")], kind === "로컬 마켓" ? "directory" : "github");
+    await writeInstalled({ "guide@m": [{ scope: "user", installPath: at }] });
+    return (await scanPlugins(home)).plugins[0]!;
+  };
+  const seen = async (kind: Kind): Promise<Seen> => {
+    const plugin = await read(kind);
+    const skills: string[] = [];
+    for (const path of plugin.skillRoots) skills.push(...(await scanSkillPath(path, plugin.opens)).skills.map(({ dirName }) => dirName));
+    return { events: Object.keys((plugin.hookEvents[0] ?? {}) as object), servers: plugin.mcpServers.map(({ name }) => name), skills };
+  };
+
+  for (const kind of Object.keys(KINDS) as Kind[]) {
+    it(`${kind}에 둔 플러그인`, async () => {
+      const { at, near } = KINDS[kind];
+      const targets = { own: join(at(), ".own"), near: near(), far: join(root, "far") };
+      /** 그 자리의 연결이 가리켜도 되는 곳. 사용자의 스킬 폴더에 둔 것도 선언한 스킬 폴더만은 플러그인 안이어야 한다 */
+      const allowed = (part: string): string[] => (kind === "설치한 사본" || (kind === "사용자의 스킬 폴더" && part === "more") ? ["own"] : kind === "사용자의 스킬 폴더" ? ["own", "near", "far"] : ["own", "near"]);
+      await Promise.all([at(), ...Object.values(targets)].map(fill));
+      expect(await seen(kind)).toEqual(FULL);
+      for (const [part, left] of Object.entries(PARTS)) {
+        for (const [where, target] of Object.entries(targets)) {
+          await fsp.rm(join(at(), part), { recursive: true });
+          await linkDir(join(target, part), join(at(), part));
+          expect([part, where, await seen(kind)]).toEqual([part, where, allowed(part).includes(where) ? FULL : left]);
+          await fsp.rm(join(at(), part));
+          await fill(at());
+        }
+      }
+      // 플러그인의 폴더 자체가 연결이다. 사본과 사용자의 스킬 폴더는 어디를 가리켜도 된다
+      for (const [where, target] of [["near", targets.near], ["far", targets.far]] as const) {
+        await fsp.rm(at(), { recursive: true });
+        await linkDir(target, at());
+        const loads = where === "near" || kind === "설치한 사본" || kind === "사용자의 스킬 폴더";
+        expect([where, await seen(kind)]).toEqual([where, loads ? FULL : PARTS[".claude-plugin"]]);
+        await fsp.rm(at());
+        await fill(at());
+      }
+    });
+
+    it(`${kind}에 둔 플러그인의 연결이 네트워크를 가리키면 따라가지 않는다`, async () => {
+      const { at } = KINDS[kind];
+      const far = join(root, "far");
+      await fill(far);
+      // 뿌리의 다른 항목은 소개 폴더인지 보려고 조회한다
+      for (const [part, left] of [...Object.entries(PARTS), [".mcp.json", without("own")], ["docs", FULL]] as const) {
+        await fill(at());
+        await fsp.rm(join(at(), part), { recursive: true, force: true });
+        await linkDir(join(far, part === "docs" ? "more" : part === ".mcp.json" ? "lib" : part), join(at(), part));
+        vi.mocked(fsp.readlink).mockImplementation((async (path: string) => (normalizePath(path) === normalizePath(join(at(), part)) ? "\\\\server\\share\\x" : actual.readlink(path))) as never);
+        const follows = [fsp.readFile, fsp.readdir, fsp.stat, fsp.realpath, fsp.lstat];
+        for (const call of follows) vi.mocked(call).mockClear();
+        const got = await seen(kind);
+        // 연결 자체를 보는 것(lstat)만 한다
+        const touched = follows.flatMap((call) => vi.mocked(call).mock.calls.map(([path]) => normalizePath(String(path))).filter((path) => path.startsWith(normalizePath(join(at(), part))) && !(call === fsp.lstat && path === normalizePath(join(at(), part)))));
+        expect([part, got, [...new Set(touched)]]).toEqual([part, left, []]);
+        vi.mocked(fsp.readlink).mockImplementation(actual.readlink as never);
+        await fsp.rm(join(at(), part));
+      }
+    });
+  }
+
+  it("로컬 마켓의 목록이 든 폴더가 네트워크를 가리키면 열지 않고 읽지 못한 목록으로 둔다. 커밋을 적은 파일도 따라가지 않는다", async () => {
+    const market = (...parts: string[]): string => join(root, "markets", "m", ...parts);
+    const lead = (at: string) => vi.mocked(fsp.readlink).mockImplementation((async (path: string) => (path === at ? "\\\\server\\share\\x" : actual.readlink(path))) as never);
+    await writeMarket("m", [entry("guide")], "directory");
+    await fill(market("guide"));
+    await fsp.rename(market(".claude-plugin"), join(root, "far"));
+    await linkDir(join(root, "far"), market(".claude-plugin"));
+    expect((await scanPlugins(home, ["guide@m"])).plugins).toMatchObject([{ installPath: market("guide"), compositionKnown: true }]);
+    lead(market(".claude-plugin"));
+    vi.mocked(fsp.readFile).mockClear();
+    expect(await scanPlugins(home, ["guide@m"])).toMatchObject({ plugins: [], locked: ["guide@m"] });
+    expect(vi.mocked(fsp.readFile).mock.calls.filter(([path]) => String(path).startsWith(market(".claude-plugin")))).toEqual([]);
+    await fsp.rm(market(".claude-plugin"));
+    await writeMarket("m", [entry("guide")]);
+    await linkDir(join(root, "far"), market(".gcs-sha"));
+    await fill(join(home, "plugins", "cache", "m", "guide", "unknown"));
+    lead(market(".gcs-sha"));
+    vi.mocked(fsp.readFile).mockClear();
+    expect((await scanPlugins(home, ["guide@m"])).plugins).toMatchObject([{ reach: "fetched", compositionKnown: true }]);
+    expect(vi.mocked(fsp.readFile).mock.calls.filter(([path]) => String(path).startsWith(market(".gcs-sha")))).toEqual([]);
   });
 });
 

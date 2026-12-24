@@ -317,9 +317,13 @@ export async function readSkillFolder(path: string, dirName: string): Promise<Sk
   };
 }
 
+/** 그 자리를 도구가 여는지(plugins.ts). 거짓이면 스킬이 없는 것으로 보고 그 자리를 조회하지 않는다 */
+type Opens = (path: string) => Promise<boolean>;
+
 export interface ScanSkillRootOptions {
   /** 사용자·프로젝트 스킬 폴더를 훑을 때 참으로 준다. .claude-plugin/plugin.json이 든 폴더를 스킬이 아니라 플러그인 폴더로 가른다(설계 10 「스킬 폴더에 둔 플러그인」) */
   pluginDirs?: boolean;
+  opens?: Opens;
 }
 
 /** 스킬을 두는 폴더 하나(<홈>/skills, <프로젝트>/.claude/skills, 플러그인의 skills)를 훑는다. 이름 차례다. */
@@ -330,6 +334,7 @@ export async function scanSkillRoot(dir: string, options: ScanSkillRootOptions =
   if (listing.status !== "ok") return out;
   for (const name of listing.names) {
     const path = join(dir, name);
+    if (options.opens !== undefined && !(await options.opens(join(path, "SKILL.md")))) continue;
     const info = await entryInfo(path);
     if (info.dangling) {
       out.danglingLinks.push(path);
@@ -347,10 +352,11 @@ export async function scanSkillRoot(dir: string, options: ScanSkillRootOptions =
 }
 
 /** 플러그인의 skills 경로 하나를 본다. 경로 자체에 SKILL.md가 있으면 그 폴더가 스킬 하나이고, 없으면 그 아래의 <이름>/SKILL.md를 훑는다. */
-export async function scanSkillPath(path: string): Promise<SkillRootScan> {
-  if ((await entryInfo(join(path, "SKILL.md"))).isFile) {
+export async function scanSkillPath(path: string, opens: Opens): Promise<SkillRootScan> {
+  const own = join(path, "SKILL.md");
+  if ((await opens(own)) && (await entryInfo(own)).isFile) {
     const single = await readSkillFolder(path, basename(path));
     return { skills: single === null ? [] : [single], danglingLinks: [], unreadableDirs: [], pluginDirs: [] };
   }
-  return scanSkillRoot(path);
+  return scanSkillRoot(path, { opens });
 }

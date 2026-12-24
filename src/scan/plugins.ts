@@ -1,9 +1,11 @@
 // 설치된 플러그인(installed_plugins.json)마다 설치 위치, 매니페스트와 마켓 항목을 합친 유효 구성(알아보지 못한 것 포함), 유효 이름, 기대는 플러그인, 훅·MCP 서버 정의·스킬 경로를 읽는다(설계 10 「플러그인의 구성」, 16.2 A2)
+import { createHash } from "node:crypto";
+import { lstat, readlink } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
-import { entryInfo, listDir, readJson } from "./fs.ts";
+import { entryInfo, listDir, readJson, readText, type JsonRead } from "./fs.ts";
 import { hookFileEvents, inlineHookEvents } from "./hooks.ts";
-import { reachesNetwork } from "./instructions.ts";
+import { reachesNetwork, type LinkOps } from "./instructions.ts";
 import { isObject } from "./json.ts";
 
 export type ComponentKind =
@@ -65,23 +67,28 @@ const HELPER_DIRS = new Set(["docs", "tests", "test", "examples", "assets", "ima
 /** 마켓의 뿌리를 뜻하는 source(설계 10). */
 const MARKET_ROOT_SOURCES = new Set([".", "./"]);
 
-/** 파일 경로가 아니라 주소로 적은 것(예. https://…). 도구는 내려받아 읽지만 첫 버전의 스캐너는 내려받지 않으므로 정의를 읽지 못한 것으로 둔다. */
-const URL_LIKE = /^[a-z][a-z0-9+.-]*:\/\//i;
+/** 주소로 적은 MCP 묶음. 도구는 내려받아 읽지만 스캐너는 내려받지 않으므로 정의를 읽지 못한 것으로 둔다. 다른 주소는 도구의 검증에 걸린다 */
+const PACKED_URL = /^https?:\/\/.*\.(?:mcpb|dxt)$/;
 
-/**
- * 선언한 구성 요소 경로의 꼴. ./로 시작하고 .. 부분이 없어야 한다. ./로 시작하지 않으면 검증에 실패하고(공식 문서 plugins-reference 「Path rules」),
- * MCP 파일은 절대 경로이거나 .. 부분이 있으면 안쪽을 가리켜도 읽지 않는다(errors 「Server file path not read」). 훅과 스킬 경로에도 같은 꼴을 요구한다(엄한 쪽, 설계 10)
- */
+/** ./로 시작하고 .. 부분이 없는 경로. 마켓 항목의 source와 MCP 파일은 이 꼴만 받는다. .. 부분이 있으면 안쪽을 가리켜도 읽지 않는다(공식 문서 errors 「Server file path not read」) */
 const wellFormedPath = (path: string): boolean => path.startsWith("./") && !path.split(/[\\/]/).includes("..");
 
+/** 구성 요소의 선언을 차례대로 편다. 글자는 경로, 묶음은 인라인이고 목록은 둘을 섞을 수 있다(공식 문서 plugins-reference 「Hooks」, 「MCP servers」) */
+const declarationsOf = (value: unknown): unknown[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
+
+/** 구성 요소의 자리를 적는 열쇠 */
+const PLACE_KEYS = ["skills", "commands", "agents", "workflows", "outputStyles", "hooks", "mcpServers", "lspServers"];
+
 /**
- * 매니페스트의 hooks·mcpServers 선언을 차례대로 편다(공식 문서 plugins-reference 「Hooks」, 「MCP servers」).
- * 글자는 경로, 묶음은 인라인이고 목록은 둘을 섞을 수 있다. 모양이 다른 요소는 null(읽지 못한 것)이다.
+ * 매니페스트나 마켓 항목이 도구의 검증을 통과하는 꼴인지. 구성 요소는 ./로 시작하는 경로(스킬은 .도 된다)나 묶음으로 적고, 서버는 MCP 묶음의 주소로도 적는다. 버전은 글자다.
+ * 하나라도 틀리면 도구는 그 구성 요소만 빼는 것이 아니라 플러그인을 통째로 싣지 않는다(공식 문서 plugins-reference 「Path rules」, Claude Code 2.1.356에서 확인, 짝 20차 뒤)
  */
-function declarationsOf(value: unknown): (string | Json | null)[] {
-  if (value === undefined) return [];
-  const items: unknown[] = Array.isArray(value) ? value : [value];
-  return items.map((item) => (typeof item === "string" ? item : isObject(item) ? item : null));
+function passesCheck(source: Json): boolean {
+  const { themes, monitors } = isObject(source.experimental) ? source.experimental : ({} as Json);
+  const fits = (key: string, item: unknown): boolean =>
+    isObject(item) || (typeof item === "string" && (item.startsWith("./") || (key === "skills" && item === ".") || (key === "mcpServers" && PACKED_URL.test(item))));
+  const places: Json = { ...Object.fromEntries(PLACE_KEYS.map((key) => [key, source[key]])), themes, monitors };
+  return (source.version === undefined || typeof source.version === "string") && Object.entries(places).every(([key, value]) => declarationsOf(value).every((item) => fits(key, item)));
 }
 
 /** 스킬 폴더에 둔 플러그인의 ID에서 마켓 자리에 오는 이름(공식 문서 marketplace-reference 「Reserved names」). */
@@ -125,6 +132,15 @@ export interface McpDefinitionEntry {
  */
 export type PluginReach = "recorded" | "everywhere" | "fetched";
 
+/** 설치 기록 하나 */
+export interface InstallRecord {
+  /** 기록 파일에 적힌 차례. 같은 플러그인의 기록이 여럿이면 한 곳에서는 거기에 맞는 것 가운데 앞선 것 하나만 실린다 */
+  order: number;
+  scope: string;
+  /** 프로젝트·로컬 범위의 프로젝트(정규화). 적지 않았으면 null이다 */
+  projectPath: string | null;
+}
+
 export interface PluginInstall {
   /** '<마켓 항목 이름>@<마켓>'. enabledPlugins·pluginUsage·설치 기록의 열쇠다 */
   id: string;
@@ -133,7 +149,9 @@ export interface PluginInstall {
   marketplace: string;
   /** 구성 요소의 이름 접두로 쓰는 유효 이름. plugin.json의 name, 없으면 마켓 항목의 이름이다(공식 문서 plugins-reference 「Required fields」) */
   name: string;
-  /** 이 설치 위치를 쓰는 설치 기록의 범위(중복 없이 차례대로) */
+  /** 이 설치 위치를 쓰는 설치 기록 */
+  records: readonly InstallRecord[];
+  /** 그 기록의 범위(중복 없이 차례대로) */
   scopes: string[];
   /** 프로젝트·로컬 범위 기록의 프로젝트(정규화, 차례대로) */
   projectPaths: string[];
@@ -167,6 +185,8 @@ export interface PluginInstall {
   serversLocked: boolean;
   /** 스킬 경로(기본 skills와 매니페스트·마켓 항목의 skills). 경로 자체가 스킬 폴더일 수도 있다. 구성을 모르면 비어 있다 */
   skillRoots: string[];
+  /** 이 플러그인 안의 자리를 도구가 여는지(InstallGroup의 linksWithin). 거짓인 자리는 조회하지 않는다 */
+  opens: (path: string) => Promise<boolean>;
 }
 
 export interface PluginsScan {
@@ -181,6 +201,14 @@ const firstSegment = (path: string): string => path.replace(/\\/g, "/").replace(
 const bareName = (name: string): string => (name.includes("@") ? name.slice(0, name.indexOf("@")) : name);
 /** 정규화한 경로가 base이거나 그 안인지 */
 const within = (path: string, base: string): boolean => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
+const realPathOf = async (path: string): Promise<string | null> => (await entryInfo(path)).realPath;
+/** 연결을 푼 자리가 base의 실제 자리 안인지. 없는 자리는 밖이 아니다 */
+const staysIn = (base: string | null, real: string | null): boolean => base === null || real === null || within(real, base);
+/** 한 번 본 자리의 답을 기억한다. 한 플러그인의 스킬이 많아도 그 위의 폴더를 되풀이해 조회하지 않는다 */
+function rememberedLinks(): LinkOps {
+  const seen = new Map<string, ReturnType<LinkOps["lstat"]>>();
+  return { readlink, lstat: (path) => seen.get(path) ?? seen.set(path, lstat(path)).get(path)! };
+}
 
 /** MCP 정의 묶음({ mcpServers: { 이름: 정의 } } 또는 { 이름: 정의 })을 적은 차례대로 펼친다. mcpServers 열쇠가 있는데 객체가 아니거나 모양이 다르면 null이다. */
 export function mcpMapOf(value: unknown): McpDefinitionEntry[] | null {
@@ -203,8 +231,8 @@ export interface Market {
   entries: Map<string, Json>;
   /** 이 PC의 폴더나 파일로 더했다. 받아 온 마켓과 달리 그 안의 플러그인을 복사하지 않고 그 자리에서 싣는다 */
   local: boolean;
-  /** 마켓의 뿌리 폴더 */
-  root: string;
+  /** 마켓의 뿌리 폴더. 주소로 더해 목록 파일 하나만 받은 마켓이면 null이고, 그 마켓 안의 자리를 적은 플러그인은 싣지 않는다 */
+  root: string | null;
   /** 이름만 적은 source가 시작하는 폴더(metadata.pluginRoot). 없거나 도구가 받지 않는 글이면 null이다 */
   pluginRoot: string | null;
 }
@@ -224,20 +252,24 @@ export async function readMarketplaceEntries(claudeHome: string): Promise<Market
   if (known.status !== "ok") return { file: known.status, markets };
   if (!isObject(known.value)) return { file: "unparsable", markets };
   for (const [name, info] of Object.entries(known.value)) {
-    const market: Market = { status: "unparsable", entries: new Map(), local: false, root: "", pluginRoot: null };
+    const market: Market = { status: "unparsable", entries: new Map(), local: false, root: null, pluginRoot: null };
     markets.set(name, market);
     if (!isObject(info) || typeof info.installLocation !== "string") continue;
     // installLocation이 폴더이면 그 아래의 .claude-plugin/marketplace.json, 파일이면 그 파일이다(설계 10 「마켓 항목」. 주소로 더한 마켓은 파일 하나일 수 있다)
-    market.root = info.installLocation;
+    const location = info.installLocation;
+    const single = (await entryInfo(location)).isFile;
+    if (!single) market.root = location;
     market.local = isObject(info.source) && LOCAL_SOURCES.has(info.source.source);
-    const read = await readJson((await entryInfo(market.root)).isFile ? market.root : join(market.root, ".claude-plugin", "marketplace.json"));
+    const list = single ? location : join(location, ".claude-plugin", "marketplace.json");
+    const read: JsonRead = (await leadsAway(location, list)) ? { status: "unreadable" } : await readJson(list);
     if (read.status !== "ok") {
       market.status = read.status;
       continue;
     }
     if (!isObject(read.value) || !Array.isArray(read.value.plugins)) continue;
     market.status = "ok";
-    for (const entry of read.value.plugins) if (isObject(entry) && typeof entry.name === "string" && !market.entries.has(entry.name)) market.entries.set(entry.name, entry);
+    // 검증에 걸린 항목은 그 항목만 버린다
+    for (const entry of read.value.plugins) if (isObject(entry) && typeof entry.name === "string" && !market.entries.has(entry.name) && passesCheck(entry)) market.entries.set(entry.name, entry);
     if (isObject(read.value.metadata) && typeof read.value.metadata.pluginRoot === "string" && plainFolder(read.value.metadata.pluginRoot)) market.pluginRoot = read.value.metadata.pluginRoot;
   }
   return { file: "ok", markets };
@@ -249,39 +281,105 @@ const plainName = (part: string): boolean => !/^\.{0,2}$|[\\/:]/.test(part);
 const plainFolder = (path: string): boolean => path === "." || path === "./" || path.replace(/^\.\//, "").replace(/\/$/, "").split("/").every(plainName);
 
 /**
+ * 이 PC에 있는 base 안의 자리가 연결을 따라 네트워크로 이어지는지. 마켓과 플러그인은 남이 쓴 것이라 그런 자리는 조회도 하지 않는다.
+ * base가 스스로 네트워크에 있으면 사용자가 거기에 둔 것이고 도구도 늘 여는 곳이라 그대로 읽는다
+ */
+const leadsAway = async (base: string, path: string): Promise<boolean> => !(await reachesNetwork(base)) && (await reachesNetwork(path));
+
+/**
  * 마켓 항목의 source가 가리키는 마켓 안의 폴더. 바깥에서 받아 오는 것(객체)과 도구가 받지 않는 꼴이면 null이다.
- * ./로 시작하는 경로와 "."은 마켓의 뿌리에서, 이름만 적은 것은 metadata.pluginRoot에서 시작한다(공식 문서 marketplace-reference 「Relative path plugin source」, Claude Code 2.1.356에서 확인, 짝 19차).
- * 목록과 폴더는 남이 쓴 것이라, 마켓은 이 PC에 있는데 그 안의 연결이 네트워크를 가리키면 열어 보지 않는다
+ * ./로 시작하는 경로와 "."은 마켓의 뿌리에서, 이름만 적은 것은 metadata.pluginRoot에서 시작한다(공식 문서 marketplace-reference 「Relative path plugin source」, Claude Code 2.1.356에서 확인, 짝 19차)
  */
 async function dirInMarket({ root, pluginRoot }: Market, source: unknown): Promise<string | null> {
-  if (typeof source !== "string") return null;
+  if (root === null || typeof source !== "string") return null;
   const dir = source === "." || wellFormedPath(source) ? resolve(root, source) : pluginRoot !== null && plainName(source) ? resolve(root, pluginRoot, source) : null;
-  if (dir === null || (!(await reachesNetwork(root)) && (await reachesNetwork(join(dir, ".claude-plugin", "plugin.json"))))) return null;
-  return dir;
+  return dir === null || (await leadsAway(root, manifestIn(dir))) ? null : dir;
+}
+
+const manifestIn = (dir: string): string => join(dir, ".claude-plugin", "plugin.json");
+/** 적은 버전. 빈 글은 적지 않은 것이다 */
+const versionOf = (source: unknown): string | null => (isObject(source) && typeof source.version === "string" && source.version !== "" ? source.version : null);
+const shortHash = (hash: unknown): string | null => (typeof hash === "string" && hash !== "" ? hash.slice(0, 12) : null);
+
+/** 지금 열지 못한 파일이 있어 알 수 없다 */
+const LOCKED = Symbol("locked");
+
+/** 마켓을 받은 커밋. 마켓 폴더의 깃 HEAD가 먼저이고, 없으면 .gcs-sha에 적힌 것이다. 어느 것도 없으면 null이다 */
+async function marketCommit(root: string): Promise<string | null | typeof LOCKED> {
+  let locked = false;
+  const textOf = async (...parts: string[]): Promise<string> => {
+    const path = join(root, ...parts);
+    if (await leadsAway(root, path)) return "";
+    const read = await readText(path);
+    if (read.status === "unreadable") locked = true;
+    return read.status === "ok" ? read.text.trim() : "";
+  };
+  const head = await textOf(".git", "HEAD");
+  const ref = /^ref: (\S+)$/.exec(head)?.[1];
+  const packed = async (): Promise<string> => (await textOf(".git", "packed-refs")).split("\n").find((line) => line.trim().endsWith(` ${ref}`))?.split(" ")[0] ?? "";
+  const commits = [ref === undefined ? head : (await textOf(".git", ref)) || (await packed()), await textOf(".gcs-sha")];
+  return locked ? LOCKED : (commits.find((commit) => /^[0-9a-f]{40,}$/i.test(commit)) ?? null);
+}
+
+/** 사본 폴더의 이름. exact는 그 이름의 것만이고, ending은 이름을 정할 수 없어 하나 남은 사본의 이름이 그렇게 끝날 때만이다. null이면 도구가 싣는 사본이 없다 */
+type CopyName = { exact: string } | { ending: string } | null;
+
+/** 마켓 안에 든 플러그인. 버전은 원본의 매니페스트, 항목, 마켓의 커밋 차례로 정하고 아무것도 없으면 unknown이다 */
+async function insideCopyName(market: Market, entry: Json): Promise<CopyName | typeof LOCKED> {
+  const original = await dirInMarket(market, entry.source);
+  // 자리가 없거나(로컬 마켓이면 제자리에서 싣는 것이 아니다) 연결을 푼 원본이 마켓 밖이면 싣지 않는다. 원본의 폴더가 없으면 항목부터 본다
+  if (original === null || !staysIn(await realPathOf(market.root!), await realPathOf(original))) return null;
+  const manifest = await readJson(manifestIn(original));
+  if (manifest.status === "unreadable") return LOCKED;
+  const version = versionOf(manifest.status === "ok" ? manifest.value : null) ?? versionOf(entry);
+  if (version !== null) return { exact: version };
+  const commit = await marketCommit(market.root!);
+  return commit === LOCKED ? LOCKED : { exact: shortHash(commit) ?? "unknown" };
+}
+
+/** 바깥에서 받는 플러그인. 버전은 항목, 고정해 둔 커밋이나 지문의 차례로 정한다. 저장소의 하위 폴더를 받는 것(git-subdir)은 그 경로의 지문을 덧붙인다 */
+function outsideCopyName(source: Json, entry: Json): CopyName {
+  const version = versionOf(entry);
+  if (version !== null) return { exact: version };
+  const path = source.source === "git-subdir" && typeof source.path === "string" ? source.path.replace(/^\.\//, "").replace(/\/+$/, "") : null;
+  const ending = path === null ? "" : `-${createHash("sha256").update(path).digest("hex").slice(0, 8)}`;
+  const pinned = shortHash(source.source === "archive" ? source.sha256 : source.sha);
+  if (pinned !== null) return { exact: `${pinned}${ending}` };
+  if (source.source === "npm" && source.version !== undefined) return { exact: "unknown" };
+  return source.source === "archive" || source.source === "command" ? null : { ending };
 }
 
 /**
  * 설치 기록이 없는 플러그인을 받아 둔 사본의 폴더. 설정만 옮긴 PC에서는 도구가 켜 둔 플러그인을 받아 두고 기록은 남기지 않는다.
- * 사본의 폴더 이름은 버전이고, 마켓 안에 든 플러그인은 매니페스트의 것이 항목의 것보다 먼저다. 버전을 모르면 버리려고 표시한(.orphaned_at) 것을 뺀 사본이 하나일 때만 안다
- * (공식 문서 plugins loading 「How Claude Code computes the version」, Claude Code 2.1.356에서 확인, 짝 19차)
+ * 사본은 마켓, 플러그인, 버전 폴더 아래에 있고 폴더 이름에 쓰지 않는 글자는 -로 바뀐다. 버전이 맞지 않는 사본이 하나 남아 있어도 싣지 않는다
+ * (공식 문서 plugins loading 「How Claude Code computes the version」, Claude Code 2.1.356에서 확인, 짝 19·20차)
  */
-async function fetchedCopy(claudeHome: string, { markets }: MarketplaceEntries, id: string): Promise<string | null> {
+async function fetchedCopy(claudeHome: string, { markets }: MarketplaceEntries, id: string): Promise<string | null | typeof LOCKED> {
   const { entryName, marketplace } = splitId(id);
   const market = markets.get(marketplace);
   const entry = market?.entries.get(entryName);
-  // 로컬 마켓 안에 든 것은 원본만 싣고 사본은 보지 않는다
-  if (market === undefined || entry === undefined || (market.local && typeof entry.source === "string")) return null;
-  const original = await dirInMarket(market, entry.source);
-  const manifest = original === null ? null : await readJson(join(original, ".claude-plugin", "plugin.json"));
-  const declared = manifest?.status === "ok" && isObject(manifest.value) ? manifest.value.version : undefined;
-  const version = [declared, entry.version].find((one): one is string => typeof one === "string" && one !== "")?.replace(/[^\w.-]/g, "-");
-  const place = join(claudeHome, "plugins", "cache", marketplace, entryName);
-  const listing = await listDir(place);
-  const copies: string[] = [];
-  for (const name of listing.status === "ok" ? listing.names : []) {
-    if ((version === undefined || name === version) && (await entryInfo(join(place, name))).isDir && !(await entryInfo(join(place, name, ".orphaned_at"))).exists) copies.push(join(place, name));
+  if (market === undefined || entry === undefined) return null;
+  const outside = isObject(entry.source) ? entry.source : null;
+  const name = outside === null ? await insideCopyName(market, entry) : outsideCopyName(outside, entry);
+  if (name === null || name === LOCKED) return name;
+  const place = join(claudeHome, "plugins", "cache", ...[marketplace, entryName].map((one) => one.replace(/[^\w-]/g, "-")));
+  /** 그 이름의 사본이 있는지. 빈 폴더는 없는 것이다. kept면 연결이거나 버리려고 표시한(.orphaned_at) 것도 뺀다 */
+  const has = async (folder: string, kept: boolean): Promise<boolean> => {
+    const info = await entryInfo(join(place, folder));
+    if (!info.isDir || (kept && info.isLink)) return false;
+    const listing = await listDir(join(place, folder));
+    return listing.status !== "ok" || (listing.names.length > 0 && !(kept && listing.names.includes(".orphaned_at")));
+  };
+  if ("exact" in name) {
+    const folder = name.exact.replace(/[^\w.-]/g, "-");
+    return (await has(folder, outside === null)) ? join(place, folder) : null;
   }
-  return copies.length === 1 ? copies[0]! : null;
+  if (await has("unknown", false)) return join(place, "unknown");
+  const listing = await listDir(place);
+  if (listing.status === "unreadable") return LOCKED;
+  const copies: string[] = [];
+  for (const folder of listing.status === "ok" ? listing.names : []) if (await has(folder, true)) copies.push(folder);
+  return copies.length === 1 && copies[0]!.endsWith(name.ending) ? join(place, copies[0]!) : null;
 }
 
 /** 훅 묶음들을 사건마다 합친다. replace에 든 사건은 앞의 것을 대신한다(마켓 항목의 훅). */
@@ -298,24 +396,31 @@ function mergeEvents(base: readonly unknown[], replace: unknown): Json {
 export interface InstallGroup {
   id: string;
   installPath: string;
-  scopes: Set<string>;
-  projectPaths: Set<string>;
+  records: InstallRecord[];
   /** 없으면 recorded다 */
   reach?: PluginReach;
-  /** 로컬 마켓의 원본이면 그 마켓의 뿌리. 실제 경로가 그 밖이면 도구가 싣지 않는다(Claude Code 2.1.356에서 확인, 짝 19차) */
-  marketRoot?: string;
+  /**
+   * 플러그인 폴더와 그 안의 연결이 가리켜도 되는 폴더. 도구는 연결을 푼 자리가 그 밖인 것을 싣지 않는다. 로컬 마켓의 원본은 그 마켓, 프로젝트의 스킬 폴더에 둔 것은 그 프로젝트이고,
+   * 적지 않으면 플러그인 폴더 자신이다. 사용자의 스킬 폴더에 둔 것(null)은 어디를 가리켜도 싣는다(Claude Code 2.1.356에서 확인, 짝 19·20차)
+   */
+  linksWithin?: string | null;
 }
 
 export async function readPluginInstall(group: InstallGroup, markets: MarketplaceEntries): Promise<PluginInstall> {
-  const { id, installPath } = group;
+  const { id, installPath, records, linksWithin = installPath } = group;
   const { entryName, marketplace } = splitId(id);
+  const links = rememberedLinks();
+  const networked = await reachesNetwork(linksWithin ?? installPath, links);
+  const boundary = linksWithin === null ? null : await realPathOf(linksWithin);
+  const opens = async (path: string, inside = boundary): Promise<boolean> => (networked || !(await reachesNetwork(path, links))) && staysIn(inside, await realPathOf(path));
   const plugin: PluginInstall = {
     id,
     entryName,
     marketplace,
     name: entryName,
-    scopes: [...group.scopes].sort(),
-    projectPaths: [...group.projectPaths].sort(),
+    records,
+    scopes: [...new Set(records.map(({ scope }) => scope))].sort(),
+    projectPaths: [...new Set(records.flatMap(({ projectPath }) => projectPath ?? []))].sort(),
     reach: group.reach ?? "recorded",
     installPath,
     installRealPath: null,
@@ -333,6 +438,7 @@ export async function readPluginInstall(group: InstallGroup, markets: Marketplac
     mcpUnreadable: false,
     serversLocked: false,
     skillRoots: [],
+    opens,
   };
   // 구성을 모르는 플러그인은 구성과 스킬을 보지 않는다. 훅과 MCP 정의도 읽지 못한 것으로 적는다(설계 10, 20.1)
   const unknown = (): PluginInstall => {
@@ -350,19 +456,25 @@ export async function readPluginInstall(group: InstallGroup, markets: Marketplac
   plugin.marketplaceEntry = fromSkillsDir ? "none" : entry !== undefined ? "ok" : marketStatus === "unparsable" || marketStatus === "unreadable" ? "unreadable" : "missing";
   plugin.serversLocked = entry === undefined && marketStatus === "unreadable";
 
+  if (!(await opens(installPath))) return unknown();
   const installInfo = await entryInfo(installPath);
-  const marketReal = group.marketRoot === undefined ? null : (await entryInfo(group.marketRoot)).realPath;
-  plugin.exists = installInfo.isDir && (marketReal === null || installInfo.realPath === null || within(installInfo.realPath, marketReal));
+  const listing = await listDir(installPath);
+  // 사본의 폴더가 비었으면 도구는 없는 것으로 본다. 제자리에서 싣는 원본은 비었어도 마켓 항목만으로 실린다
+  const empty = listing.status === "ok" && listing.names.length === 0;
+  plugin.exists = installInfo.isDir && (plugin.reach === "everywhere" || !empty);
   if (!plugin.exists) return unknown();
   plugin.installRealPath = installInfo.realPath;
-  const listing = await listDir(installPath);
-  const manifestRead = await readJson(join(installPath, ".claude-plugin", "plugin.json"));
+  // 매니페스트를 여는 자리가 아니면 도구는 그 플러그인을 싣지 않는다
+  if (!(await opens(manifestIn(installPath)))) return unknown();
+  const manifestRead = await readJson(manifestIn(installPath));
   let manifest: Json | null = null;
-  // 매니페스트가 있으면 name이 유일한 필수 열쇠다. 없거나 글자가 아니거나 비었으면 도구가 싣지 않으므로 풀리지 않는 매니페스트로 본다(공식 문서 plugins-reference 「Required fields」, 설계 10)
-  if (manifestRead.status === "ok" && isObject(manifestRead.value) && typeof manifestRead.value.name === "string" && manifestRead.value.name !== "") {
+  // 매니페스트가 있으면 name이 유일한 필수 열쇠다. 없거나 글자가 아니거나 비었거나 검증에 걸리면 도구가 싣지 않으므로 풀리지 않는 매니페스트로 본다(공식 문서 plugins-reference 「Required fields」, 설계 10)
+  if (manifestRead.status === "ok" && isObject(manifestRead.value) && typeof manifestRead.value.name === "string" && manifestRead.value.name !== "" && passesCheck(manifestRead.value)) {
     plugin.manifest = "ok";
     manifest = manifestRead.value;
     plugin.name = manifestRead.value.name;
+    // 스킬 폴더에 둔 플러그인은 매니페스트의 이름이 설치 ID가 된다
+    if (fromSkillsDir) Object.assign(plugin, { entryName: plugin.name, id: `${plugin.name}@${SKILLS_DIR}` });
   } else {
     plugin.manifest = manifestRead.status === "ok" ? "unparsable" : manifestRead.status;
   }
@@ -424,26 +536,19 @@ export async function readPluginInstall(group: InstallGroup, markets: Marketplac
       kinds.add(kind);
       continue;
     }
-    if (name.startsWith(".") || referenced.has(name) || (await isIntroEntry(installPath, name))) continue;
+    if (name.startsWith(".") || referenced.has(name) || ((await opens(join(installPath, name))) && (await isIntroEntry(installPath, name)))) continue;
     plugin.unknownEntries.push(name);
   }
   plugin.components = [...kinds].sort();
 
   // 훅: 기본 hooks/hooks.json을 먼저 읽고 plugin.json의 hooks 선언(경로, 인라인 묶음, 둘을 섞은 목록)을 차례대로 더한다(공식 문서 plugins-reference 「Hooks」).
-  // 구성 요소 경로는 플러그인 뿌리 안이어야 한다. 있는 경로의 실제 경로(링크를 푼 곳)가 뿌리의 실제 경로 밖이면 도구가 그 경로를 버리고 나머지를 싣는다. 선언한 경로뿐 아니라 기본 hooks/hooks.json도 같다
-  // (공식 문서 plugins loading 「Paths that escape the plugin directory」, errors 「Path escapes plugin directory」). 같은 마켓 안의 다른 플러그인이나 로컬 마켓 안을 가리키는 링크는 도구가 받지만
-  // 여기서는 밖으로 본다(엄한 쪽, 설계 27). 선언한 경로는 꼴(wellFormedPath)도 맞아야 하고, 그 꼴이면 표기로 풀어도 뿌리 밖으로 나가지 않는다
+  // 구성 요소의 자리가 도구가 여는 자리(opens)가 아니면 도구는 그것만 버리고 나머지를 싣는다. 선언한 경로뿐 아니라 기본 자리도 같다
+  // (공식 문서 plugins loading 「Paths that escape the plugin directory」, errors 「Path escapes plugin directory」). 선언한 경로는 적은 글로 풀어도 플러그인 뿌리 안이어야 한다
   const root = normalizePath(installPath);
-  const rootReal = plugin.installRealPath;
-  const insideRoot = async (path: string): Promise<boolean> => {
-    const real = (await entryInfo(path)).realPath;
-    return real === null || rootReal === null || within(real, rootReal);
-  };
   /** 도구가 받는 선언 경로면 푼 경로, 아니면 null */
-  const declaredPath = async (declared: string): Promise<string | null> => {
-    if (!wellFormedPath(declared)) return null;
+  const declaredPath = async (declared: string, inside = boundary): Promise<string | null> => {
     const path = resolve(installPath, declared);
-    return (await insideRoot(path)) ? path : null;
+    return within(normalizePath(path), root) && (await opens(path, inside)) ? path : null;
   };
 
   // 훅 파일은 맨 위 hooks 감싸개 안에 사건 묶음을 두고, 인라인은 사건 묶음 그대로다. 감싸개가 없거나 뼈대가 형식에 맞지 않는 파일·인라인은 도구가 싣지 않으므로 넣지 않고 읽지 못한 것으로 둔다.
@@ -469,12 +574,11 @@ export async function readPluginInstall(group: InstallGroup, markets: Marketplac
     else hookSources.push(events);
   };
   const defaultHooks = join(installPath, "hooks", "hooks.json");
-  if (await insideRoot(defaultHooks)) await addHookFile(defaultHooks, false);
+  if (await opens(defaultHooks)) await addHookFile(defaultHooks, false);
   else plugin.hooksUnreadable = true;
   if (manifest !== null) {
     for (const declaration of declarationsOf(manifest.hooks)) {
-      if (declaration === null) plugin.hooksUnreadable = true;
-      else if (typeof declaration === "string") {
+      if (typeof declaration === "string") {
         const path = await declaredPath(declaration);
         if (path !== null) await addHookFile(path, true);
         else plugin.hooksUnreadable = true;
@@ -507,47 +611,38 @@ export async function readPluginInstall(group: InstallGroup, markets: Marketplac
     if (read.status === "unreadable") plugin.serversLocked = true;
     addMap(read.status === "ok" ? mcpMapOf(read.value) : null);
   };
-  await addMcpFile(join(installPath, ".mcp.json"), false);
+  const defaultMcp = join(installPath, ".mcp.json");
+  if (await opens(defaultMcp)) await addMcpFile(defaultMcp, false);
+  else plugin.mcpUnreadable = true;
   for (const declaration of declarationsOf(base.mcpServers)) {
-    if (declaration === null || (typeof declaration === "string" && URL_LIKE.test(declaration))) plugin.mcpUnreadable = true;
-    else if (typeof declaration === "string") {
-      const path = await declaredPath(declaration);
+    if (typeof declaration === "string") {
+      const path = wellFormedPath(declaration) ? await declaredPath(declaration) : null;
       if (path !== null) await addMcpFile(path, true);
       else plugin.mcpUnreadable = true;
-    }
-    else addMap(mcpMapOf({ mcpServers: declaration }));
+    } else addMap(mcpMapOf({ mcpServers: declaration }));
   }
   plugin.mcpServers = [...servers.values()];
 
   // 스킬 경로: 기본 skills/에 매니페스트와 마켓 항목의 skills를 더한다. 플러그인 뿌리 자신을 가리키면 스킬 경로로 보지 않고 알아보지 못한 것으로 둔다.
   // 마켓 항목이 skills를 적었고 그 source가 마켓의 뿌리이면 적힌 폴더만 찾는다(공식 문서 plugins-reference 「Path behavior rules」, 설계 10)
-  // 뿌리 자신인지는 표기와 링크를 푼 실제 경로로 본다. 풀지 못한 경로는 표기로만 견준다. 도구가 받지 않는 경로(꼴이 틀리거나 뿌리 밖으로 풀림)는 훑지 않고 알아보지 못한 것(skills=..)으로 둔다
-  const isPluginRoot = async (path: string): Promise<boolean> => {
-    if (normalizePath(path) === root) return true;
-    const real = (await entryInfo(path)).realPath;
-    return real !== null && rootReal !== null && real === rootReal;
-  };
-  const declared = [...pathsOf(base.skills).map((path) => ({ path, from: prefix })), ...pathsOf(appended.skills).map((path) => ({ path, from: "entry" }))];
+  // 뿌리 자신인지는 표기와 링크를 푼 실제 경로로 본다. 풀지 못한 경로는 표기로만 견준다. 도구가 여는 자리가 아닌 경로는 훑지 않고 알아보지 못한 것(skills=..)으로 둔다
   const skillRoots: string[] = [];
-  for (const { path, from } of declared) {
-    if (await isPluginRoot(resolve(installPath, path))) {
-      plugin.unknownEntries.push(`${from}:skills=.`);
-      continue;
-    }
-    const accepted = await declaredPath(path);
-    if (accepted === null) plugin.unknownEntries.push(`${from}:skills=..`);
-    else skillRoots.push(accepted);
-  }
-  const defaultSkills = join(installPath, "skills");
-  const defaultIsRoot = await isPluginRoot(defaultSkills);
-  if (defaultIsRoot) plugin.unknownEntries.push("skills=.");
+  const addSkills = async (path: string | null, from: string): Promise<void> => {
+    if (path === null) plugin.unknownEntries.push(`${from}skills=..`);
+    else if (normalizePath(path) === root || (plugin.installRealPath !== null && (await entryInfo(path)).realPath === plugin.installRealPath)) plugin.unknownEntries.push(`${from}skills=.`);
+    else skillRoots.push(path);
+  };
   const entrySkillsOnly = entry.skills !== undefined && typeof entry.source === "string" && MARKET_ROOT_SOURCES.has(entry.source);
-  plugin.skillRoots = [...new Set([...(entrySkillsOnly || defaultIsRoot ? [] : [defaultSkills]), ...skillRoots])];
+  const defaultSkills = join(installPath, "skills");
+  if (!entrySkillsOnly) await addSkills((await opens(defaultSkills)) ? defaultSkills : null, "");
+  // 선언한 스킬 폴더의 연결은 사용자의 스킬 폴더에 둔 플러그인에서도 플러그인 안을 가리켜야 실린다
+  for (const [from, paths] of [[prefix, pathsOf(base.skills)], ["entry", pathsOf(appended.skills)]] as const) for (const path of paths) await addSkills(await declaredPath(path, boundary ?? plugin.installRealPath), `${from}:`);
+  plugin.skillRoots = [...new Set(skillRoots)];
   plugin.unknownEntries = [...new Set(plugin.unknownEntries)].sort();
   return plugin;
 }
 
-/** 스킬 폴더에 둔 플러그인 하나의 자리. 사용자 스킬 폴더의 것이면 사용자 범위, 프로젝트의 것이면 그 프로젝트(정규화한 뿌리)다. */
+/** 스킬 폴더에 둔 플러그인 하나의 자리. 사용자 스킬 폴더의 것이면 사용자 범위, 프로젝트의 것이면 그 프로젝트(정규화한 뿌리)다 */
 export interface SkillsDirPluginRef {
   path: string;
   scope: "user" | "project";
@@ -557,14 +652,12 @@ export interface SkillsDirPluginRef {
 /**
  * 스킬 폴더에 둔 플러그인(<name>@skills-dir)을 읽는다(설계 10 「스킬 폴더에 둔 플러그인」).
  * 설치 기록에 없어도 구성을 아는 플러그인이다. 이름은 매니페스트의 name이고, 매니페스트가 풀리지 않거나 name이 없으면 폴더 이름이다(그때는 구성을 모른다).
+ * 이름이 같은 것이 여럿이면 한 곳에서는 앞선 것 하나만 실린다. 사용자 폴더가 프로젝트보다, 이름이 앞선 폴더가 먼저다(refs의 차례, Claude Code 2.1.356에서 확인)
  */
 export async function readSkillsDirPlugins(refs: readonly SkillsDirPluginRef[]): Promise<PluginInstall[]> {
   const out: PluginInstall[] = [];
-  for (const ref of refs) {
-    const read = await readJson(join(ref.path, ".claude-plugin", "plugin.json"));
-    const declared = read.status === "ok" && isObject(read.value) ? read.value.name : undefined;
-    const name = typeof declared === "string" && declared !== "" ? declared : basename(ref.path);
-    const group: InstallGroup = { id: `${name}@${SKILLS_DIR}`, installPath: ref.path, scopes: new Set([ref.scope]), projectPaths: new Set(ref.projectRoot === null ? [] : [ref.projectRoot]) };
+  for (const [order, { path, scope, projectRoot }] of refs.entries()) {
+    const group: InstallGroup = { id: `${basename(path)}@${SKILLS_DIR}`, installPath: path, records: [{ order, scope, projectPath: projectRoot }], linksWithin: projectRoot };
     out.push(await readPluginInstall(group, { file: "ok", markets: new Map() }));
   }
   return out;
@@ -595,11 +688,11 @@ export async function scanPlugins(claudeHome: string, enabledIds: Iterable<strin
   const { file, entries } = await readInstalls(claudeHome);
   const markets = await readMarketplaceEntries(claudeHome);
   const groups = new Map<string, InstallGroup>();
-  const groupOf = (id: string, installPath: string, reach: PluginReach, marketRoot?: string): InstallGroup => {
+  const groupOf = (id: string, installPath: string, reach: PluginReach, linksWithin?: string): InstallGroup => {
     const key = `${id}\u0000${normalizePath(installPath)}`;
     let group = groups.get(key);
     if (group === undefined) {
-      group = { id, installPath, scopes: new Set(), projectPaths: new Set(), reach, marketRoot };
+      group = { id, installPath, records: [], reach, linksWithin };
       groups.set(key, group);
     }
     // 같은 곳을 다른 표기로 적었으면 글자 차례로 가장 앞선 표기를 쓴다
@@ -610,7 +703,7 @@ export async function scanPlugins(claudeHome: string, enabledIds: Iterable<strin
     const { entryName, marketplace } = splitId(id);
     const market = markets.markets.get(marketplace);
     const dir = market?.local ? await dirInMarket(market, market.entries.get(entryName)?.source) : null;
-    return dir === null ? null : { dir, root: market!.root };
+    return dir === null ? null : { dir, root: market!.root! };
   };
   /** 마켓의 목록을 지금 열지 못해 로컬 마켓 안의 것인지 모른다. 기록의 범위 밖에서도 실릴 수 있다 */
   const mayBeInPlace = (id: string): boolean => {
@@ -619,11 +712,10 @@ export async function scanPlugins(claudeHome: string, enabledIds: Iterable<strin
   };
   // 도구에 든 플러그인(@builtin)은 플러그인으로 세지 않는다(설계 10 「도구에 든 플러그인」)
   const recorded = entries.filter(({ id, entry }) => !id.endsWith("@builtin") && typeof entry.installPath === "string");
-  for (const { id, entry } of recorded) {
+  for (const [order, { id, entry }] of recorded.entries()) {
     const original = await inLocalMarket(id);
     const group = groupOf(id, original?.dir ?? (entry.installPath as string), original !== null || mayBeInPlace(id) ? "everywhere" : "recorded", original?.root);
-    group.scopes.add(typeof entry.scope === "string" ? entry.scope : "unknown");
-    if (typeof entry.projectPath === "string") group.projectPaths.add(normalizePath(entry.projectPath));
+    group.records.push({ order, scope: typeof entry.scope === "string" ? entry.scope : "unknown", projectPath: typeof entry.projectPath === "string" ? normalizePath(entry.projectPath) : null });
   }
   const known = new Set(recorded.map(({ id }) => id));
   const locked: string[] = [];
@@ -633,8 +725,8 @@ export async function scanPlugins(claudeHome: string, enabledIds: Iterable<strin
     // 설치 기록을 읽지 못했으면 기록이 없다고 할 수 없다. 다른 프로젝트에만 깐 것일 수 있다
     const copy = original === null && (file === "ok" || file === "missing") ? await fetchedCopy(claudeHome, markets, id) : null;
     if (original !== null) groupOf(id, original.dir, "everywhere", original.root);
+    else if (copy === LOCKED || file === "unreadable" || (markets.markets.get(splitId(id).marketplace)?.status ?? markets.file) === "unreadable") locked.push(id);
     else if (copy !== null) groupOf(id, copy, "fetched");
-    else if (file === "unreadable" || (markets.markets.get(splitId(id).marketplace)?.status ?? markets.file) === "unreadable") locked.push(id);
   }
   const plugins: PluginInstall[] = [];
   for (const key of [...groups.keys()].sort()) plugins.push(await readPluginInstall(groups.get(key)!, markets));

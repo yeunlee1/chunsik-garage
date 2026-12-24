@@ -354,7 +354,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     ...active.flatMap((ref) => projectSkillScans.get(ref.normRoot)!.pluginDirs.map((path) => ({ path, scope: "project" as const, projectRoot: ref.normRoot }))),
   ];
 
-  // 플러그인. 사용자 범위(또는 범위를 모르는) 기록이 있으면 모든 맥락을, 프로젝트·로컬 범위만 있으면 그 프로젝트의 맥락만 본다. 로컬 마켓의 것은 기록과 상관없이 모든 맥락을,
+  // 플러그인. 설치 기록은 사용자 범위(또는 범위를 모르는 것)면 모든 맥락에, 프로젝트·로컬 범위면 그 프로젝트의 맥락에 맞는다. 로컬 마켓의 것은 기록과 상관없이 모든 맥락을,
   // 기록 없이 받아 둔 것은 사용자가 스스로 켠 맥락(사용자 설정, 깃 저장소의 로컬 설정, 관리 정책)만 본다(plugins.ts의 PluginReach, 짝 19차).
   // 스킬 폴더에 둔 플러그인은 설치 기록에 없어도 구성을 아는 플러그인이다(설계 10 「스킬 폴더에 둔 플러그인」)
   const switchedOn = [...new Set(everyContext.flatMap((context) => [...context.ordered, context.managed].flatMap((layer) => Object.keys(layer.enabledPlugins))))]
@@ -369,14 +369,31 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     for (const ref of active) if (paths.some((path) => ref.normRoot === path || ref.cwds.includes(path))) out.push(contexts.get(ref.normRoot)!);
     return out;
   };
-  const userScoped = (plugin: PluginInstall): boolean => plugin.scopes.some((scope) => scope !== "project" && scope !== "local");
+  const anywhere = (scope: string): boolean => scope !== "project" && scope !== "local";
+  const userScoped = (plugin: PluginInstall): boolean => plugin.scopes.some(anywhere);
   const gitRoots = new Set(active.filter((ref) => ref.kind === "git").map((ref) => ref.normRoot));
   const ownSwitchOn = ({ projectRoot, ordered: [user, , local] }: Context, id: string): boolean =>
     [managedView, user, projectRoot !== null && gitRoots.has(projectRoot) ? local : undefined].some((layer) => layer?.enabledPlugins[id] === true);
-  const pluginContexts = (plugin: PluginInstall): Context[] => {
-    if (plugin.reach === "fetched") return everyContext.filter((context) => ownSwitchOn(context, plugin.id));
-    return plugin.reach === "everywhere" || userScoped(plugin) ? everyContext : contextsOfPaths(plugin.projectPaths);
+  /** 플러그인마다, 맞는 설치 기록이 있는 맥락과 그 가운데 가장 앞선 기록의 차례 */
+  const recordsIn = new Map(
+    allPlugins.map((plugin) => {
+      const first = new Map<Context, number>();
+      for (const { order, scope, projectPath } of [...plugin.records].sort((a, b) => b.order - a.order)) for (const context of anywhere(scope) ? everyContext : contextsOfPaths(projectPath === null ? [] : [projectPath])) first.set(context, order);
+      return [plugin, first] as const;
+    }),
+  );
+  /**
+   * 그 맥락에서 이 설치가 실리는지. 같은 플러그인을 여러 범위에 깔아 설치가 여럿이면, 맞는 기록 가운데 놓인 곳이 있고 기록 파일에 먼저 적힌 것 하나만 실린다. 범위가 좁은 것이 먼저가 아니다
+   * (Claude Code 2.1.356에서 확인, 짝 20차)
+   */
+  const recordedIn = (plugin: PluginInstall, context: Context): boolean => {
+    const rank = (one: PluginInstall): number => (recordsIn.get(one)!.get(context) ?? Infinity) + (one.exists ? 0 : 1e9);
+    return recordsIn.get(plugin)!.has(context) && allPlugins.every((other) => other.id !== plugin.id || rank(other) >= rank(plugin));
   };
+  const loadPlaces = new Map(
+    allPlugins.map((plugin) => [plugin, everyContext.filter((context) => plugin.reach === "everywhere" || (plugin.reach === "fetched" ? ownSwitchOn(context, plugin.id) : recordedIn(plugin, context)))]),
+  );
+  const pluginContexts = (plugin: PluginInstall): Context[] => loadPlaces.get(plugin)!;
 
   // 훅 명령의 글(메모리에서만 쓴다): 스킬 경로가 나오는지 보는 데 쓴다
   // 관리 정책의 훅 명령은 파일마다 모은다. 합친 값에서는 뒤 파일의 틀린 hooks가 앞 파일의 명령을 덮는다. ㉠과 달리 검사에 걸린 파일의 명령도 넣는다.
@@ -503,7 +520,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     const seenPaths = new Set<string>();
     if (plugin.compositionKnown) {
       for (const root of plugin.skillRoots) {
-        const scan = await scanSkillPath(root);
+        const scan = await scanSkillPath(root, plugin.opens);
         for (const path of scan.danglingLinks) problems.push({ kind: "danglingLink", owner: "plugin", path, place: null });
         unreadableDirs.push(...scan.unreadableDirs);
         if (scan.unreadableDirs.length > 0) unreadableSkillPlaces.plugins.push(plugin.id);
@@ -706,7 +723,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   const userPluginGuards: ShellGuard[] = [];
   for (const plugin of allPlugins) {
     // ㉠은 어느 프로젝트에서든 도는 훅만 본다. 관리 정책이 강제로 켰어도 프로젝트 범위로 깔았거나 프로젝트의 스킬 폴더에 둔 것은 그 프로젝트에서만 돈다
-    if (plugin.reach === "recorded" && !userScoped(plugin)) continue;
+    if (!pluginContexts(plugin).includes(global)) continue;
     const forced = managedView.enabledPlugins[plugin.id] === true;
     const userEnabled = !forced && userView.enabledPlugins[plugin.id] === true && pluginEnabledIn(global, plugin.id, plugin.defaultEnabled);
     if (!forced && !userEnabled) continue;

@@ -225,12 +225,20 @@ describe("내용 지문의 상한", () => {
 describe("scanSkillPath", () => {
   it("경로 자체에 SKILL.md가 있으면 그 폴더가 스킬 하나다", async () => {
     await put(join(root, "extra", "one", "SKILL.md"), skillMd("name: one"));
-    const single = await scanSkillPath(join(root, "extra", "one"));
+    const single = await scanSkillPath(join(root, "extra", "one"), async () => true);
     expect(single.skills.map((s) => s.dirName)).toEqual(["one"]);
   });
   it("없으면 그 아래의 <이름>/SKILL.md를 훑는다", async () => {
     await put(join(root, "extra", "one", "SKILL.md"), skillMd("name: one"));
     await put(join(root, "extra", "two", "SKILL.md"), skillMd("name: two"));
-    expect((await scanSkillPath(join(root, "extra"))).skills.map((s) => s.dirName)).toEqual(["one", "two"]);
+    expect((await scanSkillPath(join(root, "extra"), async () => true)).skills.map((s) => s.dirName)).toEqual(["one", "two"]);
+  });
+  it("도구가 여는 자리가 아닌 SKILL.md는 없는 것이다. 경로 자체의 것이면 그 아래를 훑는다", async () => {
+    const [own, one, two] = [[], ["one"], ["two"]].map((parts) => join(root, "extra", ...parts, "SKILL.md")) as [string, string, string];
+    for (const path of [own, one, two]) await put(path, skillMd("name: x"));
+    const without = async (...closed: string[]) => (await scanSkillPath(join(root, "extra"), async (path) => !closed.includes(path))).skills.map((s) => s.dirName);
+    expect(await without()).toEqual(["extra"]);
+    expect(await without(own)).toEqual(["one", "two"]);
+    expect(await without(own, one)).toEqual(["two"]);
   });
 });

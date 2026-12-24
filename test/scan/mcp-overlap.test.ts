@@ -1,5 +1,5 @@
 // 같은 MCP 서버를 여러 곳에 적었을 때 어느 것이 실리는지와, 쓸지 아직 답하지 않은 프로젝트 서버가 실렸는지를 시험한다. 장면은 실제 Claude Code 2.1.356으로 확인한 것과 같다(설계 10, 11.3 S5·E6, 짝 18차)
-import { rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
@@ -39,6 +39,12 @@ interface Setup {
   entry?: object;
   /** 사용자 범위로 설치한 플러그인(마켓 m)마다의 서버. 켜는 것은 설정에 적는다 */
   plugins?: Record<string, Servers>;
+  /** 플러그인마다 매니페스트에 적은 서버. plugins의 것은 그 플러그인의 .mcp.json에 적는다 */
+  manifests?: Record<string, Servers>;
+  /** 플러그인마다의 설치 기록. 적지 않으면 사용자 범위로 깐 1.0.0 하나다 */
+  installs?: Record<string, [scope: string, project: "a" | "b" | null, version: string][]>;
+  /** 더 놓을 파일. 자리(뿌리부터)마다의 글 */
+  files?: Record<string, string>;
   /** 스킬 폴더에 둔 플러그인. 자리(뿌리부터)마다 매니페스트의 이름과 서버 */
   folders?: Record<string, [name: string, servers: Servers]>;
   /** 작업 폴더(뿌리부터)마다 기록에 나온 서버의 이름 */
@@ -64,16 +70,18 @@ async function scan(setup: Setup): Promise<ClaudeSetupFacts> {
     await put(at(name, ".mcp.json"), json({ mcpServers: setup.mcpJson ?? {} }));
   }
   for (const cwd of Object.keys(setup.seen ?? {})) await put(at(cwd, "x.txt"), "x");
-  const installOf = (name: string) => at("home", ".claude", "plugins", "cache", "m", name, "1.0.0");
+  const installOf = (name: string, version = "1.0.0") => at("home", ".claude", "plugins", "cache", "m", name, version);
   for (const [name, servers] of entries) await put(join(installOf(name), ".mcp.json"), json({ mcpServers: servers }));
+  for (const [name, mcpServers] of Object.entries(setup.manifests ?? {})) await put(join(installOf(name), ".claude-plugin", "plugin.json"), json({ name, mcpServers }));
   for (const place of ["home", "a"]) await rm(at(place, ".claude", "skills"), { recursive: true, force: true });
   for (const [place, [name, mcpServers]] of Object.entries(setup.folders ?? {})) {
     await put(at(place, ".claude-plugin", "plugin.json"), json({ name }));
     await put(at(place, ".mcp.json"), json({ mcpServers }));
   }
-  await put(at("home", ".claude", "plugins", "installed_plugins.json"), json({ version: 2, plugins: Object.fromEntries(entries.map(([name]) => [`${name}@m`, [{ scope: "user", installPath: installOf(name), version: "1.0.0" }]])) }));
+  await put(at("home", ".claude", "plugins", "installed_plugins.json"), json({ version: 2, plugins: Object.fromEntries(entries.map(([name]) => [`${name}@m`, (setup.installs?.[name] ?? [["user", null, "1.0.0"]]).map(([scope, project, version]) => ({ scope, projectPath: project === null ? undefined : at(project), installPath: installOf(name, version), version }))])) }));
   await put(at("market", ".claude-plugin", "marketplace.json"), json({ name: "m", plugins: entries.map(([name]) => ({ name, source: `./${name}` })) }));
   await put(at("home", ".claude", "plugins", "known_marketplaces.json"), json({ m: { source: { source: "github" }, installLocation: at("market") } }));
+  for (const [path, text] of Object.entries(setup.files ?? {})) await put(at(path), text);
   if (setup.brokenMcpJson) await put(at("a", ".mcp.json"), "{");
   busy.paths = (setup.locked ?? []).map((path) => at(path));
   return scanClaudeSetup({
@@ -282,6 +290,69 @@ describe("앞선 서버를 적은 파일을 지금 열지 못하면, 쓴 날은 
     expect(await bothIn({ ...setup, locked: ["home/.claude/plugins/installed_plugins.json"] })).toEqual({ "plugin:mine:t": [NONE, ALL], "plugin:ours:s": [NONE, "a"] });
     expect(await bothIn({ ...setup, user: {}, locked: ["home/.claude/plugins/installed_plugins.json"] })).toEqual({ "plugin:mine:t": ALL, "plugin:ours:s": "a" });
     expect(await bothIn({ ...setup, user: {}, locked: ["home/.claude/skills"] })).toEqual({ [docs]: NONE, [tool]: NONE, "plugin:ours:s": [NONE, "a"] });
+  });
+});
+
+describe("같은 플러그인의 설치 기록이 여럿이면 한 곳에서는 하나만 싣는다(짝 20차)", () => {
+  /** 사본마다 버전과 이름이 같은 서버, 스킬, 훅을 둔다 */
+  const files = (...versions: string[]) =>
+    Object.fromEntries(
+      versions.flatMap((version) => {
+        const at = `home/.claude/plugins/cache/m/guide/${version}`;
+        return [
+          [`${at}/.mcp.json`, json({ mcpServers: { [version]: { command: version } } })],
+          [`${at}/skills/${version}/SKILL.md`, `---\nname: ${version}\n---\n`],
+          [`${at}/hooks/hooks.json`, json({ hooks: { Stop: [{ hooks: [{ type: "command", command: `node check-${version}.mjs` }] }] } })],
+        ];
+      }),
+    );
+  /** 버전마다 실리는 곳. 서버와 스킬과 훅의 답이 같은지 함께 본다 */
+  const loads = async (installs: [string, "a" | "b" | null, string][], more: Setup = {}): Promise<Record<string, string>> => {
+    const facts = await scan({ user: on("guide"), plugins: { guide: {} }, files: files("1.0.0", "2.0.0"), ...more, installs: { guide: installs } });
+    const servers = Object.fromEntries(Object.entries(placesOf(facts, (server) => server.enabledPlaces)).map(([name, places]) => [name.split(":")[2], places]));
+    const where = [["밖", null], ["a", normalizePath(join(root, "a"))], ["b", normalizePath(join(root, "b"))]] as const;
+    const named = (places: McpFact["enabledPlaces"]) => where.filter(([, project]) => isOnIn(places, project)).map(([name]) => name).join(" ");
+    expect(Object.fromEntries(facts.skills.map(({ name, enabledPlaces }) => [name.split(":")[1], named(enabledPlaces)]))).toEqual(servers);
+    const hooks = facts.hooks.commandOwners.flatMap(({ plugins }) => plugins.map(({ places }) => named(places)));
+    expect(hooks.sort()).toEqual(Object.values(servers).filter((places) => places !== NONE).sort());
+    return servers;
+  };
+
+  it("범위가 좁은 것이 아니라 기록 파일에 먼저 적힌 것이다. 프로젝트와 로컬 범위의 기록은 그 프로젝트에만 맞는다", async () => {
+    for (const [installs, places] of [
+      [[["user", null, "2.0.0"], ["project", "a", "1.0.0"]], { "1.0.0": NONE, "2.0.0": ALL }],
+      [[["project", "a", "1.0.0"], ["user", null, "2.0.0"]], { "1.0.0": "a", "2.0.0": "밖 b" }],
+      [[["local", "a", "1.0.0"], ["user", null, "2.0.0"]], { "1.0.0": "a", "2.0.0": "밖 b" }],
+      [[["project", "a", "1.0.0"], ["local", "a", "2.0.0"]], { "1.0.0": "a", "2.0.0": NONE }],
+      [[["project", "a", "1.0.0"], ["project", "b", "2.0.0"]], { "1.0.0": "a", "2.0.0": "b" }],
+      [[["managed", null, "1.0.0"], ["user", null, "2.0.0"]], { "1.0.0": ALL, "2.0.0": NONE }],
+      [[["user", null, "2.0.0"], ["user", null, "1.0.0"]], { "1.0.0": NONE, "2.0.0": ALL }],
+      // 같은 사본을 두 번 적었으면 앞선 자리로 본다
+      [[["project", "a", "1.0.0"], ["user", null, "2.0.0"], ["user", null, "1.0.0"]], { "1.0.0": "a", "2.0.0": "밖 b" }],
+    ] as [[string, "a" | "b" | null, string][], Record<string, string>][]) expect([installs, await loads(installs)]).toEqual([installs, places]);
+  });
+
+  it("켠 곳이 그 프로젝트뿐이어도 같다", async () => {
+    const only = { user: {}, project: on("guide") };
+    expect(await loads([["user", null, "2.0.0"], ["project", "a", "1.0.0"]], only)).toEqual({ "1.0.0": NONE, "2.0.0": "a" });
+    expect(await loads([["project", "a", "1.0.0"], ["user", null, "2.0.0"]], only)).toEqual({ "1.0.0": "a", "2.0.0": NONE });
+  });
+
+  it("사본의 폴더가 없거나 비었으면 다음 기록이다. 폴더는 있는데 매니페스트가 풀리지 않으면 아무것도 싣지 않는다", async () => {
+    const installs: [string, "a" | "b" | null, string][] = [["user", null, "2.0.0"], ["project", "a", "1.0.0"]];
+    expect(await loads(installs, { files: files("1.0.0") })).toEqual({ "1.0.0": "a" });
+    await mkdir(join(root, "home/.claude/plugins/cache/m/guide/2.0.0"));
+    expect(await loads(installs, { files: files("1.0.0") })).toEqual({ "1.0.0": "a" });
+    const broken = { ...files("1.0.0"), "home/.claude/plugins/cache/m/guide/2.0.0/.claude-plugin/plugin.json": "{" };
+    expect(await loads(installs, { files: broken })).toEqual({ "1.0.0": NONE });
+  });
+
+  it("스킬 폴더에 둔 플러그인도 이름이 같으면 하나만 싣는다. 사용자 폴더가 프로젝트보다, 이름이 앞선 폴더가 먼저다", async () => {
+    const same = (place: string, server: string): Record<string, [string, Servers]> => ({ [place]: ["same", { [server]: { command: server } }] });
+    const [first, second] = ["plugin:same:first", "plugin:same:second"];
+    expect(await onIn({ folders: { ...same("a/.claude/skills/aa", "second"), ...same("home/.claude/skills/zz", "first") } })).toEqual({ [first]: ALL, [second]: NONE });
+    expect(await onIn({ folders: { ...same("home/.claude/skills/bb", "second"), ...same("home/.claude/skills/aa", "first") } })).toEqual({ [first]: ALL, [second]: NONE });
+    expect(await onIn({ folders: { ...same("a/.claude/skills/bb", "second"), ...same("a/.claude/skills/aa", "first") } })).toEqual({ [first]: "a", [second]: NONE });
   });
 });
 

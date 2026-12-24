@@ -6602,6 +6602,11 @@ function classifyUser(line, isSubSession) {
   if (isSubSession || line.isSidechain === true) return { kind: "skip", reason: "subagent-input" };
   return classifyOwnUser(line);
 }
+function classifyQueued(line, body, isSubSession) {
+  const verdict = classifyUser({ isSidechain: line.isSidechain, isMeta: body.isMeta, origin: body.origin, message: { content: body.prompt } }, isSubSession);
+  if (verdict.kind === "skip" || body.commandMode === "prompt") return verdict;
+  return { kind: "skip", reason: `queued:${typeof body.commandMode === "string" ? body.commandMode : "?"}` };
+}
 function isInterruptMarker(line) {
   const verdict = classifyOwnUser(line);
   return verdict.kind === "skip" && verdict.reason === "interrupt";
@@ -7147,6 +7152,15 @@ var ClaudeSessionParser = class {
     const body = obj(line.attachment);
     const type = body === null ? null : str(body.type);
     if (body === null || type === null) return;
+    if (type === "queued_command") {
+      if (date === null) return;
+      const verdict = classifyQueued(line, body, this.ctx.kind === "sub"), day4 = this.day(date);
+      if (verdict.kind === "human") {
+        day4.humanRequests++;
+        if (verdict.weak) day4.weakHumanRequests++;
+      } else if (verdict.kind === "skip") bump(day4.nonHumanInputs, verdict.reason);
+      return;
+    }
     if (type === "skill_listing") {
       const names2 = strings(body.names);
       if (body.isInitial === true) {

@@ -18,7 +18,7 @@ import {
   type SkillSignalCounts,
   type ToolCounts,
 } from "../types.ts";
-import { classifyUser, denialOf, isInterruptMarker, slashCommandOf, type DenialKind } from "./classify.ts";
+import { classifyQueued, classifyUser, denialOf, isInterruptMarker, slashCommandOf, type DenialKind } from "./classify.ts";
 import { ResponseTable } from "./responses.ts";
 
 /** 해석 버전. 캐시 열쇠에 들어가, 읽기나 해석이 바뀌어 예전 버전이 넣은 캐시가 틀릴 수 있으면 올린다(설계 9.4).
@@ -467,6 +467,16 @@ export class ClaudeSessionParser {
     const body = obj(line.attachment);
     const type = body === null ? null : str(body.type);
     if (body === null || type === null) return;
+    if (type === "queued_command") {
+      if (date === null) return;
+      // 도는 차례에 끼어든 글이라 그 앞의 명령은 아직 응답을 기다린다(resolvePending을 부르지 않는다)
+      const verdict = classifyQueued(line, body, this.ctx.kind === "sub"), day = this.day(date);
+      if (verdict.kind === "human") {
+        day.humanRequests++;
+        if (verdict.weak) day.weakHumanRequests++;
+      } else if (verdict.kind === "skip") bump(day.nonHumanInputs, verdict.reason);
+      return;
+    }
     if (type === "skill_listing") {
       const names = strings(body.names);
       if (body.isInitial === true) {

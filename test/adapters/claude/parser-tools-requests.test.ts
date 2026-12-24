@@ -136,6 +136,37 @@ describe("사람 요청", () => {
     expect(s.days[D1]!.humanRequests).toBe(0);
     expect(s.days[D1]!.nonHumanInputs).toEqual({ "origin:task-notification": 1 });
   });
+  it("AI가 일하는 동안 보낸 글은 user 줄 없이 queued_command 첨부로만 남는다. 사람의 글이면 실린 날의 요청으로 세고, 작업 알림과 다른 에이전트의 글은 세지 않는다", () => {
+    const queued = (body: Record<string, unknown>, options: Parameters<typeof parseLines>[1] = {}) =>
+      parseLines([user({ at: at(0), content: "표 만들어줘", origin: "human" }), assistant({ id: "m1", at: at(1), content: [toolUse("t", "Read")] }), attachment(at(2), { type: "queued_command", ...body }), assistant({ id: "m2", at: at(3) })], options).days[D1]!;
+    const human = { commandMode: "prompt", origin: { kind: "human" } };
+    expect(queued({ ...human, prompt: "머리글도 넣어줘", humanTurn: true })).toMatchObject({ humanRequests: 2, weakHumanRequests: 0, responses: 2 });
+    // 그림을 붙인 글은 블록 목록이고, 꼬리표나 빗금으로 시작해도 사람이 친 글이다
+    expect(queued({ ...human, prompt: [{ type: "text", text: "이 그림처럼" }, { type: "image" }] }).humanRequests).toBe(2);
+    expect(queued({ ...human, prompt: "<header>를 고쳐줘" }).humanRequests).toBe(2);
+    // 누가 보냈는지 적히지 않은 글은 user 줄처럼 근거가 약한 요청이다
+    expect(queued({ commandMode: "prompt", prompt: "하나 더" })).toMatchObject({ humanRequests: 2, weakHumanRequests: 1 });
+    for (const [body, reason] of [
+      [{ commandMode: "task-notification", origin: { kind: "task-notification" }, prompt: "<task-notification>끝남</task-notification>" }, "origin:task-notification"],
+      [{ commandMode: "task-notification", prompt: "<task-notification>끝남</task-notification>" }, "tag:task-notification"],
+      [{ commandMode: "task-notification", prompt: "끝남" }, "queued:task-notification"],
+      [{ commandMode: "prompt", origin: { kind: "peer" }, isMeta: true, prompt: "끝났어요" }, "meta"],
+      [{ origin: { kind: "coordinator" }, prompt: "이어서 하세요" }, "origin:coordinator"],
+      [{ prompt: "모르는 꼴" }, "queued:?"],
+    ] as const) expect(queued(body), reason).toMatchObject({ humanRequests: 1, weakHumanRequests: 0, nonHumanInputs: { [reason]: 1 } });
+    // 하위 세션에 끼어든 글은 사람 요청이 아니다. 주 세션 파일에 든 하위 줄(isSidechain)도 같다
+    expect(queued({ ...human, prompt: "이쪽도 봐줘" }, { kind: "sub" })).toMatchObject({ humanRequests: 0, nonHumanInputs: { "subagent-input": 2 } });
+    const aside = JSON.stringify({ ...JSON.parse(attachment(at(0), { type: "queued_command", ...human, prompt: "이쪽도 봐줘" })), isSidechain: true });
+    expect(parseLines([aside]).days[D1]!).toMatchObject({ humanRequests: 0, nonHumanInputs: { "subagent-input": 1 } });
+  });
+  it("일하는 동안 보낸 글이 앞선 슬래시 명령의 응답보다 먼저 실려도 둘 다 요청이다", () => {
+    const s = parseLines([
+      user({ at: at(0), content: "<command-name>/review</command-name>" }),
+      attachment(at(1), { type: "queued_command", commandMode: "prompt", origin: { kind: "human" }, prompt: "시험도 봐줘" }),
+      assistant({ id: "m1", at: at(2) }),
+    ]);
+    expect(s.days[D1]!.humanRequests).toBe(2);
+  });
   it("origin 없는 평문은 근거가 약한 사람 요청으로도 센다", () => {
     const s = parseLines([user({ at: at(0), content: "old version prompt" })]);
     expect(s.days[D1]!.humanRequests).toBe(1);

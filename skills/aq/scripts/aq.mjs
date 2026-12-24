@@ -2031,8 +2031,8 @@ var COMPACTION_LINE = {
   ko: "{tool}: \uC790\uB3D9 \uC555\uCD95\uACFC \uC9C1\uC811 \uC2DC\uD0A8 \uC555\uCD95\uC774 \uAE30\uB85D\uC5D0\uC11C \uAC08\uB9AC\uC9C0 \uC54A\uC544 \uBAA8\uB450 \uC14C\uC2B5\uB2C8\uB2E4."
 };
 var TOOL_CALL_GRAIN = {
-  en: "Tool calls are counted at a different grain in each tool. In {models} one call the model makes is one, and in Codex one action that actually ran is one.",
-  ko: "\uB3C4\uAD6C \uD638\uCD9C\uC744 \uC138\uB294 \uAD75\uAE30\uAC00 \uB3C4\uAD6C\uB9C8\uB2E4 \uB2E4\uB985\uB2C8\uB2E4. {models}\uB294 \uBAA8\uB378\uC774 \uB0B8 \uD638\uCD9C \uD558\uB098\uAC00, Codex\uB294 \uC2E4\uC81C\uB85C \uC2E4\uD589\uB41C \uC791\uC5C5 \uD558\uB098\uAC00 \uD558\uB098\uC785\uB2C8\uB2E4."
+  en: "Tool calls are counted at a different grain in each tool. In {models} one call the model makes is one, and in Codex one action it takes, such as a command, a file change, or a server call, is one.",
+  ko: "\uB3C4\uAD6C \uD638\uCD9C\uC744 \uC138\uB294 \uAD75\uAE30\uAC00 \uB3C4\uAD6C\uB9C8\uB2E4 \uB2E4\uB985\uB2C8\uB2E4. {models}\uB294 \uBAA8\uB378\uC774 \uB0B8 \uD638\uCD9C \uD558\uB098\uAC00, Codex\uB294 \uBA85\uB839 \uC2E4\uD589\uC774\uB098 \uD30C\uC77C \uACE0\uCE58\uAE30, \uC11C\uBC84 \uD638\uCD9C \uAC19\uC740 \uC791\uC5C5 \uD558\uB098\uAC00 \uD558\uB098\uC785\uB2C8\uB2E4."
 };
 var TOOL_CALL_GRAIN_JOIN = { en: " and ", ko: "\uC640 " };
 var UNJUDGED_COPY = {
@@ -2625,7 +2625,7 @@ var INTENSITY_COPY = {
       fix: "Hand over whole tasks",
       problem: "Tool calls averaged {value}.",
       prescription: 'Instead of asking for one small step at a time, describe the whole task and how to check it, such as "fix this bug and run the tests".',
-      method: "Tool calls across all tools, divided by requests from you.",
+      method: "Tool calls divided by requests from you. Web chats do not record tool calls, so neither their calls nor their requests count here. Calls that were declined or blocked do count.",
       evidence: "Tool calls {toolCalls} \xB7 requests from you {humanRequests}",
       unit: "{value:call|calls} per request",
       reasons: {
@@ -2640,7 +2640,7 @@ var INTENSITY_COPY = {
       fix: "\uC77C\uC744 \uD1B5\uC9F8\uB85C \uB9E1\uAE30\uAE30",
       problem: "\uC694\uCCAD \uD558\uB098\uC5D0 \uB3C4\uAD6C \uD638\uCD9C\uC774 \uD3C9\uADE0 {value}\uC785\uB2C8\uB2E4.",
       prescription: '\uC791\uC740 \uB2E8\uACC4\uB97C \uD558\uB098\uC529 \uC2DC\uD0A4\uAE30\uBCF4\uB2E4 "\uC774 \uBC84\uADF8\uB97C \uACE0\uCE58\uACE0 \uC2DC\uD5D8\uC744 \uB3CC\uB824 \uC918"\uCC98\uB7FC \uD560 \uC77C\uACFC \uD655\uC778 \uBC29\uBC95\uC744 \uD55C \uBC88\uC5D0 \uC54C\uB824 \uC8FC\uC138\uC694.',
-      method: "\uBAA8\uB4E0 \uB3C4\uAD6C\uC758 \uB3C4\uAD6C \uD638\uCD9C \uC218\uB97C \uC0AC\uB78C \uC694\uCCAD \uC218\uB85C \uB098\uB208 \uAC12\uC785\uB2C8\uB2E4.",
+      method: "\uB3C4\uAD6C \uD638\uCD9C \uC218\uB97C \uC0AC\uB78C \uC694\uCCAD \uC218\uB85C \uB098\uB208 \uAC12\uC785\uB2C8\uB2E4. \uC6F9 \uCC44\uD305\uC740 \uB3C4\uAD6C \uD638\uCD9C\uC774 \uAE30\uB85D\uC5D0 \uC5C6\uC5B4 \uC694\uCCAD\uB3C4 \uD568\uAED8 \uBE8D\uB2C8\uB2E4. \uAC70\uC808\uD588\uAC70\uB098 \uB9C9\uD78C \uD638\uCD9C\uC740 \uC149\uB2C8\uB2E4.",
       evidence: "\uB3C4\uAD6C \uD638\uCD9C {toolCalls} \xB7 \uC0AC\uB78C \uC694\uCCAD {humanRequests}",
       unit: "\uD68C/\uC694\uCCAD",
       reasons: {

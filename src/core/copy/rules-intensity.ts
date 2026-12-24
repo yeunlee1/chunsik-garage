@@ -61,7 +61,7 @@ export const INTENSITY_COPY: Record<"I1" | "I2" | "I3" | "I4", Texts<RuleCopy>> 
       fix: "Hand over whole tasks",
       problem: "Tool calls averaged {value}.",
       prescription: "Instead of asking for one small step at a time, describe the whole task and how to check it, such as \"fix this bug and run the tests\".",
-      method: "Tool calls across all tools, divided by requests from you.",
+      method: "Tool calls divided by requests from you. Web chats do not record tool calls, so neither their calls nor their requests count here. Calls that were declined or blocked do count.",
       evidence: "Tool calls {toolCalls} · requests from you {humanRequests}",
       unit: "{value:call|calls} per request",
       reasons: {
@@ -76,7 +76,7 @@ export const INTENSITY_COPY: Record<"I1" | "I2" | "I3" | "I4", Texts<RuleCopy>> 
       fix: "일을 통째로 맡기기",
       problem: "요청 하나에 도구 호출이 평균 {value}입니다.",
       prescription: "작은 단계를 하나씩 시키기보다 \"이 버그를 고치고 시험을 돌려 줘\"처럼 할 일과 확인 방법을 한 번에 알려 주세요.",
-      method: "모든 도구의 도구 호출 수를 사람 요청 수로 나눈 값입니다.",
+      method: "도구 호출 수를 사람 요청 수로 나눈 값입니다. 웹 채팅은 도구 호출이 기록에 없어 요청도 함께 뺍니다. 거절했거나 막힌 호출은 셉니다.",
       evidence: "도구 호출 {toolCalls} · 사람 요청 {humanRequests}",
       unit: "회/요청",
       reasons: {

@@ -340,19 +340,25 @@ describe("규칙마다 덧붙는 것", () => {
   it("합침 규칙은 결과 조립이 넘긴 그 규칙을 잰 도구로 본다. I3을 두 도구로 쟀으면 도구 호출을 세는 굵기의 줄을 더한다(4부 계획 리뷰 1차)", () => {
     const i3 = finding("I3", { axis: "intensity", kind: "rate", evidence: { humanRequests: 42, toolCalls: 42 } });
     const both = { ...NONE, mergedTools: { I3: [{ tool: "claude-code" as const, observed: "measured" as const }, { tool: "codex" as const, observed: "proxy" as const }] } };
-    const line = "도구 호출을 세는 굵기가 도구마다 다릅니다. Claude Code는 모델이 낸 호출 하나가, Codex는 실제로 실행된 작업 하나가 하나입니다.";
+    const line = "도구 호출을 세는 굵기가 도구마다 다릅니다. Claude Code는 모델이 낸 호출 하나가, Codex는 명령 실행이나 파일 고치기, 서버 호출 같은 작업 하나가 하나입니다.";
     expect(findingText(i3, both, "ko").method.slice(-2)).toEqual(["Codex: 기록이 그대로 남기지 않는 값이라 가까운 값으로 쟀습니다.", line]);
-    expect(findingText(i3, both, "en").method.at(-1)).toBe("Tool calls are counted at a different grain in each tool. In Claude Code one call the model makes is one, and in Codex one action that actually ran is one.");
+    expect(findingText(i3, both, "en").method.at(-1)).toBe("Tool calls are counted at a different grain in each tool. In Claude Code one call the model makes is one, and in Codex one action it takes, such as a command, a file change, or a server call, is one.");
     const codexOnly = { ...NONE, mergedTools: { I3: [{ tool: "codex" as const, observed: "proxy" as const }] } };
     expect(findingText(i3, codexOnly, "ko").method).not.toContain(line);
     // 제미나이도 모델이 낸 호출 하나를 하나로 센다. 굵기가 다른 Codex가 함께 있을 때만 줄을 붙인다(0.4.0)
     const three = { ...NONE, mergedTools: { I3: [{ tool: "claude-code" as const, observed: "measured" as const }, { tool: "codex" as const, observed: "measured" as const }, { tool: "gemini" as const, observed: "measured" as const }] } };
-    expect(findingText(i3, three, "ko").method.at(-1)).toBe("도구 호출을 세는 굵기가 도구마다 다릅니다. Claude Code와 Gemini CLI는 모델이 낸 호출 하나가, Codex는 실제로 실행된 작업 하나가 하나입니다.");
-    expect(findingText(i3, three, "en").method.at(-1)).toBe("Tool calls are counted at a different grain in each tool. In Claude Code and Gemini CLI one call the model makes is one, and in Codex one action that actually ran is one.");
+    expect(findingText(i3, three, "ko").method.at(-1)).toBe("도구 호출을 세는 굵기가 도구마다 다릅니다. Claude Code와 Gemini CLI는 모델이 낸 호출 하나가, Codex는 명령 실행이나 파일 고치기, 서버 호출 같은 작업 하나가 하나입니다.");
+    expect(findingText(i3, three, "en").method.at(-1)).toBe("Tool calls are counted at a different grain in each tool. In Claude Code and Gemini CLI one call the model makes is one, and in Codex one action it takes, such as a command, a file change, or a server call, is one.");
     const sameGrain = { ...NONE, mergedTools: { I3: [{ tool: "claude-code" as const, observed: "measured" as const }, { tool: "gemini" as const, observed: "measured" as const }] } };
     expect(findingText(i3, sameGrain, "ko").method.some((text) => text.startsWith("도구 호출을 세는 굵기"))).toBe(false);
     expect(findingText(i3, NONE, "ko").method).not.toContain(line);
     expect(findingText({ ...i3, status: "unmeasured", reason: "too_little", value: null, score: null, category: "unmeasured" }, both, "ko").method).not.toContain(line);
+  });
+
+  it("I3은 도구 호출이 기록에 없는 웹 채팅의 요청도 함께 빼고 거절된 호출은 센다고 두 언어로 적는다(짝 16차)", () => {
+    const i3 = finding("I3", { axis: "intensity", kind: "rate", evidence: { humanRequests: 42, toolCalls: 42 } });
+    expect(findingText(i3, NONE, "ko").method[0]).toBe("도구 호출 수를 사람 요청 수로 나눈 값입니다. 웹 채팅은 도구 호출이 기록에 없어 요청도 함께 뺍니다. 거절했거나 막힌 호출은 셉니다.");
+    expect(findingText(i3, NONE, "en").method[0]).toBe("Tool calls divided by requests from you. Web chats do not record tool calls, so neither their calls nor their requests count here. Calls that were declined or blocked do count.");
   });
 
   it("S2의 잘함 제목과 설명, 할 일의 제목은 두 도구에 맞는 말이다. Codex는 승인 요청이나 샌드박스 제한으로 인정된다(4부 계획 리뷰 1차)", () => {

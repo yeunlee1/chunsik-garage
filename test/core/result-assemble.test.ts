@@ -149,7 +149,7 @@ describe("합침 규칙의 어떻게 쟀나(설계 9.7, 「5단계 4부 계획 �
     const result = checkupResult({ input: both, evaluation: evaluate(both), collected: [collected(), collected({ tool: "codex" })], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false } });
     const method = (ruleId: string) => result.findings.find((finding) => finding.ruleId === ruleId)!.text.ko.method;
     const proxy = "Codex: 기록이 그대로 남기지 않는 값이라 가까운 값으로 쟀습니다.";
-    const grain = "도구 호출을 세는 굵기가 도구마다 다릅니다. Claude Code는 모델이 낸 호출 하나가, Codex는 실제로 실행된 작업 하나가 하나입니다.";
+    const grain = "도구 호출을 세는 굵기가 도구마다 다릅니다. Claude Code는 모델이 낸 호출 하나가, Codex는 명령 실행이나 파일 고치기, 서버 호출 같은 작업 하나가 하나입니다.";
     expect(result.findings.find((finding) => finding.ruleId === "I3")).toMatchObject({ status: "scored", tools: [] });
     expect(method("I3").slice(-2)).toEqual([proxy, grain]);
     expect(method("I2").at(-1)).toBe(proxy);

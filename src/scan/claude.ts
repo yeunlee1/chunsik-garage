@@ -8,7 +8,7 @@ import { hookFingerprint } from "../adapters/common/hook-fingerprint.ts";
 import { hookCommandStrings, hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";
 import { mcpInstallKey, skillInstallKey } from "./identity.ts";
 import { emptyInstructionSet, readGlobalInstructions, readProjectInstructions, type InstructionSet } from "./instructions.ts";
-import { definitionHash, mcpAllowed, mcpBlocks, mcpConnects, mcpContext, mcpEndpoint, mcpToolsDenied, projectServerChoice, type McpContext } from "./mcp.ts";
+import { definitionHash, mcpAllowed, mcpBlocks, mcpConnects, mcpContext, mcpEndpoint, mcpToolsDenied, pluginEndpoint, projectServerChoice, type McpContext } from "./mcp.ts";
 import { envSecretKeys, secretSpots, sortSecrets } from "./secrets.ts";
 import { mcpRecordNames, mcpToolForm, skillRecordNames } from "./names.ts";
 import { conflictPairs } from "./permissions.ts";
@@ -156,7 +156,7 @@ interface PluginServer extends ServerAt {
 }
 
 /**
- * 이 맥락에서 싣는 플러그인 서버. 직접 적은 서버와 같은 곳을 가리키면 직접 적은 것만 싣고, 플러그인끼리 주소가 같으면 먼저 켠 플러그인의 것 하나만 싣는다. 명령이 같은 플러그인 서버는 모두 싣는다.
+ * 이 맥락에서 싣는 플러그인 서버. 직접 적은 서버와 같은 곳을 가리키면 직접 적은 것만 싣고, 플러그인끼리 같은 서버면(pluginEndpoint) 먼저 켠 플러그인의 것 하나만 싣는다.
  * 꺼졌거나 막힌 서버는 자리를 차지하지 않는다. 플러그인의 차례는 설정 층(사용자, 프로젝트, 로컬, 관리 정책)을 합친 enabledPlugins의 열쇠 차례이고, 한 플러그인 안에서는 파일에 적은 차례다(짝 19차).
  * 스킬 폴더에 둔 플러그인은 설정에 적은 자리와 상관없이 그 뒤에 사용자 폴더, 프로젝트 폴더, 폴더 이름의 차례로 온다(Claude Code 2.1.356에서 확인, 짝 18차)
  */
@@ -165,21 +165,24 @@ function pluginServersIn(context: Context, direct: Loaded<DirectServer>, servers
   const placeOf = ({ id, marketplace, scopes }: PluginPlace): number => (marketplace !== SKILLS_DIR ? order.indexOf(id) : scopes.includes("user") ? order.length : order.length + 1);
   const inOrder = (a: PluginPlace, b: PluginPlace): number => placeOf(a) - placeOf(b) || cmp(a.installPath, b.installPath);
   const here = servers.filter((server) => server.contexts.includes(context) && linksIn(context, server)).sort((a, b) => inOrder(a.plugin, b.plugin));
+  const partly = new Set(unseen.plugins);
+  /** 앞선 것과 겹치지 않는 서버. 다 보지 못한 플러그인의 서버는 열지 못한 파일이 다르게 정할 수 있어 뒤의 것을 가리지 않는다. 그 뒤의 것이 확실하지 않다는 것은 maybeHidden이 본다 */
   const loadedAfter = (ahead: ReadonlySet<DirectServer>): PluginServer[] => {
-    const taken: Record<"command" | "url", Set<string>> = { command: new Set(), url: new Set() };
-    for (const server of ahead) {
-      const endpoint = linksIn(context, server) ? mcpEndpoint(server.definition) : null;
-      if (endpoint !== null) taken[endpoint.kind].add(endpoint.key);
-    }
-    return here.filter(({ definition }) => {
+    const taken = new Set([...ahead].filter((server) => linksIn(context, server)).map(({ definition }) => mcpEndpoint(definition)?.key));
+    const earlier = new Set<string>();
+    return here.filter(({ plugin, definition }) => {
       const endpoint = mcpEndpoint(definition);
-      if (endpoint !== null && taken[endpoint.kind].has(endpoint.key)) return false;
-      if (endpoint?.kind === "url") taken.url.add(endpoint.key);
+      if (endpoint === null) return true;
+      const { key, ownOnly } = pluginEndpoint(definition)!;
+      const mark = ownOnly ? `${plugin.id}\u0000${key}` : key;
+      if (taken.has(endpoint.key) || earlier.has(mark)) return false;
+      if (!partly.has(plugin)) earlier.add(mark);
       return true;
     });
   };
-  // 열지 못한 .mcp.json에는 어느 서버든, 다 보지 못한 앞선 플러그인에는 주소가 같은 서버가 더 있을 수 있다
-  const maybeHidden = ({ plugin, definition }: PluginServer): boolean => unseen.mcpJson || (mcpEndpoint(definition)?.kind === "url" && unseen.plugins.some((other) => inOrder(other, plugin) < 0));
+  // 열지 못한 .mcp.json에는 어느 서버든, 다 보지 못한 플러그인이 앞서거나 그 플러그인 자신이면 거기에 같은 서버가 더 있을 수 있다
+  const maybeHidden = ({ plugin, definition }: PluginServer): boolean =>
+    unseen.mcpJson || unseen.plugins.some((other) => other === plugin || (inOrder(other, plugin) < 0 && pluginEndpoint(definition)?.ownOnly === false));
   // 그 프로젝트에서 끈 서버를 모르면 앞선 서버가 꺼져 있을 수 있다
   return { sure: new Set(loadedAfter(direct.may).filter((server) => !maybeHidden(server))), may: new Set(unseen.claudeJson ? here : loadedAfter(direct.sure)) };
 }

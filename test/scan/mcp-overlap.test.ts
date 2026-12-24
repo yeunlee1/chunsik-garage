@@ -53,6 +53,8 @@ interface Setup {
   locked?: string[];
   /** a의 .mcp.json이 풀리지 않는다 */
   brokenMcpJson?: boolean;
+  /** ~/.claude.json이 풀리지 않는다 */
+  brokenClaudeJson?: boolean;
 }
 
 const json = (value: unknown): string => JSON.stringify(value);
@@ -83,6 +85,7 @@ async function scan(setup: Setup): Promise<ClaudeSetupFacts> {
   await put(at("home", ".claude", "plugins", "known_marketplaces.json"), json({ m: { source: { source: "github" }, installLocation: at("market") } }));
   for (const [path, text] of Object.entries(setup.files ?? {})) await put(at(path), text);
   if (setup.brokenMcpJson) await put(at("a", ".mcp.json"), "{");
+  if (setup.brokenClaudeJson) await put(at("home", ".claude.json"), "{");
   busy.paths = (setup.locked ?? []).map((path) => at(path));
   return scanClaudeSetup({
     env: {},
@@ -119,6 +122,8 @@ const http = (url: string, rest: object = {}) => ({ type: "http", url, ...rest }
 const DOCS = "https://docs.example.com/mcp";
 const on = (...names: string[]) => ({ enabledPlugins: Object.fromEntries(names.map((name) => [`${name}@m`, true])) });
 const named = (...names: string[]) => names.map((serverName) => ({ serverName }));
+/** 플러그인마다 다르게 풀리는 자리가 든 서버 */
+const OWN = { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/server.js"] };
 const [ALL, NONE] = ["밖 a b", ""];
 
 describe("직접 적은 서버와 플러그인의 서버가 같은 곳을 가리키면 직접 적은 것만 싣는다", () => {
@@ -170,7 +175,7 @@ describe("직접 적은 서버와 플러그인의 서버가 같은 곳을 가리
   });
 });
 
-describe("플러그인끼리 주소가 같으면 먼저 켠 플러그인의 것 하나만 싣는다", () => {
+describe("플러그인끼리 같은 서버면 먼저 켠 플러그인의 것 하나만 싣는다", () => {
   const same = { alpha: { x: http(DOCS) }, beta: { y: http(`${DOCS}/`) }, gamma: { z: http(DOCS) } };
   const [alpha, beta, gamma] = ["plugin:alpha:x", "plugin:beta:y", "plugin:gamma:z"] as const;
   const only = (places: Partial<Record<typeof alpha | typeof beta | typeof gamma, string>>) => ({ [alpha]: NONE, [beta]: NONE, [gamma]: NONE, ...places });
@@ -218,17 +223,30 @@ describe("플러그인끼리 주소가 같으면 먼저 켠 플러그인의 것 
     expect(await linked({ folders: { ...mine("aa", "late"), ...mine("zz", "early") } })).toEqual({ late: ALL });
   });
 
-  it("명령이 같은 플러그인 서버는 모두 싣는다", async () => {
-    const command = { command: "npx", args: ["tool"] };
-    expect(await onIn({ user: on("alpha", "beta"), plugins: { alpha: { x: command }, beta: { y: command } } })).toEqual({ [alpha]: ALL, [beta]: ALL });
+  it("명령으로 띄우는 서버는 명령과 인자에 환경 변수까지 같을 때만 같은 서버다. 플러그인마다 다르게 풀리는 자리가 들었으면 다른 플러그인의 것과 같지 않다", async () => {
+    const tool = (rest: object = {}) => ({ command: "npx", args: ["tool"], ...rest });
+    const team = http("https://docs.example.com/${user_config.team}/mcp");
+    for (const [why, x, y, second] of [
+      ["정의가 같다", tool(), tool(), NONE],
+      ["빈 환경 변수와 방식의 표기만 다르다", tool(), tool({ env: {}, type: "stdio" }), NONE],
+      ["환경 변수의 차례만 다르다", tool({ env: { A: "1", B: "2" } }), tool({ env: { B: "2", A: "1" } }), NONE],
+      ["환경 변수가 다르다", tool({ env: { A: "1" } }), tool({ env: { A: "2" } }), ALL],
+      ["하나에만 환경 변수가 있다", tool(), tool({ env: { A: "1" } }), ALL],
+      ["인자에 플러그인의 폴더가 들었다", OWN, OWN, ALL],
+      ["환경 변수에 플러그인의 폴더가 들었다", tool({ env: { D: "${CLAUDE_PLUGIN_DATA}" } }), tool({ env: { D: "${CLAUDE_PLUGIN_DATA}" } }), ALL],
+      ["주소에 플러그인의 설정값이 들었다", team, team, ALL],
+      ["주소가 같고 머리말만 다르다", http(DOCS), http(DOCS, { headers: { A: "${user_config.token}" } }), NONE],
+      ["어디에 닿는지 모르는 정의다", { command: "npx", args: [1] }, { command: "npx", args: [1] }, ALL],
+    ] as const) expect([why, await onIn({ user: on("alpha", "beta"), plugins: { alpha: { x }, beta: { y } } })]).toEqual([why, { [alpha]: ALL, [beta]: second }]);
   });
 
-  it("한 플러그인이 같은 주소를 여러 이름으로 적었으면 파일에 먼저 적은 이름 하나만 싣는다(짝 19차)", async () => {
+  it("한 플러그인이 같은 서버를 여러 이름으로 적었으면 파일에 먼저 적은 이름 하나만 싣는다(짝 19차)", async () => {
+    const rest = { "plugin:guide:other": ALL, "plugin:guide:own": ALL, "plugin:guide:again": NONE };
     for (const [first, second] of [["zeta", "alpha"], ["alpha", "zeta"]] as const) {
-      const guide = { [first]: http(DOCS), [second]: http(`${DOCS}/`), other: http(`${DOCS}?team=1`) };
-      expect(await onIn({ user: on("guide"), plugins: { guide } })).toEqual({ [`plugin:guide:${first}`]: ALL, [`plugin:guide:${second}`]: NONE, "plugin:guide:other": ALL });
+      const guide = { [first]: http(DOCS), [second]: http(`${DOCS}/`), other: http(`${DOCS}?team=1`), own: OWN, again: OWN };
+      expect(await onIn({ user: on("guide"), plugins: { guide } })).toEqual({ [`plugin:guide:${first}`]: ALL, [`plugin:guide:${second}`]: NONE, ...rest });
       // 먼저 적은 것을 이름으로 막았으면 다음 것이다
-      expect(await onIn({ user: { ...on("guide"), deniedMcpServers: named(`plugin:guide:${first}`) }, plugins: { guide } })).toEqual({ [`plugin:guide:${first}`]: NONE, [`plugin:guide:${second}`]: ALL, "plugin:guide:other": ALL });
+      expect(await onIn({ user: { ...on("guide"), deniedMcpServers: named(`plugin:guide:${first}`) }, plugins: { guide } })).toEqual({ [`plugin:guide:${first}`]: NONE, [`plugin:guide:${second}`]: ALL, ...rest });
     }
   });
 });
@@ -237,6 +255,7 @@ describe("앞선 서버를 적은 파일을 지금 열지 못하면, 쓴 날은 
   const plugins = { guide: { docs: http(DOCS), tool: { command: "npx", args: ["-y", "tool"] } } };
   const [docs, tool] = ["plugin:guide:docs", "plugin:guide:tool"];
   const all = { enableAllProjectMcpServers: true };
+  const cache = (name: string, file: string) => `home/.claude/plugins/cache/m/${name}/1.0.0/${file}`;
 
   it("프로젝트의 .mcp.json: 그 프로젝트의 플러그인 서버와, 이름이 같은 프로젝트 서버를 쓰기로 한 사용자 서버가 확실하지 않다", async () => {
     const setup = { user: { ...on("guide"), ...all }, plugins, servers: { mine: { command: "mine" }, free: { command: "free" } }, project: { disabledMcpjsonServers: ["free"] }, mcpJson: { mine: http(DOCS) } };
@@ -244,6 +263,8 @@ describe("앞선 서버를 적은 파일을 지금 열지 못하면, 쓴 날은 
     expect(await bothIn(setup)).toEqual({ ...project, "user mine": "밖", "user free": ALL, [docs]: "밖", [tool]: ALL });
     const { "project a mine": _, ...rest } = project;
     expect(await bothIn({ ...setup, locked: ["a/.mcp.json"] })).toEqual({ ...rest, "user mine": ["밖", "밖 a"], "user free": ALL, [docs]: ["밖", "밖 a"], [tool]: ["밖 b", ALL] });
+    // 로컬 서버는 프로젝트 서버보다 앞서므로 이름이 같아도 확실하다
+    expect(await bothIn({ ...setup, localServers: { mine: { command: "local" } }, locked: ["a/.mcp.json"] })).toMatchObject({ "local mine": "a", "user mine": "밖" });
     // 아직 답하지 않은 프로젝트 서버는 이름이 같은 사용자 서버를 가리지 않는다
     expect(await bothIn({ ...setup, user: on("guide"), locked: ["a/.mcp.json"] })).toEqual({ "project b mine": NONE, "user mine": ALL, "user free": ALL, [docs]: ["밖 b", ALL], [tool]: ["밖 b", ALL] });
   });
@@ -267,20 +288,38 @@ describe("앞선 서버를 적은 파일을 지금 열지 못하면, 쓴 날은 
     const project = { "project a mine": "a", "project b mine": "b", [tool]: ALL };
     expect(await bothIn(setup)).toEqual({ ...project, [docs]: "밖" });
     expect(await bothIn({ ...setup, locked: ["home/.claude.json"] })).toEqual({ ...project, [docs]: ["밖", ALL] });
+    expect(await bothIn({ ...setup, brokenClaudeJson: true })).toEqual({ ...project, [docs]: ["밖", ALL] });
     expect(await bothIn({ ...setup, user: { ...setup.user, deniedMcpServers: named(docs) }, locked: ["home/.claude.json"] })).toEqual({ ...project, [docs]: NONE });
   });
 
-  it("앞선 플러그인의 정의: 뒤에 오는 플러그인의 주소로 잇는 서버만 확실하지 않다", async () => {
-    const two = { ...plugins, other: { wiki: http(`${DOCS}/wiki`) } };
-    const wiki = "plugin:other:wiki";
-    const cache = (name: string, file: string) => `home/.claude/plugins/cache/m/${name}/1.0.0/${file}`;
-    const locked = { user: on("other", "guide"), plugins: two, locked: [cache("other", ".mcp.json")] };
-    expect(await bothIn(locked)).toEqual({ [docs]: [NONE, ALL], [tool]: ALL });
-    expect(await bothIn({ ...locked, user: on("guide", "other") })).toEqual({ [docs]: ALL, [tool]: ALL });
+  it("앞선 플러그인의 정의: 뒤에 오는 플러그인의 서버가 확실하지 않다. 다른 플러그인의 것과 같을 수 없는 서버는 확실하다", async () => {
+    const [wiki, own] = ["plugin:other:wiki", "plugin:guide:own"];
+    const setup = { user: on("other", "guide"), plugins: { guide: { ...plugins.guide, own: OWN }, other: { wiki: http(`${DOCS}/wiki`) } } };
+    const sure = { [docs]: ALL, [tool]: ALL, [own]: ALL };
+    expect(await bothIn(setup)).toEqual({ ...sure, [wiki]: ALL });
+    const locked = { ...setup, locked: [cache("other", ".mcp.json")] };
+    expect(await bothIn(locked)).toEqual({ ...sure, [docs]: [NONE, ALL], [tool]: [NONE, ALL] });
+    expect(await bothIn({ ...locked, user: on("guide", "other") })).toEqual(sure);
     // 꺼 둔 플러그인은 앞서지 않는다. 한 프로젝트에서만 켰으면 거기서만이다
-    expect(await bothIn({ ...locked, user: { enabledPlugins: { "other@m": false, "guide@m": true } } })).toEqual({ [docs]: ALL, [tool]: ALL });
-    expect(await bothIn({ ...locked, user: { enabledPlugins: { "other@m": false, "guide@m": true } }, project: on("other") })).toEqual({ [docs]: ["밖 b", ALL], [tool]: ALL });
-    expect(await bothIn({ ...locked, locked: [] })).toEqual({ [docs]: ALL, [tool]: ALL, [wiki]: ALL });
+    expect(await bothIn({ ...locked, user: { enabledPlugins: { "other@m": false, "guide@m": true } } })).toEqual(sure);
+    expect(await bothIn({ ...locked, user: { enabledPlugins: { "other@m": false, "guide@m": true } }, project: on("other") })).toEqual({ ...sure, [docs]: ["밖 b", ALL], [tool]: ["밖 b", ALL] });
+  });
+
+  it("그 플러그인의 서버 파일: 앞서 적은 같은 서버가 거기에 있을 수 있어 그 플러그인의 서버가 모두 확실하지 않다(짝 20차)", async () => {
+    const [late, own, wiki] = ["plugin:guide:late", "plugin:guide:own", "plugin:other:wiki"];
+    const setup = { user: on("guide", "other"), plugins: { guide: { docs: http(DOCS) }, other: { wiki: OWN } }, manifests: { guide: { late: http(DOCS), own: OWN } } };
+    expect(await bothIn(setup)).toEqual({ [docs]: ALL, [late]: NONE, [own]: ALL, [wiki]: ALL });
+    expect(await bothIn({ ...setup, locked: [cache("guide", ".mcp.json")] })).toEqual({ [late]: [NONE, ALL], [own]: [NONE, ALL], [wiki]: ALL });
+  });
+
+  it("그 정의를 덮을 수 있는 다른 파일: 다 보지 못한 플러그인의 서버는 뒤에 오는 같은 서버를 확실히 가리지 않는다(짝 20차)", async () => {
+    // other의 first는 매니페스트가 가리키는 파일에서 다른 주소로 바뀐다. 그 파일이 잠기면 기본 파일의 옛 정의만 보인다
+    const setup = { user: on("other", "guide"), plugins: { guide: { docs: http(DOCS) }, other: { first: http(DOCS) } }, files: { [cache("other", ".claude-plugin/plugin.json")]: json({ name: "other", mcpServers: "./more.json" }), [cache("other", "more.json")]: json({ mcpServers: { first: http(`${DOCS}/v2`) } }) } };
+    const first = "plugin:other:first";
+    expect(await bothIn(setup)).toEqual({ [first]: ALL, [docs]: ALL });
+    expect(await bothIn({ ...setup, locked: [cache("other", "more.json")] })).toEqual({ [first]: [NONE, ALL], [docs]: [NONE, ALL] });
+    // 뒤에 오는 플러그인의 파일이면 앞의 것이 확실히 가린다
+    expect(await bothIn({ ...setup, user: on("guide", "other"), locked: [cache("other", "more.json")] })).toEqual({ [docs]: ALL, [first]: NONE });
   });
 
   it("설치 기록이나 사용자 스킬 폴더의 목록: 거기에 있을 플러그인 뒤에 오는 것이 확실하지 않다", async () => {

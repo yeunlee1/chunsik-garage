@@ -1,7 +1,7 @@
 // MCP 서버 정의의 지문(이 PC의 무작위 값을 섞은 HMAC, 원문은 버린다)과, 한 맥락(전역이나 프로젝트 하나)에서 서버가 막혔는지·승인됐는지, 두 정의가 같은 서버인지를 가른다(순수 함수, 설계 10, 11.3 E6, 19.1)
 import { createHmac } from "node:crypto";
 import type { ClaudeJsonProject } from "./claude-json.ts";
-import { canonicalJson } from "./json.ts";
+import { canonicalJson, isObject } from "./json.ts";
 import { callForm } from "./names.ts";
 import type { McpMatcher, SettingsView } from "./settings.ts";
 import type { McpBlocks } from "./types.ts";
@@ -95,6 +95,21 @@ export function mcpEndpoint(definition: Json | null): { kind: "command" | "url";
   const url = new URL(definition.url);
   url.pathname = url.pathname.replace(/\/$/, "");
   return { kind: "url", key: url.href };
+}
+
+/** 플러그인마다 다르게 풀리는 자리. 플러그인의 폴더와 그 플러그인에 정해 둔 설정값이다(공식 문서 plugins-reference 「Environment variables」, 「User configuration」) */
+const PLUGIN_VALUE = /\$\{(?:CLAUDE_PLUGIN_|user_config\.)/;
+
+/**
+ * 플러그인의 서버끼리 견주는 열쇠. 원격 서버는 주소만, 명령으로 띄우는 서버는 명령과 인자에 환경 변수까지 같아야 같은 서버다. 직접 적은 서버와 견줄 때(mcpEndpoint)는 환경 변수를 보지 않는다.
+ * ownOnly면 플러그인마다 다르게 풀리는 자리가 들어 다른 플러그인의 것과 같을 수 없다(Claude Code 2.1.356에서 확인, 짝 19차 뒤)
+ */
+export function pluginEndpoint(definition: Json | null): { key: string; ownOnly: boolean } | null {
+  const endpoint = mcpEndpoint(definition);
+  if (endpoint === null) return null;
+  if (endpoint.kind === "url") return { key: endpoint.key, ownOnly: PLUGIN_VALUE.test(String(definition!.url)) };
+  const key = `${endpoint.key}${canonicalJson(isObject(definition!.env) ? definition!.env : {})}`;
+  return { key, ownOnly: PLUGIN_VALUE.test(key) };
 }
 
 /** 한 맥락(전역이나 프로젝트 하나)에서 서버를 막고 승인하는 설정 */

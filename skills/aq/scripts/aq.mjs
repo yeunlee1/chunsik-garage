@@ -15039,6 +15039,14 @@ function mcpEndpoint(definition) {
   url.pathname = url.pathname.replace(/\/$/, "");
   return { kind: "url", key: url.href };
 }
+var PLUGIN_VALUE = /\$\{(?:CLAUDE_PLUGIN_|user_config\.)/;
+function pluginEndpoint(definition) {
+  const endpoint = mcpEndpoint(definition);
+  if (endpoint === null) return null;
+  if (endpoint.kind === "url") return { key: endpoint.key, ownOnly: PLUGIN_VALUE.test(String(definition.url)) };
+  const key = `${endpoint.key}${canonicalJson(isObject5(definition.env) ? definition.env : {})}`;
+  return { key, ownOnly: PLUGIN_VALUE.test(key) };
+}
 var MODES_NOT_FROM_PROJECT = /* @__PURE__ */ new Set(["auto", "bypassPermissions"]);
 function startsInBypass([user, ...inner], managed) {
   if (user === void 0) return false;
@@ -15354,20 +15362,21 @@ function pluginServersIn(context, direct, servers, unseen) {
   const placeOf = ({ id, marketplace, scopes }) => marketplace !== SKILLS_DIR ? order.indexOf(id) : scopes.includes("user") ? order.length : order.length + 1;
   const inOrder = (a, b) => placeOf(a) - placeOf(b) || cmp(a.installPath, b.installPath);
   const here = servers.filter((server) => server.contexts.includes(context) && linksIn(context, server)).sort((a, b) => inOrder(a.plugin, b.plugin));
+  const partly = new Set(unseen.plugins);
   const loadedAfter = (ahead) => {
-    const taken = { command: /* @__PURE__ */ new Set(), url: /* @__PURE__ */ new Set() };
-    for (const server of ahead) {
-      const endpoint = linksIn(context, server) ? mcpEndpoint(server.definition) : null;
-      if (endpoint !== null) taken[endpoint.kind].add(endpoint.key);
-    }
-    return here.filter(({ definition }) => {
+    const taken = new Set([...ahead].filter((server) => linksIn(context, server)).map(({ definition }) => mcpEndpoint(definition)?.key));
+    const earlier = /* @__PURE__ */ new Set();
+    return here.filter(({ plugin, definition }) => {
       const endpoint = mcpEndpoint(definition);
-      if (endpoint !== null && taken[endpoint.kind].has(endpoint.key)) return false;
-      if (endpoint?.kind === "url") taken.url.add(endpoint.key);
+      if (endpoint === null) return true;
+      const { key, ownOnly } = pluginEndpoint(definition);
+      const mark = ownOnly ? `${plugin.id}\0${key}` : key;
+      if (taken.has(endpoint.key) || earlier.has(mark)) return false;
+      if (!partly.has(plugin)) earlier.add(mark);
       return true;
     });
   };
-  const maybeHidden = ({ plugin, definition }) => unseen.mcpJson || mcpEndpoint(definition)?.kind === "url" && unseen.plugins.some((other) => inOrder(other, plugin) < 0);
+  const maybeHidden = ({ plugin, definition }) => unseen.mcpJson || unseen.plugins.some((other) => other === plugin || inOrder(other, plugin) < 0 && pluginEndpoint(definition)?.ownOnly === false);
   return { sure: new Set(loadedAfter(direct.may).filter((server) => !maybeHidden(server))), may: new Set(unseen.claudeJson ? here : loadedAfter(direct.sure)) };
 }
 function serverStateIn(contexts, server, may, sure = may) {

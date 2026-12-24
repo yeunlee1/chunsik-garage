@@ -51,7 +51,7 @@ export const FIT_COPY: Record<"F1" | "F2" | "F3" | "F4" | "F5" | "F6", Texts<Rul
       fix: "Hand parts of long work to subagents",
       problem: "Subagents were used in {value} of the sessions that were compacted automatically.",
       prescription: "In long sessions, ask Claude to give searches and large file reads to a subagent. You can also write your own subagents as Markdown files in .claude/agents/ in the project or agents/ in the config folder (~/.claude by default).",
-      method: "Share of main sessions with an automatic compaction that also used a subagent.",
+      method: "Share of main sessions with an automatic compaction that also used a subagent. Calls that were declined or blocked do not count.",
       evidence: "Sessions that used a subagent {delegatedSessions} · sessions with automatic compaction {compactedSessions}",
       unit: "%",
       reasons: {
@@ -66,7 +66,7 @@ export const FIT_COPY: Record<"F1" | "F2" | "F3" | "F4" | "F5" | "F6", Texts<Rul
       fix: "긴 일을 하위 에이전트에 나눠 맡기기",
       problem: "자동 압축이 있었던 세션 가운데 하위 에이전트를 쓴 세션은 {value}입니다.",
       prescription: "긴 세션에서는 조사나 큰 파일 읽기를 하위 에이전트에 맡겨 달라고 하세요. 하위 에이전트는 프로젝트의 .claude/agents/나 설정 폴더(기본은 ~/.claude)의 agents/에 마크다운 파일로 직접 만들 수도 있습니다.",
-      method: "자동 압축이 있었던 주 세션 가운데 하위 에이전트를 쓴 세션의 몫입니다.",
+      method: "자동 압축이 있었던 주 세션 가운데 하위 에이전트를 쓴 세션의 몫입니다. 거절했거나 막힌 호출은 세지 않습니다.",
       evidence: "하위 에이전트를 쓴 세션 {delegatedSessions} · 자동 압축이 있었던 세션 {compactedSessions}",
       unit: "%",
       reasons: {

@@ -55,6 +55,43 @@ describe("도구", () => {
     expect(day.subagentCalls).toBe(1);
     expect(day.skillSignals.review!.tool).toBe(1);
   });
+  it("사람이나 훅이나 권한 규칙이 거절한 하위 에이전트는 맡긴 것이 아니다. 끊긴 것, 실패한 것, 결과를 모르는 것은 맡긴 것이다(짝 15차)", () => {
+    const agents = (...results: (string | null | Record<string, unknown>)[]): number[] => {
+      const s = parseLines([
+        assistant({ id: "m1", at: "2026-11-10T14:59:59Z", content: results.map((_, i) => toolUse(`a${i}`, i % 2 === 0 ? "Agent" : "Task")) }),
+        ...results.flatMap((result, i) => {
+          if (result === "none") return [];
+          const line = user({ at: "2026-11-10T15:00:05Z", content: [toolResult(`a${i}`, result !== null)], extra: typeof result === "string" ? { toolDenialKind: result } : (result ?? {}) });
+          return [line, line];
+        }),
+      ], { timeZone: "Asia/Seoul" });
+      return ["2026-11-10", "2026-11-11"].map((date) => s.days[date]?.subagentCalls ?? 0);
+    };
+    expect(agents(null, null)).toEqual([2, 0]);
+    expect(agents("user-rejected")).toEqual([0, 0]);
+    // 자정을 넘겨 거절해도 부른 날에서 빼고, 같은 줄이 되풀이돼도 한 번만 뺀다
+    expect(agents("user-rejected", null)).toEqual([1, 0]);
+    expect(agents("permission-rule", { toolDenialKind: "permission-rule", permissionDecision: { decision: "reject", source: "hook" } }, null)).toEqual([1, 0]);
+    expect(agents("interrupted", "brand-new", {}, "none")).toEqual([4, 0]);
+    // 워크플로도 하위 에이전트 여럿에게 맡기는 것이라 같은 기준으로 센다
+    const flow = (denial?: string): number => parseLines([assistant({ id: "m1", at: at(0), content: [toolUse("w", "Workflow")] }), user({ at: at(1), content: [toolResult("w", denial !== undefined)], extra: denial === undefined ? {} : { toolDenialKind: denial } })]).days[D1]!.subagentCalls;
+    expect([flow(), flow("user-rejected")]).toEqual([1, 0]);
+    // context: fork인 스킬은 하위 에이전트가 맡는다. 그렇게 돈 것은 결과에 적히고, 자정을 넘겨도 부른 날에 한 번만 센다
+    const skill = (result: Record<string, unknown> | null, failed = false): number[] => {
+      const line = user({ at: "2026-11-10T15:00:05Z", content: [toolResult("s", failed)], extra: result ?? {} });
+      const s = parseLines([assistant({ id: "m1", at: "2026-11-10T14:59:59Z", content: [toolUse("s", "Skill", { skill: "review" })] }), line, line], { timeZone: "Asia/Seoul" });
+      return ["2026-11-10", "2026-11-11"].map((date) => s.days[date]?.subagentCalls ?? 0);
+    };
+    expect(skill({ toolUseResult: { success: true, commandName: "review", status: "forked", agentId: "a1" } })).toEqual([1, 0]);
+    expect(skill({ toolUseResult: { success: true, commandName: "review" } })).toEqual([0, 0]);
+    expect(skill({ toolUseResult: { status: "forked" }, toolDenialKind: "user-rejected" }, true)).toEqual([0, 0]);
+    expect(skill(null)).toEqual([0, 0]);
+    // 다른 도구의 결과에 같은 말이 있어도 스킬이 아니면 세지 않는다
+    expect(parseLines([assistant({ id: "m1", at: at(0), content: [toolUse("b", "Read")] }), user({ at: at(1), content: [toolResult("b")], extra: { toolUseResult: { status: "forked" } } })]).days[D1]!.subagentCalls).toBe(0);
+    // 다른 도구의 거절은 위임과 상관없다
+    const other = parseLines([assistant({ id: "m1", at: at(0), content: [toolUse("a", "Agent"), toolUse("b", "Read")] }), user({ at: at(1), content: [toolResult("b", true)], extra: { toolDenialKind: "user-rejected" } })]);
+    expect(other.days[D1]!.subagentCalls).toBe(1);
+  });
   it("자정 뒤 받은 성공도 호출한 날에만 넣고 실패한 스킬은 정비 기록에만 남긴다", () => {
     const s = parseLines([
       assistant({ id: "m1", at: "2026-11-10T14:59:59Z", content: [toolUse("a", "Skill", { skill: "review" }), toolUse("b", "Skill", { skill: "fix" }), toolUse("c", "mcp__ctx__read")] }),

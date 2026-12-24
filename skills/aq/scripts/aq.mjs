@@ -2342,7 +2342,7 @@ var FIT_COPY = {
       fix: "Hand parts of long work to subagents",
       problem: "Subagents were used in {value} of the sessions that were compacted automatically.",
       prescription: "In long sessions, ask Claude to give searches and large file reads to a subagent. You can also write your own subagents as Markdown files in .claude/agents/ in the project or agents/ in the config folder (~/.claude by default).",
-      method: "Share of main sessions with an automatic compaction that also used a subagent.",
+      method: "Share of main sessions with an automatic compaction that also used a subagent. Calls that were declined or blocked do not count.",
       evidence: "Sessions that used a subagent {delegatedSessions} \xB7 sessions with automatic compaction {compactedSessions}",
       unit: "%",
       reasons: {
@@ -2357,7 +2357,7 @@ var FIT_COPY = {
       fix: "\uAE34 \uC77C\uC744 \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uC5D0 \uB098\uB220 \uB9E1\uAE30\uAE30",
       problem: "\uC790\uB3D9 \uC555\uCD95\uC774 \uC788\uC5C8\uB358 \uC138\uC158 \uAC00\uC6B4\uB370 \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB97C \uC4F4 \uC138\uC158\uC740 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uAE34 \uC138\uC158\uC5D0\uC11C\uB294 \uC870\uC0AC\uB098 \uD070 \uD30C\uC77C \uC77D\uAE30\uB97C \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uC5D0 \uB9E1\uACA8 \uB2EC\uB77C\uACE0 \uD558\uC138\uC694. \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB294 \uD504\uB85C\uC81D\uD2B8\uC758 .claude/agents/\uB098 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.claude)\uC758 agents/\uC5D0 \uB9C8\uD06C\uB2E4\uC6B4 \uD30C\uC77C\uB85C \uC9C1\uC811 \uB9CC\uB4E4 \uC218\uB3C4 \uC788\uC2B5\uB2C8\uB2E4.",
-      method: "\uC790\uB3D9 \uC555\uCD95\uC774 \uC788\uC5C8\uB358 \uC8FC \uC138\uC158 \uAC00\uC6B4\uB370 \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB97C \uC4F4 \uC138\uC158\uC758 \uBAAB\uC785\uB2C8\uB2E4.",
+      method: "\uC790\uB3D9 \uC555\uCD95\uC774 \uC788\uC5C8\uB358 \uC8FC \uC138\uC158 \uAC00\uC6B4\uB370 \uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB97C \uC4F4 \uC138\uC158\uC758 \uBAAB\uC785\uB2C8\uB2E4. \uAC70\uC808\uD588\uAC70\uB098 \uB9C9\uD78C \uD638\uCD9C\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       evidence: "\uD558\uC704 \uC5D0\uC774\uC804\uD2B8\uB97C \uC4F4 \uC138\uC158 {delegatedSessions} \xB7 \uC790\uB3D9 \uC555\uCD95\uC774 \uC788\uC5C8\uB358 \uC138\uC158 {compactedSessions}",
       unit: "%",
       reasons: {
@@ -6761,7 +6761,8 @@ var CLAUDE_PARSER_VERSION = 8;
 var COUNTED_TYPES = /* @__PURE__ */ new Set(["assistant", "user", "attachment", "system"]);
 var FIRST_RESPONSE_IDS = 20;
 var SHELL_TOOLS = /* @__PURE__ */ new Set(["Bash", "PowerShell"]);
-var SUBAGENT_TOOLS = /* @__PURE__ */ new Set(["Agent", "Task"]);
+var SUBAGENT_TOOLS = /* @__PURE__ */ new Set(["Agent", "Task", "Workflow"]);
+var REFUSALS = /* @__PURE__ */ new Set(["user", "hook", "permission"]);
 var UNKNOWN_TOOL = "?";
 function toolKey(name) {
   if (!name.startsWith("mcp__")) return name;
@@ -6824,6 +6825,8 @@ var ClaudeSessionParser = class {
    */
   unprovenSkills = /* @__PURE__ */ new Map();
   pendingMcp = /* @__PURE__ */ new Map();
+  /** 하위 에이전트를 부른 호출(tool_use id → 그 날짜). 거절됐다는 결과가 오면 그날의 수에서 뺀다(짝 15차) */
+  delegations = /* @__PURE__ */ new Map();
   pendingCommand = null;
   slashCommands = [];
   lastUserWasUserRejection = false;
@@ -7026,7 +7029,10 @@ var ClaudeSessionParser = class {
       const day3 = this.day(date);
       this.tool(day3, key).calls++;
       if (key.startsWith("mcp__")) this.pendingMcp.set(blockId, { date, server: key.slice("mcp__".length) });
-      if (SUBAGENT_TOOLS.has(name)) day3.subagentCalls++;
+      if (SUBAGENT_TOOLS.has(name)) {
+        day3.subagentCalls++;
+        this.delegations.set(blockId, date);
+      }
       if (name === "Skill") {
         const skill = str(obj(block.input)?.skill);
         if (skill !== null) {
@@ -7093,6 +7099,7 @@ var ClaudeSessionParser = class {
         bump(this.day(skill.date).skillSuccesses, skill.name);
         if (this.unprovenSkills.get(skill.name) === id) this.unprovenSkills.delete(skill.name);
       }
+      if (skill && ran && obj(line.toolUseResult)?.status === "forked") this.day(skill.date).subagentCalls++;
       const pending = this.pendingMcp.get(id);
       this.pendingMcp.delete(id);
       if (!pending || !ran) return;
@@ -7104,6 +7111,12 @@ var ClaudeSessionParser = class {
       settle(results[0], false);
       for (const block of results.slice(1)) settle(block, true);
       const first = results[0];
+      const asked = first === void 0 ? null : str(first.tool_use_id);
+      const delegated = asked === null || !REFUSALS.has(denial.kind) ? void 0 : this.delegations.get(asked);
+      if (asked !== null && delegated !== void 0) {
+        this.day(delegated).subagentCalls--;
+        this.delegations.delete(asked);
+      }
       const counts = this.tool(day3, first === void 0 ? UNKNOWN_TOOL : this.toolNameOf(first));
       if (denial.kind === "user") counts.deniedByUser++;
       else if (denial.kind === "hook") counts.deniedByHook++;

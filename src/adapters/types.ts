@@ -80,6 +80,7 @@ export interface DayCell {
   unknownCompactions: number;
   lengthStops: number;
   interruptedTurns: number;
+  /** 하위 에이전트를 부른 수. F2는 Claude Code에서만 재므로, 거절됐거나 막힌 호출은 그 해석기만 뺀다(짝 15차) */
   subagentCalls: number;
   mcpConnectionFailure: boolean;
   /** 연결에 실패한 MCP 서버의 이름과 그날 실패가 적힌 횟수(0.3.0). 오류 글은 남기지 않는다 */

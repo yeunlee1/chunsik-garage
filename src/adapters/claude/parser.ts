@@ -29,7 +29,9 @@ export const CLAUDE_PARSER_VERSION = 8;
 const COUNTED_TYPES: ReadonlySet<string> = new Set(["assistant", "user", "attachment", "system"]);
 const FIRST_RESPONSE_IDS = 20;
 export const SHELL_TOOLS: ReadonlySet<string> = new Set(["Bash", "PowerShell"]);
-export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
+export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task", "Workflow"]);
+/** 도구가 돌지 않은 것이 확실한 거절 */
+const REFUSALS: ReadonlySet<DenialKind> = new Set(["user", "hook", "permission"]);
 export const UNKNOWN_TOOL = "?";
 
 /** 도구 이름을 세는 열쇠로 바꾼다. MCP 도구(mcp__<서버>__<도구>)는 서버로 묶는다. */
@@ -116,6 +118,8 @@ export class ClaudeSessionParser {
    */
   private readonly unprovenSkills = new Map<string, string>();
   private readonly pendingMcp = new Map<string, { date: LocalDate; server: string }>();
+  /** 하위 에이전트를 부른 호출(tool_use id → 그 날짜). 거절됐다는 결과가 오면 그날의 수에서 뺀다(짝 15차) */
+  private readonly delegations = new Map<string, LocalDate>();
   private pendingCommand: { date: LocalDate; mode: string | null } | null = null;
   private readonly slashCommands: Array<{ name: string; date: LocalDate }> = [];
   private lastUserWasUserRejection = false;
@@ -333,7 +337,10 @@ export class ClaudeSessionParser {
       this.tool(day, key).calls++;
       // MCP 호출은 결과 줄을 보고 센다. 사람·훅·권한 규칙이 거절했거나 끊은 호출은 서버에 닿지 않았다(짝 7차)
       if (key.startsWith("mcp__")) this.pendingMcp.set(blockId, { date, server: key.slice("mcp__".length) });
-      if (SUBAGENT_TOOLS.has(name)) day.subagentCalls++;
+      if (SUBAGENT_TOOLS.has(name)) {
+        day.subagentCalls++;
+        this.delegations.set(blockId, date);
+      }
       if (name === "Skill") {
         const skill = str(obj(block.input)?.skill);
         if (skill !== null) {
@@ -403,6 +410,8 @@ export class ClaudeSessionParser {
         bump(this.day(skill.date).skillSuccesses, skill.name);
         if (this.unprovenSkills.get(skill.name) === id) this.unprovenSkills.delete(skill.name);
       }
+      // context: fork인 스킬은 하위 에이전트가 맡는다. 그렇게 돌았는지는 부를 때가 아니라 결과에 적힌다
+      if (skill && ran && obj(line.toolUseResult)?.status === "forked") this.day(skill.date).subagentCalls++;
       const pending = this.pendingMcp.get(id);
       this.pendingMcp.delete(id);
       if (!pending || !ran) return;
@@ -414,6 +423,13 @@ export class ClaudeSessionParser {
       settle(results[0], false);
       for (const block of results.slice(1)) settle(block, true);
       const first = results[0];
+      // 사람이나 훅이나 권한 규칙이 거절한 하위 에이전트는 일을 맡지 않았다. 끊긴 것은 맡긴 뒤에 멈춘 것이고, 모르는 표시는 거절로 보지 않는다(짝 15차)
+      const asked = first === undefined ? null : str(first.tool_use_id);
+      const delegated = asked === null || !REFUSALS.has(denial.kind) ? undefined : this.delegations.get(asked);
+      if (asked !== null && delegated !== undefined) {
+        this.day(delegated).subagentCalls--;
+        this.delegations.delete(asked);
+      }
       const counts = this.tool(day, first === undefined ? UNKNOWN_TOOL : this.toolNameOf(first));
       if (denial.kind === "user") counts.deniedByUser++;
       else if (denial.kind === "hook") counts.deniedByHook++;

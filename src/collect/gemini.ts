@@ -59,6 +59,10 @@ export async function collectGeminiFromList(home: string, list: GeminiFileList, 
   let bytes = 0;
   let fromCache = 0;
   let inProgress = 0;
+  // 프로젝트 폴더는 파일 밖(.project_root)에서 온 것이라 캐시가 아니라 지금 목록의 것을 쓴다
+  const include = (summary: SessionSummary, file: GeminiLogFile): void => {
+    summaries.push({ ...summary, cwd: file.cwd, ...(file.cwdUnread ? { cwdUnread: true } : {}) });
+  };
   const markUnreadable = (path: string, size: number): void => {
     unreadableFiles.push(path);
     unreadableFileBytes += size;
@@ -72,8 +76,7 @@ export async function collectGeminiFromList(home: string, list: GeminiFileList, 
         if (!options.rescan && key !== null) {
           const hit = await loadCached(cacheDir, key);
           if (hit !== null) {
-            // 프로젝트 폴더는 파일 밖(.project_root)에서 온 것이라 캐시가 아니라 지금 목록의 것을 쓴다
-            summaries.push({ ...hit.summary, cwd: file.cwd });
+            include(hit.summary, file);
             bytes += hit.bytesRead;
             fromCache++;
             if (mostlyBroken(hit.summary)) markUnreadable(file.path, file.size);
@@ -85,14 +88,14 @@ export async function collectGeminiFromList(home: string, list: GeminiFileList, 
       if (file.legacy) {
         const outcome = await parseLegacy(file, parser);
         const summary = parser.finish(null, false);
-        summaries.push(summary);
+        include(summary, file);
         bytes += outcome.bytesRead;
         if (mostlyBroken(summary)) markUnreadable(file.path, file.size);
         continue;
       }
       const outcome = await readLines(file.path, options.clock.nowMs, { line: (text) => parser.line(text), tooLong: (found) => parser.tooLong(found) }, { markers: GEMINI_USAGE_MARKERS });
       const summary = parser.finish(outcome.tail, outcome.inProgress);
-      summaries.push(summary);
+      include(summary, file);
       bytes += outcome.bytesRead;
       if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
       if (outcome.inProgress) {

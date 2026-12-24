@@ -829,6 +829,7 @@ function byContent(a, b) {
 
 // src/core/readability.ts
 var unread = (status) => status === "unparsable" || status === "unreadable";
+var locked = (status) => status === "unreadable";
 function codexSettingsUnread(facts) {
   return unread(facts.config) || facts.projects.some((project) => project.trust === "trusted" && unread(project.configStatus));
 }
@@ -1046,10 +1047,10 @@ var bytesOf = (words2) => [...words2].reduce((sum2, word) => sum2 + word.bytes, 
 var surelyBytesOf = (words2) => bytesOf(new Map(words2.map((word) => [word.hash, word])).values());
 var instructionsUnread = (set) => set.unreadable.length > 0 || set.unreadableDirs.length > 0 || set.loading !== "known";
 function globalInstructionPresence(set) {
-  const unread5 = instructionsUnread(set);
+  const unread4 = instructionsUnread(set);
   const words2 = set.loading === "unknown" ? [] : countedWords(set.files);
-  if ((unread5 ? surelyBytesOf(words2) : bytesOf(words2)) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
-  return unread5 ? "unknown" : "absent";
+  if ((unread4 ? surelyBytesOf(words2) : bytesOf(words2)) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  return unread4 ? "unknown" : "absent";
 }
 var globalSetsOf = (setup) => [setup.globalInstructions, ...setup.tool === "gemini" ? setup.projects.flatMap((project) => project.globalInstructions ?? []) : []];
 function toolGlobalPresence({ tool, setup }, usage2) {
@@ -1492,7 +1493,7 @@ function ownSuccesses(name, successes, names2) {
   const next = longer.filter((other) => !longer.some((middle) => other.startsWith(`${middle}_`)));
   return (successes[name] ?? 0) - next.reduce((sum2, other) => sum2 + (successes[other] ?? 0), 0);
 }
-function sessionRoots(summaries, lookup) {
+function sessionFolders(summaries) {
   const byId = new Map(summaries.map((summary) => [summary.sessionId, summary]));
   return (summary) => {
     let top = summary;
@@ -1501,10 +1502,10 @@ function sessionRoots(summaries, lookup) {
       seen.add(next.sessionId);
       top = next;
     }
-    return lookup(top.cwd ?? summary.cwd)?.normRoot ?? null;
+    return top.cwd ?? summary.cwd;
   };
 }
-function customUse(tools2, windows, self, lookup = () => null) {
+function customUse(tools2, windows, self, lookup = () => null, lost = null) {
   const score = new Set(windows.scoreDates);
   const days = { hooks: /* @__PURE__ */ new Set(), skills: /* @__PURE__ */ new Set(), mcp: /* @__PURE__ */ new Set() };
   const ambiguousSkill = /* @__PURE__ */ new Set();
@@ -1520,9 +1521,15 @@ function customUse(tools2, windows, self, lookup = () => null) {
     if (tool.tool === "claude-code") observable.hooks = true;
     observable.skills = true;
     observable.mcp = true;
-    const rootOf2 = sessionRoots(summaries, lookup);
+    const switches = switchFiles(tool);
+    if (lost !== null && switches.outside.some(lost)) continue;
+    const lostRoots = new Set(lost === null ? [] : switches.projects.filter((project) => project.statuses.some(lost)).map((project) => project.normRoot));
+    const folderOf = sessionFolders(summaries);
     for (const summary of summaries) {
-      const root = rootOf2(summary);
+      const folder = folderOf(summary);
+      const root = lookup(folder)?.normRoot ?? null;
+      const placeUnread = folder === null && (tool.tool !== "gemini" || summary.cwdUnread === true);
+      if (lost !== null && (placeUnread || root !== null && lostRoots.has(root))) continue;
       const servers = tool.setup.mcpServers.filter((server) => serverInScope(server, root));
       const serverNames = tool.tool !== "gemini" ? [] : [...new Set(tool.setup.mcpServers.filter((server) => server.projectRoot === null || root === null || server.projectRoot === root).flatMap((server) => server.recordNames))];
       const skillsOff = tool.tool !== "gemini" ? null : tool.setup.projects.find((project) => project.normRoot === root)?.skillsOff ?? tool.setup.skillsOff;
@@ -1565,12 +1572,21 @@ function customUse(tools2, windows, self, lookup = () => null) {
     ambiguousSkillDays: [...ambiguousSkill].filter((date) => !days.skills.has(date)).length
   };
 }
-var unread2 = (status) => status === "unparsable" || status === "unreadable";
-function switchesRead(tool) {
-  if (tool.tool === "codex") return ![tool.setup.config, ...tool.setup.projects.map((project) => project.configStatus)].some(unread2);
+function switchFiles(tool) {
+  if (tool.tool === "codex") return { outside: [tool.setup.config], projects: tool.setup.projects.map(({ normRoot, configStatus }) => ({ normRoot, statuses: [configStatus] })) };
   const managed = (tool.tool === "gemini" ? tool.setup : tool.setup.settings).managedParts.map((part) => part.status);
-  if (tool.tool === "gemini") return ![tool.setup.settings, tool.setup.folderTrust ? tool.setup.trustedFolders : null, tool.setup.mcpEnablement, ...managed, ...tool.setup.projects.map((project) => project.settingsStatus)].some(unread2);
-  return ![tool.setup.settings.user, tool.setup.claudeJson, ...managed, ...tool.setup.projects.flatMap((project) => [project.settingsStatus, project.localSettingsStatus])].some(unread2);
+  if (tool.tool === "gemini") {
+    const { settings, folderTrust, trustedFolders, mcpEnablement, projects } = tool.setup;
+    return { outside: [settings, folderTrust ? trustedFolders : null, mcpEnablement, ...managed], projects: projects.map(({ normRoot, settingsStatus }) => ({ normRoot, statuses: [settingsStatus] })) };
+  }
+  return {
+    outside: [tool.setup.settings.user, tool.setup.claudeJson, ...managed],
+    projects: tool.setup.projects.map(({ normRoot, settingsStatus, localSettingsStatus }) => ({ normRoot, statuses: [settingsStatus, localSettingsStatus] }))
+  };
+}
+function switchesRead(tool) {
+  const { outside: outside2, projects } = switchFiles(tool);
+  return ![...outside2, ...projects.flatMap((project) => project.statuses)].some(unread);
 }
 function useObservationComplete(tool, input) {
   if (!input.complete.mcp || !switchesRead(tool)) return false;
@@ -1586,7 +1602,7 @@ function useObservationComplete(tool, input) {
   const setup = tool.setup;
   if (!input.complete.skills || setup.hooks.unreadableSettings.length > 0) return false;
   if (setup.plugins.some((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.hooksUnreadable || plugin.mcpUnreadable || places.plugins.includes(plugin.id)))) return false;
-  return ![setup.pluginsFile, ...setup.projects.map((project) => project.mcpJsonStatus)].some(unread2);
+  return ![setup.pluginsFile, ...setup.projects.map((project) => project.mcpJsonStatus)].some(unread);
 }
 function steadiness(use) {
   const steadyKinds = CUSTOM_KINDS.filter((kind) => use.days[kind].length >= STEADY_DAYS).length;
@@ -1624,9 +1640,9 @@ function instructionFacts(tools2, usage2) {
   const projectAt = (floor) => mergePresence(
     sets.map((set) => {
       const { bytes, sure } = projectBytes(set);
-      const unread5 = instructionsUnread(set);
-      if ((unread5 || unreadGlobals > 0 ? sure : bytes) >= floor) return "present";
-      return bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || unread5 ? "unknown" : "absent";
+      const unread4 = instructionsUnread(set);
+      if ((unread4 || unreadGlobals > 0 ? sure : bytes) >= floor) return "present";
+      return bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || unread4 ? "unknown" : "absent";
     })
   );
   return {
@@ -1872,9 +1888,10 @@ function evaluate(input) {
   const { S1, S2, S3, missingGlobal, safeguards, setupProblems } = mergedSetupRules(setups, usage2);
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage2, input.projects);
   const useSources = withSetup.map((tool, index) => ({ setup: setups[index], summaries: tool.input.summaries }));
-  const use = customUse(useSources, windows, input.self, lookup);
   const useComplete = withSetup.every((tool, index) => useObservationComplete(setups[index], tool.input));
-  const S6 = s6(setups.length, use, useComplete, useComplete ? use : customUse(useSources.filter((source) => switchesRead(source.setup)), windows, input.self, lookup));
+  const useWithout = (lost) => customUse(useSources, windows, input.self, lookup, useComplete ? null : lost);
+  const use = useWithout(locked);
+  const S6 = s6(setups.length, use, useComplete, useWithout(unread));
   const measuredTools = [...judged.map((tool) => tool.measured), ...web].sort((a, b) => byText8(a.tool, b.tool));
   const board = scoreboard({ merged: { S1, S2, S3, S6, F3, F4, F6, ...intensityRules(usages, usage2) }, tools: measuredTools });
   const guard = safeguardFacts(safeguards);
@@ -3472,8 +3489,8 @@ function toolsDiffer(claude, codex) {
 function deepHints(input) {
   const tools2 = setupTools(input.tools).sort((a, b) => byText9(a.tool, b.tool));
   const setups = tools2.map((tool) => hintSetup(tool, input));
-  const unread5 = setups.flatMap((setup) => [...setup.globals, ...setup.projects.map((project) => project.instructions)]).flatMap((set) => [...set.unreadable, ...set.unreadableDirs]);
-  const hints = unread5.length > 0 ? [{ kind: "instructions_unread", paths: [...new Set(unread5)].sort(byText9) }] : [];
+  const unread4 = setups.flatMap((setup) => [...setup.globals, ...setup.projects.map((project) => project.instructions)]).flatMap((set) => [...set.unreadable, ...set.unreadableDirs]);
+  const hints = unread4.length > 0 ? [{ kind: "instructions_unread", paths: [...new Set(unread4)].sort(byText9) }] : [];
   hints.push(...tools2.flatMap((tool, index) => toolHints(tool.tool, setups[index])));
   const claude = tools2.find((tool) => tool.tool === "claude-code");
   const codex = tools2.find((tool) => tool.tool === "codex");
@@ -3544,7 +3561,7 @@ var toolOf = (notice) => "tool" in notice ? notice.tool : "";
 function sortNotices(notices2) {
   return notices2.map((notice, index) => ({ notice, index })).sort((a, b) => NOTICE_KINDS.indexOf(a.notice.kind) - NOTICE_KINDS.indexOf(b.notice.kind) || byText10(toolOf(a.notice), toolOf(b.notice)) || a.index - b.index).map((item2) => item2.notice);
 }
-var unread3 = (status) => status === "unparsable" || status === "unreadable";
+var unread2 = (status) => status === "unparsable" || status === "unreadable";
 var sortedUnique = (values) => [...new Set(values)].sort(byText10);
 function unscoredProblems(tool, problems) {
   const unscored = problems.filter((problem) => problem.owner === "plugin" || problem.owner === "managed").map((problem) => ({ kind: problem.kind, path: problem.path }));
@@ -3558,8 +3575,8 @@ function codexSetupNotices(setup, projects) {
   const notices2 = [];
   const rootOf2 = new Map(projects.map((project) => [project.normRoot, project.root]));
   const unreadable = [
-    ["codex_config", unread3(setup.config), []],
-    ["codex_project_config", false, setup.projects.filter((project) => project.trust === "trusted" && unread3(project.configStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
+    ["codex_config", unread2(setup.config), []],
+    ["codex_project_config", false, setup.projects.filter((project) => project.trust === "trusted" && unread2(project.configStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
     ["skill_dirs", false, setup.unreadableDirs],
     ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
     ...skillFileNotices(setup.skills)
@@ -3584,11 +3601,11 @@ function geminiSetupNotices(setup, projects) {
   const notices2 = [];
   const rootOf2 = new Map(projects.map((project) => [project.normRoot, project.root]));
   const unreadable = [
-    ["user_settings", unread3(setup.settings), []],
-    ["managed_settings", false, setup.managedParts.filter((part) => unread3(part.status)).map((part) => part.path)],
-    ["project_settings", false, setup.projects.filter((project) => project.trusted && unread3(project.settingsStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
-    ["gemini_trusted_folders", setup.folderTrust && unread3(setup.trustedFolders), []],
-    ["gemini_mcp_enablement", unread3(setup.mcpEnablement), []],
+    ["user_settings", unread2(setup.settings), []],
+    ["managed_settings", false, setup.managedParts.filter((part) => unread2(part.status)).map((part) => part.path)],
+    ["project_settings", false, setup.projects.filter((project) => project.trusted && unread2(project.settingsStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
+    ["gemini_trusted_folders", setup.folderTrust && unread2(setup.trustedFolders), []],
+    ["gemini_mcp_enablement", unread2(setup.mcpEnablement), []],
     ["instructions", false, [...globalSetsOf(setup), ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])]
   ];
   for (const [what, whole, targets] of unreadable) {
@@ -3615,13 +3632,13 @@ function setupNotices(input, evaluation, run2) {
     const id = tool.tool;
     const setup = tool.setup;
     const unreadable = [
-      ["claude_json", unread3(setup.claudeJson), []],
-      ["user_settings", unread3(setup.settings.user), []],
-      ["managed_settings", false, setup.settings.managedParts.filter((part) => unread3(part.status)).map((part) => part.path)],
-      ["project_settings", false, setup.projects.filter((project) => unread3(project.settingsStatus)).map((project) => project.root)],
-      ["local_settings", false, setup.projects.filter((project) => unread3(project.localSettingsStatus)).map((project) => project.root)],
-      ["mcp_json", false, setup.projects.filter((project) => unread3(project.mcpJsonStatus)).map((project) => project.root)],
-      ["plugins_file", unread3(setup.pluginsFile), []],
+      ["claude_json", unread2(setup.claudeJson), []],
+      ["user_settings", unread2(setup.settings.user), []],
+      ["managed_settings", false, setup.settings.managedParts.filter((part) => unread2(part.status)).map((part) => part.path)],
+      ["project_settings", false, setup.projects.filter((project) => unread2(project.settingsStatus)).map((project) => project.root)],
+      ["local_settings", false, setup.projects.filter((project) => unread2(project.localSettingsStatus)).map((project) => project.root)],
+      ["mcp_json", false, setup.projects.filter((project) => unread2(project.mcpJsonStatus)).map((project) => project.root)],
+      ["plugins_file", unread2(setup.pluginsFile), []],
       ["skill_dirs", false, setup.unreadableDirs],
       ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
       ["hook_settings", false, setup.hooks.unreadableSettings],
@@ -6043,7 +6060,7 @@ function installKeysOf(facts) {
   }
   return [...new Set(keys)].sort();
 }
-var unread4 = (status) => status === "unparsable" || status === "unreadable";
+var unread3 = (status) => status === "unparsable" || status === "unreadable";
 var inside = (path, base) => path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
 function unseenInUnreadablePlace(facts) {
   const unreadableDirs = facts.unreadableDirs.map((dir) => normalizePath(dir));
@@ -6054,8 +6071,8 @@ function unseenInUnreadablePlace(facts) {
   const unreadablePluginDirs = unreadableDirs.flatMap((dir) => [dir, ...linkedRoots.filter((root) => inside(dir, root.shown)).map((root) => `${root.real}${dir.slice(root.shown.length)}`)]);
   const userSkillsDir = normalizePath(join8(facts.home, "skills"));
   const scanned2 = new Map(facts.projects.filter((project) => project.exists && !project.excluded).map((project) => [project.normRoot, project]));
-  const claudeJsonUnread = unread4(facts.claudeJson);
-  const pluginsFileUnread = unread4(facts.pluginsFile);
+  const claudeJsonUnread = unread3(facts.claudeJson);
+  const pluginsFileUnread = unread3(facts.pluginsFile);
   const unknownPluginRoots = facts.plugins.filter((plugin) => plugin.exists && !plugin.compositionKnown).map((plugin) => plugin.installRealPath ?? normalizePath(plugin.installPath));
   const mcpUnreadPlugins = new Set(facts.plugins.filter((plugin) => plugin.exists && plugin.mcpUnreadable).map((plugin) => plugin.id));
   return (key) => {
@@ -6081,7 +6098,7 @@ function unseenInUnreadablePlace(facts) {
     if (parsed[0] === "mcp" && parsed.length === 7) {
       if (scope === "user") return claudeJsonUnread;
       if (scope === "local") return scanned2.has(projectRoot2) && claudeJsonUnread;
-      if (scope === "project") return unread4(scanned2.get(projectRoot2)?.mcpJsonStatus);
+      if (scope === "project") return unread3(scanned2.get(projectRoot2)?.mcpJsonStatus);
       if (scope === "plugin") return pluginsFileUnread || mcpUnreadPlugins.has(parsed[4] ?? "");
       return false;
     }
@@ -6094,7 +6111,7 @@ function codexInstallKeysOf(facts) {
   return [...new Set(keys)].sort();
 }
 function codexUnseenInUnreadablePlace(facts) {
-  const configUnread = unread4(facts.config);
+  const configUnread = unread3(facts.config);
   const scanned2 = new Map(facts.projects.filter((project) => project.scanned).map((project) => [project.normRoot, project]));
   const unknownPlugins = new Set(facts.plugins.filter((plugin) => !plugin.compositionKnown || plugin.mcpUnreadable).map((plugin) => plugin.id));
   const pluginSkillsUnseen = configUnread || facts.plugins.some((plugin) => plugin.configured && !plugin.compositionKnown) || facts.unreadableSkillPlaces.plugins.length > 0;
@@ -6117,7 +6134,7 @@ function codexUnseenInUnreadablePlace(facts) {
     if (parsed[0] === "mcp" && parsed.length === 7) {
       if (scope === "project" && !scanned2.has(projectRoot2)) return false;
       if (configUnread) return scope === "user" || scope === "project" || scope === "plugin";
-      if (scope === "project") return unread4(scanned2.get(projectRoot2)?.configStatus);
+      if (scope === "project") return unread3(scanned2.get(projectRoot2)?.configStatus);
       if (scope === "plugin") return unknownPlugins.has(parsed[4] ?? "");
       return false;
     }
@@ -11363,16 +11380,16 @@ async function readItems(stateDir2, examId) {
     return { items: [], unread: codeOf(error) === "ENOENT" ? null : codeOf(error) };
   }
   const items = [];
-  let unread5 = null;
+  let unread4 = null;
   for (const name of names2.sort()) {
     const match = /^([a-z]+)(?:-r(\d))?\.json$/.exec(name);
     if (match === null || !isItemKey(match[1])) continue;
     const read = await readItemSlot(stateDir2, examId, match[1], match[2] === void 0 ? 1 : Number(match[2]));
     if (read.status === "ok") items.push(read.value);
-    else if (read.status === "broken" && read.code !== DAMAGED) unread5 ??= read.code;
+    else if (read.status === "broken" && read.code !== DAMAGED) unread4 ??= read.code;
   }
   const order = (item2) => (item2.round ?? 1) * 10 + ["ledger", "queue", "settle"].indexOf(item2.key);
-  return { items: items.sort((a, b) => order(a) - order(b)), unread: unread5 };
+  return { items: items.sort((a, b) => order(a) - order(b)), unread: unread4 };
 }
 var loadItems = async (stateDir2, examId) => (await readItems(stateDir2, examId)).items;
 async function listIds(path, suffix) {
@@ -13307,14 +13324,14 @@ async function listGeminiFiles(home, minMtimeMs) {
       unreadableDirs.push(chats);
     }
     const rootFile = join24(projectDir, PROJECT_ROOT_FILE);
-    const { cwd, unread: unread5 } = await projectRootOf(rootFile);
+    const { cwd, unread: unread4 } = await projectRootOf(rootFile);
     if (cwd !== null) folders.push(cwd);
     const names2 = new Set(entries.map((entry) => entry.name));
     for (const entry of entries) {
       if (entry.isFile() && MAIN_FILE.test(entry.name)) {
         const legacy = entry.name.endsWith(".json");
         if (legacy && names2.has(`${entry.name}l`)) continue;
-        await consider(join24(chats, entry.name), { sessionId: entry.name.slice(0, entry.name.lastIndexOf(".")), kind: "main", parentSessionId: null, cwd, legacy });
+        await consider(join24(chats, entry.name), { sessionId: entry.name.slice(0, entry.name.lastIndexOf(".")), kind: "main", parentSessionId: null, cwd, cwdUnread: unread4, legacy });
         continue;
       }
       if (!entry.isDirectory()) continue;
@@ -13328,12 +13345,12 @@ async function listGeminiFiles(home, minMtimeMs) {
       }
       for (const sub of subs) {
         if (sub.isFile() && sub.name.endsWith(".jsonl")) {
-          await consider(join24(subDir, sub.name), { sessionId: sub.name.slice(0, -".jsonl".length), kind: "sub", parentSessionId: entry.name, cwd, legacy: false });
+          await consider(join24(subDir, sub.name), { sessionId: sub.name.slice(0, -".jsonl".length), kind: "sub", parentSessionId: entry.name, cwd, cwdUnread: unread4, legacy: false });
         }
       }
     }
-    if (unread5 && (files.length > listed || unreadableDirs.length + unreadableFiles.length > unseen)) unplaced.push(rootFile);
-    if (unread5 && files.length > listed) unreadableFiles.push(rootFile);
+    if (unread4 && (files.length > listed || unreadableDirs.length + unreadableFiles.length > unseen)) unplaced.push(rootFile);
+    if (unread4 && files.length > listed) unreadableFiles.push(rootFile);
   }
   files.sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
   unreadableDirs.sort();
@@ -13390,6 +13407,9 @@ async function collectGeminiFromList(home, list, options) {
   let bytes = 0;
   let fromCache = 0;
   let inProgress = 0;
+  const include = (summary, file) => {
+    summaries.push({ ...summary, cwd: file.cwd, ...file.cwdUnread ? { cwdUnread: true } : {} });
+  };
   const markUnreadable = (path, size) => {
     unreadableFiles.push(path);
     unreadableFileBytes += size;
@@ -13402,7 +13422,7 @@ async function collectGeminiFromList(home, list, options) {
         if (!options.rescan && key !== null) {
           const hit = await loadCached(cacheDir, key);
           if (hit !== null) {
-            summaries.push({ ...hit.summary, cwd: file.cwd });
+            include(hit.summary, file);
             bytes += hit.bytesRead;
             fromCache++;
             if (mostlyBroken(hit.summary)) markUnreadable(file.path, file.size);
@@ -13414,14 +13434,14 @@ async function collectGeminiFromList(home, list, options) {
       if (file.legacy) {
         const outcome2 = await parseLegacy(file, parser);
         const summary2 = parser.finish(null, false);
-        summaries.push(summary2);
+        include(summary2, file);
         bytes += outcome2.bytesRead;
         if (mostlyBroken(summary2)) markUnreadable(file.path, file.size);
         continue;
       }
       const outcome = await readLines(file.path, options.clock.nowMs, { line: (text) => parser.line(text), tooLong: (found) => parser.tooLong(found) }, { markers: GEMINI_USAGE_MARKERS });
       const summary = parser.finish(outcome.tail, outcome.inProgress);
-      summaries.push(summary);
+      include(summary, file);
       bytes += outcome.bytesRead;
       if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
       if (outcome.inProgress) {
@@ -14766,7 +14786,7 @@ function conflictPairs(user, project, local) {
 // src/scan/projects.ts
 import { dirname as dirname6, isAbsolute as isAbsolute2, join as join29, parse as parse3, resolve as resolve6 } from "node:path";
 async function rootFromGitFile(dir, dotGit) {
-  const own = (unread5 = null) => ({ dir, root: dir, unread: unread5 });
+  const own = (unread4 = null) => ({ dir, root: dir, unread: unread4 });
   const text = await readText2(dotGit);
   if (text.status !== "ok") return own(text.status === "unreadable" ? dotGit : null);
   const match = /^gitdir:\s*(.+?)\s*$/m.exec(text.text);
@@ -21341,8 +21361,8 @@ async function runItem(deps, plan, expected2, key, round, variant, root, iso3, o
   return "frozen";
 }
 async function sweepExpiredWorkspaces(stateDir2, examId, root) {
-  const { items, unread: unread5 } = await readItems(stateDir2, examId);
-  let blocked = unread5 === null ? null : new RecordUnread(unread5);
+  const { items, unread: unread4 } = await readItems(stateDir2, examId);
+  let blocked = unread4 === null ? null : new RecordUnread(unread4);
   for (const record of items) await removeWorkspace(record, root, { expired: true }).catch((error) => blocked ??= error);
   return blocked;
 }
@@ -22102,12 +22122,12 @@ var ITEM_TEXT = {
 };
 var codeText = (value) => value === null ? null : typeof value === "string" && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : "other";
 async function shownItems(ctx, exam) {
-  const { items, unread: unread5 } = await readItems(ctx.stateDir, exam.examId);
+  const { items, unread: unread4 } = await readItems(ctx.stateDir, exam.examId);
   if (retentionOf(exam, ctx.nowMs()) === "full") {
-    if (unread5 !== null) throw new RecordUnread(unread5);
+    if (unread4 !== null) throw new RecordUnread(unread4);
     if (items.length > 0) return { items, expired: false };
   }
-  return { items: [], expired: items.length > 0 || unread5 !== null || await loadSummary(ctx.stateDir, exam.examId) !== null };
+  return { items: [], expired: items.length > 0 || unread4 !== null || await loadSummary(ctx.stateDir, exam.examId) !== null };
 }
 async function runPracticeStatus(ctx, examId) {
   const seen = await seeExam(ctx, examId);
@@ -22447,8 +22467,8 @@ async function buildPracticeReport(ctx, id, settings) {
     const blank2 = { tool: row.tool, examId: null, phase: "missing", reason: null, items: [], total: null, measured: null, of: null, expiry: null, usage: null, usageItems: null, progress: null, exitUnconfirmed: 0, next: null };
     try {
       const own = index.exams.find((entry) => entry.examId === row.examId && entry.planId === row.planId) ?? index.exams.find((entry) => entry.planId === row.planId);
-      const unread5 = own === void 0 && group !== null ? examUnread(index, row.planId, row.examId) : null;
-      if (unread5 !== null) throw new RecordUnread(unread5);
+      const unread4 = own === void 0 && group !== null ? examUnread(index, row.planId, row.examId) : null;
+      if (unread4 !== null) throw new RecordUnread(unread4);
       const seen = group === null ? alone : own === void 0 ? null : await seeExam(ctx, own.examId);
       if (seen === null) {
         const ended = FINAL_ROW_STATUSES.includes(row.status);
@@ -22557,8 +22577,8 @@ async function publishPracticeReport(ctx, built, write) {
 var laterUnread = (index, at2) => [...index.unread.exams].some(([examId, code]) => code !== DAMAGED && idTime(examId) > Date.parse(at2));
 async function practiceLink(ctx, save) {
   const index = await readPracticeIndex(ctx.stateDir);
-  const { groups, unread: unread5 } = await readGroups(ctx.stateDir);
-  if (index.listError !== null || unread5.size > 0) return null;
+  const { groups, unread: unread4 } = await readGroups(ctx.stateDir);
+  if (index.listError !== null || unread4.size > 0) return null;
   const now = ctx.nowMs();
   const fresh = (createdAt) => now < Date.parse(createdAt) + SUMMARY_KEEP_MS;
   const groupOf = (planId) => groups.find((group) => group.groupId === index.plans.find((plan) => plan.planId === planId)?.conditions.groupId)?.groupId;

@@ -113,11 +113,10 @@ describe("셋팅 쪽 알림의 제미나이 CLI 몫", () => {
 });
 
 describe("셋팅을 다 읽지 못했을 때 알림과 S6이 같은 자리를 본다(13차)", () => {
-  const bad = "unparsable" as const;
   const places = (input: { user?: boolean; projects?: string[]; plugins?: string[] }) => ({ unreadableDirs: ["/somewhere"], unreadableSkillPlaces: { user: false, projects: [], plugins: [], ...input } });
   const [locked, nameless] = [{ skills: [skill("x", { readable: false })] }, { skills: [skill("x", { nameUnreadable: true })] }];
   /** 도구, 까닭, 셋팅, 쓴 날의 관측. seen은 다 보았고, missed는 놓친 날이 있을 수 있고, switch는 켜고 끄는 파일을 읽지 못해 꺼 둔 것의 날도 셌을 수 있다 */
-  const cases: ["claude-code" | "codex" | "gemini", string, object, "seen" | "missed" | "switch"][] = [
+  const casesWith = (bad: "unparsable" | "unreadable"): ["claude-code" | "codex" | "gemini", string, object, "seen" | "missed" | "switch"][] => [
     ["claude-code", "멀쩡함", {}, "seen"],
     ["claude-code", ".claude.json", { claudeJson: bad }, "switch"],
     ["claude-code", "사용자 설정", { settings: { ...facts().settings, user: bad } }, "switch"],
@@ -157,7 +156,7 @@ describe("셋팅을 다 읽지 못했을 때 알림과 S6이 같은 자리를 �
     ["gemini", "프로젝트에서 실리는 전역 지침", { projects: [geminiProject("/work/a", { globalInstructions: instructions({ unreadable: ["/x"] }) })] }, "seen"],
   ];
   const s6Of = (tools: ToolInput[]) => {
-    const input = evaluationInput(tools);
+    const input = evaluationInput(tools, { projects: [project("/work/a")] });
     const evaluation = evaluate(input);
     const told = setupNotices(input, evaluation, { stateBroken: false }).filter((notice) => (notice.kind === "setup_unreadable" && notice.what !== "instructions") || (notice.kind === "plugins_uncounted" && notice.why !== "not_installed"));
     const found = evaluation.findings.find((finding) => finding.ruleId === "S6")!;
@@ -167,15 +166,46 @@ describe("셋팅을 다 읽지 못했을 때 알림과 S6이 같은 자리를 �
     const base = cliTool({ tool: name, days: 14, mcpDays }, ["/work/a"]);
     return { ...base, setup: { ...base.setup, ...setup } } as ToolInput;
   };
-  it.each(cases)("%s: %s", (name, _why, setup, seen) => {
+  it.each(casesWith("unparsable"))("%s: %s", (name, _why, setup, seen) => {
     expect(s6Of([tool(name, 0, setup)])).toEqual(seen === "seen" ? [0, false] : ["incomplete", true]);
     // 찾은 날만으로 만점이면 그대로 낸다. 켜고 끄는 파일을 읽지 못했으면 찾은 날이 꺼 둔 것의 날일 수 있어 그것으로는 만점이 아니다
     expect(s6Of([tool(name, 14, setup)])).toEqual(seen === "seen" ? [2, false] : [seen === "missed" ? 2 : "incomplete", true]);
   });
 
   it("켜고 끄는 파일을 읽지 못한 도구가 있어도 다른 도구의 확실한 날만으로 만점이면 그대로 낸다", () => {
-    const broken = tool("gemini", 14, { managedParts: [{ path: "/etc/x.json", status: bad }] });
+    const broken = tool("gemini", 14, { managedParts: [{ path: "/etc/x.json", status: "unparsable" }] });
     expect([s6Of([tool("codex", 14), broken]), s6Of([tool("codex", 11), broken]), s6Of([tool("codex", 0), broken])]).toEqual([[2, true], ["incomplete", true], ["incomplete", true]]);
+  });
+
+  /** 단계에 넣은 셋팅을 쓴 날과 꾸준히 쓴 종류 */
+  const stageDays = (tools: ToolInput[]) => {
+    const { facts } = evaluate(evaluationInput(tools, { projects: [project("/work/a"), project("/work/b")] })).stage;
+    return [facts.setupDays, facts.steadyKinds];
+  };
+  it("켜고 끄는 파일을 지금 열지 못한 곳의 날은 꺼 둔 것의 날일 수 있어 단계를 열지 않는다. 풀리지 않는 파일이나 놓친 날이 있을 뿐인 파일이면 찾은 날을 그대로 센다(짝 16차)", () => {
+    for (const [name, why, setup, seen] of casesWith("unreadable")) expect(stageDays([tool(name, 14, setup)]), `${name} ${why}`).toEqual(seen === "switch" ? [0, 0] : [14, 1]);
+    for (const [name, why, setup] of casesWith("unparsable")) expect(stageDays([tool(name, 14, setup)]), `${name} ${why}`).toEqual([14, 1]);
+  });
+
+  it("작업 폴더를 읽지 못한 세션의 날은 읽지 못한 것이 있을 때 뺀다. 작업 폴더를 적지 않던 옛 제미나이 기록의 날은 그때도 센다. 다 읽었으면 모두 프로젝트 밖의 셋팅으로 쓴 날이다(짝 16차)", () => {
+    const missed = { "claude-code": { projects: [project("/work/b", { settingsStatus: "unreadable" })] }, codex: { projects: [codexProject("/work/b", { configStatus: "unreadable" })] }, gemini: { projects: [geminiProject("/work/b", { settingsStatus: "unreadable", safety: null })] } };
+    const seen = (name: "claude-code" | "codex" | "gemini", setup: object, more: object = {}) => {
+      const input = tool(name, 14, setup);
+      const tools = [{ ...input, summaries: input.summaries.map((item) => ({ ...item, cwd: null, ...more })) } as ToolInput];
+      return [name, ...s6Of(tools), ...stageDays(tools)];
+    };
+    for (const name of ["claude-code", "codex", "gemini"] as const) expect(seen(name, {})).toEqual([name, 2, false, 14, 1]);
+    for (const name of ["claude-code", "codex"] as const) expect(seen(name, missed[name])).toEqual([name, "incomplete", true, 0, 0]);
+    expect(seen("gemini", missed.gemini, { cwdUnread: true })).toEqual(["gemini", "incomplete", true, 0, 0]);
+    expect(seen("gemini", missed.gemini)).toEqual(["gemini", 2, true, 14, 1]);
+  });
+
+  it("한 프로젝트의 파일을 열지 못했으면 그 프로젝트의 날만 빼고, 다른 프로젝트의 날은 S6과 단계에 그대로 든다(짝 16차)", () => {
+    const other = { "claude-code": { projects: [project("/work/a"), project("/work/b", { localSettingsStatus: "unreadable" })] }, codex: { projects: [codexProject("/work/b", { configStatus: "unreadable" })] }, gemini: { projects: [geminiProject("/work/b", { settingsStatus: "unreadable", safety: null })] } } as const;
+    for (const name of ["claude-code", "codex", "gemini"] as const) {
+      const input = [tool(name, 14, other[name])];
+      expect([name, ...s6Of(input), ...stageDays(input)]).toEqual([name, 2, true, 14, 1]);
+    }
   });
 });
 

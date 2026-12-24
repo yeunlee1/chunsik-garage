@@ -129,6 +129,8 @@ export interface SessionSummary {
   kind: SessionKind;
   parentSessionId: string | null;
   cwd: string | null;
+  /** Gemini CLI만. 작업 폴더는 기록 파일 밖(.project_root)에 있는데 그것을 지금 읽지 못해 cwd가 null이다. 캐시에는 남기지 않는다 */
+  cwdUnread?: true;
   /** 세션 기록에 적힌 버전 가운데 가장 높은 것. 읽을 수 있는 것이 없으면 null(버전 모름) */
   version: string | null;
   /** 종류와 상관없이 맨 바깥 timestamp가 읽히는 줄 가운데 가장 이른 현지 날짜. 달력의 볼 수 있는 범위에만 쓴다(설계 9.8) */

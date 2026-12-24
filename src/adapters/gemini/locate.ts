@@ -16,6 +16,8 @@ export interface GeminiLogFile {
   parentSessionId: string | null;
   /** 기록 폴더의 .project_root에 적힌 프로젝트 폴더. 옛 해시 폴더처럼 적힌 것이 없으면 null이다 */
   cwd: string | null;
+  /** .project_root가 있는데 지금 읽지 못해 cwd가 null이다. 적힌 것이 없는 것과 다르다 */
+  cwdUnread: boolean;
   /** 옛 꼴(메시지 목록이 든 JSON 한 덩어리, .json)이다 */
   legacy: boolean;
   /** 같은 파일을 가리는 열쇠. 장치와 파일 번호이고, 파일 번호를 모르면 정규화한 경로다. 연결로 두 자리에 보이는 같은 파일을 한 번만 넣는 데 쓴다 */
@@ -132,7 +134,7 @@ export async function listGeminiFiles(home: string, minMtimeMs: number | null): 
         const legacy = entry.name.endsWith(".json");
         // 옛 꼴을 이어서 쓰면 제미나이가 같은 이름의 .jsonl로 모두 옮겨 적고 옛 파일을 남긴다. 둘 다 읽으면 같은 세션을 두 번 센다(소스 chatRecordingService.ts의 initialize)
         if (legacy && names.has(`${entry.name}l`)) continue;
-        await consider(join(chats, entry.name), { sessionId: entry.name.slice(0, entry.name.lastIndexOf(".")), kind: "main", parentSessionId: null, cwd, legacy });
+        await consider(join(chats, entry.name), { sessionId: entry.name.slice(0, entry.name.lastIndexOf(".")), kind: "main", parentSessionId: null, cwd, cwdUnread: unread, legacy });
         continue;
       }
       if (!entry.isDirectory()) continue;
@@ -146,7 +148,7 @@ export async function listGeminiFiles(home: string, minMtimeMs: number | null): 
       }
       for (const sub of subs) {
         if (sub.isFile() && sub.name.endsWith(".jsonl")) {
-          await consider(join(subDir, sub.name), { sessionId: sub.name.slice(0, -".jsonl".length), kind: "sub", parentSessionId: entry.name, cwd, legacy: false });
+          await consider(join(subDir, sub.name), { sessionId: sub.name.slice(0, -".jsonl".length), kind: "sub", parentSessionId: entry.name, cwd, cwdUnread: unread, legacy: false });
         }
       }
     }

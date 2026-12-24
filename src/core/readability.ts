@@ -4,6 +4,9 @@ import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, GeminiSetupFacts } 
 /** 있는데 열지 못했거나, 열었는데 풀리지 않았다. 읽지 않은 곳(null)과 없는 파일은 아니다 */
 export const unread = (status: FileStatus | null): boolean => status === "unparsable" || status === "unreadable";
 
+/** 지금 열지 못했다. 풀리지 않는 파일과 달리 조금 뒤에는 읽힐 수 있고, 도구는 그 파일을 그대로 쓰고 있다 */
+export const locked = (status: FileStatus | null): boolean => status === "unreadable";
+
 /**
  * Codex의 안전장치와 서버를 정하는 설정 파일 가운데 있는데 읽지 못한 것(풀리지 않는 것도)이 있다. 사용자 config.toml과 신뢰한 프로젝트의 .codex/config.toml이다.
  * 신뢰하지 않은 프로젝트의 것은 Codex가 쓰지 않으므로 읽지 않는다(설계 「5단계 2부 계획 전 결정」 2·4·7번, 「5단계 3부 계획 전 결정」 5·10번)

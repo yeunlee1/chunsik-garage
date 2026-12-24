@@ -9,6 +9,7 @@ import { scored, unmeasured, type Measurement } from "./measure.ts";
 import { toolProjects } from "./metrics/fit.ts";
 import { globalInstructionPresence, globalSetsOf, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, toolGlobalPresence, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
 import type { ProjectLookup, ProjectUsage } from "./projects.ts";
+import { unread } from "./readability.ts";
 import type { ToolTotals } from "./totals.ts";
 import type { ToolCoverage } from "../adapters/types.ts";
 import { cacheParts, MIN_TOOL_RESULTS } from "./metrics/usage.ts";
@@ -174,11 +175,11 @@ function ownSuccesses(name: string, successes: Readonly<Record<string, number>>,
 }
 
 /**
- * 세션마다 어느 프로젝트의 셋팅으로 돌았는지(정규화한 뿌리, 프로젝트 밖이거나 모르면 null)를 내는 함수를 만든다. 하위 세션은 띄운 세션의 설정과 MCP 연결을
+ * 세션마다 어느 작업 폴더의 셋팅으로 돌았는지(모르면 null)를 내는 함수를 만든다. 하위 세션은 띄운 세션의 설정과 MCP 연결을
  * 물려받으므로(공식 문서 sub-agents) 맨 위 부모의 작업 폴더로 본다. 자기 작업 폴더는 하위 폴더나 따로 뗀 작업 폴더일 수 있고 프로젝트 목록에도 들지 않는다(설계 9.2절).
  * 부모의 기록이 없을 때만 자기 작업 폴더로 본다(짝 13차)
  */
-function sessionRoots(summaries: readonly SessionSummary[], lookup: ProjectLookup): (summary: SessionSummary) => string | null {
+function sessionFolders(summaries: readonly SessionSummary[]): (summary: SessionSummary) => string | null {
   const byId = new Map(summaries.map((summary) => [summary.sessionId, summary] as const));
   return (summary) => {
     let top = summary;
@@ -187,19 +188,22 @@ function sessionRoots(summaries: readonly SessionSummary[], lookup: ProjectLooku
       seen.add(next.sessionId);
       top = next;
     }
-    return lookup(top.cwd ?? summary.cwd)?.normRoot ?? null;
+    return top.cwd ?? summary.cwd;
   };
 }
 
 /**
  * 점수에 넣는 셋팅 도구들의 기록에서 사용자가 맞춘 도구를 실제로 쓴 날을 모은다. 주 세션과 하위 세션을 합친다.
- * lookup은 세션의 작업 폴더를 프로젝트에 잇는다. 프로젝트 범위의 훅·MCP 서버를 그 프로젝트의 세션에서만 세는 데 쓴다(짝 5차)
+ * lookup은 세션의 작업 폴더를 프로젝트에 잇는다. 프로젝트 범위의 훅·MCP 서버를 그 프로젝트의 세션에서만 세는 데 쓴다(짝 5차).
+ * lost를 주면 확실한 날만 센다. 그 도구나 그 세션의 프로젝트에서 셋팅을 켜고 끄는 파일 가운데 lost인 것이 있으면 꺼 둔 것을 쓴 날일 수 있어 뺀다(짝 13차).
+ * 작업 폴더를 읽지 못한 세션도 뺀다. 프로젝트 밖의 셋팅으로 보는데, 실은 그것을 꺼 둔 프로젝트의 세션일 수 있다(짝 16차)
  */
 export function customUse(
   tools: readonly { setup: ToolSetup; summaries: readonly SessionSummary[] }[],
   windows: Windows,
   self: SelfIdentity,
   lookup: ProjectLookup = () => null,
+  lost: ((status: FileStatus | null) => boolean) | null = null,
 ): CustomUse {
   const score = new Set(windows.scoreDates);
   const days: Record<CustomKind, Set<LocalDate>> = { hooks: new Set(), skills: new Set(), mcp: new Set() };
@@ -216,9 +220,16 @@ export function customUse(
     if (tool.tool === "claude-code") observable.hooks = true;
     observable.skills = true;
     observable.mcp = true;
-    const rootOf = sessionRoots(summaries, lookup);
+    const switches = switchFiles(tool);
+    if (lost !== null && switches.outside.some(lost)) continue;
+    const lostRoots = new Set(lost === null ? [] : switches.projects.filter((project) => project.statuses.some(lost)).map((project) => project.normRoot));
+    const folderOf = sessionFolders(summaries);
     for (const summary of summaries) {
-      const root = rootOf(summary);
+      const folder = folderOf(summary);
+      const root = lookup(folder)?.normRoot ?? null;
+      // Claude Code와 Codex는 기록에 늘 작업 폴더를 적어, 없으면 읽지 못한 것이다. Gemini CLI의 옛 기록 폴더는 아예 적지 않아 다 읽어도 모르므로 늘 프로젝트 밖으로 본다
+      const placeUnread = folder === null && (tool.tool !== "gemini" || summary.cwdUnread === true);
+      if (lost !== null && (placeUnread || (root !== null && lostRoots.has(root)))) continue;
       const servers = tool.setup.mcpServers.filter((server) => serverInScope(server, root));
       // 이 세션에서 켤 수 있었던 서버의 이름. 어느 프로젝트의 세션인지 모르면 모두 본다
       const serverNames = tool.tool !== "gemini" ? [] : [...new Set(tool.setup.mcpServers.filter((server) => server.projectRoot === null || root === null || server.projectRoot === root).flatMap((server) => server.recordNames))];
@@ -265,18 +276,35 @@ export function customUse(
   };
 }
 
-const unread = (status: FileStatus | null): boolean => status === "unparsable" || status === "unreadable";
+interface SwitchFiles {
+  /** 어느 세션에나 걸리는 파일(사용자·관리 층) */
+  outside: (FileStatus | null)[];
+  /** 그 프로젝트의 세션에만 걸리는 파일 */
+  projects: { normRoot: string; statuses: (FileStatus | null)[] }[];
+}
 
 /**
- * 도구 하나에서 셋팅을 켜고 끄는 파일을 다 읽었는가. 읽지 못한 것이 있으면 놓친 날이 있을 뿐 아니라, 센 날 가운데 꺼 둔 것의 날이 섞였을 수 있다(짝 13차).
+ * 도구 하나에서 셋팅을 켜고 끄는 파일의 상태. 읽지 못한 것이 있으면 놓친 날이 있을 뿐 아니라, 센 날 가운데 꺼 둔 것의 날이 섞였을 수 있다(짝 13차).
  * 플러그인 목록과 .mcp.json은 무엇이 있는지만 적으므로, 읽지 못하면 놓치기만 한다
  */
-export function switchesRead(tool: ToolSetup): boolean {
-  if (tool.tool === "codex") return ![tool.setup.config, ...tool.setup.projects.map((project) => project.configStatus)].some(unread);
+function switchFiles(tool: ToolSetup): SwitchFiles {
+  if (tool.tool === "codex") return { outside: [tool.setup.config], projects: tool.setup.projects.map(({ normRoot, configStatus }) => ({ normRoot, statuses: [configStatus] })) };
   const managed = (tool.tool === "gemini" ? tool.setup : tool.setup.settings).managedParts.map((part) => part.status);
   // Gemini CLI는 작업 폴더 신뢰가 켜져 있으면 신뢰 규칙 파일로 프로젝트 설정을 읽을지 정한다(짝 7차). 시스템 설정은 서버를 거르고(mcp) 작업 폴더 신뢰를 켜고 끈다(짝 13차). 명령으로 끈 서버는 따로 적힌다(짝 16차)
-  if (tool.tool === "gemini") return ![tool.setup.settings, tool.setup.folderTrust ? tool.setup.trustedFolders : null, tool.setup.mcpEnablement, ...managed, ...tool.setup.projects.map((project) => project.settingsStatus)].some(unread);
-  return ![tool.setup.settings.user, tool.setup.claudeJson, ...managed, ...tool.setup.projects.flatMap((project) => [project.settingsStatus, project.localSettingsStatus])].some(unread);
+  if (tool.tool === "gemini") {
+    const { settings, folderTrust, trustedFolders, mcpEnablement, projects } = tool.setup;
+    return { outside: [settings, folderTrust ? trustedFolders : null, mcpEnablement, ...managed], projects: projects.map(({ normRoot, settingsStatus }) => ({ normRoot, statuses: [settingsStatus] })) };
+  }
+  return {
+    outside: [tool.setup.settings.user, tool.setup.claudeJson, ...managed],
+    projects: tool.setup.projects.map(({ normRoot, settingsStatus, localSettingsStatus }) => ({ normRoot, statuses: [settingsStatus, localSettingsStatus] })),
+  };
+}
+
+/** 도구 하나에서 셋팅을 켜고 끄는 파일을 다 읽고 풀었는가 */
+function switchesRead(tool: ToolSetup): boolean {
+  const { outside, projects } = switchFiles(tool);
+  return ![...outside, ...projects.flatMap((project) => project.statuses)].some(unread);
 }
 
 /**
@@ -323,7 +351,7 @@ function s6Value({ steadyKinds, setupDays }: ReturnType<typeof steadiness>): num
 /**
  * S6 손에 맞춘 도구를 꾸준히 쓴다. 셋팅 도구가 없으면 no_data다.
  * 기록이나 셋팅을 다 읽지 못했으면(complete가 거짓) 놓친 날이 있을 수 있어 확실한 날(sure)만으로 만점일 때만 값을 낸다(짝 4차 5번).
- * 켜고 끄는 파일을 읽지 못한 도구의 날은 꺼 둔 것의 날일 수 있어 확실한 날이 아니다(짝 13차)
+ * 켜고 끄는 파일을 읽지 못한 도구나 프로젝트의 날(짝 13차)과 어느 프로젝트의 것인지 모르는 세션의 날(짝 16차)은 꺼 둔 것의 날일 수 있어 확실한 날이 아니다
  */
 export function s6(tools: number, use: CustomUse, complete = true, sure: CustomUse = use): Measurement {
   const { steadyKinds, setupDays } = steadiness(use);
@@ -419,7 +447,7 @@ export interface StageFacts {
   cliDays: number;
   cliRequests: number;
   gateResults: number;
-  /** 사용자가 맞춘 도구를 쓴 날을 빠짐없이 볼 수 있었다. 거짓이면 셋팅을 쓴 날은 찾은 만큼만이다(짝 5차) */
+  /** 사용자가 맞춘 도구를 쓴 날을 빠짐없이 볼 수 있었다. 거짓이면 셋팅을 쓴 날은 찾은 만큼만이고(짝 5차), 켜고 끄는 파일을 지금 열지 못한 곳의 날은 들지 않는다(짝 16차) */
   useComplete: boolean;
   /** 관문 효율(CLI 도구의 E1·E2만, 0에서 100). 둘 가운데 하나라도 못 쟀으면 null */
   gateEfficiency: number | null;

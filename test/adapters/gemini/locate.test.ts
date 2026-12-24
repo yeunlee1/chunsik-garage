@@ -95,15 +95,16 @@ describe("listGeminiFiles", () => {
     const session = join(home, "tmp", "app", "chats", "session-2026-11-10T01-00-aaaa1111.jsonl");
     await put(join(home, "tmp", "app", ".project_root"), "c:\\work\\app\n");
     await put(session);
+    await put(join(session, "..", "parent-1", "agent-1.jsonl"));
     vi.mocked(fsp.readFile).mockRejectedValueOnce(Object.assign(new Error("EBUSY"), { code: "EBUSY" }));
     const list = await listGeminiFiles(home, null);
-    expect(list.files.map((file) => file.cwd)).toEqual([null]);
+    expect(list.files.map((file) => [file.kind, file.cwd, file.cwdUnread])).toEqual([["sub", null, true], ["main", null, true]]);
     const rootFile = join(home, "tmp", "app", ".project_root");
     expect([list.unreadableFiles, list.folders, list.unplaced]).toEqual([[rootFile], [], [rootFile]]);
     vi.mocked(fsp.readFile).mockRejectedValueOnce(Object.assign(new Error("EBUSY"), { code: "EBUSY" }));
-    expect(await listGeminiFiles(home, Date.now() + 60_000)).toMatchObject({ files: [], olderThanWindow: 1, unreadableFiles: [], folders: [], unplaced: [] });
+    expect(await listGeminiFiles(home, Date.now() + 60_000)).toMatchObject({ files: [], olderThanWindow: 2, unreadableFiles: [], folders: [], unplaced: [] });
     const read = await listGeminiFiles(home, null);
-    expect([read.files[0]!.cwd, read.folders, read.unplaced]).toEqual(["c:\\work\\app", ["c:\\work\\app"], []]);
+    expect([read.files.map((file) => [file.cwd, file.cwdUnread]), read.folders, read.unplaced]).toEqual([[["c:\\work\\app", false], ["c:\\work\\app", false]], ["c:\\work\\app"], []]);
   });
 
   it("기록을 읽지 못한 프로젝트도 .project_root에 적힌 폴더는 안다. 그것도 읽지 못했으면 그 파일을, 기록 폴더를 통째로 읽지 못했으면 그 폴더를 어느 프로젝트의 것인지 모르는 곳으로 낸다", async () => {
@@ -124,11 +125,11 @@ describe("listGeminiFiles", () => {
     expect(await listGeminiFiles(home, null)).toMatchObject({ files: [], unreadableFiles: [session], unplaced: [rootFile] });
   });
 
-  it(".project_root가 없는 옛 해시 폴더의 세션은 프로젝트 폴더를 모른다", async () => {
+  it(".project_root가 없는 옛 해시 폴더의 세션은 프로젝트 폴더를 모른다. 읽지 못해서 모르는 것은 아니다", async () => {
     const home = join(root, ".gemini");
     await put(join(home, "tmp", "0123abcd", "chats", "session-x.jsonl"));
     const list = await listGeminiFiles(home, null);
-    expect(list.files.map((file) => file.cwd)).toEqual([null]);
+    expect(list.files.map((file) => [file.cwd, file.cwdUnread])).toEqual([[null, false]]);
     expect(list.unreadableFiles).toEqual([]);
   });
 });

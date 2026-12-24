@@ -9,6 +9,7 @@ import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
 import { geminiMcpServerCandidates } from "../../src/adapters/gemini/parser.ts";
 import type { ToolSetup } from "../../src/core/metrics/setup.ts";
 import { projectUsage, projectLookup } from "../../src/core/projects.ts";
+import { unread } from "../../src/core/readability.ts";
 import { cliDays, codexReadKey, codexReadKeys, codexSkillPlace, customUse, gateEfficiency, GEMINI_BUILTIN_SKILLS, instructionFacts, LEGACY_SHARED_HOOK, s6, safeguardFacts, stageOf, useObservationComplete, type StageFacts } from "../../src/core/stage.ts";
 import { skillReadKeyText } from "../../src/adapters/codex/parser.ts";
 import { stageConditionText } from "../../src/core/copy/next-grade.ts";
@@ -249,6 +250,17 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     // 하위 세션이 띄운 하위 세션(Codex)은 맨 위 부모까지 올라간다. 고리가 있어도 멈춘다
     expect(days([main("/work/a"), { kind: "sub", sessionId: "middle", parentSessionId: "main", cwd: "/elsewhere", days: {} }], { parentSessionId: "middle", cwd: "/elsewhere" })).toEqual([1, 1, 0]);
     expect(days([{ kind: "sub", sessionId: "loop", parentSessionId: "child", cwd: "/work/a", days: {} }], { parentSessionId: "loop", cwd: "/elsewhere" })).toEqual([1, 1, 0]);
+  });
+  it("확실한 날만 세라고 하면, 자기도 띄운 세션도 작업 폴더를 모르는 세션의 날을 뺀다. 프로젝트가 아닌 폴더는 아는 것이다(짝 16차)", () => {
+    const cell = (date: string) => on(date, { mcpSuccesses: { db: 1 } });
+    const summaries: SummaryInput[] = [
+      { cwd: null, ...cell("2026-11-07") },
+      { cwd: "/home/u", ...cell("2026-11-08") },
+      { sessionId: "main", cwd: "/work/a", ...on("2026-11-09", {}) },
+      { kind: "sub", sessionId: "child", parentSessionId: "main", cwd: null, ...cell("2026-11-10") },
+    ];
+    const days = (lost?: typeof unread) => customUse([claude({ mcpServers: [mcpServer("db")] }, summaries)], windows, SELF, () => null, lost).days.mcp;
+    expect([days(), days(unread)]).toEqual([["2026-11-07", "2026-11-08", "2026-11-10"], ["2026-11-08", "2026-11-10"]]);
   });
   it("점수 구간 밖의 날은 세지 않는다", () => {
     const use = customUse([claude({ mcpServers: [mcpServer("ctx")] }, [on("2026-10-01", { mcpSuccesses: { ctx: 1 } })])], windows, SELF);

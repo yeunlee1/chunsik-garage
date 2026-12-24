@@ -16,8 +16,9 @@ import { highestMainVersion, mergedSetupRules, setupToolRules, type CountedProbl
 import { usageRules } from "./metrics/usage.ts";
 import { projectLookup, projectUsage, type NormalizedCwds, type ProjectUsage } from "./projects.ts";
 import { blank, unmeasured } from "./measure.ts";
+import { locked, unread } from "./readability.ts";
 import { RULES_VERSION } from "./rules.ts";
-import { cliDays, customUse, gateEfficiency, gateIntensity, instructionFacts, s6, safeguardFacts, stageOf, steadiness, switchesRead, useObservationComplete, type StageResult } from "./stage.ts";
+import { cliDays, customUse, gateEfficiency, gateIntensity, instructionFacts, s6, safeguardFacts, stageOf, steadiness, useObservationComplete, type StageResult } from "./stage.ts";
 import { overall, scoreboard, type AxisScore, type Finding, type Overall, type ToolMeasured } from "./scoreboard.ts";
 import { toolTotals, type ToolTotals, type ToolUsage } from "./totals.ts";
 
@@ -155,11 +156,12 @@ export function evaluate(input: EvaluationInput): Evaluation {
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage, input.projects);
   // 사용자가 맞춘 도구를 실제로 쓴 날(S6과 셋팅 단계의 재료). 셋팅 사실이 있는 CLI 도구에서만 센다(규칙 2.0.0)
   const useSources = withSetup.map((tool, index) => ({ setup: setups[index]!, summaries: tool.input.summaries }));
-  const use = customUse(useSources, windows, input.self, lookup);
   // 기록이나 주인을 잇는 설정을 다 읽지 못했으면 쓴 날은 찾은 만큼이다. 만점 아래의 S6과 단계 조건은 모름으로 둔다(짝 5차)
   const useComplete = withSetup.every((tool, index) => useObservationComplete(setups[index]!, tool.input));
-  // 만점은 켜고 끄는 파일을 다 읽은 도구의 날만으로 확인한다(짝 13차)
-  const S6 = s6(setups.length, use, useComplete, useComplete ? use : customUse(useSources.filter((source) => switchesRead(source.setup)), windows, input.self, lookup));
+  // 켜고 끄는 파일을 지금 열지 못한 곳의 날은 꺼 둔 것의 날일 수 있어 찾은 날로 세지 않는다(짝 16차). S6의 만점은 그 파일을 다 읽고 푼 곳의 날만으로 확인한다(짝 13차)
+  const useWithout = (lost: typeof unread) => customUse(useSources, windows, input.self, lookup, useComplete ? null : lost);
+  const use = useWithout(locked);
+  const S6 = s6(setups.length, use, useComplete, useWithout(unread));
   const measuredTools = [...judged.map((tool) => tool.measured), ...web].sort((a, b) => byText(a.tool, b.tool));
   const board = scoreboard({ merged: { S1, S2, S3, S6, F3, F4, F6, ...intensityRules(usages, usage) }, tools: measuredTools });
   // 셋팅 단계. 관문의 효율과 강도는 웹 채팅을 뺀 CLI 도구의 공통 재료로만 낸다(설계 3안 1절)

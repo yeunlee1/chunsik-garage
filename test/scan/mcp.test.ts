@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeJsonPath } from "../../src/adapters/claude/locate.ts";
 import { readClaudeJson } from "../../src/scan/claude-json.ts";
 import { definitionHash, matcherHits, mcpAllowed, projectServerApproved, type McpContext } from "../../src/scan/mcp.ts";
-import { callForm, mcpRecordNames, skillRecordNames, toolForm } from "../../src/scan/names.ts";
+import { callForm, mcpRecordNames, mcpToolForm, skillRecordNames, toolForm } from "../../src/scan/names.ts";
 import { viewOf } from "../../src/scan/settings.ts";
+import { assistant, parseLines, toolResult, toolUse, user } from "../helpers/claude-lines.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 // .claude.json을 쓰는 도중에 읽힌 경우를 꾸미려고 readFile을 감싼다(기본은 진짜 readFile)
@@ -37,6 +38,29 @@ describe("이름 꼴", () => {
     expect(callForm("reports__v2")).toBe("reports");
     expect(mcpRecordNames("reports__v2", null)).toEqual(["reports", "reports__v2"]);
     expect(callForm("a.b c")).toBe("a_b_c");
+  });
+  it("해석기가 도구 이름에서 떼어 남긴 서버 이름은 늘 그 설치의 이름 꼴에 든다. 이름이 _로 끝나면 그 _는 떨어져 나간다", () => {
+    const recorded = (tool: string): string[] =>
+      Object.keys(
+        parseLines([
+          assistant({ id: "m1", at: "2026-11-11T01:00:00Z", content: [toolUse("t1", tool)] }),
+          user({ at: "2026-11-11T01:00:01Z", content: [toolResult("t1")] }),
+        ]).days["2026-11-11"]!.mcpCalls,
+      );
+    const servers: [name: string, plugin: string | null, seen: string][] = [
+      ["docs", null, "docs"],
+      ["my.server", null, "my_server"],
+      ["reports__v2", null, "reports"],
+      ["srv_", null, "srv"],
+      ["_x", null, "_x"],
+      ["db", "my-plugin", "plugin_my-plugin_db"],
+      ["db!", "p", "plugin_p_db"],
+      ["db", "p_", "plugin_p"],
+    ];
+    for (const [name, plugin, seen] of servers) {
+      expect([name, plugin, recorded(`mcp__${mcpToolForm(name, plugin)}__get`)]).toEqual([name, plugin, [seen]]);
+      expect(mcpRecordNames(name, plugin)).toContain(seen);
+    }
   });
   it("스킬은 폴더 이름과 머리말 이름이고 플러그인 스킬은 접두를 한 번만 붙인다", () => {
     expect(skillRecordNames("deploy-staging", "deploy", null)).toEqual(["deploy", "deploy-staging"]);

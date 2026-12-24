@@ -14759,12 +14759,14 @@ function envSecretKeys(env) {
 function toolForm(name) {
   return name.replace(/[^A-Za-z0-9_-]/g, "_");
 }
+function mcpToolForm(name, pluginName) {
+  return toolForm(pluginName === null ? name : `plugin_${pluginName}_${name}`);
+}
 function callForm(name) {
-  return toolForm(name).split("__")[0];
+  return `mcp__${toolForm(name)}__`.split("__")[1];
 }
 function mcpRecordNames(name, pluginName) {
-  const forms = pluginName === null ? [name, callForm(name)] : [`plugin:${pluginName}:${name}`, callForm(`plugin_${pluginName}_${name}`)];
-  return [...new Set(forms)].sort();
+  return [.../* @__PURE__ */ new Set([pluginName === null ? name : `plugin:${pluginName}:${name}`, callForm(mcpToolForm(name, pluginName))])].sort();
 }
 function skillRecordNames(dirName, declaredName, pluginName) {
   const bare = [dirName, ...declaredName === null ? [] : [declaredName]];

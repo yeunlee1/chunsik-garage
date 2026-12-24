@@ -231,9 +231,10 @@ describe("바꾼 뒤 설정 파일의 꼴이 달라졌을 때", () => {
       return [result.results[0], result.text.items[ITEM], work.items[0]!.state];
     };
     const broken = [{ id: ITEM, kept: null, reason: "unparsable", stillOn: null }, "설정 파일의 내용을 해석하지 못해 확인하지 못했습니다. 파일을 고친 뒤 다시 확인하세요.", "written"];
-    for (const text of ["{", `${BOM}{`, "", `${written}// 메모\n`, "[]"]) expect(await seen(text), JSON.stringify(text)).toEqual(broken);
-    expect(await seen('{ "deniedMcpServers": {} }')).toEqual([{ id: ITEM, kept: false, stillOn: true }, "바꾼 값이 그 뒤에 달라졌습니다. 지금 설정을 확인하세요.", "written"]);
-    expect(await seen(written.replace("idle-db", "other-db"))).toEqual([{ id: ITEM, kept: false, stillOn: true }, "바꾼 값이 그 뒤에 달라졌습니다. 지금 설정을 확인하세요.", "written"]);
+    for (const text of ["{", `${BOM}{`, `${written}// 메모\n`, "[]"]) expect(await seen(text), JSON.stringify(text)).toEqual(broken);
+    // 글이 없는 설정은 도구가 빈 설정으로 읽어, 끈 서버가 다시 켜진다
+    const changed = [{ id: ITEM, kept: false, stillOn: true }, "바꾼 값이 그 뒤에 달라졌습니다. 지금 설정을 확인하세요.", "written"];
+    for (const text of ['{ "deniedMcpServers": {} }', written.replace("idle-db", "other-db"), "", "\n"]) expect(await seen(text), JSON.stringify(text)).toEqual(changed);
     expect(await seen(`${BOM}${written}`)).toEqual([{ id: ITEM, kept: true, stillOn: false }, "그대로 꺼져 있습니다.", "verified"]);
     expect(await seen(written)).toEqual([{ id: ITEM, kept: true, stillOn: false }, "그대로 꺼져 있습니다.", "verified"]);
   });
@@ -268,6 +269,30 @@ describe("바꾼 뒤 설정 파일의 꼴이 달라졌을 때", () => {
     expect(await undo(`${BOM}${ORIGINAL}`)).toBe("이미 그 값이라 바꾸지 않았습니다.");
     expect((await loadWork(stateDir, workId))!.items[0]!.state).toBe("undone");
     await expect(undo(ORIGINAL)).rejects.toMatchObject({ code: "nothing-to-undo" });
+  });
+
+  it("설정 파일이 비었으면 끈 값도 없는 것이라, 번호 없는 되돌리기가 파일을 그대로 두고 되돌린 것으로 적는다", async () => {
+    const { workId } = (await runTuneApply({ ...run(), planId: await planned(), itemIds: [ITEM] })).work;
+    await writeFile(settings, " \n");
+    const { work, run: result } = await runTuneUndo({ ...run({ random: () => "000003" }), workId: null, itemIds: [] });
+    expect([work.of, work.items[0]!.reason, result.text.items[ITEM]]).toEqual([workId, "already-set", "이미 그 값이라 바꾸지 않았습니다."]);
+    expect([await readFile(settings, "utf8"), (await loadWork(stateDir, workId))!.items[0]!.state]).toEqual([" \n", "undone"]);
+  });
+
+  it("바꾼 바로 뒤에 본 0바이트는 다른 프로그램이 파일을 비우고 쓰는 중일 수 있어 정하지 않는다. 다음 명령이 다시 본다", async () => {
+    const emptied = { afterReplace: async (path: string) => writeFile(path, "") };
+    const { work } = await runTuneApply({ ...run({ io: emptied }), planId: await planned(), itemIds: [ITEM] });
+    expect([work.items[0]!.state, work.items[0]!.reason]).toEqual(["written", "unconfirmed"]);
+    let count = 2;
+    // 그 프로그램이 쓰기를 마치니 끈 값이 남아 있다
+    const undo = async (io: TuneRunOptions["io"] = {}) => {
+      await writeFile(settings, JSON.stringify({ deniedMcpServers: [{ serverName: "idle-db" }] }));
+      const { work: undone } = await runTuneUndo({ ...run({ random: () => `00000${++count}`, io }), workId: null, itemIds: [] });
+      return [undone.of, undone.items[0]!.state, undone.items[0]!.reason];
+    };
+    expect(await undo(emptied)).toEqual([work.workId, "written", "unconfirmed"]);
+    expect(await undo()).toEqual([work.workId, "written", null]);
+    expect([await readFile(settings, "utf8"), (await loadWork(stateDir, work.workId))!.items[0]!.state]).toEqual([expect.not.stringContaining("idle-db"), "undone"]);
   });
 });
 

@@ -562,7 +562,10 @@ async function readClaudeFacts(environment: PlanEnvironment): Promise<LocalFacts
   const hashParts = [];
   const doc = (() => {
     if (typeof bytes === "string") return null;
-    try { return JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, "")) as unknown; }
+    const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
+    // Claude Code는 글이 없는 설정 파일을 빈 설정으로 읽는다
+    if (text.trim() === "") return {};
+    try { return JSON.parse(text) as unknown; }
     catch { return null; }
   })();
   const status = typeof bytes === "string" ? bytes : isPlainTable(doc) ? "ok" : "unparsable";

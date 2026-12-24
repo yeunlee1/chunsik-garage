@@ -34,8 +34,9 @@ export function managedSettingsDir(platform: NodeJS.Platform): string {
   return "/etc/claude-code";
 }
 
+/** 설정 파일 하나를 읽는다. 도구는 글이 없는 파일을 빈 설정으로 읽는다(Claude Code 2.1.356에서 확인. 샌드박스가 끊기면 이런 파일이 남는다. 공식 문서 errors 「Sandbox mask files left behind at write-deny paths」) */
 async function readPart(path: string): Promise<{ part: SettingsPart; value: Json | null }> {
-  const read = await readJson(path);
+  const read = await readJson(path, {});
   if (read.status !== "ok") return { part: { path, status: read.status }, value: null };
   if (!isObject(read.value)) return { part: { path, status: "unparsable" }, value: null };
   return { part: { path, status: "ok" }, value: read.value };

@@ -139,11 +139,12 @@ export function stopOf(now: TargetRead, item: WorkItem, kind: TuneWork["kind"]):
 
 /**
  * 쓴 뒤 다시 읽은 파일로 본 항목의 상태와 까닭. 쓴 값이 남았으면 썼음, 남지 않았으면 적용 안 됨이고, 값을 보지 못했으면 다시 보아야 하는 썼음이다.
+ * 0바이트는 다른 프로그램이 파일을 비우고 쓰는 중일 수 있어 본 것으로 치지 않는다.
  * 새 계획은 지금 값으로 다시 짓지만 되돌리기는 적용이 쓴 값만 되돌린다. 그래서 다시 되돌려도 안 되는 것이면 다시 되돌리라고 하지 않고 그 까닭을 적는다(짝 9차)
  */
 export function writtenOr(now: TargetRead, item: WorkItem, kind: TuneWork["kind"]): [WorkState, string | null] {
   const slot = slotOf(now, item.key);
-  if (typeof slot === "string") return ["written", "unconfirmed"];
+  if (typeof slot === "string" || (now.status === "ok" && now.bytes.length === 0)) return ["written", "unconfirmed"];
   if (slot !== null && sameSlot(slot, item.after)) return ["written", null];
   const stop = kind === "undo" ? stopOf(now, item, kind) : null;
   if (stop === null) return ["not_applied", "overwritten"];

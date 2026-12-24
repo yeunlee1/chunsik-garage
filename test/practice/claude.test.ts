@@ -398,6 +398,16 @@ describe("계획의 Claude 사실", () => {
     expect((await facts()).config.fingerprint).not.toBe(first.config.fingerprint);
   });
 
+  it("글이 없는 사용자 설정은 Claude Code처럼 빈 설정으로 읽어 응시를 막지 않는다. 깨진 설정은 막는다", async () => {
+    const seen = async (text: string) => {
+      await put(join(home, ".claude", "settings.json"), text);
+      const now = await facts();
+      return [now.config.status, unsupportedReason(now, "win32", "claude-code") === "config_unparsable"];
+    };
+    for (const text of ["{}", "", " \n", "\uFEFF"]) expect(await seen(text), JSON.stringify(text)).toEqual(["ok", false]);
+    for (const text of ["{", "[]", "null"]) expect(await seen(text), text).toEqual(["unparsable", true]);
+  });
+
   it(".claude.json이 없으면 MCP 0개로 보고, 깨졌으면 해석 실패로 응시를 막으며 없음과 깨짐은 지문이 다르다", async () => {
     const missing = await facts();
     expect(missing.config).toMatchObject({ status: "ok", mcpServers: 0 });

@@ -632,6 +632,20 @@ describe("scanClaudeSetup", () => {
     expect(overridden.settings.defaultMode).toEqual({ user: "bypass", managed: "other" });
   });
 
+  it("글이 없는 설정 파일과 .mcp.json은 도구처럼 빈 설정으로 읽어 고칠 문제로 세지 않는다. 깨진 파일은 그대로 문제다", async () => {
+    const proj = join(root, "work", "proj");
+    const files = [join(proj, ".claude", "settings.json"), join(proj, ".claude", "settings.local.json"), join(proj, ".mcp.json"), join(input.homedir, ".claude", "settings.json")];
+    const seen = async (text: string) => {
+      for (const file of files) await put(file, text);
+      const scanned = await scanClaudeSetup(input);
+      const { settingsStatus, localSettingsStatus, mcpJsonStatus } = scanned.projects.find((item) => item.root === proj)!;
+      const broken = scanned.problems.filter((problem) => problem.kind === "unparsable" && files.includes(problem.path)).length;
+      return [settingsStatus, localSettingsStatus, mcpJsonStatus, scanned.settings.user, broken];
+    };
+    expect(await seen("")).toEqual(["ok", "ok", "ok", "ok", 0]);
+    expect(await seen(" \n")).toEqual(["ok", "ok", "ok", "ok", 0]);
+    expect(await seen("{")).toEqual(["unparsable", "unparsable", "unparsable", "unparsable", 4]);
+  });
   it("프로젝트 설정·로컬 설정·.mcp.json을 읽지 못하면 그 상태를 적는다. 깨진 것으로 세지 않는다", async () => {
     const proj = join(root, "work", "proj");
     for (const file of [join(proj, ".claude", "settings.json"), join(proj, ".claude", "settings.local.json"), join(proj, ".mcp.json")]) {

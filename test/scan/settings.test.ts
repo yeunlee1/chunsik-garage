@@ -23,6 +23,18 @@ describe("readLayer", () => {
     await put(join(root, "ok.json"), JSON.stringify({ model: "x" }));
     expect(await readLayer(join(root, "ok.json"))).toEqual({ parts: [{ path: join(root, "ok.json"), status: "ok" }], value: { model: "x" }, hookSources: [] });
   });
+  it("글이 없는 파일은 도구처럼 빈 설정으로 읽는다. 샌드박스가 끊기며 남긴 0바이트 파일이 이런 것이다", async () => {
+    const path = join(root, "settings.local.json");
+    for (const text of ["", " \n", "\uFEFF"]) {
+      await put(path, text);
+      expect(await readLayer(path)).toEqual({ parts: [{ path, status: "ok" }], value: {}, hookSources: [] });
+    }
+    await put(join(root, "managed-settings.json"), "");
+    await put(join(root, "managed-settings.d", "10.json"), JSON.stringify({ disableAllHooks: true }));
+    await put(join(root, "managed-settings.d", "20.json"), "\n");
+    const managed = await readManagedLayer(root);
+    expect([managed.parts.map((part) => part.status), { ...managed.value }]).toEqual([["ok", "ok", "ok"], { disableAllHooks: true }]);
+  });
 });
 
 describe("관리 정책", () => {

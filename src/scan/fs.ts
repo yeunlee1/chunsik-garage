@@ -22,10 +22,11 @@ export async function readText(path: string): Promise<TextRead> {
   }
 }
 
-/** JSON 파일을 읽는다. 맨 앞의 BOM은 떼고 푼다. */
-export async function readJson(path: string): Promise<JsonRead> {
+/** JSON 파일을 읽는다. 맨 앞의 BOM은 떼고 푼다. 글이 없는 파일은 풀리지 않는 파일이다. 도구가 빈 파일을 받는 설정이면 그때의 값을 blank로 준다 */
+export async function readJson(path: string, blank?: object): Promise<JsonRead> {
   const text = await readText(path);
   if (text.status !== "ok") return text;
+  if (blank !== undefined && text.text.trim() === "") return { status: "ok", value: blank };
   try {
     return { status: "ok", value: JSON.parse(text.text) };
   } catch {

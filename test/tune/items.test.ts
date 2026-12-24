@@ -211,7 +211,9 @@ describe("지금 자리와 다시 보는 까닭(6단계 2부)", () => {
     expect(slotOf(ok('{"x": 1}'), skillKey)).toEqual({ present: false });
     expect(slotOf({ status: "missing", folder: true }, skillKey)).toEqual({ present: false });
     expect(slotOf(ok('{"skillOverrides": []}'), skillKey)).toBeNull();
-    for (const text of ["{", "", "[]", '"x"', "null"]) expect(slotOf(ok(text), skillKey), text).toBe("unparsable");
+    for (const text of ["{", "[]", '"x"', "null"]) expect(slotOf(ok(text), skillKey), text).toBe("unparsable");
+    // 도구는 글이 없는 설정 파일을 빈 설정으로 읽는다
+    for (const text of ["", " \n", "\uFEFF"]) expect([slotOf(ok(text), skillKey), slotOf(ok(text), denyKey)], JSON.stringify(text)).toEqual([{ present: false }, { present: false }]);
     expect(slotOf(ok('\uFEFF{"skillOverrides": {"idle": "off"}}'), skillKey)).toEqual({ present: true, value: "off" });
     expect(slotOf(ok('{"deniedMcpServers": [{"serverName": "db"}]}'), denyKey)).toEqual({ present: true });
     expect(slotOf(ok('{"deniedMcpServers": [{"serverName": "db", "x": 1}]}'), denyKey)).toEqual({ present: false });

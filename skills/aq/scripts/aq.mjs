@@ -7421,9 +7421,10 @@ async function readText2(path) {
     return isMissing4(error) ? { status: "missing" } : { status: "unreadable" };
   }
 }
-async function readJson(path) {
+async function readJson(path, blank2) {
   const text = await readText2(path);
   if (text.status !== "ok") return text;
+  if (blank2 !== void 0 && text.text.trim() === "") return { status: "ok", value: blank2 };
   try {
     return { status: "ok", value: JSON.parse(text.text) };
   } catch {
@@ -10359,7 +10360,7 @@ function managedSettingsDir(platform) {
   return "/etc/claude-code";
 }
 async function readPart(path) {
-  const read = await readJson(path);
+  const read = await readJson(path, {});
   if (read.status !== "ok") return { part: { path, status: read.status }, value: null };
   if (!isObject5(read.value)) return { part: { path, status: "unparsable" }, value: null };
   return { part: { path, status: "ok" }, value: read.value };
@@ -10718,6 +10719,7 @@ function slotOf(read, key) {
   if (read.status === "unreadable") return "unreadable";
   if (read.status === "missing") return { present: false };
   const text = read.bytes.toString("utf8").replace(/^\uFEFF/, "");
+  if (text.trim() === "") return { present: false };
   if (key.kind === "toml-table-key") {
     const config = parseCodexConfig(text);
     if (config === null) return "unparsable";
@@ -10845,7 +10847,7 @@ function stopOf(now, item2, kind) {
 }
 function writtenOr(now, item2, kind) {
   const slot = slotOf(now, item2.key);
-  if (typeof slot === "string") return ["written", "unconfirmed"];
+  if (typeof slot === "string" || now.status === "ok" && now.bytes.length === 0) return ["written", "unconfirmed"];
   if (slot !== null && sameSlot(slot, item2.after)) return ["written", null];
   const stop = kind === "undo" ? stopOf(now, item2, kind) : null;
   if (stop === null) return ["not_applied", "overwritten"];
@@ -15221,7 +15223,7 @@ async function scanClaudeSetup(input) {
       addServer("local", entry, ref.normRoot, [context]);
     }
     const file = join30(ref.root, ".mcp.json");
-    const read2 = await readJson(file);
+    const read2 = await readJson(file, {});
     const entries = read2.status === "ok" ? mcpMapOf(read2.value) : null;
     const status = read2.status !== "ok" ? read2.status : entries === null ? "unparsable" : "ok";
     mcpJsonStatus.set(ref.normRoot, status);
@@ -18539,8 +18541,10 @@ async function readClaudeFacts(environment) {
   const hashParts = [];
   const doc = (() => {
     if (typeof bytes === "string") return null;
+    const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
+    if (text.trim() === "") return {};
     try {
-      return JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
+      return JSON.parse(text);
     } catch {
       return null;
     }

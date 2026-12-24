@@ -476,7 +476,8 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       addServer("local", entry, ref.normRoot, [context]);
     }
     const file = join(ref.root, ".mcp.json");
-    const read = await readJson(file);
+    // 도구는 글이 없는 .mcp.json도 서버가 없는 것으로 읽는다(2.1.356에서 확인)
+    const read = await readJson(file, {});
     const entries = read.status === "ok" ? mcpMapOf(read.value) : null;
     const status: FileStatus = read.status !== "ok" ? read.status : entries === null ? "unparsable" : "ok";
     mcpJsonStatus.set(ref.normRoot, status);

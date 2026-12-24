@@ -630,11 +630,20 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     const directLoaded = directServersIn(context, direct, unseen);
     return [context, { unseen, direct: directLoaded, plugins: pluginServersIn(context, directLoaded, pluginServers, unseen) }] as const;
   }));
+  /** 이 서버를 이름으로 막으면 대신 이어지는 플러그인 서버의 이름. 직접 적은 것이 막히면 같은 곳을 가리키는 플러그인의 것이 이어진다(Claude Code 2.1.356에서 확인, 짝 19차) */
+  const standInsOf = ({ name, scope, definition }: DirectServer): string[] => {
+    const endpoint = mcpEndpoint(definition);
+    if (scope !== "user" || endpoint === null || !pluginServers.some((server) => mcpEndpoint(server.definition)?.key === endpoint.key)) return [];
+    const others = direct.filter((server) => server.name !== name);
+    const names = [...loadedIn].flatMap(([context, { unseen, plugins }]) => [...pluginServersIn(context, directServersIn(context, others, unseen), pluginServers, unseen).may].filter((server) => !plugins.may.has(server)).map((server) => server.name));
+    return [...new Set(names)].sort();
+  };
   const mcpServers: Omit<McpFact, "installKey">[] = [
-    ...direct.map((server) => ({
+    ...direct.map((server) => ({ server, standIns: standInsOf(server) })).map(({ server, standIns }) => ({
       scope: server.scope,
       name: server.name,
       recordNames: server.recordNames,
+      ...(standIns.length > 0 ? { standIns } : {}),
       projectRoot: server.projectRoot,
       pluginId: null,
       definitionHash: server.definition === null ? null : definitionHash(input.salt, server.definition),

@@ -73,6 +73,16 @@ describe("저장하는 계획", () => {
     expect(JSON.stringify(outcome)).not.toContain("secret-value");
   });
 
+  it("막아도 플러그인에 든 같은 서버가 이어지면 항목의 영향 범위가 그것을 말한다(짝 19차)", async () => {
+    await put(settings, '{"enabledPlugins":{"pack@skills-dir":true}}');
+    await put(join(home, ".claude", "skills", "pack", ".claude-plugin", "plugin.json"), '{"name":"pack"}');
+    await put(join(home, ".claude", "skills", "pack", ".mcp.json"), JSON.stringify({ mcpServers: { db: { command: "db-server" } } }));
+    await checkup(NOW - 20 * DAY);
+    const { plan: planned, run } = await runTunePlan(options());
+    expect(planned.items.map(({ id, impact }) => [id, impact])).toEqual([["A3:claude-code:idle-db", { unit: "A3", sameName: { local: 0, project: 0, claudeAi: 0 }, standIns: ["plugin:pack:db"] }]]);
+    expect(run.text.items["A3:claude-code:idle-db"]!.impact).toContain("(plugin:pack:db)");
+  });
+
   it("첫 점검 전이면 관측 기록이 없어 항목이 없다. 그래도 계획은 저장한다", async () => {
     const outcome = await runTunePlan(options());
     expect(outcome.plan.items).toEqual([]);

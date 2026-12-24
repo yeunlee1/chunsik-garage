@@ -63,6 +63,9 @@ describe("영향 범위", () => {
   it("서버 막기는 같은 이름으로 함께 막히는 켜진 로컬·프로젝트 범위 서버와 claude.ai 연결을 센다. 플러그인 서버와 꺼 둔 것은 세지 않는다", () => {
     const servers = [mcpServer("db"), mcpServer("db", { scope: "local", projectRoot: "/a" }), mcpServer("db", { scope: "project", projectRoot: "/b" }), mcpServer("db", { scope: "project", projectRoot: "/c", enabled: false }), mcpServer("db", { scope: "plugin", pluginId: "p@m" }), mcpServer("db", { scope: "claude-ai", definitionHash: null }), mcpServer("other", { scope: "local", projectRoot: "/a" })].map((server) => ({ server }));
     expect(tuneItem(candidate("A3", "db"), context({ servers }), ok("{}\n")).impact).toEqual({ unit: "A3", sameName: { local: 1, project: 1, claudeAi: 1 } });
+    // 막으면 대신 이어지는 플러그인 서버가 있으면 그 이름을 함께 낸다(짝 19차)
+    const again = [mcpServer("db", { standIns: ["plugin:p:db"] }), mcpServer("other", { standIns: ["plugin:q:x"] })].map((server) => ({ server }));
+    expect(tuneItem(candidate("A3", "db"), context({ servers: again }), ok("{}\n")).impact).toEqual({ unit: "A3", sameName: { local: 0, project: 0, claudeAi: 0 }, standIns: ["plugin:p:db"] });
   });
 
   it("서버 끄기는 같은 이름을 다시 적은 신뢰한 프로젝트의 켜진 서버를 센다", () => {

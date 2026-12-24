@@ -11269,7 +11269,8 @@ function impactOf(candidate, context) {
         else if (server.scope === "project") sameName.project++;
         else if (server.scope === "claude-ai") sameName.claudeAi++;
       }
-      return { unit: "A3", sameName };
+      const standIns = [...new Set(context.servers.flatMap(({ server }) => server.name === target && server.enabled ? server.standIns ?? [] : []))].sort();
+      return { unit: "A3", sameName, ...standIns.length > 0 ? { standIns } : {} };
     }
     case "A4":
       return { unit: "A4", projects: context.servers.filter(({ server }) => server.name === target && server.enabled && server.scope === "project").length };
@@ -15669,11 +15670,19 @@ async function scanClaudeSetup(input) {
     const directLoaded = directServersIn(context, direct, unseen);
     return [context, { unseen, direct: directLoaded, plugins: pluginServersIn(context, directLoaded, pluginServers, unseen) }];
   }));
+  const standInsOf = ({ name, scope, definition }) => {
+    const endpoint = mcpEndpoint(definition);
+    if (scope !== "user" || endpoint === null || !pluginServers.some((server) => mcpEndpoint(server.definition)?.key === endpoint.key)) return [];
+    const others = direct.filter((server) => server.name !== name);
+    const names2 = [...loadedIn].flatMap(([context, { unseen, plugins: plugins2 }]) => [...pluginServersIn(context, directServersIn(context, others, unseen), pluginServers, unseen).may].filter((server) => !plugins2.may.has(server)).map((server) => server.name));
+    return [...new Set(names2)].sort();
+  };
   const mcpServers = [
-    ...direct.map((server) => ({
+    ...direct.map((server) => ({ server, standIns: standInsOf(server) })).map(({ server, standIns }) => ({
       scope: server.scope,
       name: server.name,
       recordNames: server.recordNames,
+      ...standIns.length > 0 ? { standIns } : {},
       projectRoot: server.projectRoot,
       pluginId: null,
       definitionHash: server.definition === null ? null : definitionHash(input.salt, server.definition),
@@ -23812,6 +23821,7 @@ var TUNE_COPY = {
       A4: "It applies to all of Codex. {projects} trusted {projects:project|projects} that {projects:redefines|redefine} this server {projects:is|are} turned off too unless {projects:it sets|they set} enabled."
     },
     noSkillOff: "Turning it off in your user settings turns nothing off.",
+    standIns: "A plugin also includes this same server, so once this is blocked, the plugin's one connects instead ({names}). To stop that too, add {count:that name|those names} to the same list.",
     undo: "After applying, you can undo this with aq tune undo.",
     blocked: {
       "on-elsewhere": "Another setting turns this on, so it stays on even when your user settings turn it off, and it is not changed automatically.",
@@ -23866,6 +23876,7 @@ var TUNE_COPY = {
       A4: "Codex \uC804\uCCB4\uC5D0 \uB4E3\uC2B5\uB2C8\uB2E4. \uC774 \uC11C\uBC84\uB97C \uB2E4\uC2DC \uC801\uC740 \uC2E0\uB8B0\uD55C \uD504\uB85C\uC81D\uD2B8 {projects}\uACF3\uB3C4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uAC00 enabled\uB97C \uC801\uC9C0 \uC54A\uC558\uC73C\uBA74 \uD568\uAED8 \uAEBC\uC9D1\uB2C8\uB2E4."
     },
     noSkillOff: "\uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0\uC11C \uAEBC\uB3C4 \uAEBC\uC9C0\uB294 \uACF3\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.",
+    standIns: "\uD50C\uB7EC\uADF8\uC778\uC5D0\uB3C4 \uAC19\uC740 \uC11C\uBC84\uAC00 \uB4E4\uC5B4 \uC788\uC5B4, \uB9C9\uC73C\uBA74 \uD50C\uB7EC\uADF8\uC778\uC758 \uC11C\uBC84({names})\uAC00 \uB300\uC2E0 \uC774\uC5B4\uC9D1\uB2C8\uB2E4. \uADF8\uAC83\uAE4C\uC9C0 \uB9C9\uC73C\uB824\uBA74 \uADF8 \uC774\uB984\uB3C4 \uAC19\uC740 \uBAA9\uB85D\uC5D0 \uB354\uD558\uC138\uC694.",
     undo: "\uC801\uC6A9\uD55C \uB4A4 aq tune undo\uB85C \uB418\uB3CC\uB9B4 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
     blocked: {
       "on-elsewhere": "\uB2E4\uB978 \uC124\uC815\uC774 \uCF1C\uACE0 \uC788\uC5B4\uC11C \uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0\uC11C \uAEBC\uB3C4 \uADF8\uB300\uB85C \uCF1C\uC838 \uC788\uC73C\uBBC0\uB85C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
@@ -23945,10 +23956,11 @@ function tuneItemText(item2, lang) {
   const current = item2.currentIs !== void 0 ? copy2.current[item2.currentIs] : "current" in item2 ? fill(copy2.current.value, { value: JSON.stringify(item2.current) }) : copy2.current.none;
   const key = keyText(item2.key);
   const already = "current" in item2 && item2.current === item2.next && (item2.unit === "A1" || item2.unit === "A2");
+  const standIns = (item2.impact.unit === "A3" ? item2.impact.standIns : void 0) ?? [];
   return {
     title: fill(copy2.title[item2.unit], { name: item2.target }),
     change: already ? fill(copy2.already[item2.unit], { file: item2.file, key }) : fill(copy2.change[item2.unit], { file: item2.file, key, current }),
-    impact: item2.unit === "A1" && item2.blocked === "on-elsewhere" ? copy2.noSkillOff : fill(copy2.impact[item2.unit], impactValues(item2)),
+    impact: item2.unit === "A1" && item2.blocked === "on-elsewhere" ? copy2.noSkillOff : [fill(copy2.impact[item2.unit], impactValues(item2)), ...standIns.length > 0 ? [fill(copy2.standIns, { names: standIns.join(", "), count: standIns.length })] : []].join(" "),
     blocked: item2.blocked === null ? null : blockedText(item2.blocked, item2.key, item2.tool, "apply", lang),
     undo: item2.blocked === null ? copy2.undo : null
   };

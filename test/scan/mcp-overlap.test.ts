@@ -124,6 +124,21 @@ describe("직접 적은 서버와 플러그인의 서버가 같은 곳을 가리
     expect(await onIn({ user: on("guide"), plugins, servers: { docs: http(`${DOCS}/v2`), tool: { command: "npx", args: ["tool"] } } })).toEqual({ ...guide, "user docs": ALL, "user tool": ALL });
   });
 
+  it("사용자 범위의 서버를 이름으로 막으면 대신 이어질 플러그인 서버를 함께 적는다. 막아도 이어질 것이 없으면 적지 않는다", async () => {
+    const standIns = async (setup: Setup) => Object.fromEntries((await scan(setup)).mcpServers.flatMap(({ scope, name, standIns: names }) => (names === undefined ? [] : [[`${scope} ${name}`, names]])));
+    const servers = { mine: http(DOCS), runner: { command: "npx", args: ["-y", "tool"] }, alone: { command: "other" } };
+    expect(await standIns({ user: on("guide"), plugins, servers })).toEqual({ "user mine": ["plugin:guide:docs"], "user runner": ["plugin:guide:tool"] });
+    // 앞선 플러그인의 것 하나만 대신한다
+    expect(await standIns({ user: on("copy", "guide"), plugins: { ...plugins, copy: { docs: http(DOCS) } }, servers: { mine: http(DOCS) } })).toEqual({ "user mine": ["plugin:copy:docs"] });
+    for (const [why, setup] of [
+      ["이름이 다른 직접 적은 서버가 같은 곳을 가리킨다", { user: on("guide"), servers: { mine: http(DOCS), again: http(DOCS) } }],
+      ["플러그인의 서버도 막아 두었다", { user: { ...on("guide"), deniedMcpServers: named("plugin:guide:docs") }, servers: { mine: http(DOCS) } }],
+      ["플러그인을 끄고 있다", { user: {}, servers: { mine: http(DOCS) } }],
+      ["이미 막은 서버라 플러그인의 것이 이어지고 있다", { user: { ...on("guide"), deniedMcpServers: named("mine") }, servers: { mine: http(DOCS) } }],
+      ["로컬 범위의 서버다", { user: on("guide"), localServers: { mine: http(DOCS) } }],
+    ] as const) expect([why, await standIns({ plugins, ...setup })]).toEqual([why, {}]);
+  });
+
   it("그 직접 적은 서버가 실리는 곳에서만이다", async () => {
     expect(await onIn({ user: on("guide"), plugins, localServers: { mine: http(DOCS) } })).toEqual({ ...guide, "local mine": "a", "plugin:guide:docs": "밖 b" });
     const mcpJson = { mine: http(DOCS) };

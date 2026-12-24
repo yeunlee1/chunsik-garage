@@ -21,7 +21,8 @@ export type TuneKey =
 export type TuneImpact =
   | { unit: "A1"; skills: { user: number; project: number; plugin: number } }
   | { unit: "A2"; skills: number }
-  | { unit: "A3"; sameName: { local: number; project: number; claudeAi: number } }
+  /** standIns는 막으면 대신 이어지는 플러그인 서버의 이름이다. 있을 때만 있다 */
+  | { unit: "A3"; sameName: { local: number; project: number; claudeAi: number }; standIns?: string[] }
   | { unit: "A4"; projects: number };
 
 /**
@@ -297,7 +298,8 @@ export function impactOf(candidate: Pick<Candidate, "unit" | "target">, context:
         else if (server.scope === "project") sameName.project++;
         else if (server.scope === "claude-ai") sameName.claudeAi++;
       }
-      return { unit: "A3", sameName };
+      const standIns = [...new Set(context.servers.flatMap(({ server }) => (server.name === target && server.enabled ? (server.standIns ?? []) : [])))].sort();
+      return { unit: "A3", sameName, ...(standIns.length > 0 ? { standIns } : {}) };
     }
     case "A4":
       return { unit: "A4", projects: context.servers.filter(({ server }) => server.name === target && server.enabled && server.scope === "project").length };

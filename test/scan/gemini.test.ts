@@ -1,9 +1,10 @@
 // 제미나이 셋팅 스캐너를 임시 홈 폴더로 시험한다. 사용자·시스템 층, 작업 폴더 신뢰, 승인·샌드박스·셸 자동 허용, 지침 이름, MCP 서버와 비밀값, 문제와 그 위치(설계 10, 「0.4.0에서 정한 것」)
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { geminiServerRecordName, importBoundary, scanGeminiSetup, type GeminiScanInput } from "../../src/scan/gemini.ts";
+import type { InstructionSet } from "../../src/scan/instructions.ts";
 import type { GeminiSetupFacts } from "../../src/scan/types.ts";
 import { linkDir, makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
@@ -277,11 +278,11 @@ describe("scanGeminiSetup", () => {
     await put(join(gemini, "NOTES.md"), "사용자 설정이 더한 전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다.\n");
     await put(join(gemini, "settings.json"), json({ context: { fileName: "NOTES.md" } }));
     facts = await scanGeminiSetup(input);
-    expect([names(facts.globalInstructions), names(projectOf(facts, proj).globalInstructions)]).toEqual([["GEMINI.md", "NOTES.md"], ["GEMINI.md"]]);
+    expect([names(facts.globalInstructions), names(projectOf(facts, proj).globalInstructions)]).toEqual([["NOTES.md", "GEMINI.md"], ["GEMINI.md"]]);
     // 파일의 수가 같아도 다른 파일이면 다른 묶음이다
     await put(join(gemini, "AGENTS.md"), "프로젝트가 더한 전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다.\n");
     facts = await scanGeminiSetup(input);
-    expect([names(facts.globalInstructions), names(projectOf(facts, proj).globalInstructions)]).toEqual([["GEMINI.md", "NOTES.md"], ["AGENTS.md", "GEMINI.md"]]);
+    expect([names(facts.globalInstructions), names(projectOf(facts, proj).globalInstructions)]).toEqual([["NOTES.md", "GEMINI.md"], ["AGENTS.md", "GEMINI.md"]]);
   });
 
   it("신뢰한 프로젝트의 설정이 정한 가져오기 경계는 전역 지침에도 쓰인다. 이름만 확실하고 경계를 모르면 전역 지침이 더 실릴 수 있다(짝 16차)", async () => {
@@ -345,6 +346,46 @@ describe("scanGeminiSetup", () => {
     expect(await seen()).toEqual(["known", null]);
   });
 
+  it("프로젝트가 프로젝트 밖의 전역 지침을 덮어썼는지 모르면 확실히 실리는 것만 낸다. 더 실릴 수 있는 것이 이미 읽은 글뿐이면 some이다. 작업 폴더를 모르는 세션을 위해 어느 폴더에서든 실리는 것도 낸다(짝 17차)", async () => {
+    const files = { user: join(gemini, "settings.json"), project: join(proj, ".gemini", "settings.json"), trust: join(gemini, "trustedFolders.json"), system: join(root, "system", "settings.json") };
+    const named = (fileName: string) => json({ context: { fileName } });
+    const shown = (set: InstructionSet | null) => set && [set.loading, ...set.files.map((file) => basename(file.path, ".md"))].join(" ");
+    /** 프로젝트 밖, 그 프로젝트, 어느 폴더에서든 */
+    const seen = async (locked?: string) => {
+      const open = locked === undefined ? null : await seal(locked);
+      const facts = await scanGeminiSetup(input);
+      await open?.();
+      return [facts.globalInstructions, projectOf(facts, proj).globalInstructions, facts.globalsAnywhere].map(shown);
+    };
+    for (const name of ["GEMINI", "ON"]) await put(join(gemini, `${name}.md`), `${name}의 전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다.\n`);
+    await put(files.user, named("ON.md"));
+    await put(files.project, named("OFF.md"));
+    await put(files.trust, json({ [proj]: "TRUST_FOLDER" }));
+    expect(await seen()).toEqual(["known ON GEMINI", "known GEMINI", "some GEMINI"]);
+    for (const file of [files.project, files.trust]) expect([file, ...(await seen(file))]).toEqual([file, "known ON GEMINI", "some GEMINI", "some GEMINI"]);
+    // 프로젝트 밖의 이름을 몰라도 프로젝트 설정이 정한 이름은 확실하다
+    expect(await seen(files.user)).toEqual(["more GEMINI", "known GEMINI", "more GEMINI"]);
+
+    // 전역 지침 폴더에 프로젝트 밖에서 싣지 않는 글이 있으면 그것이 실릴 수도 있다
+    await put(join(gemini, "OFF.md"), "OFF의 전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다.\n");
+    expect(await seen()).toEqual(["known ON GEMINI", "known OFF GEMINI", "more GEMINI"]);
+    for (const file of [files.project, files.trust]) expect([file, ...(await seen(file))]).toEqual([file, "known ON GEMINI", "more GEMINI", "more GEMINI"]);
+    await rm(join(gemini, "OFF.md"));
+
+    // 이름을 정하지 않은 프로젝트에서는 신뢰를 몰라도 프로젝트 밖과 같다
+    await put(files.project, json({}));
+    expect([await seen(), await seen(files.trust)]).toEqual([["known ON GEMINI", null, "some GEMINI"], ["known ON GEMINI", null, "some GEMINI"]]);
+    expect(await seen(files.project)).toEqual(["known ON GEMINI", "some GEMINI", "some GEMINI"]);
+
+    // 시스템 설정이 정한 이름은 프로젝트가 덮지 못하고, 기본 이름은 늘 실린다
+    await put(files.system, named("ON.md"));
+    expect(await seen(files.project)).toEqual(["known ON GEMINI", null, null]);
+    await rm(files.system);
+    await rm(files.user);
+    await rm(join(gemini, "ON.md"));
+    expect(await seen(files.project)).toEqual(["known GEMINI", null, null]);
+  });
+
   it("지침을 정하지 않는 프로젝트 설정은 전역 지침을 바꾸지 않아, 다른 설정을 읽지 못해도 프로젝트 밖과 같다. 이름이 확실하면 경계를 몰라도 그 이름의 전역 지침은 실린다(짝 16차)", async () => {
     for (const name of ["GEMINI.md", "AGENTS.md"]) await put(join(gemini, name), `${name}의 전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다. @../shared.md\n`);
     await put(join(root, "home", "shared.md"), "전역 지침의 폴더 밖에 둔 글\n");
@@ -374,7 +415,7 @@ describe("scanGeminiSetup", () => {
     // 홈 폴더가 깃 저장소면 경계가 홈이라 홈 안의 파일을 가져온다. ~는 풀지 않는다
     await put(join(home, ".git", "HEAD"), "ref: refs/heads/main\n");
     facts = await scanGeminiSetup(input);
-    expect(facts.globalInstructions.files.map((file) => file.path.replace(/\\/g, "/").split("/").pop())).toEqual(["GEMINI.md", "inside.md", "outside.md"]);
+    expect(facts.globalInstructions.files.map((file) => file.path.replace(/\\/g, "/").split("/").pop())).toEqual(["GEMINI.md", "outside.md", "inside.md"]);
   });
 
   it("가져오기 경로는 제미나이처럼 빈칸에서 끝난다. 역빗금으로 빈칸을 잇지 않고, .·/·영문자로 시작해야 한다(짝 검토 3차 필수 5)", async () => {

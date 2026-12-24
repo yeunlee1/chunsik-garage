@@ -41,7 +41,7 @@ describe("readCodexGlobalInstructions", () => {
   });
 
   it("둘 다 없거나 비었으면 전역 지침이 없다", async () => {
-    expect((await readCodexGlobalInstructions(home, [])).set).toEqual({ files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [], loading: "known" });
+    expect((await readCodexGlobalInstructions(home, [])).set).toEqual({ files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [], settled: 0, loading: "known" });
     await put(join(home, "AGENTS.md"), "\n");
     expect((await readCodexGlobalInstructions(home, [])).set.files).toEqual([]);
   });

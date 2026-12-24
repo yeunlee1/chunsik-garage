@@ -7,7 +7,7 @@ import { entryInfo, readJson } from "./fs.ts";
 import { hookFingerprint } from "../adapters/common/hook-fingerprint.ts";
 import { hookCommandStrings, hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";
 import { mcpInstallKey, skillInstallKey } from "./identity.ts";
-import { emptyInstructionSet, readGlobalInstructions, readProjectInstructions } from "./instructions.ts";
+import { emptyInstructionSet, readGlobalInstructions, readProjectInstructions, type InstructionSet } from "./instructions.ts";
 import { definitionHash, mcpAllowed, mcpConnects, mcpContext, mcpToolsDenied, projectServerApproved, type McpContext } from "./mcp.ts";
 import { envSecretKeys, secretSpots, sortSecrets } from "./secrets.ts";
 import { mcpRecordNames, mcpToolForm, skillRecordNames } from "./names.ts";
@@ -224,8 +224,26 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   }
   const everyContext = [global, ...contexts.values()];
 
-  // 전역 지침과 프로젝트가 나온 횟수
-  const globalRead = await readGlobalInstructions(home, active, { homedir: input.homedir });
+  // 전역 지침과 프로젝트가 나온 횟수. 싣지 않을 지침의 무늬(claudeMdExcludes)는 층마다의 것을 합쳐 듣는다(공식 문서 memory 「Exclude specific CLAUDE.md files」, 짝 17차).
+  // 관리 정책은 권한이 없어 열지 못하면 도구가 그것 없이 돌므로 뺀 것이 없다. 다른 까닭으로 열지 못하거나 풀리지 않으면 도구가 시작하지 않으므로(공식 문서 managed-settings 「Find entries Claude Code dropped」),
+  // 지난 기록은 그 정책이 온전할 때의 것이고 무엇을 뺐는지 모른다
+  const excludesOf = (...views: SettingsView[]): string[] => views.flatMap((view) => view.claudeMdExcludes);
+  const outerExcludes = excludesOf(userView, managedView);
+  const globalRead = await readGlobalInstructions(home, active, { homedir: input.homedir, excludes: outerExcludes });
+  const hasText = (set: InstructionSet): boolean => set.files.some((file) => file.hasContent);
+  /** 설정을 열지 못해 무엇을 뺐는지 모르면 실리는지 모르는 묶음으로 둔다. 글이 없는 지침은 뺐든 아니든 없는 것이 확실하다 */
+  const maybeExcluded = (set: InstructionSet, unread: boolean): InstructionSet => (unread && hasText(set) ? { ...set, loading: "unknown" } : set);
+  const outerUnread = layerStatus(userLayer) === "unreadable" || managedLayer.parts.some((part) => part.status !== "ok" && !part.denied);
+  /** 프로젝트 하나에서 실리는 지침(ProjectFact의 두 칸). inner는 프로젝트 설정·로컬 설정의 무늬, innerUnread는 그 설정 가운데 열지 못한 것이 있는지다 */
+  const guidesIn = async (root: string, inner: readonly string[], innerUnread: boolean): Promise<Pick<ProjectFact, "instructions" | "globalInstructions">> => {
+    const options = { homedir: input.homedir, excludes: [...outerExcludes, ...inner] };
+    const own = inner.length === 0 ? globalRead.set : (await readGlobalInstructions(home, [], options)).set;
+    const instructions = maybeExcluded(await readProjectInstructions(root, own, options), outerUnread || innerUnread);
+    if (innerUnread && hasText(own)) return { instructions, globalInstructions: { ...emptyInstructionSet(), loading: "some" } };
+    // 무늬는 빼기만 하므로 수가 같으면 프로젝트 밖과 같은 묶음이다
+    const filesOf = (set: InstructionSet): number => set.files.length + set.unreadable.length;
+    return { instructions, globalInstructions: filesOf(own) === filesOf(globalRead.set) ? null : maybeExcluded(own, outerUnread) };
+  };
 
   // 사용자·프로젝트 스킬 폴더를 먼저 훑는다. 그 안에 둔 플러그인(@skills-dir)의 훅 명령까지 모은 뒤에 스킬마다 훅을 견주기 위해서다
   const userSkillScan = await scanSkillRoot(join(home, "skills"), { pluginDirs: true });
@@ -525,7 +543,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       mcpJsonStatus: mcpJsonStatus.get(ref.normRoot) ?? null,
       hasSettings,
       hasLocalSettings,
-      instructions: layers === undefined ? emptyInstructionSet() : await readProjectInstructions(ref.root, globalRead.set, { homedir: input.homedir }),
+      ...(layers === undefined ? { instructions: emptyInstructionSet(), globalInstructions: null } : await guidesIn(ref.root, excludesOf(projectView, localView), [settingsStatus, localSettingsStatus].includes("unreadable"))),
       bypassInProject: projectView.bypass,
       bypassInLocal: localView.bypass,
       permissionConflicts: layers === undefined ? 0 : conflictPairs(userView, settingsStatus === "ok" ? projectView : null, localSettingsStatus === "ok" ? localView : null),
@@ -570,7 +588,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     tool: "claude-code",
     home,
     claudeJson: claudeJson.status,
-    globalInstructions: globalRead.set,
+    globalInstructions: maybeExcluded(globalRead.set, outerUnread),
     globalMentions: globalRead.mentions,
     settings: {
       user: layerStatus(userLayer),

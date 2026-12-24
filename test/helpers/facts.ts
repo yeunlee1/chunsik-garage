@@ -25,7 +25,10 @@ export function instructionText(path: string, text: string): InstructionFile {
 /** 공백을 빼고 133바이트인 지침 한 줄. 한 번으로는 기준(200바이트)에 못 미치고 되풀이하면 넘는다 */
 export const SHORT_GUIDE = "수정한 뒤에는 관련 단위 테스트와 통합 테스트를 모두 실행하고 변경한 파일과 검증 결과를 함께 보고하세요.";
 
-/** 지침 묶음. bytes를 적지 않으면 파일 크기의 합이다 */
+/** 공백을 빼고 204바이트인 지침. 되풀이한 낱말이 있어 서로 다른 낱말만 세면 174바이트다 */
+export const NEAR_GUIDE = "주문 변경 전에는 테스트 코드를 먼저 작성합니다. 환불 전에는 결제 내역을 먼저 확인합니다. 작업 후에는 변경 파일과 테스트 결과를 간단히 보고하고 문서도 고칩니다.";
+
+/** 지침 묶음. bytes를 적지 않으면 파일 크기의 합이다. 읽지 못한 것이 있는데 settled를 적지 않으면 그것이 모든 파일의 앞에 온다 */
 export function instructions(input: Partial<InstructionSet> = {}): InstructionSet {
   const files = input.files ?? [];
   return { ...emptyInstructionSet(), bytes: files.reduce((sum, file) => sum + file.bytes, 0), ...input };
@@ -48,6 +51,7 @@ export function project(root: string, input: Partial<ProjectFact> = {}): Project
     hasSettings: false,
     hasLocalSettings: false,
     instructions: emptyInstructionSet(),
+    globalInstructions: null,
     bypassInProject: false,
     bypassInLocal: false,
     permissionConflicts: 0,
@@ -218,6 +222,7 @@ export function geminiFacts(input: Partial<GeminiSetupFacts> = {}): GeminiSetupF
     mcpEnablement: "missing",
     skillsOff: { all: false, names: [] },
     globalInstructions: emptyInstructionSet(),
+    globalsAnywhere: null,
     globalMentions: {},
     safety: { approvalMode: "default", sandbox: false, shellAutoApproved: false },
     skills: [],

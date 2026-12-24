@@ -1,11 +1,13 @@
 // 셋팅 스캐너를 임시 홈 폴더로 처음부터 끝까지 시험한다. 설정 층 합치기, 스킬·플러그인·MCP 서버의 켜짐, 훅의 겉모양, 프로젝트와 파일의 읽기 상태, 문제와 그 주인, 그리고 값과 글이 결과에 남지 않는지(설계 10, 11.3, 19.1, 21.1)
 import { mkdir, readFile, realpath, rm } from "node:fs/promises";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { join, relative } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import { scanClaudeSetup, type ScanInput } from "../../src/scan/claude.ts";
+import * as fsModule from "../../src/scan/fs.ts";
 import { installKeysOf, mcpInstallKey, skillInstallKey } from "../../src/scan/identity.ts";
+import type { InstructionSet } from "../../src/scan/instructions.ts";
 import type { ClaudeSetupFacts } from "../../src/scan/types.ts";
 import { EVERYWHERE, hookOwner, onlyAt } from "../helpers/facts.ts";
 import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
@@ -346,7 +348,7 @@ describe("scanClaudeSetup", () => {
     await put(join(input.homedir, ".claude", "CLAUDE.md"), `${"Keep the tests green before you say the work is done.\n".repeat(5)}@~/.agents/common.md\n`);
     await put(join(input.homedir, ".agents", "common.md"), "Shared working rules for every project.\n");
     const scanned = await scanClaudeSetup({ ...input, env: { CLAUDE_CONFIG_DIR: config } });
-    expect(scanned.globalInstructions.files.map((f) => f.path)).toEqual([join(input.homedir, ".agents", "common.md"), join(input.homedir, ".claude", "CLAUDE.md"), join(config, "CLAUDE.md")]);
+    expect(scanned.globalInstructions.files.map((f) => f.path)).toEqual([join(config, "CLAUDE.md"), join(input.homedir, ".claude", "CLAUDE.md"), join(input.homedir, ".agents", "common.md")]);
     expect(scanned.globalInstructions.bytes).toBeGreaterThanOrEqual(200);
   });
 
@@ -748,6 +750,61 @@ describe("scanClaudeSetup", () => {
     expect(await seen(" \n")).toEqual(["ok", "ok", "ok", "ok", 0]);
     expect(await seen("{")).toEqual(["unparsable", "unparsable", "unparsable", "unparsable", 4]);
   });
+  describe("설정이 뺀 지침(claudeMdExcludes, 짝 17차)", () => {
+    const layers = () => {
+      const proj = join(root, "work", "proj");
+      return { user: join(input.homedir, ".claude", "settings.json"), project: join(proj, ".claude", "settings.json"), local: join(proj, ".claude", "settings.local.json"), managed: join(root, "managed", "managed-settings.json") };
+    };
+    type Layer = keyof ReturnType<typeof layers>;
+    const BROKEN = Symbol("풀리지 않는 설정");
+    /** 층마다 무늬를 두고(locked인 층은 열지 못하게 하고) 훑어, 프로젝트 밖과 proj에서 실리는 전역 지침, proj의 지침을 낸다 */
+    const scanWith = async (excludes: Partial<Record<Layer, unknown>>, locked: Layer[] = []) => {
+      for (const [layer, path] of Object.entries(layers()) as [Layer, string][]) {
+        await rm(path, { recursive: true, force: true });
+        await (locked.includes(layer) ? mkdir(path, { recursive: true }) : put(path, excludes[layer] === BROKEN ? "{" : json({ claudeMdExcludes: excludes[layer] ?? [] })));
+      }
+      const scanned = await scanClaudeSetup(input);
+      const project = scanned.projects.find((item) => item.root === join(root, "work", "proj"))!;
+      const shown = (set: InstructionSet | null) => (set === null ? null : [set.loading, ...set.files.map((file) => relative(root, file.path).replace(/\\/g, "/"))]);
+      return [scanned.globalInstructions, project.globalInstructions, project.instructions].map(shown);
+    };
+    const [main, rule, own, agents] = ["home/.claude/CLAUDE.md", "home/.claude/rules/style.md", "work/proj/CLAUDE.md", "work/proj/AGENTS.md"];
+    beforeEach(async () => put(join(root, "work", "proj", "AGENTS.md"), "어느 도구나 읽는 이 저장소의 규칙이다.\n"));
+
+    it("네 층의 무늬를 합쳐 지침을 뺀다. 프로젝트의 설정이 전역 지침까지 빼면 그 프로젝트에서만 실리지 않는다", async () => {
+      expect(await scanWith({})).toEqual([["known", main, rule], null, ["known", own]]);
+      expect(await scanWith({ user: ["**/proj/CLAUDE.md"] })).toEqual([["known", main, rule], null, ["known", agents]]);
+      expect(await scanWith({ managed: ["**/proj/*.md"] })).toEqual([["known", main, rule], null, ["known"]]);
+      expect(await scanWith({ user: ["**/rules/**"], local: ["**/.claude/CLAUDE.md"] })).toEqual([["known", main], ["known"], ["known", own]]);
+      expect(await scanWith({ project: ["**/CLAUDE.md"], local: ["**/none.md"] })).toEqual([["known", main, rule], ["known", rule], ["known", agents]]);
+      expect(await scanWith({ local: ["**/proj/CLAUDE.md"] })).toEqual([["known", main, rule], null, ["known", agents]]);
+      // 틀린 값이 든 설정은 도구도 듣지 않는다
+      expect(await scanWith({ user: "**/CLAUDE.md", local: ["**/CLAUDE.md", 1] })).toEqual([["known", main, rule], null, ["known", own]]);
+      expect(await scanWith({ user: BROKEN, project: BROKEN, local: BROKEN })).toEqual([["known", main, rule], null, ["known", own]]);
+    });
+
+    it("설정을 열지 못하면 무엇을 뺐는지 몰라, 내용이 있는 지침이 실리는지 모른다. 없는 지침은 없는 것이 확실하다", async () => {
+      expect(await scanWith({}, ["user"])).toEqual([["unknown", main, rule], null, ["unknown", own]]);
+      for (const locked of ["project", "local"] as const) expect(await scanWith({}, [locked])).toEqual([["known", main, rule], ["some"], ["unknown", own]]);
+      // 열어 본 층이 이미 다 뺐으면 확실하다
+      expect(await scanWith({ project: ["**/*.md"] }, ["local"])).toEqual([["known", main, rule], ["known"], ["known"]]);
+      expect(await scanWith({ local: ["**/CLAUDE.md"] }, ["user"])).toEqual([["unknown", main, rule], ["unknown", rule], ["unknown", agents]]);
+      // 관리 정책을 열지 못하거나 풀지 못하면 도구가 시작하지 않는다. 지난 기록은 그것이 온전할 때의 것이라 무엇을 뺐는지 모른다. 권한이 없을 때만 도구가 그것 없이 돈다(공식 문서 managed-settings)
+      expect(await scanWith({}, ["managed"])).toEqual([["unknown", main, rule], null, ["unknown", own]]);
+      expect(await scanWith({ managed: BROKEN })).toEqual([["unknown", main, rule], null, ["unknown", own]]);
+      const dropIn = join(root, "managed", "managed-settings.d", "10-guide.json");
+      await put(dropIn, "{");
+      expect(await scanWith({})).toEqual([["unknown", main, rule], null, ["unknown", own]]);
+      await rm(dropIn);
+      const original = fsModule.readJson;
+      vi.spyOn(fsModule, "readJson").mockImplementation(async (path) => (path === layers().managed ? { status: "unreadable", denied: true } : original(path)));
+      expect(await scanWith({ managed: ["**/CLAUDE.md"] })).toEqual([["known", main, rule], null, ["known", own]]);
+      vi.restoreAllMocks();
+      for (const path of [main, rule, own, agents]) await rm(join(root, path!));
+      expect(await scanWith({}, ["user", "local"])).toEqual([["known"], null, ["known"]]);
+    });
+  });
+
   it("프로젝트 설정·로컬 설정·.mcp.json을 읽지 못하면 그 상태를 적는다. 깨진 것으로 세지 않는다", async () => {
     const proj = join(root, "work", "proj");
     for (const file of [join(proj, ".claude", "settings.json"), join(proj, ".claude", "settings.local.json"), join(proj, ".mcp.json")]) {

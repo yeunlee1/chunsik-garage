@@ -15,8 +15,9 @@ import { skillReadKeyText } from "../../src/adapters/codex/parser.ts";
 import { stageConditionText } from "../../src/core/copy/next-grade.ts";
 import { globalInstructionPresence } from "../../src/core/metrics/setup.ts";
 import { toolTotals } from "../../src/core/totals.ts";
+import type { InstructionSet } from "../../src/scan/instructions.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts, GeminiSetupFacts } from "../../src/scan/types.ts";
-import { codexFacts, codexPlugin, codexProject, EVERYWHERE, facts, geminiFacts, geminiProject, hookOwner, instructionFile, instructions, instructionText, mcpServer, onlyAt, plugin, project, SHORT_GUIDE, skill } from "../helpers/facts.ts";
+import { codexFacts, codexPlugin, codexProject, EVERYWHERE, facts, geminiFacts, geminiProject, hookOwner, instructionFile, instructions, instructionText, mcpServer, NEAR_GUIDE, onlyAt, plugin, project, SHORT_GUIDE, skill } from "../helpers/facts.ts";
 import { SELF } from "../helpers/ladder.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
@@ -315,10 +316,21 @@ describe("지침 사실", () => {
     // 전역 91바이트를 옮겨 적고 전용 글 112바이트를 더한 파일은 읽으면 어느 쪽도 지침이 아니다. 못 읽었다고 지침이 있다고 하지 않는다(짝 15차)
     expect([199, 200, 203, 399].map((bytes) => factsOf(unread, [guide("/work/a/CLAUDE.md", bytes)]).any)).toEqual(["unknown", "unknown", "unknown", "unknown"]);
     expect(factsOf(instructions(), [guide("/work/a/CLAUDE.md", 200)])).toEqual({ global: "absent", project: "present", any: "present" });
-    // 전역 지침을 못 읽은 도구가 둘이면 글이 셋으로 나뉠 수 있다
+    // 함께 실리는 것은 그 도구의 전역 지침뿐이다. 다른 도구의 것을 못 읽었다고 더 많은 글을 바라지 않는다(짝 17차)
     const codex = { ...claude({ globalInstructions: instructions({ unreadable: ["/home/u/.codex/AGENTS.md"] }) }).setup, tool: "codex" } as unknown as ToolSetup;
-    expect([599, 600].map((bytes) => factsOf(unread, [guide("/work/a/CLAUDE.md", bytes)], [codex]).any)).toEqual(["unknown", "present"]);
+    expect([399, 400].map((bytes) => factsOf(unread, [guide("/work/a/CLAUDE.md", bytes)], [codex]).any)).toEqual(["unknown", "present"]);
+    expect([199, 200].map((bytes) => factsOf(instructions(), [guide("/work/a/CLAUDE.md", bytes)], [codex]))).toEqual([
+      { global: "unknown", project: "absent", any: "unknown" },
+      { global: "unknown", project: "unknown", any: "present" },
+    ]);
     expect(factsOf(instructions(), [guide("/work/a/CLAUDE.md", 400)], [codex]).any).toBe("present");
+    // 읽은 전역 지침에도 나오는 낱말은 이어진 글이 같을 때만 옮겨 적은 것이다. 다 읽은 프로젝트의 낱말은 모두 센다
+    const known = Array.from({ length: 20 }, (_, i) => `known-${i + 10}`);
+    const fresh = Array.from({ length: 40 }, (_, i) => `fresh-${i + 10}`);
+    const partly = instructions({ files: [instructionText("/home/u/.claude/CLAUDE.md", known.join(" "))], unreadable: ["/home/u/.claude/rules/a.md"] });
+    const mixed = instructionText("/work/a/CLAUDE.md", [...known.flatMap((word, i) => [word, fresh[i]!]), ...fresh.slice(20)].join(" "));
+    expect(mixed.contentBytes).toBe(480);
+    expect(factsOf(partly, [mixed])).toEqual({ global: "unknown", project: "unknown", any: "present" });
   });
   it("읽지 못한 지침이 있으면 한 파일 안에 되풀이한 글은 한 번만 센다. 짧은 전역 지침을 되풀이해 옮겨 적은 글이면 어느 쪽도 지침이 아니다(짝 16차)", () => {
     const at = (globalInstructions: ReturnType<typeof instructions>, projectInstructions: ReturnType<typeof instructions>) => {
@@ -336,17 +348,28 @@ describe("지침 사실", () => {
     expect(at(instructions(), inProject)).toEqual({ global: "absent", project: "present", any: "present" });
     // 프로젝트의 지침 가운데 읽지 못한 것이 있을 때도 같다
     expect(at(instructions(), instructions({ files: [copied], unreadable: ["/work/a/.claude/CLAUDE.md"] }))).toEqual({ global: "absent", project: "unknown", any: "unknown" });
+    // 읽지 못한 것보다 앞선 파일의 글은 그것을 옮겨 적은 것이 아니다(짝 17차)
+    const rule = { unreadable: ["/work/a/.claude/rules/ui.md"], settled: 1 };
+    expect(at(instructions(), instructions({ files: [copied], ...rule }))).toEqual({ global: "absent", project: "present", any: "present" });
+    expect(at(instructions({ files: [copied], ...rule }), instructions())).toEqual({ global: "present", project: "absent", any: "present" });
+    // 전역 지침을 읽지 못했으면 앞선 파일의 글도 그것을 옮겨 적은 것일 수 있다
+    expect(at(locked, instructions({ files: [copied], ...rule }))).toEqual({ global: "unknown", project: "unknown", any: "unknown" });
   });
   it("제미나이에서 프로젝트 설정이 더한 이름의 전역 지침은 그 프로젝트에서 일했을 때 지침이 있는 것이다. 전역 지침이 있다는 것은 일한 프로젝트마다 실릴 때만이다(짝 16차)", () => {
     const own = instructions({ files: [instructionFile("/home/u/.gemini/AGENTS.md", { bytes: 300, contentBytes: 300 })] });
-    const seen = (inside: (ReturnType<typeof instructions> | null)[], worked = inside.map((_, index) => `/work/${index}`)) => {
-      const tool = gemini({ projects: inside.map((globalInstructions, index) => geminiProject(`/work/${index}`, { globalInstructions })) }, worked.map((cwd) => ({ cwd, days: { "2026-11-10": { responses: 1 } } }))).setup;
+    const seen = (inside: (ReturnType<typeof instructions> | null)[], worked = inside.map((_, index) => `/work/${index}`), globalInstructions = instructions()) => {
+      const tool = gemini({ globalInstructions, projects: inside.map((set, index) => geminiProject(`/work/${index}`, { globalInstructions: set })) }, worked.map((cwd) => ({ cwd, days: { "2026-11-10": { responses: 1 } } }))).setup;
       return instructionFacts([tool], usageOf([tool], worked));
     };
     expect(seen([own])).toEqual({ global: "present", project: "absent", any: "present" });
     expect(seen([own, null])).toEqual({ global: "absent", project: "absent", any: "present" });
     expect(seen([own, null], ["/work/1"])).toEqual({ global: "absent", project: "absent", any: "absent" });
     expect(seen([instructions({ loading: "more" }), null])).toEqual({ global: "absent", project: "absent", any: "unknown" });
+    // 프로젝트가 다른 이름을 정해 프로젝트 밖의 전역 지침이 실리지 않으면 지침이 없는 것이다. 그런지 모르면 모름이고, 그것이 모자라면 실리든 말든 없다(짝 17차)
+    expect(seen([instructions()], undefined, own)).toEqual({ global: "absent", project: "absent", any: "absent" });
+    expect(seen([instructions(), null], undefined, own)).toEqual({ global: "present", project: "absent", any: "present" });
+    expect(seen([instructions({ loading: "some" })], undefined, own)).toEqual({ global: "unknown", project: "absent", any: "unknown" });
+    expect(seen([instructions({ loading: "some" })])).toEqual({ global: "absent", project: "absent", any: "absent" });
     // 그 프로젝트에서 실리는 전역 지침을 다 읽지 못하면, 프로젝트의 글이 그것을 옮겨 적은 것인지 모른다
     const written = (globalInstructions: ReturnType<typeof instructions> | null) => {
       const tool = gemini({ projects: [geminiProject("/work/a", { globalInstructions, instructions: instructions({ files: [instructionFile("/work/a/GEMINI.md", { bytes: 300, contentBytes: 300 })] }) })] }, [{ cwd: "/work/a", days: { "2026-11-10": { responses: 1 } } }]).setup;
@@ -354,6 +377,47 @@ describe("지침 사실", () => {
     };
     expect(written(null)).toEqual({ global: "absent", project: "present", any: "present" });
     expect(written(instructions({ loading: "more" }))).toEqual({ global: "unknown", project: "unknown", any: "unknown" });
+    expect(written(instructions({ loading: "some" }))).toEqual({ global: "absent", project: "present", any: "present" });
+  });
+  it("Claude Code의 프로젝트 설정이 전역 지침을 뺐으면 거기서 일한 것은 지침이 있는 것이 아니다. 뺐는지 모르면 모름이다(짝 17차)", () => {
+    const outside = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 300, contentBytes: 300 })] });
+    const seen = (inside: (ReturnType<typeof instructions> | null)[], globalInstructions = outside) => {
+      const roots = inside.map((_, index) => `/work/${index}`);
+      const tool = claude({ globalInstructions, projects: inside.map((set, index) => project(roots[index]!, { globalInstructions: set })) }, roots.map((cwd) => ({ cwd, days: { "2026-11-10": { responses: 1 } } }))).setup;
+      return instructionFacts([tool], usageOf([tool], roots));
+    };
+    expect(seen([null])).toEqual({ global: "present", project: "absent", any: "present" });
+    expect(seen([instructions()])).toEqual({ global: "absent", project: "absent", any: "absent" });
+    expect(seen([instructions(), null])).toEqual({ global: "present", project: "absent", any: "present" });
+    expect(seen([instructions({ loading: "some" })])).toEqual({ global: "unknown", project: "absent", any: "unknown" });
+    expect(seen([null], { ...outside, loading: "unknown" })).toEqual({ global: "unknown", project: "absent", any: "unknown" });
+  });
+  it("일한 곳의 지침은 거기서 함께 실리는 전역 지침과만 견준다. 뺀 전역 지침이나 다른 도구의 짧은 전역 지침을 옮겨 적은 글은 전용 글은 아니어도 거기서 실리는 지침이다(짝 17차)", () => {
+    const work = [{ cwd: "/work/a", days: { "2026-11-10": { responses: 1 } } }];
+    const main = instructions({ files: [instructionText("/home/u/.claude/CLAUDE.md", NEAR_GUIDE)] });
+    const copy = instructions({ files: [instructionText("/work/a/CLAUDE.md", NEAR_GUIDE)] });
+    const at = (outside: InstructionSet, inside: InstructionSet | null, guides = copy, others: ToolSetup[] = []) => {
+      const tool = claude({ globalInstructions: outside, projects: [project("/work/a", { globalInstructions: inside, instructions: guides })] }, work).setup;
+      return instructionFacts([tool, ...others], usageOf([tool, ...others], ["/work/a"]));
+    };
+    const locked = instructions({ unreadable: [main.files[0]!.path] });
+    expect(at(main, instructions())).toEqual({ global: "absent", project: "absent", any: "present" });
+    expect(at(locked, instructions())).toEqual({ global: "absent", project: "unknown", any: "present" });
+    // 함께 실리면 옮겨 적은 글이고, 그것을 읽지 못하면 모른다
+    expect(at(locked, null)).toEqual({ global: "unknown", project: "unknown", any: "unknown" });
+    // 어느 것이 실리는지만 모르면 프로젝트 밖의 것이 함께 실릴 수 있어 그것까지 뺀 글만 확실하다
+    const short = instructions({ files: [instructionText("/home/u/.gemini/ON.md", SHORT_GUIDE)] });
+    const more = (extra: string) => instructions({ loading: "more", files: [instructionText("/work/a/GEMINI.md", `${SHORT_GUIDE}\n${extra}`)] });
+    const fresh = (count: number) => Array.from({ length: count }, (_, i) => `fresh-${i + 10}`).join(" ");
+    expect([10, 24, 25].map((count) => at(short, instructions({ loading: "some" }), more(fresh(count))).any)).toEqual(["unknown", "unknown", "present"]);
+    // 다른 도구의 전역 지침은 여기에 실리지 않는다
+    const codex = { ...claude({ globalInstructions: instructions({ files: [instructionText("/home/u/.codex/AGENTS.md", SHORT_GUIDE)] }) }).setup, tool: "codex" } as unknown as ToolSetup;
+    const mostly = instructions({ files: [instructionText("/work/a/CLAUDE.md", `${SHORT_GUIDE}\n${fresh(10)}`)] });
+    expect(at(instructions(), null, mostly, [codex])).toEqual({ global: "absent", project: "absent", any: "present" });
+    expect(at(short, null, mostly)).toEqual({ global: "absent", project: "absent", any: "absent" });
+    // 견줄 것은 프로젝트마다 다르다. a가 전역 지침을 뺐어도 b에서는 옮겨 적은 글이다
+    const both = claude({ globalInstructions: short, projects: [project("/work/a", { globalInstructions: instructions() }), project("/work/b", { instructions: mostly })] }, [...work, { ...work[0]!, cwd: "/work/b" }]).setup;
+    expect(instructionFacts([both], usageOf([both], ["/work/a", "/work/b"])).any).toBe("absent");
   });
   it("어느 지침을 싣는지 정하는 설정을 읽지 못했으면, 확실히 실리는 글이 기준을 넘을 때만 있고 모자라면 모름이다. 실리는지 모르는 글은 아무리 많아도 모름이다(짝 15차)", () => {
     const seen = (loading: "known" | "more" | "unknown", bytes: number, where: "global" | "project") => {

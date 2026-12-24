@@ -17,7 +17,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       problem: "Tools with global instructions account for {value} of measured responses.",
       prescription: "In each tool without global instructions, write how you work and what to avoid in the instruction file it loads everywhere, 200 bytes or more.",
       prescriptionByTool: {
-        "claude-code": "For Claude Code, write how you work and what to avoid in CLAUDE.md in its config folder (~/.claude by default), 200 bytes or more.",
+        "claude-code": "For Claude Code, write how you work and what to avoid in CLAUDE.md in its config folder (~/.claude by default), 200 bytes or more. Claude Code does not load files that match claudeMdExcludes in its settings.",
         codex: "For Codex, write how you work and what to avoid in AGENTS.md in its config folder (~/.codex by default), 200 bytes or more. If AGENTS.override.md in that folder has text, Codex loads only that file.",
         gemini: "For Gemini CLI, write how you work and what to avoid in GEMINI.md in its config folder (~/.gemini by default), 200 bytes or more.",
       },
@@ -34,7 +34,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       problem: "측정한 응답 중 전역 지침이 있는 도구의 비중은 {value}입니다.",
       prescription: "전역 지침이 없는 도구마다 어디서나 실리는 지침 파일에 일하는 방식과 피할 것을 200바이트 이상 적으세요.",
       prescriptionByTool: {
-        "claude-code": "Claude Code는 설정 폴더(기본은 ~/.claude)의 CLAUDE.md에 일하는 방식과 피할 것을 200바이트 이상 적으세요.",
+        "claude-code": "Claude Code는 설정 폴더(기본은 ~/.claude)의 CLAUDE.md에 일하는 방식과 피할 것을 200바이트 이상 적으세요. 설정의 claudeMdExcludes에 맞는 파일은 싣지 않습니다.",
         codex: "Codex는 설정 폴더(기본은 ~/.codex)의 AGENTS.md에 일하는 방식과 피할 것을 200바이트 이상 적으세요. 같은 폴더의 AGENTS.override.md에 글이 있으면 Codex는 그 파일만 싣습니다.",
         gemini: "Gemini CLI는 설정 폴더(기본은 ~/.gemini)의 GEMINI.md에 일하는 방식과 피할 것을 200바이트 이상 적으세요.",
       },

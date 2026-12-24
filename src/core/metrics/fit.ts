@@ -8,7 +8,7 @@ import type { ProjectUsage } from "../projects.ts";
 import { projectSettingsUnread, unread } from "../readability.ts";
 import { RULES } from "../rules.ts";
 import { ruleScore, settleScore } from "../score.ts";
-import { globalSetsOf, globalsRead, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type ToolSetup } from "./setup.ts";
+import { globalSetsOf, globalsRead, globalTextUnread, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type ToolSetup } from "./setup.ts";
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -52,7 +52,13 @@ export function toolProjects(tool: ToolSetup): ToolProject[] {
             }))
         : tool.setup.projects
             .filter(scanned)
-            .map((project) => ({ normRoot: project.normRoot, name: project.name, instructions: project.instructions, global, treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings }));
+            .map((project) => ({
+              normRoot: project.normRoot,
+              name: project.name,
+              instructions: project.instructions,
+              global: project.globalInstructions ?? global,
+              treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings,
+            }));
   return projects.sort((a, b) => byText(a.normRoot, b.normRoot));
 }
 
@@ -163,7 +169,7 @@ function f4(tools: readonly ToolSetup[], names: ReadonlyMap<string, string>): { 
   for (const tool of [...tools].sort((a, b) => byText(a.tool, b.tool))) {
     const globals = globalSetsOf(tool.setup);
     const projects = toolProjects(tool);
-    if ([...globals, ...projects.map((project) => project.instructions)].some(instructionsUnread)) unreadable = true;
+    if (globals.some(globalTextUnread) || projects.some((project) => instructionsUnread(project.instructions))) unreadable = true;
     globalLines += new Set(globals.flatMap((set) => set.lineHashes)).size;
     for (const project of projects) {
       const lines = new Set(project.global.lineHashes);

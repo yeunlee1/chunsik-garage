@@ -40,63 +40,103 @@ function wordRuns(words: readonly InstructionWord[]): string[] {
   return Array.from({ length: places }, (_, start) => words.slice(start, start + COPIED_WORDS).map((word) => word.hash).join(" "));
 }
 
+/** 셈의 바탕이 되는 다른 글(전역 지침). runs는 이어진 낱말의 열쇠, words는 낱말의 지문이다 */
+interface KnownText {
+  runs: ReadonlySet<string>;
+  words: ReadonlySet<string>;
+}
+const NOTHING_KNOWN: KnownText = { runs: new Set(), words: new Set() };
+
 /**
- * 파일들에서 세는 낱말. known에 있는 글과 앞 파일에 이미 나온 글을 옮겨 적은 곳은 뺀다.
+ * 묶음의 파일마다 세는 낱말(files의 차례). known에 있는 글과 앞 파일에 이미 나온 글을 옮겨 적은 곳은 빼고, 전역 지침과 같은 파일은 세지 않는다.
  * 같은 파일을 연결 폴더나 하드 링크로 두 자리에서 읽어도, 복사하거나 조금 고쳐 두어도 되풀이한 곳은 한 번이다(짝 5차, 규칙 3.0.0).
- * 도구가 실제로 두 번 싣는 크기(지침의 무게, E 규칙)는 따로 보며 여기서 바꾸지 않는다
+ * 실리는지 모르는 지침은 하나도 세지 않는다(짝 15차). 도구가 실제로 두 번 싣는 크기(지침의 무게, E 규칙)는 따로 보며 여기서 바꾸지 않는다
  */
-function countedWords(files: readonly InstructionFile[], known: ReadonlySet<string> = new Set()): InstructionWord[] {
+function countedWords(set: InstructionSet, known: KnownText): InstructionWord[][] {
   const before = new Set<string>();
-  const counted: InstructionWord[] = [];
-  for (const file of files) {
+  return (set.loading === "unknown" ? [] : set.files).map((file) => {
+    if (file.sameAsGlobal) return [];
     const words = wordsOf(file);
     const runs = wordRuns(words);
     const copied = new Set<number>();
     for (const [start, run] of runs.entries()) {
-      if (known.has(run) || before.has(run)) for (let at = start; at < start + COPIED_WORDS; at++) copied.add(at);
+      if (known.runs.has(run) || before.has(run)) for (let at = start; at < start + COPIED_WORDS; at++) copied.add(at);
     }
-    for (const [at, word] of words.entries()) if (!copied.has(at)) counted.push(word);
     for (const run of runs) before.add(run);
-  }
-  return counted;
+    return words.filter((_, at) => !copied.has(at));
+  });
 }
 
-const bytesOf = (words: Iterable<InstructionWord>): number => [...words].reduce((sum, word) => sum + word.bytes, 0);
-
-/**
- * 읽지 못한 지침이 무엇이든 성립하는 아래쪽 경계. 서로 다른 낱말을 한 번씩만 더한다.
- * 한 파일 안에 되풀이한 글은 읽지 못한 짧은 지침을 되풀이해 옮겨 적은 것일 수 있지만, 옮겨 적은 낱말은 적어도 한 번 그 지침에 있다(짝 16차)
- */
-const surelyBytesOf = (words: readonly InstructionWord[]): number => bytesOf(new Map(words.map((word) => [word.hash, word])).values());
+const bytesOf = (words: readonly InstructionWord[]): number => words.reduce((sum, word) => sum + word.bytes, 0);
 
 /** 지침 파일이나 규칙 폴더의 목록, 어느 지침을 싣는지 정하는 설정 가운데 읽지 못한 것이 있다 */
 export const instructionsUnread = (set: InstructionSet): boolean => set.unreadable.length > 0 || set.unreadableDirs.length > 0 || set.loading !== "known";
 
 /**
+ * 묶음의 글의 바이트. bytes는 읽은 그대로의 셈이고, sure는 읽지 못한 지침이 무엇이든 성립하는 아래쪽 경계다(짝 16·17차).
+ * 읽지 못한 것보다 앞선 파일(settled)의 분량은 그대로다. 그 뒤의 글은 읽지 못한 짧은 지침을 한 파일 안에서 되풀이해 옮겨 적은 것일 수 있지만, 옮겨 적은 낱말은
+ * 적어도 한 번 그 지침에 있으므로 서로 다른 낱말을 한 번씩만 더한다. known이나 앞선 파일에도 있는 낱말은 읽지 못한 지침에서도 옮겨 적은 곳일 수 있어 더하지 않는다.
+ * 설정이 더한 이름의 지침은 어디에 오는지 모른다. knownRead가 거짓이면 known을 다 읽지 못한 것이라 어느 파일의 글이든 그것을 옮겨 적은 것일 수 있다
+ */
+function countBytes(set: InstructionSet, known: KnownText = NOTHING_KNOWN, knownRead = true): { bytes: number; sure: number } {
+  const counted = countedWords(set, known);
+  const settled = knownRead && set.loading === "known" ? set.settled : 0;
+  const seen = new Set(instructionsUnread(set) ? known.words : []);
+  let sure = 0;
+  for (const [index, words] of counted.entries()) {
+    for (const word of words) {
+      if (index >= settled && seen.has(word.hash)) continue;
+      seen.add(word.hash);
+      sure += word.bytes;
+    }
+  }
+  return { bytes: bytesOf(counted.flat()), sure };
+}
+
+/** 전역 지침 가운데 글을 읽지 못한 것이 있을 수 있다. 읽은 것 가운데 어느 것이 실리는지만 모르는 묶음(some, unknown)은 글을 모두 읽은 것이다(짝 17차) */
+export const globalTextUnread = (set: InstructionSet): boolean => set.unreadable.length > 0 || set.unreadableDirs.length > 0 || set.loading === "more";
+
+/**
  * 전역 지침의 상태. 파일마다 공백을 뺀 내용의 바이트를 더해(여러 파일에 되풀이한 글은 한 번) 200 이상이면 있다. 공백만 있는 파일, 공백으로 채운 파일은 지침이 아니다(규칙 2.0.0, 짝 1~3·5차).
- * 그 파일들이 실리는지 모르면 모름이다
+ * 그 파일들이 실리는지 모르면 모름이다. 글을 모두 읽었고 다 실려도 모자라면 없는 것이 확실하다(짝 17차)
  */
 export function globalInstructionPresence(set: InstructionSet): InstructionPresence {
   const unread = instructionsUnread(set);
-  const words = set.loading === "unknown" ? [] : countedWords(set.files);
-  if ((unread ? surelyBytesOf(words) : bytesOf(words)) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  const { bytes, sure } = countBytes(set);
+  if ((unread ? sure : bytes) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  if (set.loading === "unknown" && !globalTextUnread(set)) return globalInstructionPresence({ ...set, loading: "known" }) === "absent" ? "absent" : "unknown";
   return unread ? "unknown" : "absent";
 }
 
-/** 도구가 싣는 전역 지침의 묶음들. 첫째는 프로젝트 밖의 것이다. 제미나이는 프로젝트 설정이 정한 이름으로 전역 지침도 읽어, 묶음이 다른 프로젝트의 것이 더 있다(짝 16차) */
+/**
+ * 도구가 싣는 전역 지침의 묶음들. 첫째는 프로젝트 밖의 것이다. 제미나이는 프로젝트 설정이 정한 이름으로 전역 지침도 읽어, 묶음이 다른 프로젝트의 것이 더 있다(짝 16차).
+ * Claude Code의 프로젝트마다의 묶음은 늘 프로젝트 밖의 것 가운데 일부라 더할 글이 없다(짝 17차)
+ */
 export const globalSetsOf = (setup: ToolSetup["setup"]): InstructionSet[] => [setup.globalInstructions, ...(setup.tool === "gemini" ? setup.projects.flatMap((project) => project.globalInstructions ?? []) : [])];
 
+/** 한 곳에서 실리는 전역 지침의 상태. outside는 프로젝트 밖의 것이다. 어느 것이 실리는지만 모르고 프로젝트 밖의 것이 모자라면, 무엇이 실리든 없다(짝 17차) */
+export function globalPresenceIn(set: InstructionSet, outside: InstructionPresence): InstructionPresence {
+  const state = globalInstructionPresence(set);
+  return state === "unknown" && set.loading === "some" && outside === "absent" ? "absent" : state;
+}
+
 /**
- * 도구의 전역 지침의 상태. 제미나이에서 프로젝트 설정이 더한 이름의 전역 지침은 그 프로젝트에서만 실린다.
- * 프로젝트 밖에서 실리는 것이 없으면, 그 도구로 일한 프로젝트마다 실릴 때만 전역 지침이 있다고 본다(짝 16차)
+ * 도구의 전역 지침의 상태. 제미나이는 프로젝트 설정이 정한 이름으로 전역 지침을 찾아, 그 프로젝트에서만 실리거나 그 프로젝트에서만 실리지 않는 것이 있다. Claude Code의 프로젝트 설정은 전역 지침을 뺄 수 있다(claudeMdExcludes).
+ * 그 도구로 일한 곳 가운데 프로젝트 밖의 것이 그대로 실리는 곳이 있으면 프로젝트 밖의 상태다. 하나도 없으면 프로젝트 밖의 것은 쓰이지 않으므로(짝 17차), 일한 곳마다 실릴 때만 전역 지침이 있다(짝 16차)
  */
-export function toolGlobalPresence({ tool, setup }: ToolSetup, usage: ProjectUsage): InstructionPresence {
+export function toolGlobalPresence({ tool, setup, totals }: ToolSetup, usage: ProjectUsage): InstructionPresence {
   const outside = globalInstructionPresence(setup.globalInstructions);
-  if (setup.tool !== "gemini" || outside === "present") return outside;
+  if (setup.tool === "codex") return outside;
   const worked = new Set(usage.projects.filter((use) => tool in use.sessions).map((use) => use.project.normRoot));
-  const inside = setup.projects.filter((project) => project.scanned && worked.has(project.normRoot)).map((project) => globalInstructionPresence(project.globalInstructions ?? setup.globalInstructions));
-  if (inside.length === 0 || inside.includes("absent")) return outside;
-  return inside.includes("unknown") ? "unknown" : "present";
+  const read = setup.tool === "gemini" ? setup.projects.filter((project) => project.scanned) : setup.projects.filter((project) => project.exists && !project.excluded);
+  const places = read.filter((project) => worked.has(project.normRoot)).map((project) => project.globalInstructions);
+  if (setup.tool === "gemini" && totals.mainSessions.some((session) => session.cwdUnread)) places.push(setup.globalsAnywhere);
+  const own = places.filter((set) => set !== null);
+  if (own.length === 0 || own.length < places.length) return outside;
+  const states = own.map((set) => globalPresenceIn(set, outside));
+  // 다 알 수 없는 곳에서는 프로젝트 밖의 것이 그대로 실릴 수도 있다. 그것이 모자란 것이 확실할 때만 다른 한 곳에 없는 것으로 없다고 한다
+  if (states.includes("absent") && (outside === "absent" || !states.includes("unknown"))) return "absent";
+  return states.includes("unknown") ? "unknown" : "present";
 }
 
 /** 프로젝트 설정과 로컬 설정에 적은 권한 우회는 이 버전부터 듣지 않는다(설계 11.3 「㉡을 보는 곳」) */
@@ -175,19 +215,21 @@ function safeguardOf(tool: ToolSetup): ToolSafeguard {
 }
 
 /** 도구마다 전역 지침을 다 읽었는가. 읽지 못한 것이 있으면 프로젝트의 글이 그것을 옮겨 적은 것인지 가릴 수 없다(짝 14차) */
-export const globalsRead = (tools: readonly ToolSetup[]): boolean => !tools.some((tool) => globalSetsOf(tool.setup).some(instructionsUnread));
+export const globalsRead = (tools: readonly ToolSetup[]): boolean => !tools.some((tool) => globalSetsOf(tool.setup).some(globalTextUnread));
 
 /**
- * 프로젝트에만 쓴 지침의 바이트. 어느 도구의 것이든 전역 지침을 옮겨 적은 곳은 뺀다. 실리는지 모르는 지침은 세지 않는다(짝 15차).
- * bytes는 읽은 그대로의 셈이다. 전역 지침이나 그 프로젝트의 지침을 다 읽지 못했으면 옮겨 적은 글이 섞였을 수 있는 위쪽 경계이고, 그때 확실한 것은 sure까지다(짝 16차)
+ * 프로젝트의 지침 가운데 전역 지침(globals)을 옮겨 적은 곳을 뺀 바이트.
+ * 전역 지침이나 그 프로젝트의 지침을 다 읽지 못했으면 bytes는 옮겨 적은 글이 섞였을 수 있는 위쪽 경계이고, 확실한 것은 sure까지다(짝 16차)
  */
-export function projectBytesOf(tools: readonly ToolSetup[]): (set: InstructionSet) => { bytes: number; sure: number } {
-  const global = new Set(tools.flatMap((tool) => globalSetsOf(tool.setup).flatMap((set) => set.files.flatMap((file) => wordRuns(wordsOf(file))))));
-  return (set) => {
-    const words = set.loading === "unknown" ? [] : countedWords(set.files.filter((file) => !file.sameAsGlobal), global);
-    return { bytes: bytesOf(words), sure: surelyBytesOf(words) };
-  };
+export function bytesBeside(globals: readonly InstructionSet[]): (set: InstructionSet) => { bytes: number; sure: number } {
+  const files = globals.flatMap((set) => set.files.map(wordsOf));
+  const known = { runs: new Set(files.flatMap(wordRuns)), words: new Set(files.flat().map((word) => word.hash)) };
+  const read = !globals.some(globalTextUnread);
+  return (set) => countBytes(set, known, read);
 }
+
+/** 프로젝트에만 쓴 지침의 바이트. 어느 도구의 것이든, 그 프로젝트에서 실리지 않는 것이라도 전역 지침을 옮겨 적은 곳은 뺀다 */
+export const projectBytesOf = (tools: readonly ToolSetup[]): ReturnType<typeof bytesBeside> => bytesBeside(tools.flatMap((tool) => globalSetsOf(tool.setup)));
 
 /** 점검할 수 있는 도구의 응답 수로 가중한다. 설정만 따로 재는 경우 도구별 한 표다. */
 function responseShare(tools: readonly ToolSetup[], states: readonly (boolean | null)[]): number {

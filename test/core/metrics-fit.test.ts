@@ -9,7 +9,7 @@ import type { ToolSetup } from "../../src/core/metrics/setup.ts";
 import { projectLookup, projectUsage } from "../../src/core/projects.ts";
 import { toolTotals } from "../../src/core/totals.ts";
 import type { ClaudeSetupFacts, CodexProjectFact, CodexSetupFacts, GeminiSetupFacts, ProjectFact } from "../../src/scan/types.ts";
-import { codexFacts, codexProject, facts, geminiFacts, geminiProject, instructionFile, instructions, instructionText, project, SHORT_GUIDE, skill } from "../helpers/facts.ts";
+import { codexFacts, codexProject, facts, geminiFacts, geminiProject, instructionFile, instructions, instructionText, NEAR_GUIDE, project, SHORT_GUIDE, skill } from "../helpers/facts.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
 const windows = makeWindows(Date.UTC(2026, 10, 13, 3, 0), "Asia/Seoul");
@@ -185,6 +185,38 @@ describe("F3 일한 프로젝트에 지침이 있다", () => {
     expect(measure({ files: [rule], unreadable: [main.path] })).toMatchObject({ status: "unmeasured", reason: "unreadable" });
     expect(measure({ files: [rule] })).toMatchObject({ status: "scored", value: 1 });
   });
+  it("프로젝트 지침 가운데 읽지 못한 것보다 앞선 파일의 분량은 그대로 센다(짝 17차)", () => {
+    const main = instructionText("/work/a/.claude/CLAUDE.md", NEAR_GUIDE);
+    const measure = (input: Parameters<typeof instructions>[0], globalInstructions = instructions()) => merged(tool({ projects: [project("/work/a", { instructions: instructions(input) })], globalInstructions }, at("/work/a", 3))).F3;
+    const rule = "/work/a/.claude/rules/ui.md";
+    expect(measure({ files: [main] })).toMatchObject({ status: "scored", value: 1 });
+    expect(measure({ files: [main], unreadable: [rule], settled: 1 })).toMatchObject({ status: "scored", value: 1, evidence: { targets: 1, withInstructions: 1, unreadTargets: 0 } });
+    expect(measure({ files: [main], unreadable: [rule], settled: 0 })).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    // 전역 지침을 다 읽지 못했으면 앞선 파일의 글도 그것을 옮겨 적은 것일 수 있다
+    expect(measure({ files: [main], unreadable: [rule], settled: 1 }, instructions({ unreadableDirs: ["/home/u/.claude/rules"] }))).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    // 전역 지침과 같은 파일은 앞에 있어도 세지 않는다
+    expect(measure({ files: [{ ...main, sameAsGlobal: true }], unreadable: [rule], settled: 1 })).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+  });
+  it("읽지 못한 것 뒤의 파일에서는 전역 지침이나 앞선 파일에 있는 낱말을 확인된 분량에 넣지 않는다. 읽지 못한 파일이 그 낱말의 앞뒤를 나눠 옮겨 적었을 수 있다(짝 17차)", () => {
+    const long = (index: number) => `${"규칙".repeat(7)}${index}`;
+    const each = (count: number, line: (index: number) => string) => Array.from({ length: count }, (_, index) => line(index)).join(" ");
+    /** 긴 낱말로 끝나는 네 낱말. 읽지 못한 파일은 여기에 짧은 낱말 셋을 잇고, 뒤의 파일은 긴 낱말부터 그 셋까지를 옮겨 적었다 */
+    const first = (count: number) => each(count, (index) => `가${index} 나${index} 다${index} ${long(index)}`);
+    const locked = (count: number) => instructionText("/work/a/.claude/rules/a.md", each(count, (index) => `가${index} 나${index} 다${index} ${long(index)} b${index} c${index} d${index}`));
+    const copied = (count: number) => instructionText("/work/a/.claude/rules/b.md", each(count, (index) => `${long(index)} b${index} c${index} d${index}`));
+    const measure = (input: Parameters<typeof instructions>[0], global: string | null) =>
+      merged(tool({ projects: [project("/work/a", { instructions: instructions(input) })], globalInstructions: instructions({ files: global === null ? [] : [instructionText("/home/u/.claude/CLAUDE.md", global)] }) }, at("/work/a", 3))).F3;
+    const unknown = { status: "unmeasured", reason: "unreadable" };
+    // 다 읽으면 전역 지침과 겹치지 않는 것은 짧은 낱말 열다섯뿐이다
+    expect(copied(5).contentBytes).toBeGreaterThanOrEqual(200);
+    expect(measure({ files: [locked(5), copied(5)] }, first(5))).toMatchObject({ status: "scored", value: 30 / 200 });
+    expect(measure({ files: [copied(5)], unreadable: [locked(5).path] }, first(5))).toMatchObject(unknown);
+    // 앞선 파일의 낱말도 같다
+    const main = instructionText("/work/a/CLAUDE.md", first(2));
+    expect(main.contentBytes + copied(2).contentBytes).toBeGreaterThanOrEqual(200);
+    expect(measure({ files: [main, locked(2), copied(2)] }, null)).toMatchObject({ status: "scored", value: (main.contentBytes + 12) / 200 });
+    expect(measure({ files: [main, copied(2)], unreadable: [locked(2).path], settled: 1 }, null)).toMatchObject(unknown);
+  });
   it("제미나이에서 프로젝트 설정이 더한 이름의 전역 지침을 옮겨 적은 글도 프로젝트 지침이 아니다. 한 프로젝트의 것이라도 읽지 못하면 어느 글이 옮겨 적은 것인지 가릴 수 없다(짝 16차)", () => {
     const text = Array.from({ length: 40 }, (_, index) => `rule${index}`).join(" ");
     const guide = (path: string) => instructions({ files: [instructionText(path, text)] });
@@ -194,6 +226,16 @@ describe("F3 일한 프로젝트에 지침이 있다", () => {
     expect(measure(null)).toMatchObject({ status: "scored", value: 1 });
     expect(measure(guide("/home/u/.gemini/AGENTS.md"))).toMatchObject({ status: "scored", value: 0 });
     expect(measure(instructions({ loading: "more" }))).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    // 어느 것이 실리는지만 모르면 글은 모두 읽은 것이다(짝 17차)
+    expect(measure(instructions({ loading: "some" }))).toMatchObject({ status: "scored", value: 1 });
+  });
+  it("Claude Code의 지침을 빼는 설정(claudeMdExcludes)을 읽지 못해도 전역 지침의 글은 모두 읽은 것이다. 다른 도구의 프로젝트 지침은 그대로 잰다(짝 17차)", () => {
+    const outside = instructions({ files: [instructionText("/home/u/.claude/CLAUDE.md", NEAR_GUIDE)], loading: "unknown" });
+    const claude = tool({ globalInstructions: outside, projects: [project("/work/a", { instructions: instructions({ files: [instructionFile("/work/a/CLAUDE.md")], loading: "unknown" }) }), project("/work/b")] }, at("/work/a", 1));
+    const measure = (text: string) => merged(claude, codexTool({ projects: [codexProject("/work/b", { instructions: instructions({ files: [instructionText("/work/b/AGENTS.md", text)] }) })] }, at("/work/b", 3))).F3;
+    const evidence = { targets: 1, unreadTargets: 1 };
+    expect(measure(Array.from({ length: 40 }, (_, index) => `rule${index}`).join(" "))).toMatchObject({ status: "scored", value: 1, evidence });
+    expect(measure(NEAR_GUIDE)).toMatchObject({ status: "scored", value: 0, evidence });
   });
   it("짧은 지침은 분량만큼 센다. 빈 파일은 세지 않고, 읽지 못한 파일뿐인 프로젝트는 모름이라 대상에서 뺀다", () => {
     const empty = instructions({ files: [instructionFile("/work/a/CLAUDE.md", { bytes: 3, hasContent: false })] });
@@ -363,6 +405,12 @@ describe("F4 전역과 프로젝트 지침이 겹치지 않는다", () => {
     const same = codexProject("/work/z", { instructions: instructions({ files: [instructionFile("/home/u/.codex/AGENTS.md")], lineHashes: ["c1"] }) });
     expect(mergedWith([], codexTool({ globalInstructions: global, projects: [same] }))).toMatchObject({ F4: { status: "scored", value: 0.5 }, worstOverlap: { tool: "codex", normRoot: "/work/z", name: "/work/z" } });
   });
+  it("Claude Code의 프로젝트 설정이 전역 지침을 뺐으면 그 프로젝트에서는 겹칠 것이 없다(짝 17차)", () => {
+    const measure = (globalInstructions: ReturnType<typeof instructions> | null) => merged(tool({ globalInstructions: GLOBAL, projects: [withLines("/work/a", ["g1", "g2"], { globalInstructions })] })).F4;
+    expect(measure(null)).toMatchObject({ status: "scored", value: 0.5 });
+    expect(measure(written("/home/u/.claude/rules/a.md", ["g1", "g3", "g4"]))).toMatchObject({ status: "scored", value: 1 / 3 });
+    expect(measure(instructions())).toMatchObject({ status: "unmeasured", reason: "not_applicable" });
+  });
   it("제미나이는 프로젝트마다 거기서 함께 실리는 전역 지침과 견준다(짝 16차)", () => {
     const outside = written("/home/u/.gemini/GEMINI.md", ["g1", "g2"]);
     const own = written("/home/u/.gemini/AGENTS.md", ["g1", "g2", "a1", "a2"]);
@@ -371,6 +419,9 @@ describe("F4 전역과 프로젝트 지침이 겹치지 않는다", () => {
     expect(measure(null)).toMatchObject({ F4: { status: "scored", value: 1 / 2, evidence: { comparedProjects: 2, globalLines: 2, overlappingLines: 1 } }, worstOverlap: { normRoot: "/work/a" } });
     expect(measure(own)).toMatchObject({ F4: { status: "scored", value: 3 / 4, evidence: { comparedProjects: 2, globalLines: 4, overlappingLines: 3 } }, worstOverlap: { normRoot: "/work/a" } });
     expect(measure({ ...outside, loading: "more" })).toMatchObject({ F4: { status: "unmeasured", reason: "unreadable" }, worstOverlap: null });
+    // 신뢰를 몰라 지침을 싣지 않는 폴더에서 전역 지침 가운데 어느 것이 실리는지 모르는 것은 견주는 데 상관없다(짝 17차)
+    const maybe = mergedWith([], geminiTool({ globalInstructions: outside, projects: [geminiProject("/work/a", { globalInstructions: instructions({ loading: "some" }) }), inProject("/work/b", ["g1"], null)] }));
+    expect(maybe).toMatchObject({ F4: { status: "scored", value: 1 / 2, evidence: { comparedProjects: 1, globalLines: 2, overlappingLines: 1 } }, worstOverlap: { normRoot: "/work/b" } });
     // 다른 프로젝트에서만 실리는 전역 지침의 줄은 겹친 것이 아니다
     const apart = mergedWith([], geminiTool({ globalInstructions: outside, projects: [inProject("/work/a", ["g1"], own), inProject("/work/b", ["a1", "a2"], null)] }));
     expect(apart).toMatchObject({ F4: { status: "scored", value: 1 / 4, evidence: { comparedProjects: 2, globalLines: 4, overlappingLines: 1 } }, worstOverlap: { normRoot: "/work/a" } });

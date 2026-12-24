@@ -180,22 +180,25 @@ export async function scanGeminiSetup(input: GeminiScanInput): Promise<GeminiSet
     return { ...read, named: sure };
   };
   const globalRead = await readGuides(home, outer, new Set(), active);
-  const globalPaths = new Set([...globalRead.set.files.map((found) => found.path), ...globalRead.set.unreadable].map((path) => normalizePath(path)));
+  const pathsOf = (set: InstructionSet): Set<string> => new Set([...set.files.map((found) => found.path), ...set.unreadable].map((path) => normalizePath(path)));
+  const globalPaths = pathsOf(globalRead.set);
   const isNew = (path: string): boolean => !globalPaths.has(normalizePath(path));
   const homeNames = await listDir(home);
   /**
    * 신뢰한(또는 신뢰하는지 모르는) 프로젝트에서 함께 실리는 전역 지침. 프로젝트 밖과 같으면 null이다.
-   * 다 알 수 없으면, 프로젝트 밖에서 싣지 않는 글이 거기서 실릴 수 있을 때만 모른다고 한다. 이름을 모르면 전역 지침 폴더의 모든 글이 그럴 수 있다(짝 16차)
+   * 다 알 수 없으면 확실히 실리는 것만 낸다. 신뢰를 모르면 프로젝트 밖의 것과 그 프로젝트의 것 가운데 어느 쪽인지 몰라 둘에 다 있는 글이고, 이름을 모르면 GEMINI.md다(짝 17차).
+   * 프로젝트 밖에서 싣지 않는 글이 거기서 실릴 수 있으면 more다. 이름을 모르면 전역 지침 폴더의 모든 글이 그럴 수 있다(짝 16차)
    */
   const globalGuides = (own: Awaited<ReturnType<typeof readGuides>>, trusted: boolean): InstructionSet | null => {
-    const paths = [...own.set.files.map((found) => found.path), ...own.set.unreadable];
-    if (own.named && trusted) {
-      const same = paths.length === globalPaths.size && !paths.some(isNew) && (own.set.loading === "known" || globalRead.set.loading === "more");
-      return same ? null : own.set;
-    }
-    const open = own.named ? own.set.loading === "more" || paths.some(isNew) : homeNames.status === "unreadable" || (homeNames.status === "ok" && homeNames.names.some((name) => GUIDE_FILE.test(name) && isNew(join(home, name))));
-    return open ? { ...globalRead.set, loading: "more" } : null;
+    const paths = pathsOf(own.set);
+    const added = [...paths].some(isNew);
+    const dropped = [...globalPaths].some((path) => !paths.has(path));
+    if (own.named && trusted) return added || dropped || own.set.loading !== globalRead.set.loading ? own.set : null;
+    const open = own.named ? added || own.set.loading === "more" : homeNames.status === "unreadable" || (homeNames.status === "ok" && homeNames.names.some((name) => GUIDE_FILE.test(name) && isNew(join(home, name))));
+    return open || dropped ? { ...own.set, files: own.set.files.filter((found) => !isNew(found.path)), loading: open ? "more" : "some" } : null;
   };
+  // 어느 프로젝트인지 모르는 곳은 그 설정도 신뢰도 읽지 못한 프로젝트와 같다
+  const globalsAnywhere = globalGuides(await readGuides(home, layersWith({ value: {}, known: false }), new Set()), false);
 
   // 신뢰한 프로젝트마다 .gemini/settings.json(프로젝트 층)과 뿌리의 지침. 신뢰하지 않는 폴더의 것은 제미나이가 쓰지 않아 읽지 않는다.
   // 신뢰를 모르면 신뢰한다고 쳐서 읽어 본다. 그래도 실을 글이 없으면 지침이 없는 것이 확실하고, 있으면 실리는지 모른다(짝 15차)
@@ -298,6 +301,7 @@ export async function scanGeminiSetup(input: GeminiScanInput): Promise<GeminiSet
     mcpEnablement: switches.status,
     skillsOff: skillsOffOf(valuesOf(outer)),
     globalInstructions: globalRead.set,
+    globalsAnywhere,
     globalMentions: globalRead.mentions,
     safety: outer.every((layer) => layer.known) ? geminiSafetyOf(valuesOf(outer), input.platform) : unknownGeminiSafety(),
     // 스킬 폴더는 이 버전에서 훑지 않는다. 사용자 스킬 자리를 읽지 못한 것으로 두어 스킬 규칙이 0으로 재지 않게 한다

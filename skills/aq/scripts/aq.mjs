@@ -1082,38 +1082,62 @@ function wordRuns(words2) {
   const places = Math.max(1, words2.length - COPIED_WORDS + 1);
   return Array.from({ length: places }, (_, start) => words2.slice(start, start + COPIED_WORDS).map((word) => word.hash).join(" "));
 }
-function countedWords(files, known6 = /* @__PURE__ */ new Set()) {
+var NOTHING_KNOWN = { runs: /* @__PURE__ */ new Set(), words: /* @__PURE__ */ new Set() };
+function countedWords(set, known6) {
   const before = /* @__PURE__ */ new Set();
-  const counted = [];
-  for (const file of files) {
+  return (set.loading === "unknown" ? [] : set.files).map((file) => {
+    if (file.sameAsGlobal) return [];
     const words2 = wordsOf(file);
     const runs = wordRuns(words2);
     const copied = /* @__PURE__ */ new Set();
     for (const [start, run2] of runs.entries()) {
-      if (known6.has(run2) || before.has(run2)) for (let at2 = start; at2 < start + COPIED_WORDS; at2++) copied.add(at2);
+      if (known6.runs.has(run2) || before.has(run2)) for (let at2 = start; at2 < start + COPIED_WORDS; at2++) copied.add(at2);
     }
-    for (const [at2, word] of words2.entries()) if (!copied.has(at2)) counted.push(word);
     for (const run2 of runs) before.add(run2);
-  }
-  return counted;
+    return words2.filter((_, at2) => !copied.has(at2));
+  });
 }
-var bytesOf = (words2) => [...words2].reduce((sum2, word) => sum2 + word.bytes, 0);
-var surelyBytesOf = (words2) => bytesOf(new Map(words2.map((word) => [word.hash, word])).values());
+var bytesOf = (words2) => words2.reduce((sum2, word) => sum2 + word.bytes, 0);
 var instructionsUnread = (set) => set.unreadable.length > 0 || set.unreadableDirs.length > 0 || set.loading !== "known";
+function countBytes(set, known6 = NOTHING_KNOWN, knownRead = true) {
+  const counted = countedWords(set, known6);
+  const settled4 = knownRead && set.loading === "known" ? set.settled : 0;
+  const seen = new Set(instructionsUnread(set) ? known6.words : []);
+  let sure = 0;
+  for (const [index, words2] of counted.entries()) {
+    for (const word of words2) {
+      if (index >= settled4 && seen.has(word.hash)) continue;
+      seen.add(word.hash);
+      sure += word.bytes;
+    }
+  }
+  return { bytes: bytesOf(counted.flat()), sure };
+}
+var globalTextUnread = (set) => set.unreadable.length > 0 || set.unreadableDirs.length > 0 || set.loading === "more";
 function globalInstructionPresence(set) {
   const unread4 = instructionsUnread(set);
-  const words2 = set.loading === "unknown" ? [] : countedWords(set.files);
-  if ((unread4 ? surelyBytesOf(words2) : bytesOf(words2)) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  const { bytes, sure } = countBytes(set);
+  if ((unread4 ? sure : bytes) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  if (set.loading === "unknown" && !globalTextUnread(set)) return globalInstructionPresence({ ...set, loading: "known" }) === "absent" ? "absent" : "unknown";
   return unread4 ? "unknown" : "absent";
 }
 var globalSetsOf = (setup) => [setup.globalInstructions, ...setup.tool === "gemini" ? setup.projects.flatMap((project) => project.globalInstructions ?? []) : []];
-function toolGlobalPresence({ tool, setup }, usage2) {
+function globalPresenceIn(set, outside2) {
+  const state = globalInstructionPresence(set);
+  return state === "unknown" && set.loading === "some" && outside2 === "absent" ? "absent" : state;
+}
+function toolGlobalPresence({ tool, setup, totals: totals2 }, usage2) {
   const outside2 = globalInstructionPresence(setup.globalInstructions);
-  if (setup.tool !== "gemini" || outside2 === "present") return outside2;
+  if (setup.tool === "codex") return outside2;
   const worked = new Set(usage2.projects.filter((use) => tool in use.sessions).map((use) => use.project.normRoot));
-  const inside2 = setup.projects.filter((project) => project.scanned && worked.has(project.normRoot)).map((project) => globalInstructionPresence(project.globalInstructions ?? setup.globalInstructions));
-  if (inside2.length === 0 || inside2.includes("absent")) return outside2;
-  return inside2.includes("unknown") ? "unknown" : "present";
+  const read = setup.tool === "gemini" ? setup.projects.filter((project) => project.scanned) : setup.projects.filter((project) => project.exists && !project.excluded);
+  const places = read.filter((project) => worked.has(project.normRoot)).map((project) => project.globalInstructions);
+  if (setup.tool === "gemini" && totals2.mainSessions.some((session) => session.cwdUnread)) places.push(setup.globalsAnywhere);
+  const own = places.filter((set) => set !== null);
+  if (own.length === 0 || own.length < places.length) return outside2;
+  const states2 = own.map((set) => globalPresenceIn(set, outside2));
+  if (states2.includes("absent") && (outside2 === "absent" || !states2.includes("unknown"))) return "absent";
+  return states2.includes("unknown") ? "unknown" : "present";
 }
 var PROJECT_BYPASS_IGNORED_FROM = [2, 1, 257];
 function highestMainVersion(summaries) {
@@ -1154,14 +1178,14 @@ function safeguardOf(tool) {
   const bypass = mode === "bypass" || old && setup.projects.some((project) => project.bypassInProject || project.bypassInLocal);
   return { tool: tool.tool, guardHook, permissionChecks: !bypass };
 }
-var globalsRead = (tools2) => !tools2.some((tool) => globalSetsOf(tool.setup).some(instructionsUnread));
-function projectBytesOf(tools2) {
-  const global = new Set(tools2.flatMap((tool) => globalSetsOf(tool.setup).flatMap((set) => set.files.flatMap((file) => wordRuns(wordsOf(file))))));
-  return (set) => {
-    const words2 = set.loading === "unknown" ? [] : countedWords(set.files.filter((file) => !file.sameAsGlobal), global);
-    return { bytes: bytesOf(words2), sure: surelyBytesOf(words2) };
-  };
+var globalsRead = (tools2) => !tools2.some((tool) => globalSetsOf(tool.setup).some(globalTextUnread));
+function bytesBeside(globals) {
+  const files = globals.flatMap((set) => set.files.map(wordsOf));
+  const known6 = { runs: new Set(files.flatMap(wordRuns)), words: new Set(files.flat().map((word) => word.hash)) };
+  const read = !globals.some(globalTextUnread);
+  return (set) => countBytes(set, known6, read);
 }
+var projectBytesOf = (tools2) => bytesBeside(tools2.flatMap((tool) => globalSetsOf(tool.setup)));
 function responseShare(tools2, states2) {
   let total = 0;
   let covered = 0;
@@ -1261,7 +1285,13 @@ function toolProjects(tool) {
     instructions: project.instructions,
     global: project.globalInstructions ?? global,
     treated: hasInstructionFiles(project.instructions) || project.settingsStatus !== null && project.settingsStatus !== "missing"
-  })) : tool.setup.projects.filter(scanned).map((project) => ({ normRoot: project.normRoot, name: project.name, instructions: project.instructions, global, treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings }));
+  })) : tool.setup.projects.filter(scanned).map((project) => ({
+    normRoot: project.normRoot,
+    name: project.name,
+    instructions: project.instructions,
+    global: project.globalInstructions ?? global,
+    treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings
+  }));
   return projects.sort((a, b) => byText6(a.normRoot, b.normRoot));
 }
 var NAMED_PROJECT_DAYS = 3;
@@ -1321,7 +1351,7 @@ function f4(tools2, names2) {
   for (const tool of [...tools2].sort((a, b) => byText6(a.tool, b.tool))) {
     const globals = globalSetsOf(tool.setup);
     const projects = toolProjects(tool);
-    if ([...globals, ...projects.map((project) => project.instructions)].some(instructionsUnread)) unreadable = true;
+    if (globals.some(globalTextUnread) || projects.some((project) => instructionsUnread(project.instructions))) unreadable = true;
     globalLines += new Set(globals.flatMap((set) => set.lineHashes)).size;
     for (const project of projects) {
       const lines2 = new Set(project.global.lineHashes);
@@ -1648,35 +1678,36 @@ function s6(tools2, use, complete = true, sure = use) {
   return scored(s6Value({ steadyKinds, setupDays }), evidence);
 }
 var mergePresence = (states2) => states2.includes("present") ? "present" : states2.includes("unknown") ? "unknown" : "absent";
+function presenceBeside(globals, floor) {
+  const bytesOf2 = bytesBeside(globals);
+  const globalUnread = globals.some(globalTextUnread);
+  return (set) => {
+    const { bytes, sure } = bytesOf2(set);
+    const unread4 = instructionsUnread(set);
+    if ((unread4 || globalUnread ? sure : bytes) >= (globalUnread ? floor : MIN_GLOBAL_INSTRUCTION_BYTES)) return "present";
+    return bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || unread4 ? "unknown" : "absent";
+  };
+}
 function instructionFacts(tools2, usage2) {
   const global = mergePresence(tools2.map((tool) => toolGlobalPresence(tool, usage2)));
-  const sets = [];
-  const globals = [];
+  const ownPresence = presenceBeside(tools2.flatMap((tool) => globalSetsOf(tool.setup)), Infinity);
+  const own = [];
+  const places = [];
   for (const tool of tools2) {
+    const outside2 = globalInstructionPresence(tool.setup.globalInstructions);
     const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
+    const presences = /* @__PURE__ */ new Map();
     for (const use of usage2.projects) {
       if (!(tool.tool in use.sessions)) continue;
       const project = projects.get(use.project.normRoot);
       if (project === void 0) continue;
-      sets.push(project.instructions);
-      globals.push(project.global);
+      own.push(ownPresence(project.instructions));
+      const presence2 = presences.get(project.global) ?? presenceBeside(project.global.loading === "some" ? [project.global, tool.setup.globalInstructions] : [project.global], 2 * MIN_GLOBAL_INSTRUCTION_BYTES);
+      presences.set(project.global, presence2);
+      places.push(globalPresenceIn(project.global, outside2), presence2(project.instructions));
     }
   }
-  const unreadGlobals = tools2.flatMap((tool) => globalSetsOf(tool.setup)).filter(instructionsUnread).length;
-  const projectBytes = projectBytesOf(tools2);
-  const projectAt = (floor) => mergePresence(
-    sets.map((set) => {
-      const { bytes, sure } = projectBytes(set);
-      const unread4 = instructionsUnread(set);
-      if ((unread4 || unreadGlobals > 0 ? sure : bytes) >= floor) return "present";
-      return bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || unread4 ? "unknown" : "absent";
-    })
-  );
-  return {
-    global,
-    project: projectAt(unreadGlobals > 0 ? Infinity : MIN_GLOBAL_INSTRUCTION_BYTES),
-    any: mergePresence([global, ...globals.map(globalInstructionPresence), projectAt(MIN_GLOBAL_INSTRUCTION_BYTES * (unreadGlobals + 1))])
-  };
+  return { global, project: mergePresence(own), any: mergePresence([global, ...places]) };
 }
 var atLeast = (id, current, need) => ({ id, met: current !== null && current >= need, unknown: current === null, current, need });
 var flag = (id, met, unknown = false) => ({ id, met, unknown: !met && unknown, current: null, need: null });
@@ -1810,6 +1841,7 @@ function toolTotals(summaries, windows, shellTools) {
     const session = {
       sessionId: summary.sessionId,
       cwd: summary.cwd,
+      ...summary.cwdUnread ? { cwdUnread: true } : {},
       autoCompactions: 0,
       subagentCalls: 0,
       mcpConnectionFailure: false,
@@ -2462,7 +2494,7 @@ var FIT_COPY = {
       problem: "Project instruction coverage is {value}, weighted by active days.",
       prescription: "In a project you use often, write the instruction file your tool reads, and keep only what that project needs.",
       prescriptionByTool: {
-        "claude-code": "Open a project you use often in Claude Code, run /init to create a CLAUDE.md, then keep only what that project needs.",
+        "claude-code": "Open a project you use often in Claude Code, run /init to create a CLAUDE.md, then keep only what that project needs. Claude Code does not load files that match claudeMdExcludes in its settings.",
         codex: "Open a project you use often in Codex, run /init to create an AGENTS.md, then keep only what that project needs. If the project has an AGENTS.override.md, write it there instead, because Codex skips AGENTS.md. Codex does not load project instructions if the project is marked untrusted or project_doc_max_bytes is 0 in its settings.",
         gemini: "Open a project you use often in Gemini CLI, run /init to create a GEMINI.md, then keep only what that project needs. Gemini CLI does not load instructions from a folder you do not trust."
       },
@@ -2482,7 +2514,7 @@ var FIT_COPY = {
       problem: "\uC791\uC5C5\uC77C \uC218\uB97C \uBC18\uC601\uD55C \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uCDA9\uC871\uB3C4\uB294 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uADF8 \uB3C4\uAD6C\uAC00 \uC77D\uB294 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uB450\uACE0 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694.",
       prescriptionByTool: {
-        "claude-code": "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uB97C Claude Code\uB85C \uC5F4\uACE0 /init\uC73C\uB85C CLAUDE.md\uB97C \uB9CC\uB4E0 \uB4A4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694.",
+        "claude-code": "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uB97C Claude Code\uB85C \uC5F4\uACE0 /init\uC73C\uB85C CLAUDE.md\uB97C \uB9CC\uB4E0 \uB4A4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694. \uC124\uC815\uC758 claudeMdExcludes\uC5D0 \uB9DE\uB294 \uD30C\uC77C\uC740 \uC2E3\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
         codex: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uB97C Codex\uB85C \uC5F4\uACE0 /init\uC73C\uB85C AGENTS.md\uB97C \uB9CC\uB4E0 \uB4A4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694. \uD504\uB85C\uC81D\uD2B8\uC5D0 AGENTS.override.md\uAC00 \uC788\uC73C\uBA74 Codex\uAC00 AGENTS.md\uB97C \uBCF4\uC9C0 \uC54A\uC73C\uB2C8 \uADF8 \uD30C\uC77C\uC5D0 \uC801\uC73C\uC138\uC694. \uC2E0\uB8B0\uD558\uC9C0 \uC54A\uB294\uB2E4\uACE0 \uC815\uD55C \uD504\uB85C\uC81D\uD2B8\uC774\uAC70\uB098 \uC124\uC815\uC758 project_doc_max_bytes\uAC00 0\uC774\uBA74 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 \uC2E3\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
         gemini: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uB97C Gemini CLI\uB85C \uC5F4\uACE0 /init\uC73C\uB85C GEMINI.md\uB97C \uB9CC\uB4E0 \uB4A4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694. \uC2E0\uB8B0\uD558\uC9C0 \uC54A\uC740 \uD3F4\uB354\uC758 \uC9C0\uCE68\uC740 \uC2E3\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4."
       },
@@ -2720,7 +2752,7 @@ var SETUP_COPY = {
       problem: "Tools with global instructions account for {value} of measured responses.",
       prescription: "In each tool without global instructions, write how you work and what to avoid in the instruction file it loads everywhere, 200 bytes or more.",
       prescriptionByTool: {
-        "claude-code": "For Claude Code, write how you work and what to avoid in CLAUDE.md in its config folder (~/.claude by default), 200 bytes or more.",
+        "claude-code": "For Claude Code, write how you work and what to avoid in CLAUDE.md in its config folder (~/.claude by default), 200 bytes or more. Claude Code does not load files that match claudeMdExcludes in its settings.",
         codex: "For Codex, write how you work and what to avoid in AGENTS.md in its config folder (~/.codex by default), 200 bytes or more. If AGENTS.override.md in that folder has text, Codex loads only that file.",
         gemini: "For Gemini CLI, write how you work and what to avoid in GEMINI.md in its config folder (~/.gemini by default), 200 bytes or more."
       },
@@ -2737,7 +2769,7 @@ var SETUP_COPY = {
       problem: "\uCE21\uC815\uD55C \uC751\uB2F5 \uC911 \uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uBE44\uC911\uC740 {value}\uC785\uB2C8\uB2E4.",
       prescription: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC5C6\uB294 \uB3C4\uAD6C\uB9C8\uB2E4 \uC5B4\uB514\uC11C\uB098 \uC2E4\uB9AC\uB294 \uC9C0\uCE68 \uD30C\uC77C\uC5D0 \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC73C\uC138\uC694.",
       prescriptionByTool: {
-        "claude-code": "Claude Code\uB294 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.claude)\uC758 CLAUDE.md\uC5D0 \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC73C\uC138\uC694.",
+        "claude-code": "Claude Code\uB294 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.claude)\uC758 CLAUDE.md\uC5D0 \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC73C\uC138\uC694. \uC124\uC815\uC758 claudeMdExcludes\uC5D0 \uB9DE\uB294 \uD30C\uC77C\uC740 \uC2E3\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
         codex: "Codex\uB294 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.codex)\uC758 AGENTS.md\uC5D0 \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC73C\uC138\uC694. \uAC19\uC740 \uD3F4\uB354\uC758 AGENTS.override.md\uC5D0 \uAE00\uC774 \uC788\uC73C\uBA74 Codex\uB294 \uADF8 \uD30C\uC77C\uB9CC \uC2E3\uC2B5\uB2C8\uB2E4.",
         gemini: "Gemini CLI\uB294 \uC124\uC815 \uD3F4\uB354(\uAE30\uBCF8\uC740 ~/.gemini)\uC758 GEMINI.md\uC5D0 \uC77C\uD558\uB294 \uBC29\uC2DD\uACFC \uD53C\uD560 \uAC83\uC744 200\uBC14\uC774\uD2B8 \uC774\uC0C1 \uC801\uC73C\uC138\uC694."
       },
@@ -7433,16 +7465,17 @@ import { basename as basename3, join as join13, relative as relative3 } from "no
 
 // src/scan/fs.ts
 import { lstat as lstat5, readdir as readdir6, readFile as readFile4, realpath as realpath5, stat as stat3 } from "node:fs/promises";
-var isMissing4 = (error) => {
+var notRead = (error) => {
   const code = error?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
+  if (code === "ENOENT" || code === "ENOTDIR") return { status: "missing" };
+  return code === "EACCES" || code === "EPERM" ? { status: "unreadable", denied: true } : { status: "unreadable" };
 };
 var stripBom = (text) => text.charCodeAt(0) === 65279 ? text.slice(1) : text;
 async function readText2(path) {
   try {
     return { status: "ok", text: stripBom(await readFile4(path, "utf8")) };
   } catch (error) {
-    return isMissing4(error) ? { status: "missing" } : { status: "unreadable" };
+    return notRead(error);
   }
 }
 async function readJson(path, blank2) {
@@ -7459,7 +7492,7 @@ async function listDir(path) {
   try {
     return { status: "ok", names: (await readdir6(path)).sort() };
   } catch (error) {
-    return isMissing4(error) ? { status: "missing" } : { status: "unreadable" };
+    return notRead(error);
   }
 }
 function createdMsOf(info) {
@@ -10385,7 +10418,7 @@ function managedSettingsDir(platform) {
 }
 async function readPart(path) {
   const read = await readJson(path, {});
-  if (read.status !== "ok") return { part: { path, status: read.status }, value: null };
+  if (read.status !== "ok") return { part: { path, ...read }, value: null };
   if (!isObject5(read.value)) return { part: { path, status: "unparsable" }, value: null };
   return { part: { path, status: "ok" }, value: read.value };
 }
@@ -10434,6 +10467,7 @@ var PERMISSION_LISTS = /* @__PURE__ */ new Set(["allow", "deny", "ask"]);
 var PERMISSION_GRANTS = ["allow", "additionalDirectories"];
 var STRICT_WHEN_TRUE = /* @__PURE__ */ new Set(["allowManagedHooksOnly", "allowManagedMcpServersOnly", "disableClaudeAiConnectors"]);
 var MANAGED_LISTS = /* @__PURE__ */ new Set(["deniedMcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers"]);
+var excludePatterns = (value) => Array.isArray(value) && value.every((item2) => typeof item2 === "string") ? value : null;
 function sanitizeManagedPart(value) {
   const out = /* @__PURE__ */ Object.create(null);
   for (const [key, v] of Object.entries(value)) {
@@ -10458,6 +10492,8 @@ function sanitizeManagedPart(value) {
       out[key] = Array.isArray(v) ? v : [];
     } else if (MANAGED_LISTS.has(key)) {
       if (Array.isArray(v)) out[key] = v;
+    } else if (key === "claudeMdExcludes") {
+      if (excludePatterns(v) !== null) out[key] = v;
     } else if (key === "enabledPlugins" || key === "skillOverrides") {
       if (!isObject5(v)) continue;
       const kept = Object.entries(v).filter(([, entry]) => key === "enabledPlugins" ? typeof entry === "boolean" : typeof entry === "string" && SKILL_OVERRIDE_MODES.has(entry));
@@ -10484,7 +10520,7 @@ async function readManagedLayer(dir) {
   if (dropIns.status === "ok") {
     for (const name of dropIns.names) if (!name.startsWith(".") && name.toLowerCase().endsWith(".json")) await take(join15(dir, "managed-settings.d", name));
   } else if (dropIns.status === "unreadable") {
-    parts.push({ path: join15(dir, "managed-settings.d"), status: "unreadable" });
+    parts.push({ path: join15(dir, "managed-settings.d"), ...dropIns });
   }
   return { parts, value: merged, hookSources };
 }
@@ -10531,7 +10567,8 @@ function viewOf(value) {
     enableAllProjectMcpServers: typeof v.enableAllProjectMcpServers === "boolean" ? v.enableAllProjectMcpServers : null,
     hooks: v.hooks,
     disableAllHooks: typeof v.disableAllHooks === "boolean" ? v.disableAllHooks : null,
-    allowManagedHooksOnly: v.allowManagedHooksOnly === true
+    allowManagedHooksOnly: v.allowManagedHooksOnly === true,
+    claudeMdExcludes: excludePatterns(v.claudeMdExcludes) ?? []
   };
 }
 
@@ -12255,7 +12292,7 @@ function codexHome(env, homedir2) {
   const fromEnv = env.CODEX_HOME?.trim();
   return fromEnv ? resolve3(fromEnv) : join22(homedir2, ".codex");
 }
-var isMissing5 = (error) => error?.code === "ENOENT";
+var isMissing4 = (error) => error?.code === "ENOENT";
 var DIGITS = /^\d+$/;
 var ROLLOUT = /^rollout-.*?-(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(\.zst)?$/i;
 async function listCodexFiles(home, minChangedMs, statFile = stat5) {
@@ -12268,7 +12305,7 @@ async function listCodexFiles(home, minChangedMs, statFile = stat5) {
     try {
       entries = await readdir8(dir, { withFileTypes: true });
     } catch (error) {
-      if (isMissing5(error)) return false;
+      if (isMissing4(error)) return false;
       unreadableDirs.push(dir);
       return true;
     }
@@ -13303,7 +13340,7 @@ function geminiRecordHomes(env, homedir2) {
   const base = fromEnv ? resolve4(fromEnv) : homedir2;
   return [join24(base, ".gemini"), join24(base, ".cache", ".gemini")];
 }
-var isMissing6 = (error) => error?.code === "ENOENT";
+var isMissing5 = (error) => error?.code === "ENOENT";
 var MAIN_FILE = /^session-.*\.(jsonl|json)$/;
 var PROJECT_ROOT_FILE = ".project_root";
 var PROJECT_ROOT_MAX = 4096;
@@ -13314,7 +13351,7 @@ async function projectRootOf(path) {
     const text = (await readFile7(path, "utf8")).trim();
     return { cwd: text === "" ? null : text, unread: false };
   } catch (error) {
-    return { cwd: null, unread: !isMissing6(error) };
+    return { cwd: null, unread: !isMissing5(error) };
   }
 }
 async function listGeminiFiles(home, minMtimeMs) {
@@ -13329,7 +13366,7 @@ async function listGeminiFiles(home, minMtimeMs) {
   try {
     projectEntries = await readdir9(tmp, { withFileTypes: true });
   } catch (error) {
-    if (isMissing6(error)) return { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [], folders: [], unplaced: [] };
+    if (isMissing5(error)) return { tmpFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unreadableFiles: [], folders: [], unplaced: [] };
     return { tmpFound: true, files: [], olderThanWindow: 0, unreadableDirs: [tmp], unreadableFiles: [], folders: [], unplaced: [tmp] };
   }
   const consider = async (path, entry) => {
@@ -13356,7 +13393,7 @@ async function listGeminiFiles(home, minMtimeMs) {
     try {
       entries = await readdir9(chats, { withFileTypes: true });
     } catch (error) {
-      if (isMissing6(error)) continue;
+      if (isMissing5(error)) continue;
       unreadableDirs.push(chats);
     }
     const rootFile = join24(projectDir, PROJECT_ROOT_FILE);
@@ -14377,14 +14414,132 @@ var enabledAnywhere = ({ outside: outside2, except }) => outside2 || except.leng
 
 // src/scan/instructions.ts
 import { createHash as createHash12 } from "node:crypto";
-import { lstat as lstat7, readlink } from "node:fs/promises";
+import { lstat as lstat7, readlink, realpath as realpath7 } from "node:fs/promises";
 import { basename as basename7, dirname as dirname5, isAbsolute, join as join28, parse as parse2, resolve as resolve5 } from "node:path";
+
+// src/scan/glob.ts
+var MAX_PATTERN = 1024;
+var MAX_BRANCHES = 1e3;
+var EXTENDED = /[!+*?]\(|\(\?/;
+var OWN_TOO = /[^*](?:\/\*\*)+$/;
+var ANY_FOLDERS = /(^|[/{(,|])\*\*(?=[/}),|]|$)/g;
+var ANY_MARK = "\0";
+var CLASS_SIGNS = /[-*+?.^${}(|)[\]]/;
+function fits(parts, items) {
+  let reach = [true, ...items.map(() => false)];
+  for (const part of parts) {
+    const before = reach;
+    let open9 = false;
+    reach = before.map((here, at2) => part === "any" ? open9 ||= here : at2 > 0 && before[at2 - 1] && part(items[at2 - 1]));
+  }
+  return reach[items.length];
+}
+function oneOf(inside2) {
+  const other = inside2[0] === "^";
+  const list = other ? inside2.slice(1) : inside2;
+  return (char) => {
+    let hit = false;
+    for (let at2 = 0; at2 < list.length; at2++) {
+      const range2 = list[at2 + 1] === "-" && at2 + 2 < list.length;
+      hit ||= range2 ? list[at2] <= char && char <= list[at2 + 2] : list[at2] === char;
+      if (range2) at2 += 2;
+    }
+    return hit !== other;
+  };
+}
+function nameParts(pattern) {
+  const chars = [...pattern];
+  const parts = [];
+  for (let at2 = 0; at2 < chars.length; at2++) {
+    const char = chars[at2];
+    const end = char === "[" ? chars.indexOf("]", at2 + 1) : -1;
+    if (char === "*" || char === ANY_MARK) parts.push("any");
+    else if (char === "?") parts.push(() => true);
+    else if (end !== -1) {
+      parts.push(oneOf(chars.slice(at2 + 1, end)));
+      at2 = end;
+    } else {
+      const plain = char === "\\" && at2 + 1 < chars.length ? chars[++at2] : char;
+      parts.push((item2) => item2 === plain);
+    }
+  }
+  return parts;
+}
+function groupAt(pattern, at2) {
+  const [close, separator] = pattern[at2] === "{" ? ["}", ","] : [")", "|"];
+  const inner = [];
+  const options = [];
+  let from = at2 + 1;
+  for (let index = from; index < pattern.length; index++) {
+    const char = pattern[index];
+    if (char === "\\") index++;
+    else if (char === "[") index = Math.max(index, pattern.indexOf("]", index + 1));
+    else if (char === "{" || char === "(") inner.push(char === "{" ? "}" : ")");
+    else if (inner.length > 0) {
+      if (char === inner.at(-1)) inner.pop();
+    } else if (char === separator || char === close) {
+      options.push(pattern.slice(from, index));
+      if (char === close) return { options, end: index };
+      from = index + 1;
+    }
+  }
+  return null;
+}
+function* branches(pattern, fixed2 = "") {
+  for (let at2 = 0; at2 < pattern.length; at2++) {
+    const char = pattern[at2];
+    const head = fixed2 + pattern.slice(0, at2);
+    if (char === "\\") at2++;
+    else if (char === "[") {
+      const end = pattern.indexOf("]", at2 + 1);
+      if (end === -1) continue;
+      const inside2 = pattern.slice(at2 + 1, end);
+      if (!CLASS_SIGNS.test(inside2)) {
+        for (const written of [`[${inside2}]`, `\\[${inside2}\\]`]) yield* branches(pattern.slice(end + 1), head + written);
+        return;
+      }
+      at2 = end;
+    } else if (char === "{" || char === "(") {
+      const group = groupAt(pattern, at2);
+      if (group === null || char === "{" && group.options.length === 1) continue;
+      for (const option of group.options) yield* branches(option + pattern.slice(group.end + 1), char === "(" ? head.replace(/@$/, "") : head);
+      return;
+    }
+  }
+  yield fixed2 + pattern;
+}
+function globHits(pattern, path, platform = process.platform) {
+  const windows = platform === "win32";
+  const slashed4 = (text) => windows ? text.replaceAll("\\", "/") : text;
+  const upperDrive = (text) => windows ? text.replace(/^[a-z]:/, (drive) => drive.toUpperCase()) : text;
+  const target = upperDrive(slashed4(path));
+  const names2 = target.split("/");
+  let body = slashed4(pattern);
+  if (upperDrive(body) === target) return true;
+  if (body.length > MAX_PATTERN || EXTENDED.test(body)) return false;
+  let turned = false;
+  for (; body.startsWith("!"); body = body.slice(1)) turned = !turned;
+  let left = MAX_BRANCHES;
+  for (const branch of branches(body.replace(ANY_FOLDERS, `$1${ANY_MARK}`))) {
+    const parts = upperDrive(branch).split("/").map((name) => {
+      if (name === ANY_MARK) return "any";
+      const chars = nameParts(name);
+      return (item2) => item2 === "" ? name === "" : fits(chars, [...item2]);
+    });
+    if (parts.at(-1) === "any" && !OWN_TOO.test(body)) parts.push(() => true);
+    if (fits(parts, names2)) return !turned;
+    if (--left === 0) break;
+  }
+  return turned;
+}
+
+// src/scan/instructions.ts
 var MIN_LINE_CHARS = 20;
 var RULES_MAX_DEPTH = 8;
 var MAX_IMPORT_HOPS = 4;
 var GEMINI_IMPORT_HOPS = 5;
 function emptyInstructionSet() {
-  return { files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [], loading: "known" };
+  return { files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [], settled: 0, loading: "known" };
 }
 function lineHash(line) {
   return createHash12("sha256").update(line).digest("hex").slice(0, 32);
@@ -14538,18 +14693,25 @@ async function reachesNetwork(path, ops = { lstat: lstat7, readlink }) {
   }
   return true;
 }
+var excludedBy = (excludes, path) => excludes.some((pattern) => globHits(pattern, path));
 var insideOf = (path, folder) => normalizePath(path).startsWith(`${normalizePath(folder).replace(/\/$/, "")}/`);
-async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* @__PURE__ */ new Set(), imports = null) {
+async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* @__PURE__ */ new Set(), imports = null, unreadableDirs = []) {
   const set = emptyInstructionSet();
   let cut = false;
+  let whole = true;
   const hashes = /* @__PURE__ */ new Set();
   const mentions = /* @__PURE__ */ Object.create(null);
-  const queue = [...new Set(paths)].sort().map((path) => ({ path, hops: 0 }));
+  const queue = [...new Set(paths)].map((path) => ({ path, hops: 0 }));
   const seen = new Set(queue.map((item2) => normalizePath(item2.path)));
   const readReal = /* @__PURE__ */ new Set();
   const rootReal = imports?.within ? ((await entryInfo(imports.within)).realPath ?? normalizePath(imports.within)).replace(/\/$/, "") : null;
   for (let index = 0; index < queue.length; index++) {
     const { path, hops } = queue[index];
+    if (unreadableDirs.includes(path)) {
+      set.unreadableDirs.push(path);
+      whole = false;
+      continue;
+    }
     if (hops > 0) {
       if (await reachesNetwork(path)) continue;
       const target = await entryInfo(path);
@@ -14563,6 +14725,7 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
     if (read.status === "missing") continue;
     if (read.status === "unreadable") {
       set.unreadable.push(path);
+      whole = false;
       continue;
     }
     const info = await entryInfo(path);
@@ -14572,7 +14735,7 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
       const gemini = imports.style === "gemini";
       for (const token of importsOf(read.text, gemini ? "gemini" : "claude")) {
         const target = gemini ? geminiImportTarget(token, path) : importTarget(token, path, imports.homedir);
-        if (target === null) continue;
+        if (target === null || excludedBy(imports.excludes ?? [], target)) continue;
         if (imports.within !== null && !gemini && !insideOf(target, imports.within)) continue;
         const key = normalizePath(target);
         if (seen.has(key)) continue;
@@ -14584,6 +14747,7 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
     const bytes = Buffer.byteLength(read.text, "utf8");
     const words2 = instructionWords(read.text);
     set.files.push({ path, realPath: info.realPath, bytes, contentBytes: words2.reduce((sum2, word) => sum2 + word.bytes, 0), words: words2, hasContent: words2.length > 0, sameAsGlobal: same });
+    if (whole) set.settled = set.files.length;
     set.bytes += bytes;
     const chars = countChars(read.text);
     set.chars.ascii += chars.ascii;
@@ -14592,33 +14756,36 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
     for (const [key, count3] of Object.entries(countMentions(read.text, mentionTargets))) mentions[key] = (mentions[key] ?? 0) + count3;
   }
   set.lineHashes = [...hashes].sort();
-  set.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   set.unreadable.sort();
   return { set, mentions, cut };
 }
-async function globalInstructionPaths(claudeHome2) {
-  const rules = await markdownFilesUnder(join28(claudeHome2, "rules"));
-  return { paths: [join28(claudeHome2, "CLAUDE.md"), ...rules.paths], unreadableDirs: rules.unreadableDirs };
+var inReadingOrder = (main2, rules) => ({ paths: [...main2, ...[...rules.paths, ...rules.unreadableDirs].sort()], unreadableDirs: rules.unreadableDirs });
+async function ruleFilesUnder(dir, excludes) {
+  const found = await markdownFilesUnder(dir);
+  if (excludes.length === 0) return found;
+  const paths = [];
+  for (const path of found.paths) {
+    const real = await realpath7(path).catch(() => path);
+    if (!excludedBy(excludes, path) && !(normalizePath(real) !== normalizePath(path) && excludedBy(excludes, real))) paths.push(path);
+  }
+  return { ...found, paths };
 }
-async function projectInstructionPaths(root) {
-  const claudeFiles = [join28(root, "CLAUDE.md"), join28(root, ".claude", "CLAUDE.md"), join28(root, "CLAUDE.local.md")];
+async function globalInstructionPaths(claudeHome2, excludes = []) {
+  return inReadingOrder([join28(claudeHome2, "CLAUDE.md")].filter((path) => !excludedBy(excludes, path)), await ruleFilesUnder(join28(claudeHome2, "rules"), excludes));
+}
+async function projectInstructionPaths(root, excludes = []) {
+  const kept = (...paths) => paths.filter((path) => !excludedBy(excludes, path));
   const present2 = [];
-  for (const path of claudeFiles) if ((await entryInfo(path)).isFile) present2.push(path);
-  const rules = await markdownFilesUnder(join28(root, ".claude", "rules"));
-  const paths = present2.length > 0 ? [...present2, ...rules.paths] : [join28(root, "AGENTS.md"), join28(root, ".claude", "AGENTS.md"), ...rules.paths];
-  return { paths, unreadableDirs: rules.unreadableDirs };
+  for (const path of kept(join28(root, "CLAUDE.md"), join28(root, ".claude", "CLAUDE.md"), join28(root, "CLAUDE.local.md"))) if ((await entryInfo(path)).isFile) present2.push(path);
+  return inReadingOrder(present2.length > 0 ? present2 : kept(join28(root, "AGENTS.md"), join28(root, ".claude", "AGENTS.md")), await ruleFilesUnder(join28(root, ".claude", "rules"), excludes));
 }
 async function readGlobalInstructions(claudeHome2, mentionTargets, options = null) {
-  const found = await globalInstructionPaths(claudeHome2);
-  const read = await readInstructionSet(found.paths, mentionTargets, /* @__PURE__ */ new Set(), options === null ? null : { homedir: options.homedir, within: null });
-  read.set.unreadableDirs = found.unreadableDirs;
-  return read;
+  const found = await globalInstructionPaths(claudeHome2, options?.excludes);
+  return readInstructionSet(found.paths, mentionTargets, /* @__PURE__ */ new Set(), options === null ? null : { ...options, within: null }, found.unreadableDirs);
 }
 async function readProjectInstructions(root, global, options = null) {
-  const found = await projectInstructionPaths(root);
-  const { set } = await readInstructionSet(found.paths, [], realPaths(global), options === null ? null : { homedir: options.homedir, within: root });
-  set.unreadableDirs = found.unreadableDirs;
-  return set;
+  const found = await projectInstructionPaths(root, options?.excludes);
+  return (await readInstructionSet(found.paths, [], realPaths(global), options === null ? null : { ...options, within: root }, found.unreadableDirs)).set;
 }
 function realPaths(set) {
   return new Set(set.files.map((file) => file.realPath ?? normalizePath(file.path)));
@@ -15058,7 +15225,20 @@ async function scanClaudeSetup(input) {
     contexts.set(ref.normRoot, { projectRoot: ref.normRoot, ordered, managed: managedView, mcp: mcpContext(ordered, managedView, entry) });
   }
   const everyContext = [global, ...contexts.values()];
-  const globalRead = await readGlobalInstructions(home, active, { homedir: input.homedir });
+  const excludesOf = (...views) => views.flatMap((view) => view.claudeMdExcludes);
+  const outerExcludes = excludesOf(userView, managedView);
+  const globalRead = await readGlobalInstructions(home, active, { homedir: input.homedir, excludes: outerExcludes });
+  const hasText = (set) => set.files.some((file) => file.hasContent);
+  const maybeExcluded = (set, unread4) => unread4 && hasText(set) ? { ...set, loading: "unknown" } : set;
+  const outerUnread = layerStatus(userLayer) === "unreadable" || managedLayer.parts.some((part) => part.status !== "ok" && !part.denied);
+  const guidesIn = async (root, inner, innerUnread) => {
+    const options = { homedir: input.homedir, excludes: [...outerExcludes, ...inner] };
+    const own2 = inner.length === 0 ? globalRead.set : (await readGlobalInstructions(home, [], options)).set;
+    const instructions = maybeExcluded(await readProjectInstructions(root, own2, options), outerUnread || innerUnread);
+    if (innerUnread && hasText(own2)) return { instructions, globalInstructions: { ...emptyInstructionSet(), loading: "some" } };
+    const filesOf2 = (set) => set.files.length + set.unreadable.length;
+    return { instructions, globalInstructions: filesOf2(own2) === filesOf2(globalRead.set) ? null : maybeExcluded(own2, outerUnread) };
+  };
   const userSkillScan = await scanSkillRoot(join30(home, "skills"), { pluginDirs: true });
   const projectSkillScans = /* @__PURE__ */ new Map();
   for (const ref of active) projectSkillScans.set(ref.normRoot, await scanSkillRoot(join30(ref.root, ".claude", "skills"), { pluginDirs: true }));
@@ -15313,7 +15493,7 @@ async function scanClaudeSetup(input) {
       mcpJsonStatus: mcpJsonStatus.get(ref.normRoot) ?? null,
       hasSettings,
       hasLocalSettings,
-      instructions: layers === void 0 ? emptyInstructionSet() : await readProjectInstructions(ref.root, globalRead.set, { homedir: input.homedir }),
+      ...layers === void 0 ? { instructions: emptyInstructionSet(), globalInstructions: null } : await guidesIn(ref.root, excludesOf(projectView, localView), [settingsStatus, localSettingsStatus].includes("unreadable")),
       bypassInProject: projectView.bypass,
       bypassInLocal: localView.bypass,
       permissionConflicts: layers === void 0 ? 0 : conflictPairs(userView, settingsStatus === "ok" ? projectView : null, localSettingsStatus === "ok" ? localView : null)
@@ -15347,7 +15527,7 @@ async function scanClaudeSetup(input) {
     tool: "claude-code",
     home,
     claudeJson: claudeJson.status,
-    globalInstructions: globalRead.set,
+    globalInstructions: maybeExcluded(globalRead.set, outerUnread),
     globalMentions: globalRead.mentions,
     settings: {
       user: layerStatus(userLayer),
@@ -16357,18 +16537,19 @@ async function scanGeminiSetup(input) {
     return { ...read, named: sure };
   };
   const globalRead = await readGuides(home, outer, /* @__PURE__ */ new Set(), active);
-  const globalPaths = new Set([...globalRead.set.files.map((found) => found.path), ...globalRead.set.unreadable].map((path) => normalizePath(path)));
+  const pathsOf2 = (set) => new Set([...set.files.map((found) => found.path), ...set.unreadable].map((path) => normalizePath(path)));
+  const globalPaths = pathsOf2(globalRead.set);
   const isNew = (path) => !globalPaths.has(normalizePath(path));
   const homeNames = await listDir(home);
   const globalGuides = (own, trusted) => {
-    const paths = [...own.set.files.map((found) => found.path), ...own.set.unreadable];
-    if (own.named && trusted) {
-      const same = paths.length === globalPaths.size && !paths.some(isNew) && (own.set.loading === "known" || globalRead.set.loading === "more");
-      return same ? null : own.set;
-    }
-    const open9 = own.named ? own.set.loading === "more" || paths.some(isNew) : homeNames.status === "unreadable" || homeNames.status === "ok" && homeNames.names.some((name) => GUIDE_FILE.test(name) && isNew(join35(home, name)));
-    return open9 ? { ...globalRead.set, loading: "more" } : null;
+    const paths = pathsOf2(own.set);
+    const added = [...paths].some(isNew);
+    const dropped = [...globalPaths].some((path) => !paths.has(path));
+    if (own.named && trusted) return added || dropped || own.set.loading !== globalRead.set.loading ? own.set : null;
+    const open9 = own.named ? added || own.set.loading === "more" : homeNames.status === "unreadable" || homeNames.status === "ok" && homeNames.names.some((name) => GUIDE_FILE.test(name) && isNew(join35(home, name)));
+    return open9 || dropped ? { ...own.set, files: own.set.files.filter((found) => !isNew(found.path)), loading: open9 ? "more" : "some" } : null;
   };
+  const globalsAnywhere = globalGuides(await readGuides(home, layersWith({ value: {}, known: false }), /* @__PURE__ */ new Set()), false);
   const projects = [];
   const projectLayers = [];
   const refused = [];
@@ -16461,6 +16642,7 @@ async function scanGeminiSetup(input) {
     mcpEnablement: switches.status,
     skillsOff: skillsOffOf(valuesOf(outer)),
     globalInstructions: globalRead.set,
+    globalsAnywhere,
     globalMentions: globalRead.mentions,
     safety: outer.every((layer) => layer.known) ? geminiSafetyOf(valuesOf(outer), input.platform) : unknownGeminiSafety(),
     // 스킬 폴더는 이 버전에서 훑지 않는다. 사용자 스킬 자리를 읽지 못한 것으로 두어 스킬 규칙이 0으로 재지 않게 한다
@@ -22890,7 +23072,7 @@ function runNoticeText(notice, lang) {
 }
 
 // src/commands/self.ts
-import { realpath as realpath7 } from "node:fs/promises";
+import { realpath as realpath8 } from "node:fs/promises";
 import { basename as basename11, dirname as dirname16 } from "node:path";
 var SELF_SKILL_NAMES = ["aq"];
 var SELF_PLUGIN_NAMES = ["chunsik-garage"];
@@ -22899,7 +23081,7 @@ async function selfIdentity(entryFile) {
   const skillRealPaths = [];
   if (basename11(entryFile) === BUNDLE_FILE && basename11(dirname16(entryFile)) === "scripts") {
     try {
-      skillRealPaths.push(normalizePath(await realpath7(dirname16(dirname16(entryFile)))));
+      skillRealPaths.push(normalizePath(await realpath8(dirname16(dirname16(entryFile)))));
     } catch {
     }
   }
@@ -23840,7 +24022,7 @@ async function runTunePlan(options) {
 
 // src/commands/tune-run.ts
 import { randomBytes as randomBytes10 } from "node:crypto";
-import { realpath as realpath8 } from "node:fs/promises";
+import { realpath as realpath9 } from "node:fs/promises";
 import { dirname as dirname17, join as join53 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
@@ -24397,7 +24579,7 @@ async function runTuneUndo(options) {
     return outcomeOf(options, started, work, noticesOf(work, engine, reconciled));
   });
 }
-var realOf = (path) => realpath8(path).catch(() => path);
+var realOf = (path) => realpath9(path).catch(() => path);
 async function inThisHome(item2, { env, homedir: homedir2 }) {
   const home = item2.tool === "codex" ? codexHome(env, homedir2) : claudeHome(env, homedir2);
   return await realOf(home) === await realOf(dirname17(item2.file));
@@ -24451,17 +24633,17 @@ async function runTuneVerify(options) {
 }
 
 // src/commands/clean.ts
-import { lstat as lstat11, readdir as readdir11, realpath as realpath9 } from "node:fs/promises";
+import { lstat as lstat11, readdir as readdir11, realpath as realpath10 } from "node:fs/promises";
 import { join as join54 } from "node:path";
 var TURNED = [REPORTS_DIR, HISTORY_FILE, STATE_FILE, TURN_FILE, BADGE_FILE, WEB_EXPORTS_FILE];
 var PRACTICE = "practice";
 var codeOf4 = (error) => error?.code ?? "unknown";
-var isMissing7 = (error) => codeOf4(error) === "ENOENT";
+var isMissing6 = (error) => codeOf4(error) === "ENOENT";
 async function lstatOrNull(path) {
   try {
     return await lstat11(path);
   } catch (error) {
-    if (isMissing7(error)) return null;
+    if (isMissing6(error)) return null;
     throw error;
   }
 }
@@ -24542,7 +24724,7 @@ async function clean(dir, level, options) {
   const dirInfo = await lstatOrNull(dir);
   if (dirInfo === null) return report;
   const boundary = await expectedRealDir(dir);
-  if (dirInfo.isSymbolicLink() || normalizePath(await realpath9(dir)) !== boundary) {
+  if (dirInfo.isSymbolicLink() || normalizePath(await realpath10(dir)) !== boundary) {
     report.link = true;
     return report;
   }
@@ -24628,14 +24810,14 @@ async function doctor(input) {
 // src/commands/where.ts
 import { lstat as lstat12, readdir as readdir12 } from "node:fs/promises";
 import { join as join56 } from "node:path";
-var isMissing8 = (error) => error?.code === "ENOENT";
+var isMissing7 = (error) => error?.code === "ENOENT";
 async function where(dir) {
   const report = { dir, exists: false, link: false, entries: [], files: 0, bytes: 0, others: [], noSaveResultsInOsTemp: true };
   let dirInfo;
   try {
     dirInfo = await lstat12(dir);
   } catch (error) {
-    if (!isMissing8(error)) throw error;
+    if (!isMissing7(error)) throw error;
   }
   report.exists = dirInfo !== void 0;
   report.link = dirInfo?.isSymbolicLink() ?? false;
@@ -24651,7 +24833,7 @@ async function where(dir) {
         entry.link = (await lstat12(own)).isSymbolicLink();
         entry.exists = true;
       } catch (error) {
-        if (!isMissing8(error)) entry.unreadable = true;
+        if (!isMissing7(error)) entry.unreadable = true;
       }
       for (const path of [own, ...mine]) {
         try {

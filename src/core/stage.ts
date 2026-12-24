@@ -7,7 +7,7 @@ import type { SelfIdentity } from "./installs/candidates.ts";
 import { fingerprint64 } from "./fingerprint.ts";
 import { scored, unmeasured, type Measurement } from "./measure.ts";
 import { toolProjects } from "./metrics/fit.ts";
-import { globalInstructionPresence, globalSetsOf, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, toolGlobalPresence, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
+import { bytesBeside, globalInstructionPresence, globalPresenceIn, globalSetsOf, globalTextUnread, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, toolGlobalPresence, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
 import { isOnIn, type ProjectLookup, type ProjectUsage } from "./projects.ts";
 import { unread } from "./readability.ts";
 import type { ToolTotals } from "./totals.ts";
@@ -374,46 +374,51 @@ export interface InstructionFacts {
   /** 점수 구간에 CLI 주 세션이 있었던 프로젝트 가운데 하나라도 그 프로젝트에서 일한 도구의 프로젝트 지침이 있으면 있음. 전역 지침을 다 읽지 못했으면 그 글이 전역 지침을 옮겨 적은 것인지 몰라 모름이다(짝 14차) */
   project: InstructionPresence;
   /**
-   * 전역이든 프로젝트든 일한 곳에서 실리는 지침이 있는지. 읽지 못한 전역 지침을 옮겨 적은 글이라도 넉넉하면 전역 지침이 있는 것이라 있음이다.
+   * 전역이든 프로젝트든 일한 곳에서 실리는 지침이 있는지. 프로젝트의 글은 거기서 함께 실리는 전역 지침과만 견준다. 다른 도구의 것이나 그 프로젝트에서 뺀 전역 지침을
+   * 옮겨 적은 글은 그곳에 실리는 새 글이다(짝 17차). 함께 실리는 전역 지침을 읽지 못했으면 옮겨 적은 글이라도 넉넉할 때는 그 전역 지침이 있는 것이라 있음이고,
    * 둘을 더하거나 한 파일 안에 되풀이해야 기준을 넘는 글이면 어느 쪽도 지침이 아닐 수 있어 모름이다(짝 15·16차)
    */
   any: InstructionPresence;
 }
 
+/**
+ * 프로젝트의 지침이 있는지. globals의 글을 옮겨 적은 곳은 빼고 센다. floor는 globals를 다 읽지 못했을 때 있다고 볼 바이트이고, 기준은 넘지만 거기에 못 미치면 모른다
+ */
+function presenceBeside(globals: readonly InstructionSet[], floor: number): (set: InstructionSet) => InstructionPresence {
+  const bytesOf = bytesBeside(globals);
+  const globalUnread = globals.some(globalTextUnread);
+  return (set) => {
+    const { bytes, sure } = bytesOf(set);
+    const unread = instructionsUnread(set);
+    if ((unread || globalUnread ? sure : bytes) >= (globalUnread ? floor : MIN_GLOBAL_INSTRUCTION_BYTES)) return "present";
+    return bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || unread ? "unknown" : "absent";
+  };
+}
+
 export function instructionFacts(tools: readonly ToolSetup[], usage: ProjectUsage): InstructionFacts {
   const global = mergePresence(tools.map((tool) => toolGlobalPresence(tool, usage)));
-  const sets: InstructionSet[] = [];
-  /** 일한 프로젝트마다 거기서 함께 실리는 전역 지침 */
-  const globals: InstructionSet[] = [];
+  // 전역 지침을 다 읽지 못한 도구가 있으면 프로젝트의 글 가운데 얼마가 그것을 옮겨 적은 것인지 몰라, 전용 지침이 있는지는 늘 모른다
+  const ownPresence = presenceBeside(tools.flatMap((tool) => globalSetsOf(tool.setup)), Infinity);
+  const own: InstructionPresence[] = [];
+  /** 일한 프로젝트마다 거기서 함께 실리는 전역 지침과 프로젝트 지침의 상태 */
+  const places: InstructionPresence[] = [];
   for (const tool of tools) {
+    const outside = globalInstructionPresence(tool.setup.globalInstructions);
     const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
+    // 대부분의 프로젝트에서 같은 전역 지침이 실린다. 묶음마다 한 번만 센다
+    const presences = new Map<InstructionSet, ReturnType<typeof presenceBeside>>();
     for (const use of usage.projects) {
       if (!(tool.tool in use.sessions)) continue;
       const project = projects.get(use.project.normRoot);
       if (project === undefined) continue;
-      sets.push(project.instructions);
-      globals.push(project.global);
+      own.push(ownPresence(project.instructions));
+      // 함께 실리는 전역 지침을 읽지 못했어도, 프로젝트의 글을 그것을 옮겨 적은 것과 새 글로 어떻게 나눠도 하나는 기준을 넘을 만큼 많으면 어느 쪽이든 지침은 있다(짝 15차)
+      const presence = presences.get(project.global) ?? presenceBeside(project.global.loading === "some" ? [project.global, tool.setup.globalInstructions] : [project.global], 2 * MIN_GLOBAL_INSTRUCTION_BYTES);
+      presences.set(project.global, presence);
+      places.push(globalPresenceIn(project.global, outside), presence(project.instructions));
     }
   }
-  // 전역 지침을 다 읽지 못한 도구가 있으면 프로젝트의 글 가운데 얼마가 그것을 옮겨 적은 것인지 모른다. 전용 지침이 있는지는 늘 모르고,
-  // 어느 쪽이든 지침이 있다는 것은 글을 읽지 못한 전역 지침들과 전용 글로 어떻게 나눠도 하나는 기준을 넘을 만큼 많을 때만 안다(짝 15차)
-  const unreadGlobals = tools.flatMap((tool) => globalSetsOf(tool.setup)).filter(instructionsUnread).length;
-  const projectBytes = projectBytesOf(tools);
-  /** 프로젝트 지침이 있다고 볼 바이트를 floor로 둔 판정. 기준은 넘지만 floor에 못 미치면 모른다 */
-  const projectAt = (floor: number): InstructionPresence =>
-    mergePresence(
-      sets.map((set) => {
-        const { bytes, sure } = projectBytes(set);
-        const unread = instructionsUnread(set);
-        if ((unread || unreadGlobals > 0 ? sure : bytes) >= floor) return "present";
-        return bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || unread ? "unknown" : "absent";
-      }),
-    );
-  return {
-    global,
-    project: projectAt(unreadGlobals > 0 ? Infinity : MIN_GLOBAL_INSTRUCTION_BYTES),
-    any: mergePresence([global, ...globals.map(globalInstructionPresence), projectAt(MIN_GLOBAL_INSTRUCTION_BYTES * (unreadGlobals + 1))]),
-  };
+  return { global, project: mergePresence(own), any: mergePresence([global, ...places]) };
 }
 
 export type StageConditionId =

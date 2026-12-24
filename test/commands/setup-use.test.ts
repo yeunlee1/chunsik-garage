@@ -1,4 +1,4 @@
-// 엿새 쓴 서버와 스킬이 점검 끝(S6의 사용일, 끌 후보)까지 이어지는지 실제 파일로 시험한다. 제미나이 CLI에서 지금 꺼 둔 것과 Claude Code의 권한 규칙이 막은 서버의 지난 사용은 셋팅을 쓴 날이 아니고, Codex의 옛 방식 기록에서 쓴 서버는 끄라고 하지 않는다(짝 16차)
+// 엿새 쓴 서버·스킬·지침이 점검 끝(S6의 사용일, 끌 후보, S1·F3)까지 이어지는지 실제 파일로 시험한다. 제미나이 CLI에서 지금 꺼 둔 것과 Claude Code의 권한 규칙이 막은 서버의 지난 사용은 셋팅을 쓴 날이 아니고, Codex의 옛 방식 기록에서 쓴 서버는 끄라고 하지 않는다(짝 16차)
 import { rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { gatherCheckupInput, type CheckupInputOptions } from "../../src/commands
 import { evaluate } from "../../src/core/evaluate.ts";
 import { NO_SELF } from "../../src/core/installs/candidates.ts";
 import { assistant, attachment, toolResult, toolUse, user } from "../helpers/claude-lines.ts";
+import { NEAR_GUIDE } from "../helpers/facts.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 /** 지금 다른 프로그램이 쥐고 있어 읽지 못하는 파일과 폴더 */
@@ -160,15 +161,16 @@ describe("Gemini CLI에서 지금 꺼 둔 것", () => {
     expect([await days(), await stage()]).toEqual(["incomplete", 0]);
   });
 
+  const s1 = async () => {
+    const { status, value, reason } = (await checkup()).result.findings.find((finding) => finding.ruleId === "S1")! as { status: string; value?: number; reason?: string };
+    return status === "scored" ? value : reason;
+  };
+
   it("일한 프로젝트의 설정이 모두 정한 이름의 전역 지침이 있으면 S1을 채운다. 프로젝트의 설정과 전역 지침 폴더를 읽지 못하면 없다고 하지 않는다", async () => {
     await use(4);
     await settings();
     await trust({ [a]: "TRUST_FOLDER", [b]: "TRUST_FOLDER" });
     await put(gemini("AGENTS.md"), Array.from({ length: 40 }, (_, index) => `rule${index}`).join(" "));
-    const s1 = async () => {
-      const { status, value, reason } = (await checkup()).result.findings.find((finding) => finding.ruleId === "S1")! as { status: string; value?: number; reason?: string };
-      return status === "scored" ? value : reason;
-    };
     await inside(a, { context: { fileName: "AGENTS.md" } });
     expect(await s1()).toBe(0);
     await inside(b, { context: { fileName: "AGENTS.md" } });
@@ -176,6 +178,26 @@ describe("Gemini CLI에서 지금 꺼 둔 것", () => {
     // 이름을 모르면 전역 지침 폴더에 있는 글을 모두 본다. 그 폴더의 목록도 읽지 못하면 무엇이 있는지 모른다
     busy.paths = [join(a, ".gemini", "settings.json"), join(b, ".gemini", "settings.json"), gemini()];
     expect(await s1()).toBe("unreadable");
+  });
+
+  it("일한 프로젝트가 다른 이름을 정해 프로젝트 밖의 전역 지침이 실리지 않으면 S1을 채우지 않는다. 그 설정·신뢰·작업 폴더를 읽지 못하는 동안에도 채워지지 않고, 어디서나 실리는 GEMINI.md는 그대로다(짝 17차)", async () => {
+    await use(6);
+    await settings({ context: { fileName: "ON.md" } });
+    await trust({ [a]: "TRUST_FOLDER" });
+    await put(gemini("ON.md"), NEAR_GUIDE);
+    expect(await s1()).toBe(1);
+    await inside(a, { context: { fileName: "OFF.md" } });
+    expect(await s1()).toBe(0);
+    const places = [join(a, ".gemini", "settings.json"), gemini("trustedFolders.json"), gemini("tmp", "a", ".project_root")];
+    for (const path of places) {
+      busy.paths = [path];
+      expect([path, await s1()]).toEqual([path, "unreadable"]);
+    }
+    await put(gemini("GEMINI.md"), Array.from({ length: 40 }, (_, index) => `rule${index}`).join(" "));
+    for (const path of [null, ...places]) {
+      busy.paths = path === null ? [] : [path];
+      expect([path, await s1()]).toEqual([path, 1]);
+    }
   });
 });
 
@@ -265,6 +287,86 @@ describe("Claude Code의 지난 MCP 연결 실패(짝 17차)", () => {
     expect(await seen()).toEqual(all);
     busy.paths = [join(b, ".mcp.json")];
     expect(await seen()).toEqual([2 / 6, 2, 4, [{ name: "old", sessions: 2 }]]);
+  });
+});
+
+describe("Claude Code의 지침", () => {
+  /** 날마다 a에서 한 번 시켰다 */
+  async function use(): Promise<void> {
+    for (const [index, date] of DATES.entries()) {
+      const lines = [
+        user({ at: `${date}T01:00:00.000Z`, content: "고쳐 줘", origin: "human", extra: { cwd: a } }),
+        assistant({ id: `m${index}`, at: `${date}T01:00:01.000Z`, cwd: a, stop: "end_turn", usage: { input: 100, cacheRead: 40, output: 5 } }),
+      ];
+      await record(join(home, ".claude", "projects", "a", `00000000-0000-4000-8000-00000000000${index}.jsonl`), lines, date);
+    }
+  }
+  /** S1과 F3의 값(재지 못했으면 까닭), 단계가 본 전역·프로젝트·어느 쪽이든의 지침 */
+  const seen = async () => {
+    const { result } = await checkup();
+    const { global, project, any } = result.stage.facts.instructions;
+    return [...["S1", "F3"].map((id) => result.findings.find((finding) => finding.ruleId === id)!).map(({ value, reason }) => value ?? reason), [global, project, any]];
+  };
+
+  it("지금 읽지 못하는 규칙 파일보다 먼저 읽은 지침은 분량이 확실하다(짝 17차)", async () => {
+    await use();
+    const guides = { project: [join(a, "CLAUDE.md"), join(a, ".claude", "rules", "ui.md")], global: [join(home, ".claude", "CLAUDE.md"), join(home, ".claude", "rules", "ui.md")] };
+    const rule = "버튼은 읽기 쉽게 둡니다.";
+    await put(guides.project[0]!, NEAR_GUIDE);
+    await put(guides.project[1]!, rule);
+    expect(await seen()).toEqual([0, 1, ["absent", "present", "present"]]);
+    busy.paths = [guides.project[1]!];
+    expect(await seen()).toEqual([0, 1, ["absent", "present", "present"]]);
+    // 규칙 파일이 넉넉해도 먼저 읽는 지침을 읽지 못하면, 그 글을 되풀이해 옮겨 적은 것일 수 있다
+    await put(guides.project[0]!, rule);
+    await put(guides.project[1]!, NEAR_GUIDE);
+    busy.paths = [guides.project[0]!];
+    expect(await seen()).toEqual([0, "unreadable", ["absent", "unknown", "unknown"]]);
+    for (const path of guides.project) await rm(path);
+    await put(guides.global[0]!, NEAR_GUIDE);
+    await put(guides.global[1]!, rule);
+    busy.paths = [];
+    expect(await seen()).toEqual([1, 0, ["present", "absent", "present"]]);
+    for (const path of [guides.global[1]!, join(home, ".claude", "rules")]) {
+      busy.paths = [path];
+      expect(await seen()).toEqual([1, 0, ["present", "absent", "present"]]);
+    }
+  });
+
+  it("설정이 뺀(claudeMdExcludes) 지침은 실리지 않는다. 그 설정을 읽지 못하는 동안에도 채워지지 않는다(짝 17차)", async () => {
+    await use();
+    const files = { user: join(home, ".claude", "settings.json"), local: join(a, ".claude", "settings.local.json"), global: join(home, ".claude", "CLAUDE.md"), project: join(a, "CLAUDE.md"), agents: join(a, "AGENTS.md") };
+    const off = (...claudeMdExcludes: string[]) => json({ claudeMdExcludes });
+    const none = ["absent", "absent", "absent"];
+    await put(files.project, NEAR_GUIDE);
+    for (const [where, pattern] of [["local", "**/a/CLAUDE.md"], ["user", files.project.replace(/\\/g, "/")]] as const) {
+      await put(files[where], off(pattern));
+      expect([where, await seen()]).toEqual([where, [0, 0, none]]);
+      busy.paths = [files[where]];
+      expect([where, await seen()]).toEqual([where, [0, "unreadable", ["absent", "unknown", "unknown"]]]);
+      busy.paths = [];
+      await rm(files[where]);
+    }
+    await put(files.local, off("**/b/CLAUDE.md"));
+    expect(await seen()).toEqual([0, 1, ["absent", "present", "present"]]);
+    // 뺀 CLAUDE.md는 없는 것과 같아 AGENTS.md가 대신 실린다
+    await put(files.local, off("**/a/CLAUDE.md"));
+    await put(files.agents, NEAR_GUIDE);
+    expect(await seen()).toEqual([0, 1, ["absent", "present", "present"]]);
+    // 일한 프로젝트의 설정이 전역 지침까지 뺐으면 전역 지침도 없다
+    for (const path of [files.project, files.agents]) await rm(path);
+    await put(files.global, NEAR_GUIDE);
+    expect(await seen()).toEqual([1, 0, ["present", "absent", "present"]]);
+    await put(files.local, off("**/.claude/CLAUDE.md"));
+    expect(await seen()).toEqual([0, 0, none]);
+    busy.paths = [files.local];
+    expect(await seen()).toEqual(["unreadable", 0, ["unknown", "absent", "unknown"]]);
+    // 뺀 전역 지침을 프로젝트에 옮겨 적었으면 그 프로젝트에만 쓴 글은 아니어도 거기서 실리는 지침은 있다. 그 전역 지침을 읽지 못하는 동안에도 같다
+    await put(files.project, NEAR_GUIDE);
+    busy.paths = [];
+    expect(await seen()).toEqual([0, 0, ["absent", "absent", "present"]]);
+    busy.paths = [files.global];
+    expect(await seen()).toEqual([0, "unreadable", ["absent", "unknown", "present"]]);
   });
 });
 

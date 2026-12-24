@@ -104,6 +104,11 @@ describe("관리 정책", () => {
     await rm(join(root, "managed-settings.d"), { recursive: true, force: true });
     await put(join(root, "managed-settings.json"), JSON.stringify({ allowedMcpServers: "x" }));
     expect(viewOf((await readManagedLayer(root)).value).allowedMcpServers).toEqual([]);
+    // 싣지 않을 지침의 무늬는 파일마다 합치고, 틀린 값은 앞 파일의 것을 지우지 않는다(짝 17차)
+    const excludes = await makeTemp();
+    for (const [name, claudeMdExcludes] of Object.entries({ "10": ["**/a.md"], "20": "**/x.md", "30": ["**/b.md", 3], "40": ["**/a.md", "**/c.md"] })) await put(join(excludes, "managed-settings.d", `${name}.json`), JSON.stringify({ claudeMdExcludes }));
+    expect(viewOf((await readManagedLayer(excludes)).value).claudeMdExcludes).toEqual(["**/a.md", "**/c.md"]);
+    await removeTemp(excludes);
     // 허용 목록을 관리 정책의 것으로 묶는 열쇠도 틀리면 엄한 값(참)이다. 글자 참거짓은 그 참거짓이고 null은 열쇠를 지운다(짝 17차)
     for (const [written, read] of [["x", true], [3, true], ["true", true], ["false", false], [null, false], [true, true], [false, false]] as const) {
       await put(join(root, "managed-settings.json"), JSON.stringify({ allowManagedMcpServersOnly: written }));
@@ -203,6 +208,9 @@ describe("viewOf", () => {
     expect(viewOf({ enableAllProjectMcpServers: false }).enableAllProjectMcpServers).toBe(false);
     expect(viewOf({ enableAllProjectMcpServers: "true" }).enableAllProjectMcpServers).toBeNull();
     expect([true, false, "true", undefined].map((value) => viewOf({ disableClaudeAiConnectors: value }).disableClaudeAiConnectors)).toEqual([true, false, false, false]);
+    // 싣지 않을 지침의 무늬는 모두 글자일 때만 듣는다. 틀린 것이 섞이면 도구가 그 설정을 싣지 않는다(짝 17차)
+    expect(viewOf({ claudeMdExcludes: ["**/a/CLAUDE.md", "/b/**"] }).claudeMdExcludes).toEqual(["**/a/CLAUDE.md", "/b/**"]);
+    for (const wrong of ["**/CLAUDE.md", ["**/CLAUDE.md", 1], null, undefined]) expect(viewOf({ claudeMdExcludes: wrong }).claudeMdExcludes).toEqual([]);
   });
 
   it("권한 우회가 아닌 기본 모드는 모두 권한 우회가 아니다", () => {

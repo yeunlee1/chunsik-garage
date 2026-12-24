@@ -1,5 +1,5 @@
 // 지침 파일 읽기를 시험한다. 글자 종류별 수, 겹침 비교의 줄, 전역과 같은 파일, 규칙 폴더와 AGENTS.md, 읽지 못한 폴더, 프로젝트가 나온 횟수(설계 10, 11.3, 17)
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { fnv1a64 } from "../../src/adapters/common/hash.ts";
@@ -45,7 +45,7 @@ describe("readInstructionSet", () => {
     await put(join(root, "a.md"), `${line}\n짧다\n`);
     await put(join(root, "b.md"), `${line}\r\n`);
     const { set } = await readInstructionSet([join(root, "b.md"), join(root, "a.md"), join(root, "none.md")]);
-    expect(set.files.map((f) => f.path)).toEqual([join(root, "a.md"), join(root, "b.md")]);
+    expect(set.files.map((f) => f.path)).toEqual([join(root, "b.md"), join(root, "a.md")]);
     expect(set.bytes).toBe(Buffer.byteLength(`${line}\n짧다\n`) + Buffer.byteLength(`${line}\r\n`));
     expect(set.lineHashes).toEqual([lineHash(line)]);
     expect(JSON.stringify(set)).not.toContain("Always run");
@@ -69,8 +69,8 @@ describe("readInstructionSet", () => {
     await put(join(root, "korean.md"), "가 나\n다");
     const { set } = await readInstructionSet([join(root, "padded.md"), join(root, "korean.md")]);
     expect(set.files.map((f) => [f.path, f.bytes, f.contentBytes])).toEqual([
-      [join(root, "korean.md"), Buffer.byteLength("가 나\n다"), 9],
       [join(root, "padded.md"), 200, 1],
+      [join(root, "korean.md"), Buffer.byteLength("가 나\n다"), 9],
     ]);
   });
 
@@ -90,8 +90,8 @@ describe("readInstructionSet", () => {
     await put(join(root, "one-line.md"), "\n# 제목\n");
     const { set } = await readInstructionSet([join(root, "empty.md"), join(root, "blank.md"), join(root, "one-line.md")]);
     expect(set.files.map((f) => [f.path, f.hasContent])).toEqual([
-      [join(root, "blank.md"), false],
       [join(root, "empty.md"), false],
+      [join(root, "blank.md"), false],
       [join(root, "one-line.md"), true],
     ]);
   });
@@ -217,7 +217,7 @@ describe("가져오기(@경로, 0.3.0)", () => {
     await put(join(homedir, ".agents", "three.md"), "@four.md\n");
     await put(join(homedir, ".agents", "four.md"), "fifth hop is not read\n");
     const { set } = await readGlobalInstructions(profile, [], { homedir });
-    expect(set.files.map((f) => f.path)).toEqual([join(homedir, ".agents", "rules.md"), join(homedir, ".agents", "three.md"), join(homedir, ".agents", "two.md"), join(homedir, ".claude", "CLAUDE.md"), join(profile, "CLAUDE.md")]);
+    expect(set.files.map((f) => f.path)).toEqual([join(profile, "CLAUDE.md"), join(homedir, ".claude", "CLAUDE.md"), join(homedir, ".agents", "rules.md"), join(homedir, ".agents", "two.md"), join(homedir, ".agents", "three.md")]);
     // 읽은 다섯 파일의 글(네 단계 너머의 four.md는 읽지 않는다)
     const read = ["@~/.claude/CLAUDE.md\n", `${line}\n@../.agents/rules.md\n`, "@two.md\n", "@three.md\n@rules.md\n", "@four.md\n"];
     expect(set.bytes).toBe(read.reduce((sum, text) => sum + Buffer.byteLength(text), 0));
@@ -234,7 +234,61 @@ describe("가져오기(@경로, 0.3.0)", () => {
     await put(join(homedir, "outside.md"), "outside\n");
     const global = await readGlobalInstructions(join(root, "no-home"), [], { homedir });
     const set = await readProjectInstructions(project, global.set, { homedir });
-    expect(set.files.map((f) => f.path)).toEqual([join(project, "AGENTS.md"), join(project, "CLAUDE.md")]);
+    expect(set.files.map((f) => f.path)).toEqual([join(project, "CLAUDE.md"), join(project, "AGENTS.md")]);
+  });
+});
+
+describe("설정이 뺀 지침(claudeMdExcludes, 짝 17차)", () => {
+  const names = (base: string, paths: readonly string[]): string[] => paths.map((path) => relative(base, path).replace(/\\/g, "/"));
+  const slashed = (...parts: string[]): string => join(...parts).replace(/\\/g, "/");
+
+  it("무늬에 맞는 전역·프로젝트 지침, 규칙 파일, 가져온 파일을 읽지 않는다. 뺀 파일이 가져오는 것도 읽지 않는다", async () => {
+    const [homedir, home, proj] = [join(root, "home"), join(root, "home", ".claude"), join(root, "proj")];
+    await put(join(home, "CLAUDE.md"), "전역 지침\n@extra.md\n");
+    await put(join(home, "extra.md"), "가져온 전역 지침\n");
+    await put(join(home, "rules", "g.md"), "전역 규칙\n");
+    await put(join(proj, "CLAUDE.md"), "프로젝트 지침\n@docs/a.md\n@docs/b.md\n");
+    await put(join(proj, "docs", "a.md"), "문서 하나\n");
+    await put(join(proj, "docs", "b.md"), "문서 둘\n");
+    await put(join(proj, ".claude", "rules", "r.md"), "프로젝트 규칙\n");
+    const globals = async (excludes: string[]) => names(home, (await readGlobalInstructions(home, [], { homedir, excludes })).set.files.map((file) => file.path));
+    const none = (await readGlobalInstructions(join(root, "no-home"), [], { homedir })).set;
+    const project = async (excludes: string[]) => names(proj, (await readProjectInstructions(proj, none, { homedir, excludes })).files.map((file) => file.path));
+    expect([await globals([]), await project([])]).toEqual([["CLAUDE.md", "rules/g.md", "extra.md"], ["CLAUDE.md", ".claude/rules/r.md", "docs/a.md", "docs/b.md"]]);
+    expect(await globals(["**/CLAUDE.md"])).toEqual(["rules/g.md"]);
+    expect(await globals([slashed(home, "CLAUDE.md"), "**/rules/**"])).toEqual([]);
+    expect(await globals(["**/extra.md", "**/other/**"])).toEqual(["CLAUDE.md", "rules/g.md"]);
+    expect(await project(["**/proj/CLAUDE.md"])).toEqual([".claude/rules/r.md"]);
+    expect(await project(["**/docs/a.md", slashed(proj, ".claude", "rules", "**")])).toEqual(["CLAUDE.md", "docs/b.md"]);
+    expect(await project(["**/*.md"])).toEqual([]);
+  });
+
+  it("뺀 CLAUDE.md는 없는 것으로 치고 AGENTS.md를 대신 읽는다. 하나라도 남으면 읽지 않는다", async () => {
+    const proj = join(root, "proj");
+    for (const name of ["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/AGENTS.md"]) await put(join(proj, name), `${name}\n`);
+    const paths = async (excludes: string[]) => names(proj, (await projectInstructionPaths(proj, excludes)).paths);
+    expect(await paths([])).toEqual(["CLAUDE.md", ".claude/CLAUDE.md"]);
+    expect(await paths(["**/proj/CLAUDE.md"])).toEqual([".claude/CLAUDE.md"]);
+    expect(await paths(["**/CLAUDE.md"])).toEqual(["AGENTS.md", ".claude/AGENTS.md"]);
+    expect(await paths(["**/CLAUDE.md", "**/proj/AGENTS.md"])).toEqual([".claude/AGENTS.md"]);
+  });
+
+  it("규칙 파일은 연결로 찾았으면 그 대상의 경로에 맞아도 뺀다. 그 밖의 지침은 찾은 경로로만 견준다", async () => {
+    const proj = join(root, "proj");
+    await put(join(proj, "dot", "CLAUDE.md"), "지침\n");
+    await put(join(proj, "dot", "rules", "r.md"), "규칙\n");
+    await linkDir(join(proj, "dot"), join(proj, ".claude"));
+    const paths = async (pattern: string) => names(proj, (await projectInstructionPaths(proj, [pattern])).paths);
+    expect(await paths("**/none.md")).toEqual([".claude/CLAUDE.md", ".claude/rules/r.md"]);
+    expect(await paths("**/dot/rules/**")).toEqual([".claude/CLAUDE.md"]);
+    expect(await paths("**/.claude/rules/**")).toEqual([".claude/CLAUDE.md"]);
+    expect(await paths("**/dot/CLAUDE.md")).toEqual([".claude/CLAUDE.md", ".claude/rules/r.md"]);
+    // 대소문자만 다르게 적힌 폴더는 연결이 아니다. 도구는 적힌 그대로 견준다
+    if (process.platform === "win32") {
+      await put(join(root, "Case", ".claude", "rules", "r.md"), "규칙\n");
+      expect(names(join(root, "case"), (await projectInstructionPaths(join(root, "case"), ["**/Case/.claude/rules/**"])).paths)).toContain(".claude/rules/r.md");
+      expect(names(join(root, "case"), (await projectInstructionPaths(join(root, "case"), ["**/case/.claude/rules/**"])).paths)).not.toContain(".claude/rules/r.md");
+    }
   });
 });
 

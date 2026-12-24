@@ -153,6 +153,11 @@ export interface ProjectFact {
   hasLocalSettings: boolean;
   /** 프로젝트 지침(전역과 같은 파일은 표시하고 줄 지문에서만 뺀다). 읽지 않은 폴더는 빈 묶음이다 */
   instructions: InstructionSet;
+  /**
+   * Claude Code가 이 프로젝트에서 싣는 전역 지침. 프로젝트 설정·로컬 설정의 claudeMdExcludes는 전역 지침도 뺀다. null이면 프로젝트 밖(ClaudeSetupFacts의 globalInstructions)과 같다.
+   * 그 설정을 읽지 못해 무엇을 뺐는지 모르면 빈 묶음이고 loading이 some이다(짝 17차)
+   */
+  globalInstructions: InstructionSet | null;
   /** 프로젝트 설정·로컬 설정의 기본 모드가 권한 우회다(S2의 옛 버전 판정에 쓴다) */
   bypassInProject: boolean;
   bypassInLocal: boolean;
@@ -322,7 +327,7 @@ export interface GeminiProjectFact {
   instructions: InstructionSet;
   /**
    * 이 폴더에서 함께 실리는 전역 지침. 프로젝트 설정이 정한 지침 파일 이름은 전역 지침(<홈>/.gemini)에도 쓰인다. null이면 프로젝트 밖(GeminiSetupFacts의 globalInstructions)과 같다.
-   * 프로젝트 설정이나 신뢰를 읽지 못해 다른 전역 지침이 더 실릴 수 있으면 loading이 more다(짝 16차)
+   * 프로젝트 설정이나 신뢰를 읽지 못해 다 알 수 없으면 확실히 실리는 것만 들고 loading이 some이나 more다(짝 16·17차)
    */
   globalInstructions: InstructionSet | null;
   /** 이 폴더에서 꺼 둔 스킬. null이면 프로젝트 밖(GeminiSetupFacts의 skillsOff)과 같다. 신뢰하지 않거나 그 설정을 읽지 못한 폴더도 그렇다 */
@@ -348,6 +353,8 @@ export interface GeminiSetupFacts {
   /** 프로젝트 밖에서 꺼 둔 스킬(짝 16차) */
   skillsOff: GeminiSkillsOff;
   globalInstructions: InstructionSet;
+  /** 어느 폴더에서 일했든 확실히 실리는 전역 지침. null이면 어디서나 프로젝트 밖(globalInstructions)과 같다. 작업 폴더를 읽지 못한 세션에 쓴다(짝 17차) */
+  globalsAnywhere: InstructionSet | null;
   /** 전역 지침에 목록의 프로젝트 경로나 이름이 나온 횟수(정규화한 뿌리 → 횟수) */
   globalMentions: Record<string, number>;
   /** 프로젝트 밖(시스템 기본값, 사용자 층, 시스템 설정)의 안전 설정 */

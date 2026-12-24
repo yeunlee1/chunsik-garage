@@ -1,10 +1,11 @@
 // 지침 파일을 읽어 크기, 글자 종류별 글자 수, 줄마다의 지문만 남기고 글은 버린다. 전역 지침에 프로젝트의 경로나 이름이 몇 번 나오는지도 센다(설계 10 「지침 파일의 범위」, 11.3 S1·F3·F4, 17)
 import { createHash } from "node:crypto";
-import { lstat, readlink } from "node:fs/promises";
+import { lstat, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
 import { fnv1a64 } from "../adapters/common/hash.ts";
 import { entryInfo, listDir, readText } from "./fs.ts";
+import { globHits } from "./glob.ts";
 
 /** 낱말 하나의 지문(fnv1a64)과 UTF-8 바이트. 글은 남기지 않는다 */
 export interface InstructionWord {
@@ -31,7 +32,7 @@ export interface InstructionFile {
 }
 
 export interface InstructionSet {
-  /** 읽은 파일(경로 차례). 전역과 같은 파일도 든다(F3과 정밀 점검의 파일 목록에 쓴다) */
+  /** 읽은 파일(읽은 차례. 도구가 찾는 파일을 앞에, 가져온 파일을 뒤에 둔다). 전역과 같은 파일도 든다(F3과 정밀 점검의 파일 목록에 쓴다) */
   files: InstructionFile[];
   bytes: number;
   chars: { ascii: number; other: number };
@@ -42,10 +43,16 @@ export interface InstructionSet {
   /** 목록을 읽지 못한 규칙 폴더. 그 안의 지침은 보지 못했다 */
   unreadableDirs: string[];
   /**
-   * 어느 지침을 싣는지 아는 정도. Codex와 제미나이는 설정이 정하므로(신뢰, 한도, 지침 이름) 그 설정을 읽지 못하면 다 알 수 없다(짝 15차).
-   * known은 files가 싣는 것 전부다. more는 files가 확실히 실리지만 설정이 더한 이름의 지침이 있을 수 있다. unknown은 files가 실리는지도 모른다
+   * files의 앞에서부터 이만큼은 읽지 못한 것(unreadable, unreadableDirs)보다 앞선 파일이다. 읽지 못한 것이 없으면 files의 수다.
+   * 여러 파일에 되풀이한 글은 앞 파일의 것으로 세므로, 읽지 못한 것이 무엇이든 앞선 파일의 분량은 달라지지 않는다. 읽지 못한 파일이 가져오는 것도 그 뒤에 온다(짝 17차)
    */
-  loading: "known" | "more" | "unknown";
+  settled: number;
+  /**
+   * 어느 지침을 싣는지 아는 정도. 설정이 정하므로(Codex와 제미나이의 신뢰·한도·지침 이름, Claude Code의 claudeMdExcludes) 그 설정을 읽지 못하면 다 알 수 없다(짝 15·17차).
+   * known은 files가 싣는 것 전부다. more는 files가 확실히 실리지만 설정이 더한 이름의 지침이 있을 수 있다. unknown은 files가 실리는지도 모른다.
+   * some은 프로젝트마다의 전역 지침(제미나이, Claude Code)에만 쓴다. files가 확실히 실리고, 더 실린다면 프로젝트 밖의 전역 지침(이미 읽은 글)이다(짝 17차)
+   */
+  loading: "known" | "some" | "more" | "unknown";
 }
 
 export const MIN_LINE_CHARS = 20;
@@ -59,6 +66,8 @@ export interface ImportOptions {
   homedir: string;
   /** 가져온 파일이 이 폴더 안일 때만 따른다(프로젝트 지침). null이면 어디든 따른다(전역 지침) */
   within: string | null;
+  /** 싣지 않을 지침의 무늬(Claude Code의 claudeMdExcludes). 맞는 파일은 읽지 않고 그 파일이 가져오는 것도 따르지 않는다(짝 17차) */
+  excludes?: readonly string[];
   /**
    * 가져오기 규칙. 주지 않으면 Claude Code의 것(`@~/`를 홈으로 풀고 네 단계까지)이다. gemini는 `~`를 풀지 않고 가져오는 파일의 폴더 기준으로 풀며
    * 다섯 단계까지 따른다(공개 소스 Gemini CLI v0.68.0의 utils/memoryImportProcessor.ts, 설계 「0.4.0에서 정한 것」)
@@ -70,7 +79,7 @@ export interface ImportOptions {
 export const GEMINI_IMPORT_HOPS = 5;
 
 export function emptyInstructionSet(): InstructionSet {
-  return { files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [], loading: "known" };
+  return { files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [], settled: 0, loading: "known" };
 }
 
 export function lineHash(line: string): string {
@@ -105,13 +114,13 @@ const WORD = /[^\s\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+[\u3001\u3002\uff0
 export const instructionWords = (text: string): InstructionWord[] => (text.match(WORD) ?? []).map((word) => ({ hash: fnv1a64(word), bytes: Buffer.byteLength(word, "utf8") }));
 
 export interface FoundFiles {
-  /** 찾은 파일(경로 차례) */
+  /** 찾은 파일 */
   paths: string[];
   /** 목록을 읽지 못한 폴더(경로 차례) */
   unreadableDirs: string[];
 }
 
-/** 폴더 아래의 .md 파일을 찾는다. 폴더 링크는 따라가지 않고 깊이를 묶는다. 목록을 읽지 못한 폴더를 함께 낸다. */
+/** 폴더 아래의 .md 파일을 경로 차례로 찾는다. 폴더 링크는 따라가지 않고 깊이를 묶는다. 목록을 읽지 못한 폴더를 함께 낸다. */
 export async function markdownFilesUnder(dir: string): Promise<FoundFiles> {
   const paths: string[] = [];
   const unreadableDirs: string[] = [];
@@ -284,11 +293,14 @@ export async function reachesNetwork(path: string, ops: LinkOps = { lstat, readl
   return true;
 }
 
+const excludedBy = (excludes: readonly string[], path: string): boolean => excludes.some((pattern) => globHits(pattern, path));
+
 const insideOf = (path: string, folder: string): boolean => normalizePath(path).startsWith(`${normalizePath(folder).replace(/\/$/, "")}/`);
 
 /**
- * 파일 목록을 읽어 지침 묶음을 만든다. 없는 파일은 건너뛴다. 글은 메모리에서 세고 버린다.
+ * 파일 목록을 준 차례대로 읽어 지침 묶음을 만들고, 가져온 파일을 그 뒤에 잇는다. 없는 파일은 건너뛴다. 글은 메모리에서 세고 버린다.
  * mentionTargets가 있으면 그 횟수도 센다. 실제 경로가 sameAsGlobal에 든 파일은 목록과 크기에는 넣고 줄 지문에서만 뺀다.
+ * unreadableDirs는 paths에 든 것 가운데 목록을 읽지 못한 폴더다. 그 안의 파일이 올 자리를 알려 주려고 paths에 함께 둔다(짝 17차).
  * cut은 경계 밖이라 따르지 않은 가져오기가 있는지다. 경계를 정하는 설정을 읽지 못했을 때 놓친 글이 있을 수 있는지를 가른다(짝 16차)
  */
 export async function readInstructionSet(
@@ -296,19 +308,27 @@ export async function readInstructionSet(
   mentionTargets: readonly MentionTarget[] = [],
   sameAsGlobal: ReadonlySet<string> = new Set(),
   imports: ImportOptions | null = null,
+  unreadableDirs: readonly string[] = [],
 ): Promise<{ set: InstructionSet; mentions: Record<string, number>; cut: boolean }> {
   const set = emptyInstructionSet();
   let cut = false;
+  /** 아직 읽지 못한 것이 나오지 않았다 */
+  let whole = true;
   const hashes = new Set<string>();
   const mentions: Record<string, number> = Object.create(null) as Record<string, number>;
   // 처음 받은 파일은 0단계다. 가져온 파일은 가져온 파일의 단계에 하나를 더하고, 같은 파일(경로나 실제 경로)은 한 번만 읽는다
-  const queue = [...new Set(paths)].sort().map((path) => ({ path, hops: 0 }));
+  const queue = [...new Set(paths)].map((path) => ({ path, hops: 0 }));
   const seen = new Set(queue.map((item) => normalizePath(item.path)));
   const readReal = new Set<string>();
   // 프로젝트 지침이면 연결을 푼 프로젝트 뿌리의 실제 경로. 가져올 파일의 실제 경로도 이 안이어야 한다(짝 검토 1차 필수 2)
   const rootReal = imports?.within ? ((await entryInfo(imports.within)).realPath ?? normalizePath(imports.within)).replace(/\/$/, "") : null;
   for (let index = 0; index < queue.length; index++) {
     const { path, hops } = queue[index]!;
+    if (unreadableDirs.includes(path)) {
+      set.unreadableDirs.push(path);
+      whole = false;
+      continue;
+    }
     if (hops > 0) {
       // 네트워크를 가리키는 연결을 거치는 대상은 연결을 따라가는 조회 전에 거른다(짝 검토 2차 필수 1)
       if (await reachesNetwork(path)) continue;
@@ -324,6 +344,7 @@ export async function readInstructionSet(
     if (read.status === "missing") continue;
     if (read.status === "unreadable") {
       set.unreadable.push(path);
+      whole = false;
       continue;
     }
     const info = await entryInfo(path);
@@ -333,7 +354,7 @@ export async function readInstructionSet(
       const gemini = imports.style === "gemini";
       for (const token of importsOf(read.text, gemini ? "gemini" : "claude")) {
         const target = gemini ? geminiImportTarget(token, path) : importTarget(token, path, imports.homedir);
-        if (target === null) continue;
+        if (target === null || excludedBy(imports.excludes ?? [], target)) continue;
         // 제미나이는 대상과 경계를 둘 다 실제 경로로 바꾼 뒤 견주므로 글자 경계로 미리 거르지 않는다. 경계 밖이면 읽기 전의 실제 경로 검사가 거른다
         if (imports.within !== null && !gemini && !insideOf(target, imports.within)) continue;
         const key = normalizePath(target);
@@ -346,6 +367,7 @@ export async function readInstructionSet(
     const bytes = Buffer.byteLength(read.text, "utf8");
     const words = instructionWords(read.text);
     set.files.push({ path, realPath: info.realPath, bytes, contentBytes: words.reduce((sum, word) => sum + word.bytes, 0), words, hasContent: words.length > 0, sameAsGlobal: same });
+    if (whole) set.settled = set.files.length;
     set.bytes += bytes;
     const chars = countChars(read.text);
     set.chars.ascii += chars.ascii;
@@ -354,48 +376,61 @@ export async function readInstructionSet(
     for (const [key, count] of Object.entries(countMentions(read.text, mentionTargets))) mentions[key] = (mentions[key] ?? 0) + count;
   }
   set.lineHashes = [...hashes].sort();
-  set.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   set.unreadable.sort();
   return { set, mentions, cut };
 }
 
-/** Claude Code의 전역 지침 파일: <홈>/CLAUDE.md와 <홈>/rules 아래의 .md(설계 10 「지침 파일의 범위」). */
-export async function globalInstructionPaths(claudeHome: string): Promise<FoundFiles> {
-  const rules = await markdownFilesUnder(join(claudeHome, "rules"));
-  return { paths: [join(claudeHome, "CLAUDE.md"), ...rules.paths], unreadableDirs: rules.unreadableDirs };
+/** 읽는 차례. 뿌리의 지침 파일이 앞이고 규칙 파일은 그 뒤에 경로 차례다. 목록을 읽지 못한 폴더도 그 안의 파일이 올 자리에 둔다 */
+const inReadingOrder = (main: readonly string[], rules: FoundFiles): FoundFiles => ({ paths: [...main, ...[...rules.paths, ...rules.unreadableDirs].sort()], unreadableDirs: rules.unreadableDirs });
+
+/** 규칙 폴더에서 싣는 파일. 연결을 거쳐 찾은 규칙 파일은 그 대상의 경로가 무늬에 맞아도 싣지 않는다(대소문자만 다르게 적힌 것은 연결이 아니다) */
+async function ruleFilesUnder(dir: string, excludes: readonly string[]): Promise<FoundFiles> {
+  const found = await markdownFilesUnder(dir);
+  if (excludes.length === 0) return found;
+  const paths: string[] = [];
+  for (const path of found.paths) {
+    const real = await realpath(path).catch(() => path);
+    if (!excludedBy(excludes, path) && !(normalizePath(real) !== normalizePath(path) && excludedBy(excludes, real))) paths.push(path);
+  }
+  return { ...found, paths };
+}
+
+/** Claude Code의 전역 지침 파일: <홈>/CLAUDE.md와 <홈>/rules 아래의 .md(설계 10 「지침 파일의 범위」). excludes는 싣지 않을 지침의 무늬다 */
+export async function globalInstructionPaths(claudeHome: string, excludes: readonly string[] = []): Promise<FoundFiles> {
+  return inReadingOrder([join(claudeHome, "CLAUDE.md")].filter((path) => !excludedBy(excludes, path)), await ruleFilesUnder(join(claudeHome, "rules"), excludes));
 }
 
 /**
  * 프로젝트 뿌리의 지침 파일: CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md, .claude/rules 아래의 .md.
- * 앞의 셋이 하나도 없으면 Claude Code가 대신 읽는 AGENTS.md와 .claude/AGENTS.md를 넣는다(기본 설정, 설계 10 「지침 파일의 범위」).
+ * 앞의 셋이 하나도 없으면 Claude Code가 대신 읽는 AGENTS.md와 .claude/AGENTS.md를 넣는다(기본 설정, 설계 10 「지침 파일의 범위」). excludes의 무늬에 맞는 것은 없는 것으로 친다(짝 17차)
  */
-export async function projectInstructionPaths(root: string): Promise<FoundFiles> {
-  const claudeFiles = [join(root, "CLAUDE.md"), join(root, ".claude", "CLAUDE.md"), join(root, "CLAUDE.local.md")];
+export async function projectInstructionPaths(root: string, excludes: readonly string[] = []): Promise<FoundFiles> {
+  const kept = (...paths: string[]): string[] => paths.filter((path) => !excludedBy(excludes, path));
   const present: string[] = [];
-  for (const path of claudeFiles) if ((await entryInfo(path)).isFile) present.push(path);
-  const rules = await markdownFilesUnder(join(root, ".claude", "rules"));
-  const paths = present.length > 0 ? [...present, ...rules.paths] : [join(root, "AGENTS.md"), join(root, ".claude", "AGENTS.md"), ...rules.paths];
-  return { paths, unreadableDirs: rules.unreadableDirs };
+  for (const path of kept(join(root, "CLAUDE.md"), join(root, ".claude", "CLAUDE.md"), join(root, "CLAUDE.local.md"))) if ((await entryInfo(path)).isFile) present.push(path);
+  return inReadingOrder(present.length > 0 ? present : kept(join(root, "AGENTS.md"), join(root, ".claude", "AGENTS.md")), await ruleFilesUnder(join(root, ".claude", "rules"), excludes));
+}
+
+/** Claude Code의 지침을 읽는 법. 홈을 주면 가져오기를 따르고, excludes의 무늬에 맞는 지침은 읽지 않는다 */
+export interface GuideOptions {
+  homedir: string;
+  excludes?: readonly string[];
 }
 
 /** 전역 지침을 읽는다. 홈을 주면 가져오기를 어디든 따른다(사용자 범위의 가져오기는 승인 없이 실린다). 전역 지침에 목록의 프로젝트가 나온 횟수도 센다. */
 export async function readGlobalInstructions(
   claudeHome: string,
   mentionTargets: readonly MentionTarget[],
-  options: { homedir: string } | null = null,
+  options: GuideOptions | null = null,
 ): Promise<{ set: InstructionSet; mentions: Record<string, number> }> {
-  const found = await globalInstructionPaths(claudeHome);
-  const read = await readInstructionSet(found.paths, mentionTargets, new Set(), options === null ? null : { homedir: options.homedir, within: null });
-  read.set.unreadableDirs = found.unreadableDirs;
-  return read;
+  const found = await globalInstructionPaths(claudeHome, options?.excludes);
+  return readInstructionSet(found.paths, mentionTargets, new Set(), options === null ? null : { ...options, within: null }, found.unreadableDirs);
 }
 
 /** 프로젝트 지침을 읽는다. 홈을 주면 프로젝트 폴더 안의 가져오기만 따른다(바깥 가져오기는 승인을 받아야 실려 실렸는지 알 수 없다). 전역 지침과 같은 파일은 표시하고 줄 지문에서만 뺀다. */
-export async function readProjectInstructions(root: string, global: InstructionSet, options: { homedir: string } | null = null): Promise<InstructionSet> {
-  const found = await projectInstructionPaths(root);
-  const { set } = await readInstructionSet(found.paths, [], realPaths(global), options === null ? null : { homedir: options.homedir, within: root });
-  set.unreadableDirs = found.unreadableDirs;
-  return set;
+export async function readProjectInstructions(root: string, global: InstructionSet, options: GuideOptions | null = null): Promise<InstructionSet> {
+  const found = await projectInstructionPaths(root, options?.excludes);
+  return (await readInstructionSet(found.paths, [], realPaths(global), options === null ? null : { ...options, within: root }, found.unreadableDirs)).set;
 }
 
 /** 정규화한 실제 경로들의 집합(같은 파일인지 견줄 때 쓴다). */

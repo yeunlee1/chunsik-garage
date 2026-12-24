@@ -7339,6 +7339,7 @@ function codexMcpObservation(summaries, unreadableCount2) {
 }
 var CODEX_USAGE_MARKERS = [
   { name: "mcp", bytes: Buffer.from('"McpToolCall"', "utf8") },
+  { name: "mcp", bytes: Buffer.from('"mcp_tool_call_end"', "utf8") },
   { name: "mcp", bytes: Buffer.from('"mcp__', "utf8") },
   // 도구 출력 줄. 스킬 파일 읽기는 출력의 머리말로 확인하므로, 읽기를 기다리는 동안 버린 출력은 확인하지 못한 것이다(짝 7차)
   { name: "output", bytes: Buffer.from('"function_call_output"', "utf8") },
@@ -7691,7 +7692,7 @@ var WRITES_TO = /(?<![=-])>\s*[^\s"'`>]*$/;
 function unescapeCode(text) {
   return text.replace(/(String\.raw`(?:\\.|[^\\`])*`)|\\(.)/gs, (_, raw, next) => raw ?? (next === "n" ? "\n" : next === "t" ? "	" : next === "r" ? "\r" : next));
 }
-var EXEC_CALLS = /* @__PURE__ */ new Set(["exec", "shell", "exec_command", "local_shell", "unified_exec"]);
+var EXEC_CALLS = /* @__PURE__ */ new Set(["exec", "shell", "shell_command", "exec_command", "local_shell", "unified_exec"]);
 function commandTextOf(raw) {
   let args;
   try {
@@ -7825,6 +7826,27 @@ function neverRan(type, item2) {
   const spent = obj2(item2.duration);
   const why = str2(obj2(item2.error)?.message);
   return spent !== null && spent.secs === 0 && spent.nanos === 0 && why !== null && !CALL_MISTAKE.test(why);
+}
+function legacyItem(event) {
+  const id = event.call_id;
+  switch (event.type) {
+    case "user_message":
+      return { type: "UserMessage" };
+    case "patch_apply_end":
+      return { type: "FileChange", id, status: event.status };
+    case "web_search_end":
+      return { type: "WebSearch", id };
+    case "image_generation_end":
+      return { type: "Extension", id };
+    case "mcp_tool_call_end": {
+      const result = obj2(event.result);
+      const answer = obj2(result?.Ok);
+      const why = str2(result?.Err);
+      return { type: "McpToolCall", id, server: obj2(event.invocation)?.server, status: answer !== null ? answer.isError === true ? "failed" : "completed" : why !== null ? "failed" : null, error: { message: why }, duration: event.duration };
+    }
+    default:
+      return null;
+  }
 }
 function parseObject2(text) {
   try {
@@ -8063,7 +8085,7 @@ var CodexSessionParser = class {
       }
       return;
     }
-    if (row.type === "event_msg" && payload.type === "item_completed") return this.item(obj2(payload.item));
+    if (row.type === "event_msg") return this.item(payload.type === "item_completed" ? obj2(payload.item) : legacyItem(payload));
     if (row.type === "compacted") {
       const date = this.dateOf();
       if (date !== null) this.day(date).autoCompactions++;

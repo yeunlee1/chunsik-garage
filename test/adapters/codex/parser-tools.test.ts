@@ -50,6 +50,12 @@ describe("스킬 파일 읽기(규칙 2.0.0)", () => {
     // 폴더 이름의 글은 요약에 남기지 않는다(짝 4차)
     expect(JSON.stringify(run([meta(), exec("c9", "cat ~/.codex/skills/secret-folder-77/SKILL.md"), shown("c9", "secret-folder-77")]))).not.toContain("secret-folder-77");
   });
+  it("실행 명령의 이름은 버전마다 다르다(0.149까지의 shell_command). 출력 앞의 끝 코드와 걸린 시간은 머리말을 가리지 않는다(16차)", () => {
+    for (const name of ["exec_command", "shell_command", "shell", "local_shell", "unified_exec"]) {
+      const cell = day([meta(), line("response_item", { type: "function_call", name, call_id: "c1", arguments: JSON.stringify({ command: "Get-Content ~/.codex/skills/helper/SKILL.md", workdir: "C:/w" }) }), output("c1", `Exit code: 0\nWall time: 0.2 seconds\nOutput:\n${header("helper")}`)]);
+      expect(cell.skillReads, name).toEqual({ [read(".codex/skills/helper", "helper")]: 1 });
+    }
+  });
   it("실행 명령이 아닌 호출(파일 고치기, 계획, 메모)에 경로가 나오기만 한 것은 세지 않는다(짝 4차)", () => {
     const other = (callId: string, name: string, input: string) => line("response_item", { type: "custom_tool_call", name, call_id: callId, input });
     const cell = day([meta(), other("c1", "apply_patch", "*** Update File: ~/.codex/skills/a/SKILL.md"), shown("c1"), other("c2", "update_plan", "see ~/.codex/skills/b/SKILL.md"), shown("c2"), exec("c3", "cat ~/.codex/skills/c/SKILL.md"), shown("c3", "c")]);

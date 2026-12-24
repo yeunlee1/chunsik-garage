@@ -73,7 +73,7 @@ function unescapeCode(text: string): string {
 }
 
 /** 스킬 파일을 여는 것으로 보는 실행 명령 호출의 이름. 파일 고치기·계획·메모 같은 호출에 경로가 나온 것은 세지 않는다(짝 4차) */
-const EXEC_CALLS: ReadonlySet<string> = new Set(["exec", "shell", "exec_command", "local_shell", "unified_exec"]);
+const EXEC_CALLS: ReadonlySet<string> = new Set(["exec", "shell", "shell_command", "exec_command", "local_shell", "unified_exec"]);
 
 /**
  * 실행 명령 호출에서 명령 글만 꺼낸다. 인자(JSON)의 cmd·command·input 칸(글이거나 글의 배열)이다. 작업 폴더·사유 같은 다른 칸의 글은 보지 않는다(짝 5차).
@@ -301,6 +301,32 @@ function neverRan(type: string, item: Json): boolean {
   const spent = obj(item.duration);
   const why = str(obj(item.error)?.message);
   return spent !== null && spent.secs === 0 && spent.nanos === 0 && why !== null && !CALL_MISTAKE.test(why);
+}
+
+/**
+ * 옛 방식(legacy)의 기록은 끝난 일을 종류마다 다른 사건으로 적는다. 새 방식(paginated)의 항목으로 바꿔 같은 규칙으로 센다. 끝난 일이 아니면 null이다.
+ * 새 방식은 이 사건들을 남기지 않으므로 두 번 세지 않는다. 대응은 Codex가 옛 기록을 새 방식으로 바꾸는 규칙과 같다(공개 소스 0.180.0의 rollout_migration/legacy_event.rs, 짝 16차)
+ */
+function legacyItem(event: Json): Json | null {
+  const id = event.call_id;
+  switch (event.type) {
+    case "user_message":
+      return { type: "UserMessage" };
+    case "patch_apply_end":
+      return { type: "FileChange", id, status: event.status };
+    case "web_search_end":
+      return { type: "WebSearch", id };
+    case "image_generation_end":
+      return { type: "Extension", id };
+    case "mcp_tool_call_end": {
+      const result = obj(event.result);
+      const answer = obj(result?.Ok);
+      const why = str(result?.Err);
+      return { type: "McpToolCall", id, server: obj(event.invocation)?.server, status: answer !== null ? (answer.isError === true ? "failed" : "completed") : why !== null ? "failed" : null, error: { message: why }, duration: event.duration };
+    }
+    default:
+      return null;
+  }
 }
 
 function parseObject(text: string): Json | null {
@@ -564,7 +590,7 @@ export class CodexSessionParser {
       }
       return;
     }
-    if (row.type === "event_msg" && payload.type === "item_completed") return this.item(obj(payload.item));
+    if (row.type === "event_msg") return this.item(payload.type === "item_completed" ? obj(payload.item) : legacyItem(payload));
     if (row.type === "compacted") {
       const date = this.dateOf();
       if (date !== null) this.day(date).autoCompactions++;

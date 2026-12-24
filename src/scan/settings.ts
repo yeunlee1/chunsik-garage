@@ -99,6 +99,8 @@ function failClosedBoolean(value: unknown, restrictive: boolean): boolean {
 /** skillOverrides의 값. 이 밖의 값은 정하지 않은 것으로 본다(공식 문서 settings-reference 「skillOverrides」). 정비 계획도 지금 값의 꼴을 이것으로 본다 */
 export const SKILL_OVERRIDE_MODES: ReadonlySet<string> = new Set(["on", "name-only", "user-invocable-only", "off"]);
 const PERMISSION_LISTS = new Set(["allow", "deny", "ask"]);
+/** permissions.disableBypassPermissionsMode의 하나뿐인 값 */
+const BYPASS_OFF = "disable";
 /** 곁의 제한 목록(deny·ask)을 전혀 읽지 못하면 보류하는 허용 칸(공식 문서 managed-settings 「Keys that fail closed」) */
 const PERMISSION_GRANTS = ["allow", "additionalDirectories"];
 /** 엄한 값이 참인 열쇠 */
@@ -111,7 +113,7 @@ const excludePatterns = (value: unknown): string[] | null => (Array.isArray(valu
  * 관리 정책 파일 하나에서 스캐너가 읽는 열쇠의 틀린 값을 도구처럼 고친다. 도구는 관리 정책의 틀린 값을 버리거나 엄한 값으로 읽고 나머지를 지킨다
  * (공식 문서 managed-settings 「Find entries Claude Code dropped」). 고치지 않고 합치면 뒤 파일의 틀린 값이 앞 파일의 맞는 값을 덮는다.
  * null은 그 열쇠를 지운다. disableAllHooks는 틀리면(글자 참거짓도) 버리고, allowManagedHooksOnly·allowManagedMcpServersOnly·disableClaudeAiConnectors(엄한 값 참)와 enableAllProjectMcpServers(엄한 값 거짓)는 틀리면 엄한 값이다.
- * permissions는 칸마다 고치고 defaultMode가 틀리면 default로 읽는다. allowedMcpServers가 틀리면 빈 허용 목록이다. enabledPlugins와 skillOverrides는 틀린 항목을 버리고, 다 틀리면 열쇠를 버린다. claudeMdExcludes는 틀린 항목이 하나라도 있으면 열쇠를 버린다.
+ * permissions는 칸마다 고치고 defaultMode가 틀리면 default로, disableBypassPermissionsMode가 틀리면 막는 것으로 읽는다. allowedMcpServers가 틀리면 빈 허용 목록이다. enabledPlugins와 skillOverrides는 틀린 항목을 버리고, 다 틀리면 열쇠를 버린다. claudeMdExcludes는 틀린 항목이 하나라도 있으면 열쇠를 버린다.
  * 파일마다 고친 뒤 합치는 차례는 이 스캐너가 고른 것이다(문서는 차례를 적지 않았다, 설계 27)
  */
 export function sanitizeManagedPart(value: Json): Json {
@@ -130,6 +132,7 @@ export function sanitizeManagedPart(value: Json): Json {
       for (const [field, fv] of Object.entries(v)) {
         if (fv === null) continue;
         if (field === "defaultMode") permissions[field] = typeof fv === "string" ? fv : "default";
+        else if (field === "disableBypassPermissionsMode") permissions[field] = BYPASS_OFF;
         else if (!PERMISSION_LISTS.has(field) || Array.isArray(fv)) permissions[field] = fv;
       }
       // deny나 ask를 전혀 읽지 못하면 allow와 additionalDirectories를 보류한다. 곁에 적힌 제한 없이 허용만 듣지 않게 하려는 도구의 규칙이다
@@ -189,6 +192,8 @@ export interface SettingsView {
   /** permissions.defaultMode. 문자열이 아니면 정하지 않은 것(null)으로 본다 */
   defaultMode: ModeFact;
   bypass: boolean;
+  /** 권한 우회를 못 쓰게 막는지(permissions.disableBypassPermissionsMode). 어느 층이든 듣는다(공식 문서 settings-reference) */
+  bypassDisabled: boolean;
   allow: string[];
   deny: string[];
   skillOverrides: Record<string, string>;
@@ -240,6 +245,7 @@ export function viewOf(value: Record<string, unknown> | null): SettingsView {
   return {
     defaultMode,
     bypass: defaultMode === "bypass",
+    bypassDisabled: permissions.disableBypassPermissionsMode === BYPASS_OFF,
     allow: strings(permissions.allow),
     deny: strings(permissions.deny),
     skillOverrides: overrides,

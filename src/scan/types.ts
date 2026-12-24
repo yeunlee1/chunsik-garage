@@ -231,6 +231,8 @@ export interface ClaudeSetupFacts {
     managedParts: { path: string; status: FileStatus }[];
     /** 사용자 설정과 관리 정책의 기본 모드. 그 층이 정하지 않았으면 null이다(설계 11.3 S2 ㉡: 둘 다 정했으면 관리 정책의 값) */
     defaultMode: { user: ModeFact; managed: ModeFact };
+    /** 사용자 설정이나 관리 정책이 권한 우회를 못 쓰게 막았다. 기본 모드가 권한 우회여도 다른 모드로 시작한다(짝 18차) */
+    bypassDisabled: boolean;
   };
   hooks: ClaudeHooksFacts;
   pluginsFile: FileStatus;

@@ -111,7 +111,7 @@ export function personaInput(p: Persona): EvaluationInput {
   const copies = skills.slice(0, p.copiedSkills).map((fact) => skill(fact.name, { scope: "project", projectRoot: roots[0]!, path: `${roots[0]}/.claude/skills/${fact.name}`, enabled: false }));
   const setup = {
     globalInstructions: p.globalInstructions ? instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 2000 })], lineHashes: globalLines }) : instructions(),
-    settings: { user: "ok" as const, managedParts: [], defaultMode: { user: p.safeguard ? null : ("bypass" as const), managed: null } },
+    settings: { user: "ok" as const, managedParts: [], defaultMode: { user: p.safeguard ? null : ("bypass" as const), managed: null }, bypassDisabled: false },
     hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadableSettings: [], commandOwners: [hookOwner(USER_HOOK, { settings: EVERYWHERE })] },
     projects: roots.map((root, i) =>
       project(root, {

@@ -150,7 +150,7 @@ export function facts(input: Partial<ClaudeSetupFacts> = {}): ClaudeSetupFacts {
     claudeJson: "ok",
     globalInstructions: emptyInstructionSet(),
     globalMentions: {},
-    settings: { user: "ok", managedParts: [], defaultMode: { user: null, managed: null } },
+    settings: { user: "ok", managedParts: [], defaultMode: { user: null, managed: null }, bypassDisabled: false },
     hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadableSettings: [], commandOwners: [] },
     pluginsFile: "ok",
     plugins: [],

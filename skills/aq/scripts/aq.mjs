@@ -1175,7 +1175,7 @@ function safeguardOf(tool) {
   if (globalSettingsUnread(setup) || old && projectSettingsUnread(setup)) return { tool: tool.tool, guardHook: null, permissionChecks: null };
   const guardHook = setup.hooks.guards.some((guard) => guard.coversShell && guard.canBlock && guardRuns(guard, setup.hooks));
   const mode = setup.settings.defaultMode.managed ?? setup.settings.defaultMode.user;
-  const bypass = mode === "bypass" || old && setup.projects.some((project) => project.bypassInProject || project.bypassInLocal);
+  const bypass = !setup.settings.bypassDisabled && (mode === "bypass" || old && setup.projects.some((project) => project.bypassInProject || project.bypassInLocal));
   return { tool: tool.tool, guardHook, permissionChecks: !bypass };
 }
 var globalsRead = (tools2) => !tools2.some((tool) => globalSetsOf(tool.setup).some(globalTextUnread));
@@ -10464,6 +10464,7 @@ function failClosedBoolean(value, restrictive) {
 }
 var SKILL_OVERRIDE_MODES = /* @__PURE__ */ new Set(["on", "name-only", "user-invocable-only", "off"]);
 var PERMISSION_LISTS = /* @__PURE__ */ new Set(["allow", "deny", "ask"]);
+var BYPASS_OFF = "disable";
 var PERMISSION_GRANTS = ["allow", "additionalDirectories"];
 var STRICT_WHEN_TRUE = /* @__PURE__ */ new Set(["allowManagedHooksOnly", "allowManagedMcpServersOnly", "disableClaudeAiConnectors"]);
 var MANAGED_LISTS = /* @__PURE__ */ new Set(["deniedMcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers"]);
@@ -10484,6 +10485,7 @@ function sanitizeManagedPart(value) {
       for (const [field, fv] of Object.entries(v)) {
         if (fv === null) continue;
         if (field === "defaultMode") permissions[field] = typeof fv === "string" ? fv : "default";
+        else if (field === "disableBypassPermissionsMode") permissions[field] = BYPASS_OFF;
         else if (!PERMISSION_LISTS.has(field) || Array.isArray(fv)) permissions[field] = fv;
       }
       if (["deny", "ask"].some((field) => Object.hasOwn(v, field) && v[field] !== null && !Array.isArray(v[field]))) for (const grant of PERMISSION_GRANTS) delete permissions[grant];
@@ -10554,6 +10556,7 @@ function viewOf(value) {
   return {
     defaultMode,
     bypass: defaultMode === "bypass",
+    bypassDisabled: permissions.disableBypassPermissionsMode === BYPASS_OFF,
     allow: strings3(permissions.allow),
     deny: strings3(permissions.deny),
     skillOverrides: overrides,
@@ -15561,7 +15564,8 @@ async function scanClaudeSetup(input) {
     settings: {
       user: layerStatus(userLayer),
       managedParts: managedLayer.parts.map((part) => ({ path: part.path, status: part.status })),
-      defaultMode: { user: userView.defaultMode, managed: managedView.defaultMode }
+      defaultMode: { user: userView.defaultMode, managed: managedView.defaultMode },
+      bypassDisabled: userView.bypassDisabled || managedView.bypassDisabled
     },
     hooks: {
       guards,

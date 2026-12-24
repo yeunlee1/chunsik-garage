@@ -208,9 +208,9 @@ function safeguardOf(tool: ToolSetup): ToolSafeguard {
   const old = seesProjectBypass(tool.highestVersion);
   if (globalSettingsUnread(setup) || (old && projectSettingsUnread(setup))) return { tool: tool.tool, guardHook: null, permissionChecks: null };
   const guardHook = setup.hooks.guards.some((guard) => guard.coversShell && guard.canBlock && guardRuns(guard, setup.hooks));
-  // 사용자 설정과 관리 정책이 둘 다 정했으면 관리 정책의 값이다. 옛 버전에서는 프로젝트 쪽 한 곳에라도 권한 우회가 있으면 권한 우회로 본다
+  // 사용자 설정과 관리 정책이 둘 다 정했으면 관리 정책의 값이다. 옛 버전에서는 프로젝트 쪽 한 곳에라도 권한 우회가 있으면 권한 우회로 본다. 우회를 못 쓰게 막아 두었으면 어디에 적었든 다른 모드로 시작한다(짝 18차)
   const mode = setup.settings.defaultMode.managed ?? setup.settings.defaultMode.user;
-  const bypass = mode === "bypass" || (old && setup.projects.some((project) => project.bypassInProject || project.bypassInLocal));
+  const bypass = !setup.settings.bypassDisabled && (mode === "bypass" || (old && setup.projects.some((project) => project.bypassInProject || project.bypassInLocal)));
   return { tool: tool.tool, guardHook, permissionChecks: !bypass };
 }
 

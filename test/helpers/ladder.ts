@@ -166,7 +166,7 @@ export function cliTool(user: LadderUser, roots: readonly string[], offset = 0, 
     sessions,
     setup: {
       globalInstructions: global,
-      settings: { user: "ok", managedParts: [], defaultMode: { user: user.bypass ? "bypass" : null, managed: null } },
+      settings: { user: "ok", managedParts: [], defaultMode: { user: user.bypass ? "bypass" : null, managed: null }, bypassDisabled: false },
       hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadableSettings: [], commandOwners: hookOwners() },
       skills: skillsOf(user, tool),
       mcpServers: serversOf(user),

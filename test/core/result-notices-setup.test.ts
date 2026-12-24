@@ -240,7 +240,7 @@ describe("셋팅 쪽 알림", () => {
     const notices = noticesOf({
       setup: {
         claudeJson: "unparsable",
-        settings: { user: "unreadable", managedParts: [{ path: "/etc/managed/b.json", status: "unparsable" }, { path: "/etc/managed/a.json", status: "ok" }], defaultMode: { user: null, managed: null } },
+        settings: { user: "unreadable", managedParts: [{ path: "/etc/managed/b.json", status: "unparsable" }, { path: "/etc/managed/a.json", status: "ok" }], defaultMode: { user: null, managed: null }, bypassDisabled: false },
         pluginsFile: "unreadable",
         unreadableDirs: [`${HOME}/skills`],
         globalInstructions: instructions({ unreadable: [`${HOME}/CLAUDE.md`], unreadableDirs: [`${HOME}/rules`] }),

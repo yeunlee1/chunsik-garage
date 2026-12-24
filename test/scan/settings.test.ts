@@ -117,6 +117,10 @@ describe("관리 정책", () => {
       await put(join(root, "managed-settings.json"), JSON.stringify({ disableClaudeAiConnectors: written }));
       expect([written, viewOf((await readManagedLayer(root)).value).disableClaudeAiConnectors]).toEqual([written, read]);
     }
+    // 권한 우회를 막는 칸은 값이 하나뿐이라 무엇을 적든 막는 것이고, null은 적지 않은 것이다
+    for (const [written, read] of [["disable", true], ["disabled", true], [true, true], [false, true], [null, false]] as const) {
+      expect([written, viewOf(sanitizeManagedPart({ permissions: { disableBypassPermissionsMode: written } })).bypassDisabled]).toEqual([written, read]);
+    }
   });
 
   it("관리 정책이 없으면 파일도 값도 없다. 풀리지 않는 드롭인은 따로 알린다", async () => {

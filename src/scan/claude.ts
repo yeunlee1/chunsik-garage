@@ -598,6 +598,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       user: layerStatus(userLayer),
       managedParts: managedLayer.parts.map((part) => ({ path: part.path, status: part.status })),
       defaultMode: { user: userView.defaultMode, managed: managedView.defaultMode },
+      bypassDisabled: userView.bypassDisabled || managedView.bypassDisabled,
     },
     hooks: {
       guards,

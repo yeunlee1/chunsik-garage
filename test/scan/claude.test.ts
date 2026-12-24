@@ -736,6 +736,17 @@ describe("scanClaudeSetup", () => {
     expect(overridden.settings.defaultMode).toEqual({ user: "bypass", managed: "other" });
   });
 
+  it("권한 우회를 못 쓰게 막은 것은 사용자 설정과 관리 정책의 것을 낸다. 프로젝트의 설정은 거기서만 막는다(짝 18차)", async () => {
+    const files = { user: join(input.homedir, ".claude", "settings.json"), managed: join(root, "managed", "managed-settings.json"), project: join(root, "work", "proj", ".claude", "settings.json") };
+    const off = json({ permissions: { disableBypassPermissionsMode: "disable" } });
+    const seen: Record<string, boolean> = {};
+    for (const [layer, path] of [["none", null], ...Object.entries(files)] as const) {
+      for (const file of Object.values(files)) await put(file, file === path ? off : "{}");
+      seen[layer] = (await scanClaudeSetup(input)).settings.bypassDisabled;
+    }
+    expect(seen).toEqual({ none: false, user: true, managed: true, project: false });
+  });
+
   it("글이 없는 설정 파일과 .mcp.json은 도구처럼 빈 설정으로 읽어 고칠 문제로 세지 않는다. 깨진 파일은 그대로 문제다", async () => {
     const proj = join(root, "work", "proj");
     const files = [join(proj, ".claude", "settings.json"), join(proj, ".claude", "settings.local.json"), join(proj, ".mcp.json"), join(input.homedir, ".claude", "settings.json")];

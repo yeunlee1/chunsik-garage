@@ -52,6 +52,7 @@ const mode = (user: "bypass" | "other" | null, managed: "bypass" | "other" | nul
   user: status,
   managedParts: [],
   defaultMode: { user, managed },
+  bypassDisabled: false,
 });
 const BYPASS = mode("bypass");
 
@@ -264,6 +265,13 @@ describe("S2 안전장치가 있다", () => {
   ] as const)("훅을 제한하는 설정: %s", (_name, limits, runs) => {
     const guarded = SOURCES.map((source) => s2({ settings: BYPASS, hooks: hooks({ guards: [guard(source)], ...limits }) }).safeguards[0]!.guardHook);
     expect(guarded).toEqual(runs);
+  });
+
+  it("권한 우회를 못 쓰게 막아 두었으면(disableBypassPermissionsMode) 기본 모드에 적은 우회는 듣지 않는다. 프로젝트에 적은 것도 같다(짝 18차)", () => {
+    const off = (settings: ClaudeSetupFacts["settings"]) => ({ settings: { ...settings, bypassDisabled: true } });
+    expect(s2(off(BYPASS))).toMatchObject({ S2: { status: "scored", value: 1 }, safeguards: [{ tool: "claude-code", guardHook: false, permissionChecks: true }] });
+    expect(s2(off(mode(null, "bypass"))).S2).toMatchObject({ status: "scored", value: 1 });
+    expect(s2({ ...off(mode(null)), projects: [project("/work/b", { bypassInProject: true })] }, { version: "2.1.200" }).S2).toMatchObject({ status: "scored", value: 1 });
   });
 
   it("사용자 설정과 관리 정책이 기본 모드를 둘 다 정했으면 관리 정책의 값이다", () => {

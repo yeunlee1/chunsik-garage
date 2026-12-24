@@ -181,9 +181,10 @@ export async function markdownFilesUnder(dir: string): Promise<FoundFiles> {
 }
 
 const PATHS_KEY = /^(["']?)paths\1\s*:(?=\s|$)/;
-const EMPTY_PATHS: ReadonlySet<string> = new Set(["", "~", "null", '""', "''", "[]", "-"]);
+/** 맞는 파일을 정하지 않는 값. 모두를 가리키는 것, 빈 것, 글이 아닌 것이다 */
+const OPEN_PATH = /^(?:\*\*|[-~]|[>|][-+]?|\{\}|null|true|false|\d+)?$/i;
 
-/** 규칙 파일의 머리말이 paths로 맞는 파일을 정해 두었는지. 값이 비었으면 정하지 않은 것이다(Claude Code 2.1.356에서 확인, 짝 19차) */
+/** 규칙 파일의 머리말이 paths로 맞는 파일을 정해 두었는지. 도구처럼 값을 쉼표로 나누고 끝의 /**를 떼고 본다(Claude Code 2.1.356에서 확인, 짝 19차) */
 function scopedByPaths(text: string): boolean {
   const lines = text.split("\n").map((line) => line.trimEnd());
   const end = lines.findIndex((line, index) => index > 0 && line === "---");
@@ -191,8 +192,9 @@ function scopedByPaths(text: string): boolean {
   if (lines[0]!.trim() !== "---" || at === -1 || at > end) return false;
   const rest = lines.slice(at + 1, end);
   const next = rest.findIndex((line) => /^[^\s#-]/.test(line));
-  const value = [lines[at]!.replace(PATHS_KEY, ""), ...(next === -1 ? rest : rest.slice(0, next))].map((line) => line.replace(/(?:^|\s)#.*$/, "")).join(" ");
-  return !EMPTY_PATHS.has(value.replace(/\s/g, ""));
+  const value = [lines[at]!.replace(PATHS_KEY, ""), ...(next === -1 ? rest : rest.slice(0, next))].map((line) => line.replace(/(?:^|\s)#.*$/, "")).join("\n");
+  const patterns = value.split(/[\n,[\]]/).map((part) => part.trim().replace(/^-\s+/, "").replace(/^["']|["']$/g, "").trim().replace(/\/\*\*$/, ""));
+  return !patterns.every((pattern) => OPEN_PATH.test(pattern));
 }
 
 export interface MentionTarget {

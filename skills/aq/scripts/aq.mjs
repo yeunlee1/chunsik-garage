@@ -9098,7 +9098,7 @@ async function markdownFilesUnder(dir) {
   return { paths: paths.sort(), unreadableDirs: unreadableDirs.sort() };
 }
 var PATHS_KEY = /^(["']?)paths\1\s*:(?=\s|$)/;
-var EMPTY_PATHS = /* @__PURE__ */ new Set(["", "~", "null", '""', "''", "[]", "-"]);
+var OPEN_PATH = /^(?:\*\*|[-~]|[>|][-+]?|\{\}|null|true|false|\d+)?$/i;
 function scopedByPaths(text) {
   const lines2 = text.split("\n").map((line) => line.trimEnd());
   const end = lines2.findIndex((line, index) => index > 0 && line === "---");
@@ -9106,8 +9106,9 @@ function scopedByPaths(text) {
   if (lines2[0].trim() !== "---" || at2 === -1 || at2 > end) return false;
   const rest = lines2.slice(at2 + 1, end);
   const next = rest.findIndex((line) => /^[^\s#-]/.test(line));
-  const value = [lines2[at2].replace(PATHS_KEY, ""), ...next === -1 ? rest : rest.slice(0, next)].map((line) => line.replace(/(?:^|\s)#.*$/, "")).join(" ");
-  return !EMPTY_PATHS.has(value.replace(/\s/g, ""));
+  const value = [lines2[at2].replace(PATHS_KEY, ""), ...next === -1 ? rest : rest.slice(0, next)].map((line) => line.replace(/(?:^|\s)#.*$/, "")).join("\n");
+  const patterns = value.split(/[\n,[\]]/).map((part) => part.trim().replace(/^-\s+/, "").replace(/^["']|["']$/g, "").trim().replace(/\/\*\*$/, ""));
+  return !patterns.every((pattern) => OPEN_PATH.test(pattern));
 }
 var escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function countMentions(text, targets) {

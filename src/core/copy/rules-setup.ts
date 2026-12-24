@@ -24,7 +24,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       method: "Share of responses from tools with global instructions (200 bytes or more of instruction text, not counting blank space or text repeated in another file). A tool whose instructions could not be read, with less than that confirmed, is left out.",
       evidence: "Tools with global instructions {withInstructions} · tools measured {tools} · tools left out with unreadable instructions {unreadTools}",
       unit: "%",
-      reasons: { no_data: NO_TOOL.en, unreadable: { text: "Global instruction files could not be read, so this was not measured." } },
+      reasons: { no_data: NO_TOOL.en, unreadable: { text: "A global instruction file, or a settings file that decides which instructions load, could not be read, so this was not measured." } },
     },
     ko: {
       name: "전역 지침",
@@ -41,7 +41,7 @@ export const SETUP_COPY: Record<"S1" | "S2" | "S3" | "S4" | "S5" | "S6", Texts<R
       method: "전역 지침이 있는 도구의 응답 비율입니다. 공백과 다른 파일에 되풀이한 곳을 뺀 글이 200바이트 이상이어야 합니다. 확인된 지침이 모자라는데 지침을 읽지 못한 도구는 뺍니다.",
       evidence: "전역 지침이 있는 도구 {withInstructions} · 잰 도구 {tools} · 지침을 읽지 못해 뺀 도구 {unreadTools}",
       unit: "%",
-      reasons: { no_data: NO_TOOL.ko, unreadable: { text: "전역 지침 파일을 읽지 못해 재지 않았습니다." } },
+      reasons: { no_data: NO_TOOL.ko, unreadable: { text: "전역 지침 파일이나 지침을 정하는 설정 파일 가운데 읽지 못한 것이 있어 재지 않았습니다." } },
     },
   },
   S2: {

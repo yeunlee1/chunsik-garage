@@ -128,12 +128,46 @@ describe("F3 일한 프로젝트에 지침이 있다", () => {
     const both = merged(tool({ projects: [project("/work/a")] }, at("/work/a", 3)), codexTool({ globalInstructions: codexUnread, projects: [codexGuide("/work/a")] }, at("/work/a", 3)));
     expect(both).toMatchObject({ F3: { status: "scored", value: 0, evidence: { targets: 1, withInstructions: 0, unreadTargets: 0 } }, missingInstructions: [{ normRoot: "/work/a", tools: ["claude-code"], days: 3 }] });
   });
-  it("전역 지침을 읽지 못했어도 모두 전용 글로 쳐서 0점이면 0점이 확실하다. 글이 아예 없어도 같다(짝 14차)", () => {
+  it("전역 지침을 읽지 못했어도 모두 전용 글로 쳐서 0점이면 0점이 확실하다. 글이 아예 없어도 같다. 점수만 확실하므로 충족한 프로젝트나 분량을 말하지 않는다(짝 14·15차)", () => {
     const globalInstructions = instructions({ unreadable: ["/home/u/.claude/CLAUDE.md"] });
     const share = (bytes: number) => merged(tool({ projects: [bytes === 0 ? project("/work/a") : project("/work/a", { instructions: instructions({ files: [instructionFile("/work/a/CLAUDE.md", { bytes, contentBytes: bytes })] }) })], globalInstructions }, at("/work/a", 3)));
-    for (const bytes of [0, 6, 40]) expect(share(bytes), String(bytes)).toMatchObject({ F3: { status: "scored", value: expect.closeTo(bytes / 200, 12), evidence: { targets: 1, withInstructions: 0, unreadTargets: 0 } }, missingInstructions: [{ normRoot: "/work/a" }] });
+    for (const bytes of [0, 6, 40]) expect(share(bytes), String(bytes)).toMatchObject({ F3: { status: "scored", value: 0, evidence: { targets: 1, withInstructions: 0, unreadTargets: 0 } }, missingInstructions: [{ normRoot: "/work/a" }] });
     // 0점보다 높을 수 있으면 얼마인지 모른다
     expect(share(41)).toMatchObject({ F3: { status: "unmeasured", reason: "unreadable" }, missingInstructions: [] });
+    // 기준을 넘는 글은 옮겨 적은 것일 수 있어 충족했다고도 모자라다고도 하지 않는다. 모자란 글과 없는 곳만 판단한다(짝 15차)
+    const small = project("/work/c", { instructions: instructions({ files: [instructionFile("/work/c/CLAUDE.md", { bytes: 40, contentBytes: 40 })] }) });
+    const mixed = (guided: number, blank: number, short: number) => merged(tool({ projects: [withGuide("/work/a"), project("/work/b"), small], globalInstructions }, [...at("/work/a", guided), ...at("/work/b", blank), ...at("/work/c", short)]));
+    expect(mixed(3, 12, 0)).toMatchObject({ F3: { status: "scored", value: 0, evidence: { targets: 1, withInstructions: 0, unreadTargets: 1 } }, missingInstructions: [{ normRoot: "/work/b", days: 12 }] });
+    expect(mixed(1, 5, 1)).toMatchObject({ F3: { status: "scored", value: 0, evidence: { targets: 2, withInstructions: 0, unreadTargets: 1 } }, missingInstructions: [{ normRoot: "/work/b" }, { normRoot: "/work/c" }] });
+  });
+  it("프로젝트의 지침을 읽지 못한 날도 남은 날보다 많으면 재지 않는다. 남은 날만으로 전체를 말하게 된다(짝 15차)", () => {
+    const projects = [project("/work/a", { instructions: instructions({ unreadable: ["/work/a/CLAUDE.md"] }) }), withGuide("/work/b"), project("/work/c")];
+    const measure = (unread: number, guided: number, blank: number) => merged(tool({ projects }, [...at("/work/a", unread), ...at("/work/b", guided), ...at("/work/c", blank)]));
+    expect(measure(4, 1, 3)).toMatchObject({ F3: { status: "scored", value: 1 / 4, evidence: { targets: 2, withInstructions: 1, unreadTargets: 1 } }, missingInstructions: [{ normRoot: "/work/c" }] });
+    expect(measure(5, 1, 3)).toMatchObject({ F3: { status: "unmeasured", reason: "unreadable", evidence: { targets: 0, withInstructions: 0, unreadTargets: 3 } }, missingInstructions: [] });
+    // 전역 지침도 읽지 못했으면 두 까닭으로 뺀 날을 함께 센다. 0점이 확실한지도 모르는 날을 모두 채운 것으로 쳐서 본다
+    const globalInstructions = instructions({ unreadable: ["/home/u/.claude/CLAUDE.md"] });
+    const both = (unread: number, guided: number, blank: number) => merged(tool({ projects, globalInstructions }, [...at("/work/a", unread), ...at("/work/b", guided), ...at("/work/c", blank)])).F3;
+    expect(both(2, 1, 3)).toMatchObject({ status: "scored", value: 0, evidence: { targets: 1, unreadTargets: 2 } });
+    expect(both(2, 2, 3)).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    expect(both(3, 0, 2)).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    expect(both(1, 1, 8)).toMatchObject({ status: "scored", value: 0, evidence: { targets: 1, unreadTargets: 2 } });
+  });
+  it("어느 지침을 싣는지 정하는 설정을 읽지 못한 프로젝트의 날은 뺀다. 확실히 실리는 글이 기준을 넘으면 그대로 센다(짝 15차)", () => {
+    const set = (loading: "known" | "more" | "unknown", bytes: number) => instructions({ loading, files: bytes === 0 ? [] : [instructionFile("/work/a/AGENTS.md", { bytes, contentBytes: bytes })] });
+    const list = [project("/work/a"), project("/work/b")];
+    const measure = (loading: "known" | "more" | "unknown", bytes: number, projects = list) => {
+      const codex = codexTool({ projects: [codexProject("/work/a", { instructions: set(loading, bytes) }), codexProject("/work/b")] }, [...at("/work/a", 3), ...at("/work/b", 3)]);
+      return mergedWith(projects, codex).F3;
+    };
+    expect([measure("known", 200), measure("known", 100), measure("known", 0)]).toMatchObject([{ value: 1 / 2 }, { value: 1 / 4 }, { value: 0 }]);
+    expect(measure("more", 200)).toMatchObject({ value: 1 / 2, evidence: { targets: 2, unreadTargets: 0 } });
+    const without = { status: "scored", value: 0, evidence: { targets: 1, withInstructions: 0, unreadTargets: 1 } };
+    for (const [loading, bytes] of [["more", 199], ["more", 0], ["unknown", 500], ["unknown", 0]] as const) expect(measure(loading, bytes), `${loading} ${bytes}`).toMatchObject(without);
+    // 설정을 읽지 못한 것만으로 깃이 아닌 폴더를 프로젝트로 다루지는 않는다. 지침 파일이 보이면 다룬다
+    const folder = [project("/work/a", { kind: "folder" }), project("/work/b")];
+    expect(measure("unknown", 0, folder)).toMatchObject({ evidence: { targets: 1, unreadTargets: 0 } });
+    expect(measure("unknown", 500, folder)).toMatchObject({ evidence: { targets: 1, unreadTargets: 1 } });
   });
   it("짧은 지침은 분량만큼 센다. 빈 파일은 세지 않고, 읽지 못한 파일뿐인 프로젝트는 모름이라 대상에서 뺀다", () => {
     const empty = instructions({ files: [instructionFile("/work/a/CLAUDE.md", { bytes: 3, hasContent: false })] });

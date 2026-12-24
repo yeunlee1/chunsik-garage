@@ -304,7 +304,8 @@ export interface GeminiProjectFact {
   scanned: boolean;
   /**
    * 제미나이가 이 폴더를 신뢰한다. 작업 폴더 신뢰가 꺼져 있거나 신뢰 규칙(trustedFolders.json)이 신뢰한다고 정했을 때다. 맞는 규칙이 없으면 신뢰하지 않는다.
-   * 신뢰하지 않는 폴더에서는 프로젝트 설정과 프로젝트 지침을 쓰지 않는다(공개 소스 cli/src/config/settings.ts, context/memoryContextManager.ts)
+   * 신뢰하지 않는 폴더에서는 프로젝트 설정과 프로젝트 지침을 쓰지 않는다(공개 소스 cli/src/config/settings.ts, context/memoryContextManager.ts).
+   * 설정이나 규칙을 읽지 못해 모르면 거짓이고, 지침 묶음의 loading이 unknown이다(짝 15차). 신뢰한다고 쳐도 실을 글이 없으면 지침이 없는 것이 확실해 known이다
    */
   trusted: boolean;
   /** 신뢰한 프로젝트의 .gemini/settings.json의 읽기 상태. 신뢰하지 않거나 읽지 않는 폴더면 null */

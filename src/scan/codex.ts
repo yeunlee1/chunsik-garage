@@ -243,6 +243,8 @@ export async function scanCodexSetup(input: CodexScanInput): Promise<CodexSetupF
     }
     const skip = trust === "untrusted" || projectDocDisabled(known.merged);
     const instructions = skip ? emptyInstructionSet() : await readCodexProjectInstructions(ref.root, fallbackNames(known.merged, input.platform));
+    // 신뢰와 한도와 대신 읽을 이름은 사용자 설정과 그 프로젝트의 설정이 정한다. 하나라도 읽지 못했으면 이 지침이 실리는지 모른다(짝 15차)
+    if ([userRead.status, known.status].some((status) => status === "unparsable" || status === "unreadable")) instructions.loading = "unknown";
     projects.push({ normRoot: ref.normRoot, scanned: true, trust, configStatus: known.status, instructions, safety: known.safety });
   }
 

@@ -41,6 +41,11 @@ export interface InstructionSet {
   unreadable: string[];
   /** 목록을 읽지 못한 규칙 폴더. 그 안의 지침은 보지 못했다 */
   unreadableDirs: string[];
+  /**
+   * 어느 지침을 싣는지 아는 정도. Codex와 제미나이는 설정이 정하므로(신뢰, 한도, 지침 이름) 그 설정을 읽지 못하면 다 알 수 없다(짝 15차).
+   * known은 files가 싣는 것 전부다. more는 files가 확실히 실리지만 설정이 더한 이름의 지침이 있을 수 있다. unknown은 files가 실리는지도 모른다
+   */
+  loading: "known" | "more" | "unknown";
 }
 
 export const MIN_LINE_CHARS = 20;
@@ -65,7 +70,7 @@ export interface ImportOptions {
 export const GEMINI_IMPORT_HOPS = 5;
 
 export function emptyInstructionSet(): InstructionSet {
-  return { files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [] };
+  return { files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [], loading: "known" };
 }
 
 export function lineHash(line: string): string {

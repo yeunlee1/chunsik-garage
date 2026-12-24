@@ -1,12 +1,13 @@
 // 셋팅 단계와 천장을 낸다. 사용자가 맞춘 도구(훅·스킬·MCP)를 실제로 쓴 날, 지침, CLI 사용일, 관문 효율·강도, 안전장치를 확인된 것만으로 센다(순수 함수, 규칙 3.0.0)
 import type { LocalDate, Windows } from "../adapters/common/dates.ts";
 import type { DayCell, SessionSummary } from "../adapters/types.ts";
+import type { InstructionSet } from "../scan/instructions.ts";
 import type { EnabledPlaces, FileStatus, HookCommandOwner, McpFact, SkillFact } from "../scan/types.ts";
 import type { SelfIdentity } from "./installs/candidates.ts";
 import { fingerprint64 } from "./fingerprint.ts";
 import { scored, unmeasured, type Measurement } from "./measure.ts";
 import { toolProjects } from "./metrics/fit.ts";
-import { globalInstructionPresence, globalsRead, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
+import { globalInstructionPresence, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
 import type { ProjectLookup, ProjectUsage } from "./projects.ts";
 import type { ToolTotals } from "./totals.ts";
 import type { ToolCoverage } from "../adapters/types.ts";
@@ -336,27 +337,41 @@ export interface InstructionFacts {
   global: InstructionPresence;
   /** 점수 구간에 CLI 주 세션이 있었던 프로젝트 가운데 하나라도 그 프로젝트에서 일한 도구의 프로젝트 지침이 있으면 있음. 전역 지침을 다 읽지 못했으면 그 글이 전역 지침을 옮겨 적은 것인지 몰라 모름이다(짝 14차) */
   project: InstructionPresence;
-  /** 전역이든 프로젝트든 지침이 있는지. 프로젝트의 글이 읽지 못한 전역 지침을 옮겨 적은 것이면 전역 지침이 있는 것이라, 그때도 있음이다 */
+  /**
+   * 전역이든 프로젝트든 지침이 있는지. 읽지 못한 전역 지침을 옮겨 적은 글이라도 넉넉하면 전역 지침이 있는 것이라 있음이다.
+   * 둘을 더해야 기준을 넘는 글이면 어느 쪽도 지침이 아닐 수 있어 모름이다(짝 15차)
+   */
   any: InstructionPresence;
 }
 
 export function instructionFacts(tools: readonly ToolSetup[], usage: ProjectUsage): InstructionFacts {
   const global = mergePresence(tools.map((tool) => globalInstructionPresence(tool.setup.globalInstructions)));
-  const states: InstructionPresence[] = [];
-  const projectBytes = projectBytesOf(tools);
+  const sets: InstructionSet[] = [];
   for (const tool of tools) {
     const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
     for (const use of usage.projects) {
       if (!(tool.tool in use.sessions)) continue;
       const project = projects.get(use.project.normRoot);
-      if (project !== undefined) {
-        const set = project.instructions;
-        states.push(projectBytes(set) >= MIN_GLOBAL_INSTRUCTION_BYTES ? "present" : instructionsUnread(set) ? "unknown" : "absent");
-      }
+      if (project !== undefined) sets.push(project.instructions);
     }
   }
-  const project = mergePresence(states);
-  return { global, project: project === "present" && !globalsRead(tools) ? "unknown" : project, any: mergePresence([global, project]) };
+  const projectBytes = projectBytesOf(tools);
+  /** 프로젝트 지침이 있다고 볼 바이트를 floor로 둔 판정. 기준은 넘지만 floor에 못 미치면 모른다 */
+  const projectAt = (floor: number): InstructionPresence =>
+    mergePresence(
+      sets.map((set) => {
+        const bytes = projectBytes(set);
+        return bytes >= floor ? "present" : bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || instructionsUnread(set) ? "unknown" : "absent";
+      }),
+    );
+  // 전역 지침을 다 읽지 못한 도구가 있으면 프로젝트의 글 가운데 얼마가 그것을 옮겨 적은 것인지 모른다. 전용 지침이 있는지는 늘 모르고,
+  // 어느 쪽이든 지침이 있다는 것은 글을 그 도구들의 전역 지침과 전용 글로 어떻게 나눠도 하나는 기준을 넘을 만큼 많을 때만 안다(짝 15차)
+  const unreadGlobals = tools.filter((tool) => instructionsUnread(tool.setup.globalInstructions)).length;
+  return {
+    global,
+    project: projectAt(unreadGlobals > 0 ? Infinity : MIN_GLOBAL_INSTRUCTION_BYTES),
+    any: mergePresence([global, projectAt(MIN_GLOBAL_INSTRUCTION_BYTES * (unreadGlobals + 1))]),
+  };
 }
 
 export type StageConditionId =

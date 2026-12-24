@@ -60,12 +60,15 @@ export function uniqueContentBytes(files: readonly InstructionFile[], known: Rea
   return sum;
 }
 
-/** 지침 파일이나 규칙 폴더의 목록 가운데 읽지 못한 것이 있다 */
-export const instructionsUnread = (set: InstructionSet): boolean => set.unreadable.length > 0 || set.unreadableDirs.length > 0;
+/** 지침 파일이나 규칙 폴더의 목록, 어느 지침을 싣는지 정하는 설정 가운데 읽지 못한 것이 있다 */
+export const instructionsUnread = (set: InstructionSet): boolean => set.unreadable.length > 0 || set.unreadableDirs.length > 0 || set.loading !== "known";
 
-/** 전역 지침의 상태. 파일마다 공백을 뺀 내용의 바이트를 더해(여러 파일에 되풀이한 글은 한 번) 200 이상이면 있다. 공백만 있는 파일, 공백으로 채운 파일은 지침이 아니다(규칙 2.0.0, 짝 1~3·5차) */
+/**
+ * 전역 지침의 상태. 파일마다 공백을 뺀 내용의 바이트를 더해(여러 파일에 되풀이한 글은 한 번) 200 이상이면 있다. 공백만 있는 파일, 공백으로 채운 파일은 지침이 아니다(규칙 2.0.0, 짝 1~3·5차).
+ * 그 파일들이 실리는지 모르면 모름이다
+ */
 export function globalInstructionPresence(set: InstructionSet): InstructionPresence {
-  if (uniqueContentBytes(set.files) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  if (set.loading !== "unknown" && uniqueContentBytes(set.files) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
   return instructionsUnread(set) ? "unknown" : "absent";
 }
 
@@ -147,10 +150,10 @@ function safeguardOf(tool: ToolSetup): ToolSafeguard {
 /** 도구마다 전역 지침을 다 읽었는가. 읽지 못한 것이 있으면 프로젝트의 글이 그것을 옮겨 적은 것인지 가릴 수 없다(짝 14차) */
 export const globalsRead = (tools: readonly ToolSetup[]): boolean => !tools.some((tool) => instructionsUnread(tool.setup.globalInstructions));
 
-/** 프로젝트에만 쓴 지침의 바이트. 어느 도구의 것이든 전역 지침을 옮겨 적은 곳은 뺀다. 전역 지침을 다 읽지 못했으면(globalsRead) 옮겨 적은 글이 섞였을 수 있는 위쪽 경계다 */
+/** 프로젝트에만 쓴 지침의 바이트. 어느 도구의 것이든 전역 지침을 옮겨 적은 곳은 뺀다. 전역 지침을 다 읽지 못했으면(globalsRead) 옮겨 적은 글이 섞였을 수 있는 위쪽 경계다. 실리는지 모르는 지침은 세지 않는다(짝 15차) */
 export function projectBytesOf(tools: readonly ToolSetup[]): (set: InstructionSet) => number {
   const global = new Set(tools.flatMap((tool) => tool.setup.globalInstructions.files.flatMap((file) => wordRuns(wordsOf(file)))));
-  return (set) => uniqueContentBytes(set.files.filter((file) => !file.sameAsGlobal), global);
+  return (set) => (set.loading === "unknown" ? 0 : uniqueContentBytes(set.files.filter((file) => !file.sameAsGlobal), global));
 }
 
 /** 점검할 수 있는 도구의 응답 수로 가중한다. 설정만 따로 재는 경우 도구별 한 표다. */

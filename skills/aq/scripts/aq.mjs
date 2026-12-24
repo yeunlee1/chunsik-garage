@@ -1042,9 +1042,9 @@ function uniqueContentBytes(files, known6 = /* @__PURE__ */ new Set()) {
   }
   return sum2;
 }
-var instructionsUnread = (set) => set.unreadable.length > 0 || set.unreadableDirs.length > 0;
+var instructionsUnread = (set) => set.unreadable.length > 0 || set.unreadableDirs.length > 0 || set.loading !== "known";
 function globalInstructionPresence(set) {
-  if (uniqueContentBytes(set.files) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  if (set.loading !== "unknown" && uniqueContentBytes(set.files) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
   return instructionsUnread(set) ? "unknown" : "absent";
 }
 var PROJECT_BYPASS_IGNORED_FROM = [2, 1, 257];
@@ -1089,7 +1089,7 @@ function safeguardOf(tool) {
 var globalsRead = (tools2) => !tools2.some((tool) => instructionsUnread(tool.setup.globalInstructions));
 function projectBytesOf(tools2) {
   const global = new Set(tools2.flatMap((tool) => tool.setup.globalInstructions.files.flatMap((file) => wordRuns(wordsOf(file)))));
-  return (set) => uniqueContentBytes(set.files.filter((file) => !file.sameAsGlobal), global);
+  return (set) => set.loading === "unknown" ? 0 : uniqueContentBytes(set.files.filter((file) => !file.sameAsGlobal), global);
 }
 function responseShare(tools2, states2) {
   let total = 0;
@@ -1177,16 +1177,20 @@ function projectsToName(missing, score) {
   return { named: named2, rest: missing.length - named2.length };
 }
 function hasInstructionFiles(set) {
-  return set.files.length > 0 || instructionsUnread(set);
+  return set.files.length > 0 || instructionsUnread({ ...set, loading: "known" });
 }
 var treatedAsProject = (project) => hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings;
 var workDays = (shares) => shares.reduce((sum2, { dates }) => sum2 + dates.length, 0);
 var coverageOf = (shares) => shares.reduce((sum2, { dates, share: share2 }) => sum2 + dates.length * share2, 0) / workDays(shares);
 function judgedShares(shares, globalsWereRead) {
-  const { zeroAt, fullAt } = RULES.find((spec) => spec.id === "F3");
-  if (globalsWereRead || settleScore(ruleScore(coverageOf(shares), zeroAt, fullAt)) === 0) return shares;
-  const blank2 = shares.filter(({ share: share2 }) => share2 === 0);
-  return workDays(shares) <= 2 * workDays(blank2) ? blank2 : [];
+  let judged = shares.filter((work) => work.share !== null);
+  if (!globalsWereRead) {
+    const { zeroAt, fullAt } = RULES.find((spec) => spec.id === "F3");
+    const most = coverageOf(shares.map((work) => ({ ...work, share: work.share ?? 1 })));
+    if (settleScore(ruleScore(most, zeroAt, fullAt)) === 0) return judged.filter(({ share: share2 }) => share2 < 1).map((work) => ({ ...work, share: 0 }));
+    judged = judged.filter(({ share: share2 }) => share2 === 0);
+  }
+  return workDays(shares) <= 2 * workDays(judged) ? judged : [];
 }
 function f3(tools2, usage2) {
   const byId = new Map(tools2.map((tool) => [tool.tool, new Map(toolProjects(tool).map((project) => [project.normRoot, project]))]));
@@ -1195,10 +1199,10 @@ function f3(tools2, usage2) {
     ({ project, dayCount }) => dayCount >= 1 && scanned(project) && (project.kind === "git" || treatedAsProject(project) || [...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true))
   );
   const shares = uses.flatMap(
-    ({ project, days }) => Object.entries(days).flatMap(([tool, dates]) => {
+    ({ project, days }) => Object.entries(days).map(([tool, dates]) => {
       const set = byId.get(tool)?.get(project.normRoot)?.instructions;
       const share2 = set ? Math.min(1, projectBytes(set) / MIN_GLOBAL_INSTRUCTION_BYTES) : 0;
-      return share2 < 1 && set && instructionsUnread(set) ? [] : [{ project, tool, dates, share: share2 }];
+      return { project, tool, dates, share: share2 < 1 && set && instructionsUnread(set) ? null : share2 };
     })
   );
   const judged = judgedShares(shares, globalsRead(tools2));
@@ -1577,21 +1581,28 @@ function s6(tools2, use, complete = true, sure = use) {
 var mergePresence = (states2) => states2.includes("present") ? "present" : states2.includes("unknown") ? "unknown" : "absent";
 function instructionFacts(tools2, usage2) {
   const global = mergePresence(tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions)));
-  const states2 = [];
-  const projectBytes = projectBytesOf(tools2);
+  const sets = [];
   for (const tool of tools2) {
-    const projects = new Map(toolProjects(tool).map((project2) => [project2.normRoot, project2]));
+    const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
     for (const use of usage2.projects) {
       if (!(tool.tool in use.sessions)) continue;
-      const project2 = projects.get(use.project.normRoot);
-      if (project2 !== void 0) {
-        const set = project2.instructions;
-        states2.push(projectBytes(set) >= MIN_GLOBAL_INSTRUCTION_BYTES ? "present" : instructionsUnread(set) ? "unknown" : "absent");
-      }
+      const project = projects.get(use.project.normRoot);
+      if (project !== void 0) sets.push(project.instructions);
     }
   }
-  const project = mergePresence(states2);
-  return { global, project: project === "present" && !globalsRead(tools2) ? "unknown" : project, any: mergePresence([global, project]) };
+  const projectBytes = projectBytesOf(tools2);
+  const projectAt = (floor) => mergePresence(
+    sets.map((set) => {
+      const bytes = projectBytes(set);
+      return bytes >= floor ? "present" : bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || instructionsUnread(set) ? "unknown" : "absent";
+    })
+  );
+  const unreadGlobals = tools2.filter((tool) => instructionsUnread(tool.setup.globalInstructions)).length;
+  return {
+    global,
+    project: projectAt(unreadGlobals > 0 ? Infinity : MIN_GLOBAL_INSTRUCTION_BYTES),
+    any: mergePresence([global, projectAt(MIN_GLOBAL_INSTRUCTION_BYTES * (unreadGlobals + 1))])
+  };
 }
 var atLeast = (id, current, need) => ({ id, met: current !== null && current >= need, unknown: current === null, current, need });
 var flag = (id, met, unknown = false) => ({ id, met, unknown: !met && unknown, current: null, need: null });
@@ -2379,12 +2390,12 @@ var FIT_COPY = {
         codex: "Open a project you use often in Codex, run /init to create an AGENTS.md, then keep only what that project needs. If the project has an AGENTS.override.md, write it there instead, because Codex skips AGENTS.md. Codex does not load project instructions if the project is marked untrusted or project_doc_max_bytes is 0 in its settings.",
         gemini: "Open a project you use often in Gemini CLI, run /init to create a GEMINI.md, then keep only what that project needs. Gemini CLI does not load instructions from a folder you do not trust."
       },
-      method: "Each project counts from day one, weighted by days worked. Count up to 200 non-whitespace bytes of project instructions. Text copied from global instructions (four or more words in a row) or repeated in another file does not count. Weight each tool by its days on that project. Omit tool-days that cannot be judged because global or project instructions could not be read.",
+      method: "Each project counts from day one, weighted by days worked. Count up to 200 non-whitespace bytes of project instructions. Text copied from global instructions (four or more words in a row) or repeated in another file does not count. Weight each tool by its days on that project. Omit tool-days that cannot be judged because global or project instructions, or the settings that decide which ones load, could not be read. If they are more than half, this is not measured.",
       evidence: "Projects meeting the full target {withInstructions} \xB7 projects measured {targets} \xB7 left out with unreadable instructions {unreadTargets}",
       unit: "%",
       reasons: {
         not_applicable: { text: "No target project was worked in in the scoring window. Folders that are gone or not treated as projects are not targets." },
-        unreadable: { text: "Global instructions or the instruction files of the projects you worked in could not be read, so this was not measured." }
+        unreadable: { text: "Global instructions, an instruction file of a project you worked in, or a settings file that decides which instructions load could not be read, so this was not measured." }
       }
     },
     ko: {
@@ -2399,12 +2410,12 @@ var FIT_COPY = {
         codex: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uB97C Codex\uB85C \uC5F4\uACE0 /init\uC73C\uB85C AGENTS.md\uB97C \uB9CC\uB4E0 \uB4A4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694. \uD504\uB85C\uC81D\uD2B8\uC5D0 AGENTS.override.md\uAC00 \uC788\uC73C\uBA74 Codex\uAC00 AGENTS.md\uB97C \uBCF4\uC9C0 \uC54A\uC73C\uB2C8 \uADF8 \uD30C\uC77C\uC5D0 \uC801\uC73C\uC138\uC694. \uC2E0\uB8B0\uD558\uC9C0 \uC54A\uB294\uB2E4\uACE0 \uC815\uD55C \uD504\uB85C\uC81D\uD2B8\uC774\uAC70\uB098 \uC124\uC815\uC758 project_doc_max_bytes\uAC00 0\uC774\uBA74 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 \uC2E3\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
         gemini: "\uC790\uC8FC \uC4F0\uB294 \uD504\uB85C\uC81D\uD2B8\uB97C Gemini CLI\uB85C \uC5F4\uACE0 /init\uC73C\uB85C GEMINI.md\uB97C \uB9CC\uB4E0 \uB4A4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD544\uC694\uD55C \uAC83\uB9CC \uB0A8\uAE30\uC138\uC694. \uC2E0\uB8B0\uD558\uC9C0 \uC54A\uC740 \uD3F4\uB354\uC758 \uC9C0\uCE68\uC740 \uC2E3\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4."
       },
-      method: "\uCCAB\uB0A0\uBD80\uD130 \uD504\uB85C\uC81D\uD2B8\uB9C8\uB2E4 \uC77C\uD55C \uB0A0 \uC218\uB85C \uAC00\uC911\uD569\uB2C8\uB2E4. \uACF5\uBC31\uC744 \uBE80 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 200\uBC14\uC774\uD2B8\uAE4C\uC9C0 \uBD84\uB7C9\uC5D0 \uBE44\uB840\uD574 \uBC18\uC601\uD569\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68\uACFC \uB124 \uB0B1\uB9D0 \uC774\uC0C1 \uC774\uC5B4\uC11C \uAC19\uC740 \uACF3\uACFC \uB2E4\uB978 \uD30C\uC77C\uC5D0 \uB418\uD480\uC774\uD55C \uACF3\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD55C \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC5EC\uB7EC \uB3C4\uAD6C\uB97C \uC37C\uB2E4\uBA74 \uB3C4\uAD6C\uB9C8\uB2E4 \uC791\uC5C5\uC77C \uC218\uB97C \uC149\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68\uC774\uB098 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uD310\uB2E8\uD560 \uC218 \uC5C6\uB294 \uC791\uC5C5\uC77C\uC740 \uBE8D\uB2C8\uB2E4.",
+      method: "\uCCAB\uB0A0\uBD80\uD130 \uD504\uB85C\uC81D\uD2B8\uB9C8\uB2E4 \uC77C\uD55C \uB0A0 \uC218\uB85C \uAC00\uC911\uD569\uB2C8\uB2E4. \uACF5\uBC31\uC744 \uBE80 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC744 200\uBC14\uC774\uD2B8\uAE4C\uC9C0 \uBD84\uB7C9\uC5D0 \uBE44\uB840\uD574 \uBC18\uC601\uD569\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68\uACFC \uB124 \uB0B1\uB9D0 \uC774\uC0C1 \uC774\uC5B4\uC11C \uAC19\uC740 \uACF3\uACFC \uB2E4\uB978 \uD30C\uC77C\uC5D0 \uB418\uD480\uC774\uD55C \uACF3\uC740 \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uD55C \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC5EC\uB7EC \uB3C4\uAD6C\uB97C \uC37C\uB2E4\uBA74 \uB3C4\uAD6C\uB9C8\uB2E4 \uC791\uC5C5\uC77C \uC218\uB97C \uC149\uB2C8\uB2E4. \uC804\uC5ED \uC9C0\uCE68\uC774\uB098 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68, \uC9C0\uCE68\uC744 \uC815\uD558\uB294 \uC124\uC815\uC744 \uC77D\uC9C0 \uBABB\uD574 \uD310\uB2E8\uD560 \uC218 \uC5C6\uB294 \uC791\uC5C5\uC77C\uC740 \uBE7C\uACE0, \uBE80 \uB0A0\uC774 \uC808\uBC18\uC744 \uB118\uC73C\uBA74 \uC7AC\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
       evidence: "\uC9C0\uCE68 \uAE30\uC900\uC744 \uCC44\uC6B4 \uD504\uB85C\uC81D\uD2B8 {withInstructions} \xB7 \uCE21\uC815\uD55C \uD504\uB85C\uC81D\uD2B8 {targets} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uD504\uB85C\uC81D\uD2B8 {unreadTargets}",
       unit: "%",
       reasons: {
         not_applicable: { text: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC77C\uD55C \uB300\uC0C1 \uD504\uB85C\uC81D\uD2B8\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. \uC791\uC5C5 \uD3F4\uB354\uAC00 \uC9C0\uAE08 \uC5C6\uAC70\uB098 \uD504\uB85C\uC81D\uD2B8\uB85C \uBCF4\uC9C0 \uC54A\uB294 \uD3F4\uB354\uB294 \uB300\uC0C1\uC5D0\uC11C \uBE8D\uB2C8\uB2E4." },
-        unreadable: { text: "\uC804\uC5ED \uC9C0\uCE68\uC774\uB098 \uC77C\uD55C \uD504\uB85C\uC81D\uD2B8\uC758 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." }
+        unreadable: { text: "\uC804\uC5ED \uC9C0\uCE68, \uC77C\uD55C \uD504\uB85C\uC81D\uD2B8\uC758 \uC9C0\uCE68 \uD30C\uC77C, \uC9C0\uCE68\uC744 \uC815\uD558\uB294 \uC124\uC815 \uD30C\uC77C \uAC00\uC6B4\uB370 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." }
       }
     }
   },
@@ -2421,7 +2432,7 @@ var FIT_COPY = {
       unit: "%",
       reasons: {
         not_applicable: { text: "There are no global instruction lines or separate project instructions to compare." },
-        unreadable: { text: "An instruction file to compare could not be read." }
+        unreadable: { text: "An instruction file to compare, or a settings file that decides which instructions load, could not be read." }
       }
     },
     ko: {
@@ -2436,7 +2447,7 @@ var FIT_COPY = {
       unit: "%",
       reasons: {
         not_applicable: { text: "\uACAC\uC904 \uC804\uC5ED \uC9C0\uCE68 \uC904\uC774\uB098 \uBCC4\uB3C4\uC758 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68\uC774 \uC5C6\uC2B5\uB2C8\uB2E4." },
-        unreadable: { text: "\uACAC\uC8FC\uB294 \uC9C0\uCE68 \uD30C\uC77C \uAC00\uC6B4\uB370 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC2B5\uB2C8\uB2E4." }
+        unreadable: { text: "\uACAC\uC8FC\uB294 \uC9C0\uCE68 \uD30C\uC77C\uC774\uB098 \uC9C0\uCE68\uC744 \uC815\uD558\uB294 \uC124\uC815 \uD30C\uC77C \uAC00\uC6B4\uB370 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC2B5\uB2C8\uB2E4." }
       }
     }
   },
@@ -2640,7 +2651,7 @@ var SETUP_COPY = {
       method: "Share of responses from tools with global instructions (200 bytes or more of instruction text, not counting blank space or text repeated in another file). A tool whose instructions could not be read, with less than that confirmed, is left out.",
       evidence: "Tools with global instructions {withInstructions} \xB7 tools measured {tools} \xB7 tools left out with unreadable instructions {unreadTools}",
       unit: "%",
-      reasons: { no_data: NO_TOOL.en, unreadable: { text: "Global instruction files could not be read, so this was not measured." } }
+      reasons: { no_data: NO_TOOL.en, unreadable: { text: "A global instruction file, or a settings file that decides which instructions load, could not be read, so this was not measured." } }
     },
     ko: {
       name: "\uC804\uC5ED \uC9C0\uCE68",
@@ -2657,7 +2668,7 @@ var SETUP_COPY = {
       method: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C\uC758 \uC751\uB2F5 \uBE44\uC728\uC785\uB2C8\uB2E4. \uACF5\uBC31\uACFC \uB2E4\uB978 \uD30C\uC77C\uC5D0 \uB418\uD480\uC774\uD55C \uACF3\uC744 \uBE80 \uAE00\uC774 200\uBC14\uC774\uD2B8 \uC774\uC0C1\uC774\uC5B4\uC57C \uD569\uB2C8\uB2E4. \uD655\uC778\uB41C \uC9C0\uCE68\uC774 \uBAA8\uC790\uB77C\uB294\uB370 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD55C \uB3C4\uAD6C\uB294 \uBE8D\uB2C8\uB2E4.",
       evidence: "\uC804\uC5ED \uC9C0\uCE68\uC774 \uC788\uB294 \uB3C4\uAD6C {withInstructions} \xB7 \uC7B0 \uB3C4\uAD6C {tools} \xB7 \uC9C0\uCE68\uC744 \uC77D\uC9C0 \uBABB\uD574 \uBE80 \uB3C4\uAD6C {unreadTools}",
       unit: "%",
-      reasons: { no_data: NO_TOOL.ko, unreadable: { text: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC9C0 \uBABB\uD574 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." } }
+      reasons: { no_data: NO_TOOL.ko, unreadable: { text: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uC774\uB098 \uC9C0\uCE68\uC744 \uC815\uD558\uB294 \uC124\uC815 \uD30C\uC77C \uAC00\uC6B4\uB370 \uC77D\uC9C0 \uBABB\uD55C \uAC83\uC774 \uC788\uC5B4 \uC7AC\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4." } }
     }
   },
   S2: {
@@ -3028,18 +3039,18 @@ var STAGE_CONDITION_COPY = {
   en: {
     instructions_or_tool: {
       todo: "write an instruction file, or use a tool you set up (hook, skill, MCP server) on 2 or more days",
-      unknown: "make the instruction files readable, or use a tool you set up on 2 or more days",
+      unknown: "make the instruction and settings files readable, or use a tool you set up on 2 or more days",
       partial: "write an instruction file, or use a tool you set up on 2 or more days (some records or settings could not be read, so not every day was counted)"
     },
-    instructions: { todo: "write a global or project instruction file (200 bytes or more, not counting blank space)", unknown: "make the instruction files readable" },
+    instructions: { todo: "write a global or project instruction file (200 bytes or more, not counting blank space)", unknown: "make the instruction and settings files readable" },
     steady_tool: { todo: "use a tool you set up (hook, skill, MCP server) on 2 or more days", partial: "use a tool you set up (hook, skill, MCP server) on 2 or more days (some records or settings could not be read, so not every day was counted)" },
     efficiency: { todo: "raise the gate efficiency (cache hits and tool errors) to {need} (now {current})", unknown: "build up records for the gate efficiency ({what})" },
     cli_requests: { todo: "record at least {need} CLI requests (now {current})" },
     results: { todo: "collect at least {need} non-shell tool results (now {current})" },
     cli_days: { todo: "use the CLI tools on {need} or more days in 30 (now {current})" },
     intensity: { todo: "raise the CLI intensity to {need} (now {current})", unknown: "use the CLI tools enough to measure intensity" },
-    global_instructions: { todo: "write global instructions (200 bytes or more, not counting blank space)", unknown: "make the global instruction files readable" },
-    project_instructions: { todo: "write project instructions in a project you work in (200 bytes or more, not counting blank space or text copied from the global file)", unknown: "make all the instruction files readable" },
+    global_instructions: { todo: "write global instructions (200 bytes or more, not counting blank space)", unknown: "make the global instruction files and the settings files readable" },
+    project_instructions: { todo: "write project instructions in a project you work in (200 bytes or more, not counting blank space or text copied from the global file)", unknown: "make all the instruction and settings files readable" },
     setup_days: { todo: "use the tools you set up on {need} or more days in 30 (now {current})", partial: "use the tools you set up on {need} or more days in 30 ({current} found; some records or settings could not be read)" },
     safeguards: { todo: "keep a safeguard in every tool (no bypass mode, no full access without approval)", unknown: "make every tool's safety settings readable" },
     all_axes: { todo: "use the tools enough for all four dimensions to be measured" }
@@ -3047,18 +3058,18 @@ var STAGE_CONDITION_COPY = {
   ko: {
     instructions_or_tool: {
       todo: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uB9CC\uB4E4\uAC70\uB098, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30",
-      unknown: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAC70\uB098, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30",
+      unknown: "\uC9C0\uCE68 \uD30C\uC77C\uACFC \uC124\uC815 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAC70\uB098, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30",
       partial: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uB9CC\uB4E4\uAC70\uB098, \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30(\uAE30\uB85D\uC774\uB098 \uC124\uC815\uC744 \uB2E4 \uC77D\uC9C0 \uBABB\uD574 \uC4F4 \uB0A0\uC744 \uB2E4 \uC138\uC9C0 \uBABB\uD568)"
     },
-    instructions: { todo: "\uC804\uC5ED\uC774\uB098 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
+    instructions: { todo: "\uC804\uC5ED\uC774\uB098 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC9C0\uCE68 \uD30C\uC77C\uACFC \uC124\uC815 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
     steady_tool: { todo: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30", partial: "\uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C(\uD6C5\xB7\uC2A4\uD0AC\xB7MCP \uC11C\uBC84)\uB97C \uC774\uD2C0 \uC774\uC0C1 \uC4F0\uAE30(\uAE30\uB85D\uC774\uB098 \uC124\uC815\uC744 \uB2E4 \uC77D\uC9C0 \uBABB\uD574 \uC4F4 \uB0A0\uC744 \uB2E4 \uC138\uC9C0 \uBABB\uD568)" },
     efficiency: { todo: "\uAD00\uBB38 \uD6A8\uC728(\uCE90\uC2DC \uC801\uC911\uACFC \uB3C4\uAD6C \uC624\uB958)\uC744 {need} \uC774\uC0C1\uC73C\uB85C(\uC9C0\uAE08 {current})", unknown: "\uAD00\uBB38 \uD6A8\uC728\uC744 \uB0BC \uAE30\uB85D \uC313\uAE30({what})" },
     cli_requests: { todo: "CLI \uC694\uCCAD {need}\uAC74 \uC774\uC0C1(\uC9C0\uAE08 {current}\uAC74)" },
     results: { todo: "\uC178 \uBC16 \uB3C4\uAD6C \uACB0\uACFC {need}\uAC74 \uC774\uC0C1(\uC9C0\uAE08 {current}\uAC74)" },
     cli_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 CLI\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)" },
     intensity: { todo: "CLI \uAC15\uB3C4\uB97C {need} \uC774\uC0C1\uC73C\uB85C(\uC9C0\uAE08 {current})", unknown: "\uAC15\uB3C4\uB97C \uC7B4 \uB9CC\uD07C CLI \uC4F0\uAE30" },
-    global_instructions: { todo: "\uC804\uC5ED \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
-    project_instructions: { todo: "\uC77C\uD558\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uACFC \uC804\uC5ED \uC9C0\uCE68\uC5D0\uC11C \uC62E\uAE34 \uAE00\uC744 \uBE7C\uACE0 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC804\uC5ED \uC9C0\uCE68\uACFC \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C\uC744 \uBAA8\uB450 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
+    global_instructions: { todo: "\uC804\uC5ED \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uC744 \uBE80 \uAE00 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC804\uC5ED \uC9C0\uCE68 \uD30C\uC77C\uACFC \uC124\uC815 \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
+    project_instructions: { todo: "\uC77C\uD558\uB294 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uB9CC\uB4E4\uAE30(\uACF5\uBC31\uACFC \uC804\uC5ED \uC9C0\uCE68\uC5D0\uC11C \uC62E\uAE34 \uAE00\uC744 \uBE7C\uACE0 200\uBC14\uC774\uD2B8 \uC774\uC0C1)", unknown: "\uC804\uC5ED \uC9C0\uCE68\uACFC \uD504\uB85C\uC81D\uD2B8 \uC9C0\uCE68 \uD30C\uC77C, \uC124\uC815 \uD30C\uC77C\uC744 \uBAA8\uB450 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
     setup_days: { todo: "30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uC9C0\uAE08 {current}\uC77C)", partial: "30\uC77C \uAC00\uC6B4\uB370 \uC9C1\uC811 \uB9DE\uCD98 \uB3C4\uAD6C\uB97C \uC4F4 \uB0A0 {need}\uC77C \uC774\uC0C1(\uCC3E\uC740 \uB0A0 {current}\uC77C, \uAE30\uB85D\uC774\uB098 \uC124\uC815\uC744 \uB2E4 \uC77D\uC9C0 \uBABB\uD568)" },
     safeguards: { todo: "\uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804\uC7A5\uCE58 \uB450\uAE30(\uAD8C\uD55C \uC6B0\uD68C \uBAA8\uB4DC, \uC2B9\uC778 \uC5C6\uB294 \uC804\uBA74 \uD5C8\uC6A9\uC744 \uC4F0\uC9C0 \uC54A\uAE30)", unknown: "\uB3C4\uAD6C\uB9C8\uB2E4 \uC548\uC804 \uC124\uC815\uC744 \uC77D\uC744 \uC218 \uC788\uAC8C \uD558\uAE30" },
     all_axes: { todo: "\uB124 \uAE30\uC900\uC744 \uBAA8\uB450 \uC7B4 \uB9CC\uD07C \uC4F0\uAE30" }
@@ -14258,7 +14269,7 @@ var RULES_MAX_DEPTH = 8;
 var MAX_IMPORT_HOPS = 4;
 var GEMINI_IMPORT_HOPS = 5;
 function emptyInstructionSet() {
-  return { files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [] };
+  return { files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [], loading: "known" };
 }
 function lineHash(line) {
   return createHash12("sha256").update(line).digest("hex").slice(0, 32);
@@ -15233,6 +15244,7 @@ async function readCodexGlobalInstructions(codexHome2, mentionTargets) {
     if (read.status !== "ok" || !/\S/u.test(read.text)) continue;
     const found = await readInstructionSet([path], mentionTargets);
     found.set.unreadable.unshift(...unreadable);
+    if (unreadable.length > 0) found.set.loading = "unknown";
     return found;
   }
   const set = emptyInstructionSet();
@@ -15885,6 +15897,7 @@ async function scanCodexSetup(input) {
     }
     const skip = trust === "untrusted" || projectDocDisabled(known6.merged);
     const instructions = skip ? emptyInstructionSet() : await readCodexProjectInstructions(ref.root, fallbackNames(known6.merged, input.platform));
+    if ([userRead.status, known6.status].some((status) => status === "unparsable" || status === "unreadable")) instructions.loading = "unknown";
     projects.push({ normRoot: ref.normRoot, scanned: true, trust, configStatus: known6.status, instructions, safety: known6.safety });
   }
   skills.sort((a, b) => cmp4(a.name, b.name) || SKILL_SCOPE_ORDER2[a.scope] - SKILL_SCOPE_ORDER2[b.scope] || cmp4(normalizePath(a.path), normalizePath(b.path)) || cmp4(a.pluginId, b.pluginId));
@@ -16154,39 +16167,54 @@ async function scanGeminiSetup(input) {
   const trustStatus = trustRead.status === "ok" && !trustRulesValid(trustRead.value) ? "unparsable" : trustRead.status;
   if (folderTrust && trustStatus === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: trustFile, place: trustFile === defaultTrustFile ? geminiPlace(trustFile) : "$GEMINI_CLI_TRUSTED_FOLDERS_PATH" });
   const realBases = /* @__PURE__ */ new Map();
-  if (folderTrust && trustStatus === "ok") {
+  const trustOff = outerKnown && !folderTrust;
+  if (!trustOff && trustStatus === "ok") {
     for (const base of trustRuleBases(trustRead.value)) if (!realBases.has(base)) realBases.set(base, await realOrSelf(base));
   }
-  const trustedRoot = async (root) => !folderTrust || trustStatus === "ok" && geminiTrustOf(trustRead.value, await realOrSelf(root), input.platform, (base) => realBases.get(base) ?? base) === "trusted";
+  const trustedRoot = async (root) => {
+    if (trustOff || trustStatus === "ok" && geminiTrustOf(trustRead.value, await realOrSelf(root), input.platform, (base) => realBases.get(base) ?? base) === "trusted") return true;
+    return outerKnown && known(trustStatus) ? false : null;
+  };
   const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
   const projectNames = projectNamesOf(refs);
   const projectPlace = (ref, path) => `${projectNames.get(ref.normRoot)}/${slashed3(relative6(ref.root, path))}`;
   const homeReal = (await entryInfo(home)).realPath ?? normalizePath(home);
-  const markers = boundaryMarkersOf(layersWith(null));
+  const loading = (sure) => sure ? "known" : "more";
+  const markersOf = (sure, layers) => sure ? boundaryMarkersOf(layers) : [];
   const globalRead = await readInstructionSet(
     contextFileNames(layersWith(null)).map((name) => join35(home, name)),
     active,
     /* @__PURE__ */ new Set(),
-    { homedir: input.homedir, within: await importBoundary(home, markers), style: "gemini" }
+    { homedir: input.homedir, within: await importBoundary(home, markersOf(outerKnown, layersWith(null))), style: "gemini" }
   );
+  globalRead.set.loading = loading(outerKnown);
   const projects = [];
   const projectLayers = [];
   for (const ref of refs) {
-    const trusted = ref.exists && !ref.excluded && await trustedRoot(ref.root);
-    if (!ref.exists || ref.excluded || !trusted) {
-      projects.push({ normRoot: ref.normRoot, scanned: ref.exists && !ref.excluded, trusted, settingsStatus: null, instructions: emptyInstructionSet(), safety: null });
+    const scanned2 = ref.exists && !ref.excluded;
+    const trusted = scanned2 && await trustedRoot(ref.root);
+    const untrusted = (loading2) => ({ normRoot: ref.normRoot, scanned: scanned2, trusted: false, settingsStatus: null, instructions: { ...emptyInstructionSet(), loading: loading2 }, safety: null });
+    if (trusted === false) {
+      projects.push(untrusted("known"));
       continue;
     }
     const dir = join35(ref.root, ".gemini");
     const sameAsHome = normalizePath(dir) === normalizePath(home) || (await entryInfo(dir)).realPath === homeReal;
     const file = join35(dir, "settings.json");
     const read = sameAsHome ? { status: "missing", value: {} } : await readGeminiSettings(file);
-    if (read.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
     const layers = layersWith(read.value);
-    const within = await importBoundary(ref.root, boundaryMarkersOf(layers));
+    const sure = outerKnown && known(read.status);
+    const within = await importBoundary(ref.root, markersOf(sure, layers));
     const instructions = (await readInstructionSet(contextFileNames(layers).map((name) => join35(ref.root, name)), [], realPaths(globalRead.set), { homedir: input.homedir, within, style: "gemini" })).set;
-    projects.push({ normRoot: ref.normRoot, scanned: true, trusted: true, settingsStatus: read.status, instructions, safety: outerKnown && known(read.status) ? geminiSafetyOf(layers, input.platform) : null });
+    if (trusted === null) {
+      const none = sure && instructions.unreadable.length === 0 && instructions.files.every((found) => found.sameAsGlobal || !found.hasContent);
+      projects.push(untrusted(none ? "known" : "unknown"));
+      continue;
+    }
+    if (read.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
+    instructions.loading = loading(sure);
+    projects.push({ normRoot: ref.normRoot, scanned: true, trusted: true, settingsStatus: read.status, instructions, safety: sure ? geminiSafetyOf(layers, input.platform) : null });
     if (read.status === "ok") projectLayers.push({ normRoot: ref.normRoot, layer: read.value });
   }
   const mcpServers = [];

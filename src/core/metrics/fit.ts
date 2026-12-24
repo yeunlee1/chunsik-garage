@@ -82,32 +82,39 @@ export interface WorstOverlap {
   name: string;
 }
 
+/** 지침 파일이 있거나 읽지 못한 것이 있다. 설정을 읽지 못해 실리는지 모르는 것만으로는 있다고 하지 않는다 */
 function hasInstructionFiles(set: InstructionSet): boolean {
-  return set.files.length > 0 || instructionsUnread(set);
+  return set.files.length > 0 || instructionsUnread({ ...set, loading: "known" });
 }
 /** 깃 저장소가 아니어도 프로젝트 지침이나 프로젝트 쪽 설정이 이미 있는 폴더는 프로젝트로 다루는 폴더다 */
 const treatedAsProject = (project: ProjectFact): boolean => hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings;
 
-/** 한 프로젝트에서 한 도구로 일한 몫. share는 그 도구가 읽는 전용 지침의 충족도(0에서 1)다 */
+/** 한 프로젝트에서 한 도구로 일한 몫. share는 그 도구가 읽는 전용 지침의 충족도(0에서 1)이고, 지침을 읽지 못해 모르면 null이다 */
 interface WorkShare {
   project: ProjectFact;
   tool: ToolId;
   dates: readonly LocalDate[];
-  share: number;
+  share: number | null;
 }
+type KnownShare = WorkShare & { share: number };
 const workDays = (shares: readonly WorkShare[]): number => shares.reduce((sum, { dates }) => sum + dates.length, 0);
 /** 작업일 수로 가중한 충족도 */
-const coverageOf = (shares: readonly WorkShare[]): number => shares.reduce((sum, { dates, share }) => sum + dates.length * share, 0) / workDays(shares);
+const coverageOf = (shares: readonly KnownShare[]): number => shares.reduce((sum, { dates, share }) => sum + dates.length * share, 0) / workDays(shares);
 
 /**
- * 판단할 수 있는 몫. 전역 지침을 다 읽지 못했으면 프로젝트의 글이 그것을 옮겨 적은 것일 수 있어 글이 있는 몫을 뺀다. 모두 전용 글로 쳐도 0점이면 0점이 확실하므로 빼지 않는다.
- * 뺀 날이 남은 날보다 많으면 지침이 없는 몫만으로 실제보다 낮게 재게 되므로 하나도 판단하지 않는다(짝 14차)
+ * 판단할 수 있는 몫. 전역 지침을 다 읽지 못했으면 프로젝트의 글이 그것을 옮겨 적은 것일 수 있어 글이 있는 몫도 뺀다.
+ * 뺀 날이 남은 날보다 많으면 남은 몫만으로 전체를 말하게 되므로 하나도 판단하지 않는다(짝 14·15차).
+ * 전역 지침을 몰라도 모든 글을 전용으로, 모르는 몫을 만점으로 쳐서 0점이면 0점이 확실하다. 그때도 기준을 넘는 글이 전용인지는 몰라 빼고, 모자란 글은 확인된 분량이 없는 것으로 둔다(짝 15차)
  */
-function judgedShares(shares: readonly WorkShare[], globalsWereRead: boolean): readonly WorkShare[] {
-  const { zeroAt, fullAt } = RULES.find((spec) => spec.id === "F3")!;
-  if (globalsWereRead || settleScore(ruleScore(coverageOf(shares), zeroAt, fullAt)) === 0) return shares;
-  const blank = shares.filter(({ share }) => share === 0);
-  return workDays(shares) <= 2 * workDays(blank) ? blank : [];
+function judgedShares(shares: readonly WorkShare[], globalsWereRead: boolean): readonly KnownShare[] {
+  let judged = shares.filter((work): work is KnownShare => work.share !== null);
+  if (!globalsWereRead) {
+    const { zeroAt, fullAt } = RULES.find((spec) => spec.id === "F3")!;
+    const most = coverageOf(shares.map((work) => ({ ...work, share: work.share ?? 1 })));
+    if (settleScore(ruleScore(most, zeroAt, fullAt)) === 0) return judged.filter(({ share }) => share < 1).map((work) => ({ ...work, share: 0 }));
+    judged = judged.filter(({ share }) => share === 0);
+  }
+  return workDays(shares) <= 2 * workDays(judged) ? judged : [];
 }
 
 function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Measurement; missing: MissingInstructions[] } {
@@ -116,12 +123,12 @@ function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Me
   const uses = usage.projects.filter(
     ({ project, dayCount }) => dayCount >= 1 && scanned(project) && (project.kind === "git" || treatedAsProject(project) || [...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)),
   );
-  // 같은 프로젝트에서 다른 도구를 하루 썼다고 모든 날을 그 도구 기준으로 재지 않는다. 도구마다 실제 작업일 수로 가중하고, 지침을 읽지 못해 판단할 수 없는 도구의 날은 뺀다
+  // 같은 프로젝트에서 다른 도구를 하루 썼다고 모든 날을 그 도구 기준으로 재지 않는다. 도구마다 실제 작업일 수로 가중하고, 지침을 읽지 못해 판단할 수 없는 도구의 날은 모름으로 둔다
   const shares = uses.flatMap(({ project, days }) =>
-    (Object.entries(days) as [ToolId, readonly LocalDate[]][]).flatMap(([tool, dates]): WorkShare[] => {
+    (Object.entries(days) as [ToolId, readonly LocalDate[]][]).map(([tool, dates]): WorkShare => {
       const set = byId.get(tool)?.get(project.normRoot)?.instructions;
       const share = set ? Math.min(1, projectBytes(set) / MIN_GLOBAL_INSTRUCTION_BYTES) : 0;
-      return share < 1 && set && instructionsUnread(set) ? [] : [{ project, tool, dates, share }];
+      return { project, tool, dates, share: share < 1 && set && instructionsUnread(set) ? null : share };
     }),
   );
   const judged = judgedShares(shares, globalsRead(tools));

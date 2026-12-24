@@ -313,8 +313,18 @@ describe("규칙마다 덧붙는 것", () => {
     expect(RULE_COPY.E6.en.prescription).toContain("(write a plugin's server as plugin:<plugin>:<server>)");
     expect(RULE_COPY.E6.en.prescriptionByTool!["claude-code"]).toContain("Turning it off in /mcp applies only to the project you have open.");
     const unread = (lang: "en" | "ko") => [RULE_COPY.F3[lang].method, RULE_COPY.F3[lang].reasons!.unreadable!.text, STAGE_CONDITION_COPY[lang].project_instructions.unknown!];
-    const said = { ko: ["전역 지침이나 프로젝트 지침을 읽지 못해", "전역 지침이나 일한 프로젝트의 지침 파일을 읽지 못해", "전역 지침과 프로젝트 지침 파일을 모두"], en: ["global or project instructions could not be read", "Global instructions or the instruction files", "all the instruction files"] };
+    const said = { ko: ["전역 지침이나 프로젝트 지침, 지침을 정하는 설정을 읽지 못해", "전역 지침, 일한 프로젝트의 지침 파일, 지침을 정하는 설정 파일 가운데", "전역 지침과 프로젝트 지침 파일, 설정 파일을 모두"], en: ["global or project instructions, or the settings that decide which ones load, could not be read", "Global instructions, an instruction file of a project you worked in, or a settings file", "all the instruction and settings files"] };
     for (const lang of ["ko", "en"] as const) for (const [i, text] of unread(lang).entries()) expect(text).toContain(said[lang][i]);
+  });
+
+  it("지침을 정하는 설정을 읽지 못해 지침을 모르는 것도 까닭과 단계의 안내에 적고, 거절한 위임은 세지 않는다고 적는다(짝 15차)", () => {
+    for (const [lang, settings, refused] of [["ko", /설정 파일/, /거절했거나 막힌 호출은 세지 않습니다\.$/], ["en", /settings file/, /Calls that were declined or blocked do not count\.$/]] as const) {
+      const reasons = (["S1", "F3", "F4"] as const).map((id) => RULE_COPY[id][lang].reasons!.unreadable!.text);
+      const stages = (["instructions_or_tool", "instructions", "global_instructions", "project_instructions"] as const).map((id) => STAGE_CONDITION_COPY[lang][id].unknown!);
+      for (const text of [...reasons, ...stages]) expect(text, text).toMatch(settings);
+      expect(RULE_COPY.F2[lang].method).toMatch(refused);
+      expect(RULE_COPY.F3[lang].method).toMatch(lang === "ko" ? /뺀 날이 절반을 넘으면 재지 않습니다\.$/ : /If they are more than half, this is not measured\.$/);
+    }
   });
 
   it("설정 폴더를 옮겨 쓰는 사람도 맞게 고치도록 사용자 설정과 하위 에이전트의 위치는 기본 자리라고 적는다(짝 14차)", () => {

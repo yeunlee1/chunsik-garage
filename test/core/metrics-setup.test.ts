@@ -84,6 +84,10 @@ describe("S1 전역 지침이 있다", () => {
     // 읽은 내용만으로 200바이트를 넘으면 읽지 못한 파일이 있어도 있다
     const enough = instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 400 })], unreadable: ["/home/u/.claude/rules/x.md"] });
     expect(mergedSetupRules([tool({ globalInstructions: enough })]).S1).toEqual({ status: "scored", value: 1, evidence: { tools: 1, withInstructions: 1, unreadTools: 0 } });
+    // 다만 읽은 파일이 실리는지 모르면(Codex의 override를 읽지 못함) 크기가 넉넉해도 모른다. 더 있을 수만 있는 것(제미나이의 다른 이름)은 읽은 것만으로 있다(짝 15차 뒤)
+    const loaded = (loading: "more" | "unknown") => mergedSetupRules([codexTool({ globalInstructions: instructions({ files: [instructionFile("/home/u/.codex/AGENTS.md", { bytes: 400 })], loading }) })]).S1;
+    expect(loaded("unknown")).toEqual({ status: "unmeasured", reason: "unreadable", evidence: { tools: 0, withInstructions: 0, unreadTools: 1 } });
+    expect(loaded("more")).toMatchObject({ status: "scored", value: 1 });
   });
 });
 

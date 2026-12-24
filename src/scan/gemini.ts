@@ -123,9 +123,13 @@ export async function scanGeminiSetup(input: GeminiScanInput): Promise<GeminiSet
   if (folderTrust && trustStatus === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: trustFile, place: trustFile === defaultTrustFile ? geminiPlace(trustFile) : "$GEMINI_CLI_TRUSTED_FOLDERS_PATH" });
   // 규칙의 폴더와 프로젝트 폴더는 연결을 푼 실제 경로로 견준다(공개 소스 utils/trust.ts의 getRealPath, isPathTrusted)
   const realBases = new Map<string, string>();
-  if (folderTrust && trustStatus === "ok") for (const base of trustRuleBases(trustRead.value)) if (!realBases.has(base)) realBases.set(base, await realOrSelf(base));
-  const trustedRoot = async (root: string): Promise<boolean> =>
-    !folderTrust || (trustStatus === "ok" && geminiTrustOf(trustRead.value, await realOrSelf(root), input.platform, (base) => realBases.get(base) ?? base) === "trusted");
+  const trustOff = outerKnown && !folderTrust;
+  if (!trustOff && trustStatus === "ok") for (const base of trustRuleBases(trustRead.value)) if (!realBases.has(base)) realBases.set(base, await realOrSelf(base));
+  /** 폴더의 신뢰. 규칙이 신뢰한다고 하면 기능이 켜졌든 꺼졌든 신뢰한다. 그 밖에는 기능이 꺼졌을 수 있거나(설정을 읽지 못했다) 규칙을 읽지 못했으면 모름(null)이다(짝 15차) */
+  const trustedRoot = async (root: string): Promise<boolean | null> => {
+    if (trustOff || (trustStatus === "ok" && geminiTrustOf(trustRead.value, await realOrSelf(root), input.platform, (base) => realBases.get(base) ?? base) === "trusted")) return true;
+    return outerKnown && known(trustStatus) ? false : null;
+  };
 
   const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
@@ -133,22 +137,28 @@ export async function scanGeminiSetup(input: GeminiScanInput): Promise<GeminiSet
   const projectPlace = (ref: ProjectRef, path: string): string => `${projectNames.get(ref.normRoot)!}/${slashed(relative(ref.root, path))}`;
   const homeReal = (await entryInfo(home)).realPath ?? normalizePath(home);
 
-  // 전역 지침(<홈>/.gemini/<지침 파일 이름>). 가져오기(@경로)는 제미나이처럼 경계(위로 .git이 있는 폴더, 없으면 지침의 폴더) 안만 따른다
-  const markers = boundaryMarkersOf(layersWith(null));
+  // 전역 지침(<홈>/.gemini/<지침 파일 이름>). 가져오기(@경로)는 제미나이처럼 경계(위로 .git이 있는 폴더, 없으면 지침의 폴더) 안만 따른다.
+  // 설정을 읽지 못했으면 GEMINI.md와 가장 좁은 경계 안의 가져오기만 확실하고, 다른 이름의 지침이 더 있을 수 있다(짝 15차)
+  const loading = (sure: boolean): "known" | "more" => (sure ? "known" : "more");
+  const markersOf = (sure: boolean, layers: readonly Json[]): string[] => (sure ? boundaryMarkersOf(layers) : []);
   const globalRead = await readInstructionSet(
     contextFileNames(layersWith(null)).map((name) => join(home, name)),
     active,
     new Set(),
-    { homedir: input.homedir, within: await importBoundary(home, markers), style: "gemini" },
+    { homedir: input.homedir, within: await importBoundary(home, markersOf(outerKnown, layersWith(null))), style: "gemini" },
   );
+  globalRead.set.loading = loading(outerKnown);
 
-  // 신뢰한 프로젝트마다 .gemini/settings.json(프로젝트 층)과 뿌리의 지침. 신뢰하지 않는 폴더의 것은 제미나이가 쓰지 않아 읽지 않는다
+  // 신뢰한 프로젝트마다 .gemini/settings.json(프로젝트 층)과 뿌리의 지침. 신뢰하지 않는 폴더의 것은 제미나이가 쓰지 않아 읽지 않는다.
+  // 신뢰를 모르면 신뢰한다고 쳐서 읽어 본다. 그래도 실을 글이 없으면 지침이 없는 것이 확실하고, 있으면 실리는지 모른다(짝 15차)
   const projects: GeminiProjectFact[] = [];
   const projectLayers: { normRoot: string; layer: Json }[] = [];
   for (const ref of refs) {
-    const trusted = ref.exists && !ref.excluded && (await trustedRoot(ref.root));
-    if (!ref.exists || ref.excluded || !trusted) {
-      projects.push({ normRoot: ref.normRoot, scanned: ref.exists && !ref.excluded, trusted, settingsStatus: null, instructions: emptyInstructionSet(), safety: null });
+    const scanned = ref.exists && !ref.excluded;
+    const trusted = scanned && (await trustedRoot(ref.root));
+    const untrusted = (loading: "known" | "unknown"): GeminiProjectFact => ({ normRoot: ref.normRoot, scanned, trusted: false, settingsStatus: null, instructions: { ...emptyInstructionSet(), loading }, safety: null });
+    if (trusted === false) {
+      projects.push(untrusted("known"));
       continue;
     }
     const dir = join(ref.root, ".gemini");
@@ -156,11 +166,18 @@ export async function scanGeminiSetup(input: GeminiScanInput): Promise<GeminiSet
     const sameAsHome = normalizePath(dir) === normalizePath(home) || (await entryInfo(dir)).realPath === homeReal;
     const file = join(dir, "settings.json");
     const read = sameAsHome ? { status: "missing" as const, value: {} } : await readGeminiSettings(file);
-    if (read.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
     const layers = layersWith(read.value);
-    const within = await importBoundary(ref.root, boundaryMarkersOf(layers));
+    const sure = outerKnown && known(read.status);
+    const within = await importBoundary(ref.root, markersOf(sure, layers));
     const instructions = (await readInstructionSet(contextFileNames(layers).map((name) => join(ref.root, name)), [], realPaths(globalRead.set), { homedir: input.homedir, within, style: "gemini" })).set;
-    projects.push({ normRoot: ref.normRoot, scanned: true, trusted: true, settingsStatus: read.status, instructions, safety: outerKnown && known(read.status) ? geminiSafetyOf(layers, input.platform) : null });
+    if (trusted === null) {
+      const none = sure && instructions.unreadable.length === 0 && instructions.files.every((found) => found.sameAsGlobal || !found.hasContent);
+      projects.push(untrusted(none ? "known" : "unknown"));
+      continue;
+    }
+    if (read.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
+    instructions.loading = loading(sure);
+    projects.push({ normRoot: ref.normRoot, scanned: true, trusted: true, settingsStatus: read.status, instructions, safety: sure ? geminiSafetyOf(layers, input.platform) : null });
     if (read.status === "ok") projectLayers.push({ normRoot: ref.normRoot, layer: read.value });
   }
 

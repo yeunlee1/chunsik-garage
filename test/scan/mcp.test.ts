@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeJsonPath } from "../../src/adapters/claude/locate.ts";
 import { readClaudeJson } from "../../src/scan/claude-json.ts";
-import { definitionHash, matcherHits, mcpAllowed, projectServerApproved, type McpContext } from "../../src/scan/mcp.ts";
+import { definitionHash, matcherHits, mcpAllowed, mcpToolsDenied, projectServerApproved, type McpContext } from "../../src/scan/mcp.ts";
 import { callForm, mcpRecordNames, mcpToolForm, skillRecordNames, toolForm } from "../../src/scan/names.ts";
 import { viewOf } from "../../src/scan/settings.ts";
 import { assistant, parseLines, toolResult, toolUse, user } from "../helpers/claude-lines.ts";
@@ -200,6 +200,33 @@ describe("막음과 승인", () => {
     expect(mcpAllowed(context([{}, {}, deny]), ["s"], null)).toBe(false);
     expect(mcpAllowed(context([{}, {}, {}], deny), ["s"], null)).toBe(false);
     expect(mcpAllowed(context([{}, {}, {}]), ["s"], null)).toBe(true);
+  });
+
+  it("권한 거부 규칙이 서버의 도구를 모두 막는지 가른다. 도구 하나를 막는 규칙과 괄호가 붙은 규칙은 서버를 막지 않는다", () => {
+    const denied = (rules: readonly string[], name: string, plugin: string | null = null): string[] =>
+      rules.filter((rule) => mcpToolsDenied([view({ permissions: { deny: [rule] } })], [mcpToolForm(name, plugin)]));
+    const whole = ["mcp__docs", "mcp__docs__*", "mcp__docs_*", "mcp__do*", "mcp__*", "mcp__*__*", "*"];
+    expect(denied(whole, "docs")).toEqual(whole);
+    const part = ["mcp__docs__read", "mcp__docs__read_*", "mcp__docs__*_read", "mcp__*__", "mcp__doc", "mcp__docs2", "mcp__docs2__*", "mcp__docs(repo:x)", "mcp__docs__*(repo:x)", "docs", "Bash", "Bash(*)", "Skill(mcp__docs__*)"];
+    expect(denied(part, "docs")).toEqual([]);
+    // 도구 이름에 적히는 꼴로 견준다. 기호는 _로 바뀌고 플러그인에 든 서버는 앞에 plugin_<플러그인>_이 붙는다
+    expect(denied(["mcp__my_server", "mcp__my.server"], "my.server")).toEqual(["mcp__my_server"]);
+    expect(denied(["mcp__plugin_my-plugin_db__*", "mcp__plugin_my-plugin_db", "mcp__db", "mcp__db__*"], "db", "my-plugin")).toEqual(["mcp__plugin_my-plugin_db__*", "mcp__plugin_my-plugin_db"]);
+    // 이름에 __가 들었으면 그 앞까지만 적은 거부 규칙도 그 서버를 모두 막는다. 거꾸로 짧은 이름의 서버에게 긴 이름은 도구 하나다
+    const long = ["mcp__reports", "mcp__reports__v2", "mcp__reports__v2__*", "mcp__reports__*"];
+    expect(denied(long, "reports__v2")).toEqual(long);
+    expect(denied(long, "reports")).toEqual(["mcp__reports", "mcp__reports__*"]);
+    expect(denied(["mcp__srv", "mcp__srv_", "mcp__srv___*"], "srv_")).toEqual(["mcp__srv", "mcp__srv_", "mcp__srv___*"]);
+  });
+
+  it("권한 규칙은 어느 층의 거부 규칙이든 듣고, 허용 규칙과 묻는 규칙은 막지 않는다", () => {
+    const layers = (...values: Record<string, unknown>[]) => values.map(view);
+    const deny = { permissions: { deny: ["Read(./.env)", "mcp__docs"] } };
+    for (const at of [0, 1, 2]) expect(mcpToolsDenied(layers(...[0, 1, 2].map((index) => (index === at ? deny : {}))), ["docs"])).toBe(true);
+    expect(mcpToolsDenied(layers({ permissions: { allow: ["mcp__docs"], ask: ["mcp__docs__*"] } }, {}), ["docs"])).toBe(false);
+    expect(mcpToolsDenied([], ["docs"])).toBe(false);
+    // 이름이 둘일 수 있는 플러그인의 서버는 그 가운데 하나만 막아도 막힌 것이다
+    expect(mcpToolsDenied(layers({ permissions: { deny: ["mcp__plugin_b_db"] } }), ["plugin_a_db", "plugin_b_db"])).toBe(true);
   });
 
   it(".mcp.json의 서버는 모두 켜기나 켠 목록에 있어야 승인이고, 끈 목록이 먼저다", () => {

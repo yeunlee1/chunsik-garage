@@ -2,15 +2,15 @@
 import { basename, join, relative } from "node:path";
 import { claudeHome, claudeJsonPath, normalizePath } from "../adapters/claude/locate.ts";
 import { readClaudeJson, type ClaudeJsonProject, type UsageTimes } from "./claude-json.ts";
-import { enabledAnywhere, enabledPlacesIn, onlyIn } from "./enabled-places.ts";
+import { enabledAnywhere, enabledPlacesIn } from "./enabled-places.ts";
 import { entryInfo, readJson } from "./fs.ts";
 import { hookFingerprint } from "../adapters/common/hook-fingerprint.ts";
 import { hookCommandStrings, hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";
 import { mcpInstallKey, skillInstallKey } from "./identity.ts";
 import { emptyInstructionSet, readGlobalInstructions, readProjectInstructions } from "./instructions.ts";
-import { definitionHash, mcpAllowed, projectServerApproved, type McpContext } from "./mcp.ts";
+import { definitionHash, mcpAllowed, mcpToolsDenied, projectServerApproved, type McpContext } from "./mcp.ts";
 import { envSecretKeys, secretSpots, sortSecrets } from "./secrets.ts";
-import { mcpRecordNames, skillRecordNames } from "./names.ts";
+import { mcpRecordNames, mcpToolForm, skillRecordNames } from "./names.ts";
 import { conflictPairs } from "./permissions.ts";
 import { mcpMapOf, readSkillsDirPlugins, scanPlugins, type McpDefinitionEntry, type PluginInstall, type SkillsDirPluginRef } from "./plugins.ts";
 import { groupProjects } from "./projects.ts";
@@ -84,6 +84,11 @@ function overrideIn(context: Context, names: readonly string[]): string | null {
 function managedHits(managed: SettingsView, names: readonly string[], definition: Record<string, unknown> | null): boolean {
   if (managed.allowedMcpServers !== null) return true;
   return !mcpAllowed({ layers: [managed], project: null }, names, definition);
+}
+
+/** 맥락마다 켜졌는지(on)를 보아 서버의 켜짐과 도구를 쓸 수 있는 곳을 낸다. 권한 규칙이 그 서버의 도구를 모두 막은 맥락은 켜져 있어도(연결은 그대로 한다) 쓸 수 있는 곳이 아니다. forms는 도구 이름의 서버 자리에 적히는 꼴이다 */
+function serverStateIn(contexts: readonly Context[], forms: readonly string[], on: (context: Context) => boolean): Pick<McpFact, "enabled" | "enabledPlaces"> {
+  return { enabled: contexts.some(on), enabledPlaces: enabledPlacesIn(contexts, (context) => on(context) && !mcpToolsDenied(context.mcp.layers, forms)) };
 }
 
 const normalizedCommand = (text: string): string => text.replace(/\\/g, "/").toLowerCase();
@@ -389,7 +394,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       const recordNames = [...new Set(pluginNames.flatMap((pluginName) => mcpRecordNames(server.name, pluginName)))].sort();
       // 막는 목록과 허용 목록은 플러그인 서버를 등록 이름(plugin:<플러그인>:<서버>)으로만 견준다. 플러그인 안의 서버 이름과 도구 이름 꼴로는 막히지 않는다(Claude Code 2.1.325 실측, 「6단계 1부 계획 전 결정」 2번)
       const denyNames = [...new Set(pluginNames.map((pluginName) => `plugin:${pluginName}:${server.name}`))].sort();
-      const serverPlaces = enabledPlacesIn(everyContext, (context) => enabledIn.includes(context) && mcpAllowed(context.mcp, denyNames, server.definition, true));
+      const toolForms = pluginNames.map((pluginName) => mcpToolForm(server.name, pluginName));
       mcpServers.push({
         scope: "plugin",
         name: server.name,
@@ -397,8 +402,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
         projectRoot: null,
         pluginId: plugin.id,
         definitionHash: server.definition === null ? null : definitionHash(input.salt, server.definition),
-        enabled: enabledAnywhere(serverPlaces),
-        enabledPlaces: serverPlaces,
+        ...serverStateIn(everyContext, toolForms, (context) => enabledIn.includes(context) && mcpAllowed(context.mcp, denyNames, server.definition, true)),
         managedFixed: managedHits(managedView, denyNames, server.definition),
       });
     }
@@ -444,7 +448,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   const secrets: SecretFact[] = envSecretKeys(typeof userSettings === "object" && userSettings !== null ? (userSettings as Record<string, unknown>).env : undefined).map((key) => ({ scope: "settings", server: null, projectRoot: null, field: "env", key }));
 
   // MCP 서버(플러그인 것은 위에서 넣었다)
-  const addServer = (scope: "user" | "local" | "project", entry: McpDefinitionEntry, projectRoot: string | null, enabledPlaces: EnabledPlaces): void => {
+  const addServer = (scope: "user" | "local" | "project", entry: McpDefinitionEntry, projectRoot: string | null, contextsOfScope: readonly Context[], approved = true): void => {
     const names = mcpRecordNames(entry.name, null);
     // 정의에 그대로 적힌 비밀값은 자리만 남긴다(0.2.0). 같은 프로젝트의 열쇠 여럿에 든 같은 서버는 위에서 한 번만 들어온다
     for (const spot of secretSpots(entry.definition)) secrets.push({ scope, server: entry.name, projectRoot, ...spot });
@@ -455,15 +459,11 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       projectRoot,
       pluginId: null,
       definitionHash: entry.definition === null ? null : definitionHash(input.salt, entry.definition),
-      enabled: enabledAnywhere(enabledPlaces),
-      enabledPlaces,
+      ...serverStateIn(contextsOfScope, [mcpToolForm(entry.name, null)], (context) => approved && mcpAllowed(context.mcp, names, entry.definition)),
       managedFixed: managedHits(managedView, names, entry.definition),
     });
   };
-  for (const entry of claudeJson.userMcpServers) {
-    const names = mcpRecordNames(entry.name, null);
-    addServer("user", entry, null, enabledPlacesIn(everyContext, (context) => mcpAllowed(context.mcp, names, entry.definition)));
-  }
+  for (const entry of claudeJson.userMcpServers) addServer("user", entry, null, everyContext);
   const mcpJsonStatus = new Map<string, FileStatus>();
   for (const ref of active) {
     const context = contexts.get(ref.normRoot)!;
@@ -473,7 +473,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       const identity = `${entry.name}\u0000${entry.definition === null ? "" : (definitionHash(input.salt, entry.definition) ?? "deep")}`;
       if (seen.has(identity)) continue;
       seen.add(identity);
-      addServer("local", entry, ref.normRoot, onlyIn(ref.normRoot, mcpAllowed(context.mcp, mcpRecordNames(entry.name, null), entry.definition)));
+      addServer("local", entry, ref.normRoot, [context]);
     }
     const file = join(ref.root, ".mcp.json");
     const read = await readJson(file);
@@ -481,16 +481,13 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     const status: FileStatus = read.status !== "ok" ? read.status : entries === null ? "unparsable" : "ok";
     mcpJsonStatus.set(ref.normRoot, status);
     if (status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
-    for (const entry of entries ?? []) {
-      const approved = projectServerApproved(context.mcp, entry.name) && mcpAllowed(context.mcp, mcpRecordNames(entry.name, null), entry.definition);
-      addServer("project", entry, ref.normRoot, onlyIn(ref.normRoot, approved));
-    }
+    for (const entry of entries ?? []) addServer("project", entry, ref.normRoot, [context], projectServerApproved(context.mcp, entry.name));
   }
   const claudeAiNames = [...new Set([...claudeJson.claudeAiEverConnected, ...input.claudeAiNames.filter((n) => n.startsWith("claude.ai "))])].sort();
   for (const name of claudeAiNames) {
     const names = mcpRecordNames(name, null);
-    const enabledPlaces = enabledPlacesIn([global], (context) => mcpAllowed(context.mcp, names, null));
-    mcpServers.push({ scope: "claude-ai", name, recordNames: names, projectRoot: null, pluginId: null, definitionHash: null, enabled: enabledPlaces.outside, enabledPlaces, managedFixed: managedHits(managedView, names, null) });
+    const state = serverStateIn([global], [mcpToolForm(name, null)], (context) => mcpAllowed(context.mcp, names, null));
+    mcpServers.push({ scope: "claude-ai", name, recordNames: names, projectRoot: null, pluginId: null, definitionHash: null, ...state, managedFixed: managedHits(managedView, names, null) });
   }
 
   // 프로젝트

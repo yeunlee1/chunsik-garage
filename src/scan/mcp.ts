@@ -2,6 +2,7 @@
 import { createHmac } from "node:crypto";
 import type { ClaudeJsonProject } from "./claude-json.ts";
 import { canonicalJson } from "./json.ts";
+import { callForm } from "./names.ts";
 import type { McpMatcher, SettingsView } from "./settings.ts";
 
 type Json = Record<string, unknown>;
@@ -46,6 +47,17 @@ export function mcpAllowed(context: McpContext, names: readonly string[], defini
   for (const layer of context.layers) if (layer.allowedMcpServers !== null && !layer.allowedMcpServers.some((m) => matcherHits(m, names, definition, !plugin))) return false;
   if (context.project !== null && names.some((name) => context.project!.disabledMcpServers.includes(name))) return false;
   return true;
+}
+
+/**
+ * 권한 규칙이 이 서버의 도구를 모두 막는지. forms는 도구 이름의 서버 자리에 적히는 꼴(names.ts의 mcpToolForm)이다. 거부 규칙이 서버 자리까지만 적었거나(이름에 __가 들었으면 그 앞까지만 적은 것도),
+ * 그 서버의 어느 도구에나 맞는 별표 꼴이면 도구가 모두 빠진다. 도구 하나를 막는 규칙과 괄호가 붙은 규칙은 서버를 막지 않는다(공식 문서 permissions 「MCP」·「Tool name wildcards」).
+ * 연결은 그대로 하므로(공식 문서 mcp 「Set rules for a server's skills」) mcpAllowed와 따로 본다
+ */
+export function mcpToolsDenied(layers: readonly SettingsView[], forms: readonly string[]): boolean {
+  // 규칙에 글자 그대로 나올 수 없는 도구 이름이다. 이것까지 맞으면 어느 도구에나 맞는 규칙이다
+  const anyTool = "\u0000";
+  return layers.some((layer) => layer.deny.some((rule) => forms.some((form) => rule === `mcp__${form}` || rule === `mcp__${callForm(form)}` || wildcard(rule).test(`mcp__${form}__${anyTool}`))));
 }
 
 /** 프로젝트의 .mcp.json에 든 서버가 승인됐는지. 끈 목록에 있으면 아니고, 모두 켜기나 켠 목록에 있으면 승인이다. */

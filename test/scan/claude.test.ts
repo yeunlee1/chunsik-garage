@@ -476,6 +476,23 @@ describe("scanClaudeSetup", () => {
     expect(await scan({ enabledPlugins: { "pa@m": false } }, { enabledPlugins: { "pa@m": true } })).toMatchObject({ db: onlyHere, "pa:s1": onlyHere });
     // 플러그인은 켜 두고 그 서버만 막은 프로젝트
     expect(await scan({ enabledPlugins: { "pa@m": true } }, { deniedMcpServers: [{ serverName: "plugin:pa:db" }] })).toMatchObject({ db: butHere, "pa:s1": everywhere });
+    // 권한 규칙이 도구를 모두 막은 곳은 그 서버를 쓸 수 있는 곳이 아니다. 도구 하나만 막은 곳은 그대로다
+    const plugins = { enabledPlugins: { "pa@m": true } };
+    const denying = (...deny: string[]) => ({ ...plugins, permissions: { deny } });
+    expect(await scan(denying("mcp__blocked", "mcp__plugin_pa_db__*", "mcp__pj__read", "mcp__claude_ai_Gmail"), {})).toMatchObject({ blocked: nowhere, db: nowhere, ctx: butHere, loc: onlyHere, pj: onlyHere, "claude.ai Gmail": nowhere, "pa:s1": everywhere });
+    expect(await scan(plugins, denying("mcp__blocked", "mcp__plugin_pa_db", "mcp__loc"))).toMatchObject({ blocked: butHere, db: butHere, loc: nowhere, pj: onlyHere });
+    expect(await scan(denying("mcp__*"), {})).toMatchObject({ ctx: nowhere, blocked: nowhere, loc: nowhere, pj: nowhere, db: nowhere, "active-skill": everywhere });
+  });
+
+  it("권한 규칙은 도구만 막고 연결은 그대로라, 도구가 모두 막힌 서버도 켜진 서버다(E6·S5·정비가 본다)", async () => {
+    const enabled = async (user: object) => {
+      await put(join(input.homedir, ".claude", "settings.json"), json({ enabledPlugins: { "pa@m": true }, ...user }));
+      return Object.fromEntries((await scanClaudeSetup(input)).mcpServers.map((server) => [server.name, server.enabled]));
+    };
+    const open = await enabled({});
+    expect(open).toMatchObject({ ctx: true, blocked: true, loc: true, pj: true, unapproved: false, db: true, "claude.ai Gmail": true });
+    expect(await enabled({ permissions: { deny: ["mcp__*"] } })).toEqual(open);
+    expect(await enabled({ deniedMcpServers: ["ctx", "blocked", "loc", "pj", "plugin:pa:db", "claude.ai Gmail"].map((serverName) => ({ serverName })) })).toMatchObject({ ctx: false, blocked: false, loc: false, pj: false, db: false, "claude.ai Gmail": false });
   });
 
   it("플러그인: 켜짐, 관리 정책이 강제로 켬, 구성 요소, 사용 집계", () => {

@@ -85,7 +85,7 @@ export interface McpFact {
   definitionHash: string | null;
   /** 어느 맥락에서든 켜져 있다(막히지 않았고, .mcp.json의 것은 승인됐고, 플러그인의 것은 플러그인이 켜져 있다). Codex의 사용자 범위 서버는 사용자 설정만 본다. 프로젝트가 켠 것은 그 프로젝트의 사실이 따로 있다 */
   enabled: boolean;
-  /** 켜진 곳 */
+  /** 켜져 있고 그 도구를 쓸 수 있는 곳(서버를 쓴 날을 셀 때 본다). Claude Code의 권한 규칙이 도구를 모두 막은 곳은 빠진다. 연결은 그대로라 enabled는 바뀌지 않는다 */
   enabledPlaces: EnabledPlaces;
   /** 관리 정책이 막거나 허용 목록으로 정한다(바꿀 수 없음) */
   managedFixed: boolean;

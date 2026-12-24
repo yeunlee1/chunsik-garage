@@ -1,10 +1,11 @@
-// 엿새 쓴 서버와 스킬이 점검 끝(S6의 사용일, 끌 후보)까지 이어지는지 실제 파일로 시험한다. 제미나이 CLI에서 지금 꺼 둔 것의 지난 사용은 셋팅을 쓴 날이 아니고, Codex의 옛 방식 기록에서 쓴 서버는 끄라고 하지 않는다(짝 16차)
+// 엿새 쓴 서버와 스킬이 점검 끝(S6의 사용일, 끌 후보)까지 이어지는지 실제 파일로 시험한다. 제미나이 CLI에서 지금 꺼 둔 것과 Claude Code의 권한 규칙이 막은 서버의 지난 사용은 셋팅을 쓴 날이 아니고, Codex의 옛 방식 기록에서 쓴 서버는 끄라고 하지 않는다(짝 16차)
 import { rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gatherCheckupInput, type CheckupInputOptions } from "../../src/commands/checkup-input.ts";
 import { evaluate } from "../../src/core/evaluate.ts";
 import { NO_SELF } from "../../src/core/installs/candidates.ts";
+import { assistant, toolResult, toolUse, user } from "../helpers/claude-lines.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 /** 지금 다른 프로그램이 쥐고 있어 읽지 못하는 파일과 폴더 */
@@ -175,6 +176,51 @@ describe("Gemini CLI에서 지금 꺼 둔 것", () => {
     // 이름을 모르면 전역 지침 폴더에 있는 글을 모두 본다. 그 폴더의 목록도 읽지 못하면 무엇이 있는지 모른다
     busy.paths = [join(a, ".gemini", "settings.json"), join(b, ".gemini", "settings.json"), gemini()];
     expect(await s1()).toBe("unreadable");
+  });
+});
+
+describe("Claude Code의 권한 규칙이 도구를 모두 막은 서버", () => {
+  /** 날마다 한 세션에서 docs 서버를 불렀다. 앞의 나흘은 a, 나머지는 b에서 일했다. idle 서버는 부르지 않았다 */
+  async function use(): Promise<void> {
+    for (const [index, date] of DATES.entries()) {
+      const cwd = index < 4 ? a : b;
+      const at = (second: number): string => `${date}T01:00:0${second}.000Z`;
+      const lines = [
+        user({ at: at(0), content: "고쳐 줘", origin: "human", extra: { cwd } }),
+        assistant({ id: `m${index}`, at: at(1), cwd, stop: "tool_use", usage: { input: 100, cacheRead: 40, output: 5 }, content: [toolUse(`t${index}`, "mcp__docs__get")] }),
+        user({ at: at(2), content: [toolResult(`t${index}`)], extra: { cwd } }),
+      ];
+      await record(join(home, ".claude", "projects", index < 4 ? "a" : "b", `00000000-0000-4000-8000-00000000000${index}.jsonl`), lines, date);
+    }
+    await put(join(home, ".claude.json"), json({ mcpServers: { docs: { command: "docs" }, idle: { command: "idle" } } }));
+  }
+  const settings = (value: unknown) => put(join(home, ".claude", "settings.json"), json(value));
+  const inA = (file: string, value: unknown) => put(join(a, ".claude", file), json(value));
+  const deny = (...rules: string[]) => ({ permissions: { deny: rules } });
+  /** S6이 센 서버의 사용일, 단계가 센 날, 끌 후보 */
+  const seen = async () => {
+    const { facts } = await checkup();
+    const { result, s6 } = await checkup(facts.claude.mcpServers.map((server) => ({ key: server.installKey!, firstSeen: "2026-09-01", appeared: false })));
+    return [(s6.evidence as { mcpDays: number }).mcpDays, result.stage.facts.setupDays, result.candidates.map((candidate) => candidate.id)];
+  };
+
+  it("사용자 설정에서 막으면 쓴 날이 없고, 한 프로젝트에서만 막으면 거기서 쓴 날만 뺀다. 도구 하나만 막은 서버의 날은 그대로다", async () => {
+    await use();
+    const candidates = ["A3:claude-code:idle"];
+    await settings({});
+    expect(await seen()).toEqual([6, 6, candidates]);
+    await settings(deny("mcp__docs__write", "Bash(rm *)"));
+    expect(await seen()).toEqual([6, 6, candidates]);
+    for (const rule of ["mcp__docs", "mcp__docs__*", "mcp__*"]) {
+      await settings(deny(rule));
+      expect([rule, ...(await seen())]).toEqual([rule, 0, 0, candidates]);
+    }
+    await settings({});
+    for (const file of ["settings.json", "settings.local.json"]) {
+      await inA(file, deny("mcp__docs"));
+      expect([file, ...(await seen())]).toEqual([file, 2, 2, candidates]);
+      await inA(file, {});
+    }
   });
 });
 

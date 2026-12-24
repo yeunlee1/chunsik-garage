@@ -4,7 +4,7 @@ import { evaluate, type ToolInput } from "../../src/core/evaluate.ts";
 import { NOTICE_KINDS, setupNotices } from "../../src/core/result/notices.ts";
 import { codexPlugin, codexProject, facts, geminiProject, HOME, instructions, plugin, project, skill } from "../helpers/facts.ts";
 import { claudeTool, codexTool, evaluationInput, type ClaudeToolInput } from "../helpers/evaluation.ts";
-import { cliTool } from "../helpers/ladder.ts";
+import { cliTool, type LadderUser } from "../helpers/ladder.ts";
 
 const enough = Array.from({ length: 3 }, (_, index) => ({ days: { [`2026-11-1${index}`]: { responses: 3, humanRequests: 10 } } }));
 const noticesOf = (tool: ClaudeToolInput, run = { stateBroken: false }) => {
@@ -185,6 +185,28 @@ describe("셋팅을 다 읽지 못했을 때 알림과 S6이 같은 자리를 �
   it("켜고 끄는 파일을 지금 열지 못한 곳의 날은 꺼 둔 것의 날일 수 있어 단계를 열지 않는다. 풀리지 않는 파일이나 놓친 날이 있을 뿐인 파일이면 찾은 날을 그대로 센다(짝 16차)", () => {
     for (const [name, why, setup, seen] of casesWith("unreadable")) expect(stageDays([tool(name, 14, setup)]), `${name} ${why}`).toEqual(seen === "switch" ? [0, 0] : [14, 1]);
     for (const [name, why, setup] of casesWith("unparsable")) expect(stageDays([tool(name, 14, setup)]), `${name} ${why}`).toEqual([14, 1]);
+  });
+
+  it("켜고 끄는 파일을 열지 못했으면 그 파일이 정하는 종류의 날만 뺀다. 서버만 정하는 파일(.claude.json, 제미나이의 명령으로 끈 서버 목록)이면 훅과 스킬을 쓴 날은 S6과 단계에 그대로 든다(짝 17차)", () => {
+    const onlyServers = new Set([".claude.json", "명령으로 끈 서버"]);
+    /** S6의 값이나 까닭, 알림이 있는지, 단계가 센 날과 종류 */
+    const seen = (name: "claude-code" | "codex" | "gemini", used: Pick<LadderUser, "hookDays" | "skillDays" | "mcpDays">, setup: object) => {
+      const base = cliTool({ tool: name, days: 14, ...used }, ["/work/a"]);
+      const tools = [{ ...base, setup: { ...base.setup, ...setup } } as ToolInput];
+      return [...s6Of(tools), ...stageDays(tools)];
+    };
+    const switches = casesWith("unreadable").filter(([, , , kind]) => kind === "switch");
+    expect(switches).toHaveLength(12);
+    for (const [name, why, setup] of switches) {
+      const servers = onlyServers.has(why);
+      expect(seen(name, { skillDays: 13 }, setup), `${name} ${why} 스킬`).toEqual(servers ? [2, true, 13, 1] : ["incomplete", true, 0, 0]);
+      expect(seen(name, { skillDays: 5, mcpDays: 14 }, setup), `${name} ${why} 스킬과 서버`).toEqual(servers ? ["incomplete", true, 5, 1] : ["incomplete", true, 0, 0]);
+      // 훅은 Claude Code에서만 본다
+      if (name === "claude-code") expect(seen(name, { hookDays: 13 }, setup), `${name} ${why} 훅`).toEqual(servers ? [2, true, 13, 1] : ["incomplete", true, 0, 0]);
+    }
+    // 풀리지 않는 파일이면 단계는 찾은 날을 모두 세고, S6의 만점은 확실한 종류의 날만으로 확인한다
+    expect(seen("claude-code", { skillDays: 5, mcpDays: 14 }, { claudeJson: "unparsable" })).toEqual(["incomplete", true, 14, 2]);
+    expect(seen("claude-code", { skillDays: 13, mcpDays: 14 }, { claudeJson: "unparsable" })).toEqual([2, true, 14, 2]);
   });
 
   it("작업 폴더를 읽지 못한 세션의 날은 읽지 못한 것이 있을 때 뺀다. 작업 폴더를 적지 않던 옛 제미나이 기록의 날은 그때도 센다. 다 읽었으면 모두 프로젝트 밖의 셋팅으로 쓴 날이다(짝 16차)", () => {

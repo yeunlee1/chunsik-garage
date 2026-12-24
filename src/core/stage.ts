@@ -195,7 +195,7 @@ function sessionFolders(summaries: readonly SessionSummary[]): (summary: Session
 /**
  * 점수에 넣는 셋팅 도구들의 기록에서 사용자가 맞춘 도구를 실제로 쓴 날을 모은다. 주 세션과 하위 세션을 합친다.
  * lookup은 세션의 작업 폴더를 프로젝트에 잇는다. 프로젝트 범위의 훅·MCP 서버를 그 프로젝트의 세션에서만 세는 데 쓴다(짝 5차).
- * lost를 주면 확실한 날만 센다. 그 도구나 그 세션의 프로젝트에서 셋팅을 켜고 끄는 파일 가운데 lost인 것이 있으면 꺼 둔 것을 쓴 날일 수 있어 뺀다(짝 13차).
+ * lost를 주면 확실한 날만 센다. 그 도구나 그 세션의 프로젝트에서 셋팅을 켜고 끄는 파일 가운데 lost인 것이 있으면, 그 파일이 정하는 종류의 날은 꺼 둔 것을 쓴 날일 수 있어 뺀다(짝 13·17차).
  * 작업 폴더를 읽지 못한 세션도 뺀다. 프로젝트 밖의 셋팅으로 보는데, 실은 그것을 꺼 둔 프로젝트의 세션일 수 있다(짝 16차)
  */
 export function customUse(
@@ -220,24 +220,25 @@ export function customUse(
     if (tool.tool === "claude-code") observable.hooks = true;
     observable.skills = true;
     observable.mcp = true;
+    const lostKinds = (files: readonly SwitchFile[]): CustomKind[] => (lost === null ? [] : files.filter((file) => lost(file.status)).flatMap((file) => file.kinds));
     const switches = switchFiles(tool);
-    if (lost !== null && switches.outside.some(lost)) continue;
-    const lostRoots = new Set(lost === null ? [] : switches.projects.filter((project) => project.statuses.some(lost)).map((project) => project.normRoot));
+    const lostOutside = lostKinds(switches.outside);
+    const lostInside = new Map(switches.projects.map((project) => [project.normRoot, lostKinds(project.files)]));
     const folderOf = sessionFolders(summaries);
     for (const summary of summaries) {
       const folder = folderOf(summary);
       const root = lookup(folder)?.normRoot ?? null;
       // Claude Code와 Codex는 기록에 늘 작업 폴더를 적어, 없으면 읽지 못한 것이다. Gemini CLI의 옛 기록 폴더는 아예 적지 않아 다 읽어도 모르므로 늘 프로젝트 밖으로 본다
       const placeUnread = folder === null && (tool.tool !== "gemini" || summary.cwdUnread === true);
-      if (lost !== null && (placeUnread || (root !== null && lostRoots.has(root)))) continue;
-      const servers = tool.setup.mcpServers.filter((server) => serverInScope(server, root));
+      const unsure = new Set(lost !== null && placeUnread ? CUSTOM_KINDS : [...lostOutside, ...(root === null ? [] : (lostInside.get(root) ?? []))]);
+      const servers = unsure.has("mcp") ? [] : tool.setup.mcpServers.filter((server) => serverInScope(server, root));
       // 이 세션에서 켤 수 있었던 서버의 이름. 어느 프로젝트의 세션인지 모르면 모두 본다
       const serverNames = tool.tool !== "gemini" ? [] : [...new Set(tool.setup.mcpServers.filter((server) => server.projectRoot === null || root === null || server.projectRoot === root).flatMap((server) => server.recordNames))];
       // Gemini CLI에서 꺼 둔 스킬. 끄기 전에 쓴 날은 지금 셋팅의 날이 아니다(짝 16차)
       const skillsOff = tool.tool !== "gemini" ? null : (tool.setup.projects.find((project) => project.normRoot === root)?.skillsOff ?? tool.setup.skillsOff);
       for (const [date, cell] of Object.entries(summary.days)) {
         if (!score.has(date)) continue;
-        if (tool.tool === "claude-code") {
+        if (tool.tool === "claude-code" && !unsure.has("hooks")) {
           for (const [fingerprint, runs] of Object.entries(cell.hookSuccesses)) {
             if (runs <= 0) continue;
             const verdict = hookVerdict(fingerprint, owners, ids, self, root);
@@ -248,7 +249,7 @@ export function customUse(
         }
         let clean = false;
         let mixed = false;
-        for (const name of usedSkillNamesOf(tool, cell)) {
+        for (const name of unsure.has("skills") ? [] : usedSkillNamesOf(tool, cell)) {
           if (skillsOff !== null) {
             if (skillsOff.all || skillsOff.names.includes(name.toLowerCase())) continue;
             // 설치 목록이 없어 이 도구의 스킬 이름과 같으면 누구의 것인지 가를 수 없다
@@ -276,35 +277,44 @@ export function customUse(
   };
 }
 
+/** 셋팅을 켜고 끄는 파일 하나의 상태와 그 파일이 정하는 종류 */
+interface SwitchFile {
+  status: FileStatus | null;
+  kinds: readonly CustomKind[];
+}
+
 interface SwitchFiles {
   /** 어느 세션에나 걸리는 파일(사용자·관리 층) */
-  outside: (FileStatus | null)[];
+  outside: SwitchFile[];
   /** 그 프로젝트의 세션에만 걸리는 파일 */
-  projects: { normRoot: string; statuses: (FileStatus | null)[] }[];
+  projects: { normRoot: string; files: SwitchFile[] }[];
 }
 
 /**
  * 도구 하나에서 셋팅을 켜고 끄는 파일의 상태. 읽지 못한 것이 있으면 놓친 날이 있을 뿐 아니라, 센 날 가운데 꺼 둔 것의 날이 섞였을 수 있다(짝 13차).
- * 플러그인 목록과 .mcp.json은 무엇이 있는지만 적으므로, 읽지 못하면 놓치기만 한다
+ * 플러그인 목록과 .mcp.json은 무엇이 있는지만 적으므로, 읽지 못하면 놓치기만 한다.
+ * 설정 파일은 모든 종류를 정하고, Claude Code의 .claude.json과 Gemini CLI의 mcp-server-enablement.json은 서버만 정한다. 이 둘을 읽지 못해도 훅과 스킬이 켜졌는지는 안다(짝 17차)
  */
 function switchFiles(tool: ToolSetup): SwitchFiles {
-  if (tool.tool === "codex") return { outside: [tool.setup.config], projects: tool.setup.projects.map(({ normRoot, configStatus }) => ({ normRoot, statuses: [configStatus] })) };
+  const every = (...statuses: (FileStatus | null)[]): SwitchFile[] => statuses.map((status) => ({ status, kinds: CUSTOM_KINDS }));
+  const servers = (status: FileStatus | null): SwitchFile => ({ status, kinds: ["mcp"] });
+  if (tool.tool === "codex") return { outside: every(tool.setup.config), projects: tool.setup.projects.map(({ normRoot, configStatus }) => ({ normRoot, files: every(configStatus) })) };
   const managed = (tool.tool === "gemini" ? tool.setup : tool.setup.settings).managedParts.map((part) => part.status);
   // Gemini CLI는 작업 폴더 신뢰가 켜져 있으면 신뢰 규칙 파일로 프로젝트 설정을 읽을지 정한다(짝 7차). 시스템 설정은 서버를 거르고(mcp) 작업 폴더 신뢰를 켜고 끈다(짝 13차). 명령으로 끈 서버는 따로 적힌다(짝 16차)
   if (tool.tool === "gemini") {
     const { settings, folderTrust, trustedFolders, mcpEnablement, projects } = tool.setup;
-    return { outside: [settings, folderTrust ? trustedFolders : null, mcpEnablement, ...managed], projects: projects.map(({ normRoot, settingsStatus }) => ({ normRoot, statuses: [settingsStatus] })) };
+    return { outside: [...every(settings, folderTrust ? trustedFolders : null, ...managed), servers(mcpEnablement)], projects: projects.map(({ normRoot, settingsStatus }) => ({ normRoot, files: every(settingsStatus) })) };
   }
   return {
-    outside: [tool.setup.settings.user, tool.setup.claudeJson, ...managed],
-    projects: tool.setup.projects.map(({ normRoot, settingsStatus, localSettingsStatus }) => ({ normRoot, statuses: [settingsStatus, localSettingsStatus] })),
+    outside: [...every(tool.setup.settings.user, ...managed), servers(tool.setup.claudeJson)],
+    projects: tool.setup.projects.map(({ normRoot, settingsStatus, localSettingsStatus }) => ({ normRoot, files: every(settingsStatus, localSettingsStatus) })),
   };
 }
 
 /** 도구 하나에서 셋팅을 켜고 끄는 파일을 다 읽고 풀었는가 */
 function switchesRead(tool: ToolSetup): boolean {
   const { outside, projects } = switchFiles(tool);
-  return ![...outside, ...projects.flatMap((project) => project.statuses)].some(unread);
+  return ![...outside, ...projects.flatMap((project) => project.files)].some((file) => unread(file.status));
 }
 
 /**

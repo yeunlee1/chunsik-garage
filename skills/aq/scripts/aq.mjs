@@ -1521,21 +1521,22 @@ function customUse(tools2, windows, self, lookup = () => null, lost = null) {
     if (tool.tool === "claude-code") observable.hooks = true;
     observable.skills = true;
     observable.mcp = true;
+    const lostKinds = (files) => lost === null ? [] : files.filter((file) => lost(file.status)).flatMap((file) => file.kinds);
     const switches = switchFiles(tool);
-    if (lost !== null && switches.outside.some(lost)) continue;
-    const lostRoots = new Set(lost === null ? [] : switches.projects.filter((project) => project.statuses.some(lost)).map((project) => project.normRoot));
+    const lostOutside = lostKinds(switches.outside);
+    const lostInside = new Map(switches.projects.map((project) => [project.normRoot, lostKinds(project.files)]));
     const folderOf = sessionFolders(summaries);
     for (const summary of summaries) {
       const folder = folderOf(summary);
       const root = lookup(folder)?.normRoot ?? null;
       const placeUnread = folder === null && (tool.tool !== "gemini" || summary.cwdUnread === true);
-      if (lost !== null && (placeUnread || root !== null && lostRoots.has(root))) continue;
-      const servers = tool.setup.mcpServers.filter((server) => serverInScope(server, root));
+      const unsure = new Set(lost !== null && placeUnread ? CUSTOM_KINDS : [...lostOutside, ...root === null ? [] : lostInside.get(root) ?? []]);
+      const servers = unsure.has("mcp") ? [] : tool.setup.mcpServers.filter((server) => serverInScope(server, root));
       const serverNames = tool.tool !== "gemini" ? [] : [...new Set(tool.setup.mcpServers.filter((server) => server.projectRoot === null || root === null || server.projectRoot === root).flatMap((server) => server.recordNames))];
       const skillsOff = tool.tool !== "gemini" ? null : tool.setup.projects.find((project) => project.normRoot === root)?.skillsOff ?? tool.setup.skillsOff;
       for (const [date, cell] of Object.entries(summary.days)) {
         if (!score.has(date)) continue;
-        if (tool.tool === "claude-code") {
+        if (tool.tool === "claude-code" && !unsure.has("hooks")) {
           for (const [fingerprint, runs] of Object.entries(cell.hookSuccesses)) {
             if (runs <= 0) continue;
             const verdict = hookVerdict(fingerprint, owners, ids, self, root);
@@ -1546,7 +1547,7 @@ function customUse(tools2, windows, self, lookup = () => null, lost = null) {
         }
         let clean2 = false;
         let mixed = false;
-        for (const name of usedSkillNamesOf(tool, cell)) {
+        for (const name of unsure.has("skills") ? [] : usedSkillNamesOf(tool, cell)) {
           if (skillsOff !== null) {
             if (skillsOff.all || skillsOff.names.includes(name.toLowerCase())) continue;
             if (self.skillNames.includes(name)) mixed = true;
@@ -1573,20 +1574,22 @@ function customUse(tools2, windows, self, lookup = () => null, lost = null) {
   };
 }
 function switchFiles(tool) {
-  if (tool.tool === "codex") return { outside: [tool.setup.config], projects: tool.setup.projects.map(({ normRoot, configStatus }) => ({ normRoot, statuses: [configStatus] })) };
+  const every = (...statuses) => statuses.map((status) => ({ status, kinds: CUSTOM_KINDS }));
+  const servers = (status) => ({ status, kinds: ["mcp"] });
+  if (tool.tool === "codex") return { outside: every(tool.setup.config), projects: tool.setup.projects.map(({ normRoot, configStatus }) => ({ normRoot, files: every(configStatus) })) };
   const managed = (tool.tool === "gemini" ? tool.setup : tool.setup.settings).managedParts.map((part) => part.status);
   if (tool.tool === "gemini") {
     const { settings, folderTrust, trustedFolders, mcpEnablement, projects } = tool.setup;
-    return { outside: [settings, folderTrust ? trustedFolders : null, mcpEnablement, ...managed], projects: projects.map(({ normRoot, settingsStatus }) => ({ normRoot, statuses: [settingsStatus] })) };
+    return { outside: [...every(settings, folderTrust ? trustedFolders : null, ...managed), servers(mcpEnablement)], projects: projects.map(({ normRoot, settingsStatus }) => ({ normRoot, files: every(settingsStatus) })) };
   }
   return {
-    outside: [tool.setup.settings.user, tool.setup.claudeJson, ...managed],
-    projects: tool.setup.projects.map(({ normRoot, settingsStatus, localSettingsStatus }) => ({ normRoot, statuses: [settingsStatus, localSettingsStatus] }))
+    outside: [...every(tool.setup.settings.user, ...managed), servers(tool.setup.claudeJson)],
+    projects: tool.setup.projects.map(({ normRoot, settingsStatus, localSettingsStatus }) => ({ normRoot, files: every(settingsStatus, localSettingsStatus) }))
   };
 }
 function switchesRead(tool) {
   const { outside: outside2, projects } = switchFiles(tool);
-  return ![...outside2, ...projects.flatMap((project) => project.statuses)].some(unread);
+  return ![...outside2, ...projects.flatMap((project) => project.files)].some((file) => unread(file.status));
 }
 function useObservationComplete(tool, input) {
   if (!input.complete.mcp || !switchesRead(tool)) return false;

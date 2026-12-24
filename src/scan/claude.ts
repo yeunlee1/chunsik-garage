@@ -64,7 +64,7 @@ function mergeClaudeJsonEntries(entries: readonly ClaudeJsonProject[]): ClaudeJs
   };
 }
 
-/** 플러그인이 이 맥락에서 켜져 있는지. 관리 정책이 정하면 그 값, 아니면 층의 마지막 값, 아무 데도 없으면 기본값이다. */
+/** 플러그인이 이 맥락에서 켜져 있는지. 관리 정책이 정하면 그 값, 아니면 층의 마지막 값, 아무 데도 없으면 기본값(PluginInstall의 defaultEnabled)이다. */
 function pluginEnabledIn(context: Context, id: string, defaultEnabled: boolean): boolean {
   if (Object.hasOwn(context.managed.enabledPlugins, id)) return context.managed.enabledPlugins[id]!;
   let value: boolean | undefined;

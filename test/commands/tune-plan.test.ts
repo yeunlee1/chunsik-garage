@@ -239,13 +239,19 @@ describe("네 단위의 후보가 모두 있는 홈", () => {
       await put(work("installed", ".git", "HEAD"), "ref: refs/heads/main\n");
       await put(work("installed", ".claude", "skills", "idle", "SKILL.md"), skillMd("idle"));
       const record = (scope: string, projectPath: string) => put(join(plugins, "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "tool@market": [{ scope, projectPath, installPath: tool }] } }));
+      // 도구는 플러그인을 그 범위의 설정에서 켠다
+      const switchOn = (file: string, on: boolean) => put(work("installed", ".claude", file), JSON.stringify({ enabledPlugins: { "tool@market": on } }));
       const blocks = async () => {
         const { plan: planned, run } = await plan();
         return [planned.items.map(({ blocked }) => blocked), planned.items[0]!.impact, run.notices];
       };
-      for (const scope of ["project", "local"]) {
+      const found = { unit: "A1", skills: { user: 1, project: 3, plugin: 0 } };
+      for (const [scope, file] of [["project", "settings.json"], ["local", "settings.local.json"]] as const) {
         await record(scope, work("installed"));
-        expect(await blocks(), scope).toEqual([[null, "tied-elsewhere", null, null], { unit: "A1", skills: { user: 1, project: 3, plugin: 0 } }, []]);
+        expect(await blocks(), scope).toEqual([[null, null, null, null], found, []]);
+        await switchOn(file, true);
+        expect(await blocks(), scope).toEqual([[null, "tied-elsewhere", null, null], found, []]);
+        await switchOn(file, false);
       }
       await record("project", work("gone"));
       expect(await blocks()).toEqual([[null, null, null, null], ALL[A1], []]);

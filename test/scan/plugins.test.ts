@@ -2,7 +2,7 @@
 import * as fsp from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mcpMapOf, readSkillsDirPlugins, scanPlugins } from "../../src/scan/plugins.ts";
+import { mcpMapOf, readPluginInstall, readSkillsDirPlugins, scanPlugins } from "../../src/scan/plugins.ts";
 import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -75,7 +75,7 @@ describe("scanPlugins", () => {
       ["db", true],
     ]);
     // 매니페스트가 없어도 구성을 아는 플러그인이다(마켓 항목이 매니페스트 노릇을 한다)
-    expect(two).toMatchObject({ manifest: "missing", compositionKnown: true, components: ["skills"], unknownEntries: [], dependencies: [], defaultEnabled: true });
+    expect(two).toMatchObject({ manifest: "missing", compositionKnown: true, components: ["skills"], unknownEntries: [], dependencies: [] });
   });
 
   it("매니페스트가 가리키는 폴더는 알아보지 못한 것이 아니고, 인라인 훅과 MCP 정의도 읽는다", async () => {
@@ -91,7 +91,7 @@ describe("scanPlugins", () => {
     await writeMarket("m", [entry("p")]);
     await writeInstalled({ "p@m": [{ scope: "user", installPath: p }] });
     const [plugin] = (await scanPlugins(home)).plugins;
-    expect(plugin).toMatchObject({ defaultEnabled: false, unknownEntries: [], components: ["commands", "hooks", "mcpServers", "skills", "themes", "workflows"] });
+    expect(plugin).toMatchObject({ unknownEntries: [], components: ["commands", "hooks", "mcpServers", "skills", "themes", "workflows"] });
     expect(plugin!.skillRoots).toEqual([join(p, "skills"), join(p, "extra-skills")]);
     expect(plugin!.mcpServers.map((s) => s.name)).toEqual(["inline"]);
   });
@@ -170,12 +170,21 @@ describe("scanPlugins", () => {
     expect((await scanPlugins(home)).plugins[0]).toMatchObject({ marketplaceEntry: "missing", compositionKnown: false });
   });
 
-  it("기본 켜짐은 마켓 항목의 값이 매니페스트보다 앞선다", async () => {
-    const p = join(root, "p");
-    await put(join(p, ".claude-plugin", "plugin.json"), json({ name: "p", defaultEnabled: true }));
-    await writeMarket("m", [entry("p", { defaultEnabled: false })]);
-    await writeInstalled({ "p@m": [{ scope: "user", installPath: p }] });
-    expect((await scanPlugins(home)).plugins[0]!.defaultEnabled).toBe(false);
+  it("설정에 값이 없을 때 켜지는지: 마켓에서 설치한 것은 무엇을 적었든 꺼짐이고, 스킬 폴더에 둔 것은 매니페스트가 끄지 않으면 켜짐이다(짝 18차 뒤)", async () => {
+    await writeMarket("m", [entry("p", { defaultEnabled: true })]);
+    const byDefault = async (id: string, manifest: object) => {
+      const p = join(root, id);
+      await put(join(p, ".claude-plugin", "plugin.json"), json(manifest));
+      await writeInstalled({ [id]: [{ scope: "user", installPath: p }] });
+      return (await scanPlugins(home)).plugins[0]!.defaultEnabled;
+    };
+    for (const defaultEnabled of [true, false, undefined]) expect(await byDefault("p@m", { name: "p", defaultEnabled })).toBe(false);
+    const fromFolder = async (text: string) => {
+      const p = join(root, "folder");
+      await put(join(p, ".claude-plugin", "plugin.json"), text);
+      return (await readPluginInstall({ id: "p@skills-dir", installPath: p, scopes: new Set(["user"]), projectPaths: new Set() }, { file: "missing", markets: new Map() })).defaultEnabled;
+    };
+    expect([await fromFolder(json({ name: "p" })), await fromFolder(json({ name: "p", defaultEnabled: true })), await fromFolder(json({ name: "p", defaultEnabled: false })), await fromFolder("{")]).toEqual([true, true, false, true]);
   });
 
   it("같은 id·같은 설치 위치의 기록은 범위를 합쳐 하나로 본다. 기록의 차례와 상관없이 같다", async () => {

@@ -9031,7 +9031,7 @@ async function readPluginInstall(group, markets) {
     exists: false,
     manifest: "missing",
     marketplaceEntry: "missing",
-    defaultEnabled: true,
+    defaultEnabled: false,
     components: [],
     unknownEntries: [],
     dependencies: null,
@@ -9066,8 +9066,7 @@ async function readPluginInstall(group, markets) {
   } else {
     plugin.manifest = manifestRead.status === "ok" ? "unparsable" : manifestRead.status;
   }
-  if (entry !== void 0 && typeof entry.defaultEnabled === "boolean") plugin.defaultEnabled = entry.defaultEnabled;
-  else if (manifest !== null) plugin.defaultEnabled = manifest.defaultEnabled !== false;
+  if (fromSkillsDir) plugin.defaultEnabled = manifest?.defaultEnabled !== false;
   if (listing.status !== "ok") return unknown();
   if (plugin.manifest === "unparsable" || plugin.manifest === "unreadable") return unknown();
   if (entry === void 0) return unknown();

@@ -955,15 +955,36 @@ describe("scanClaudeSetup의 플러그인", () => {
     expect(scanned.hooks.guards.some((g) => g.pluginId === "ph@m")).toBe(false);
   });
 
-  it("㉠의 플러그인 훅은 사용자 설정에서 켠 플러그인만 본다. 기본 켜짐으로 켜진 플러그인의 훅은 넣지 않는다", async () => {
+  it("설치 기록은 있는데 어느 설정에도 값이 없는 마켓 플러그인은 꺼져 있다. 그 안의 스킬·서버·훅도 꺼져 있다(짝 18차 뒤)", async () => {
     const p = join(root, "plugins", "dg");
     await put(join(p, "hooks", "hooks.json"), json({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "g" }] }] } }));
+    await put(join(p, "skills", "s", "SKILL.md"), skill("s"));
+    await put(join(p, ".mcp.json"), json({ mcpServers: { srv: { command: "x" } } }));
     await addPlugin("dg@m", p, { name: "dg", source: "./dg" });
-    const byDefault = await scanClaudeSetup(input);
-    expect(find(byDefault.plugins, "dg").enabled).toBe(true);
-    expect(byDefault.hooks.guards.some((g) => g.pluginId === "dg@m")).toBe(false);
+    const guard = { source: "user-plugin", pluginId: "dg@m", coversShell: true, canBlock: true };
+    const owner = hookFingerprint("g");
+    const seen = async () => {
+      const { plugins, skills, mcpServers, hooks } = await scanClaudeSetup(input);
+      return [find(plugins, "dg").enabled, find(skills, "dg:s").enabled, find(mcpServers, "srv").enabled, hooks.guards.some((one) => one.pluginId === "dg@m"), hooks.commandOwners.some((one) => one.fingerprint === owner)];
+    };
+    expect(await seen()).toEqual([false, false, false, false, false]);
     await setEnabled("dg@m", true);
-    expect((await scanClaudeSetup(input)).hooks.guards).toContainEqual({ source: "user-plugin", pluginId: "dg@m", coversShell: true, canBlock: true });
+    expect(await seen()).toEqual([true, true, true, true, true]);
+    expect((await scanClaudeSetup(input)).hooks.guards).toContainEqual(guard);
+  });
+
+  it("㉠의 플러그인 훅은 사용자 설정에서 켠 플러그인만 본다. 프로젝트의 설정만 켠 플러그인과 값 없이 켜진 스킬 폴더의 플러그인은 넣지 않는다", async () => {
+    const hooks = json({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "g" }] }] } });
+    const p = join(root, "plugins", "dg");
+    await put(join(p, "hooks", "hooks.json"), hooks);
+    await addPlugin("dg@m", p, { name: "dg", source: "./dg" });
+    await put(join(root, "work", "proj", ".claude", "settings.json"), json({ enabledPlugins: { "dg@m": true } }));
+    const folder = join(input.homedir, ".claude", "skills", "tool");
+    await put(join(folder, ".claude-plugin", "plugin.json"), json({ name: "tool" }));
+    await put(join(folder, "hooks", "hooks.json"), hooks);
+    const scanned = await scanClaudeSetup(input);
+    expect([find(scanned.plugins, "dg").enabled, find(scanned.plugins, "tool").enabled]).toEqual([true, true]);
+    expect(scanned.hooks.guards.filter((one) => one.source === "user-plugin" && one.pluginId !== "pa@m")).toEqual([]);
   });
 
   it("스킬 폴더에 둔 플러그인(@skills-dir)은 스킬로 세지 않고 플러그인으로 낸다. 설치 기록이 없어도 구성을 안다", async () => {

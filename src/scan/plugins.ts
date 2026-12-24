@@ -131,7 +131,10 @@ export interface PluginInstall {
   manifest: "ok" | "missing" | "unparsable" | "unreadable";
   /** 마켓 항목. missing은 마켓의 목록 파일이나 그 이름의 항목이 없는 것이다. none은 마켓에서 오지 않은 플러그인(스킬 폴더에 둔 것)이라 항목이 없는 것이 정상이다 */
   marketplaceEntry: "ok" | "missing" | "unreadable" | "none";
-  /** 어느 설정에도 켜고 끈 기록이 없을 때의 값(마켓 항목의 defaultEnabled가 앞서고, 다음은 매니페스트, 없으면 참) */
+  /**
+   * 어느 설정에도 켜고 끈 값이 없을 때 켜지는지. 마켓에서 설치한 플러그인은 꺼짐이다. 도구는 설치할 때 defaultEnabled를 보고 그 값을 설정에 적고, 그 뒤에는 설정만 본다
+   * (공식 문서 settings-reference 「enabledPlugins」, Claude Code 2.1.356에서 확인, 짝 18차 뒤). 스킬 폴더에 둔 플러그인은 매니페스트의 defaultEnabled, 없으면 켜짐이다
+   */
   defaultEnabled: boolean;
   components: ComponentKind[];
   /** 알아보지 못한 뿌리 항목과 열쇠(매니페스트 열쇠는 "manifest:", 매니페스트 노릇을 하는 마켓 항목의 열쇠는 "entry:" 접두, 이름 차례) */
@@ -243,7 +246,7 @@ export async function readPluginInstall(group: InstallGroup, markets: Marketplac
     exists: false,
     manifest: "missing",
     marketplaceEntry: "missing",
-    defaultEnabled: true,
+    defaultEnabled: false,
     components: [],
     unknownEntries: [],
     dependencies: null,
@@ -284,9 +287,7 @@ export async function readPluginInstall(group: InstallGroup, markets: Marketplac
   } else {
     plugin.manifest = manifestRead.status === "ok" ? "unparsable" : manifestRead.status;
   }
-  // 기본 켜짐: 마켓 항목의 값이 앞서고, 다음은 매니페스트, 없으면 참(공식 문서 plugins-reference 「Default enablement」)
-  if (entry !== undefined && typeof entry.defaultEnabled === "boolean") plugin.defaultEnabled = entry.defaultEnabled;
-  else if (manifest !== null) plugin.defaultEnabled = manifest.defaultEnabled !== false;
+  if (fromSkillsDir) plugin.defaultEnabled = manifest?.defaultEnabled !== false;
 
   if (listing.status !== "ok") return unknown();
   if (plugin.manifest === "unparsable" || plugin.manifest === "unreadable") return unknown();

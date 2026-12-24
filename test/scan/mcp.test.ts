@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeJsonPath } from "../../src/adapters/claude/locate.ts";
 import { readClaudeJson } from "../../src/scan/claude-json.ts";
-import { definitionHash, matcherHits, mcpAllowed, mcpToolsDenied, projectServerApproved, type McpContext } from "../../src/scan/mcp.ts";
+import { definitionHash, mcpAllowed, mcpConnects, mcpContext, mcpToolsDenied, projectServerApproved, type McpContext } from "../../src/scan/mcp.ts";
 import { callForm, mcpRecordNames, mcpToolForm, skillRecordNames, toolForm } from "../../src/scan/names.ts";
 import { viewOf } from "../../src/scan/settings.ts";
 import { assistant, parseLines, toolResult, toolUse, user } from "../helpers/claude-lines.ts";
@@ -173,38 +173,78 @@ describe("정의의 지문", () => {
 
 describe("막음과 승인", () => {
   const view = (value: Record<string, unknown> | null) => viewOf(value);
-  const context = (layers: Record<string, unknown>[], managed: Record<string, unknown> | null = null, project: McpContext["project"] = null): McpContext => {
-    return { layers: [...layers.map(view), view(managed)], project };
-  };
+  const context = (layers: Record<string, unknown>[], managed: Record<string, unknown> | null = null, project: McpContext["project"] = null): McpContext => mcpContext(layers.map(view), view(managed), project);
+  const denies = (matcher: Record<string, unknown>, name: string, definition: Record<string, unknown> | null = null): boolean => !mcpAllowed(context([{ deniedMcpServers: [matcher] }]), name, definition);
+  const remote = (url: string) => ({ type: "http", url });
 
-  it("이름(기록의 꼴 가운데 하나), 주소의 와일드카드, 명령 전체로 맞춘다", () => {
-    expect(matcherHits({ serverName: "plugin:p:db" }, ["plugin:p:db", "plugin_p_db"], null)).toBe(true);
-    expect(matcherHits({ serverUrl: "https://*.example.com/*" }, ["x"], { url: "https://api.example.com/mcp" })).toBe(true);
-    expect(matcherHits({ serverUrl: "https://*.example.com/*" }, ["x"], { url: "https://example.org/mcp" })).toBe(false);
-    expect(matcherHits({ serverCommand: ["npx", "srv"] }, ["x"], { command: "npx", args: ["srv"] })).toBe(true);
-    expect(matcherHits({ serverCommand: ["npx"] }, ["x"], { command: "npx", args: ["srv"] })).toBe(false);
+  it("막는 목록의 이름은 사용자가 붙인 이름 그대로만 맞는다. 도구 이름에 적히는 꼴과 별표는 맞지 않는다(공식 문서 managed-mcp 「How serverName entries match」, 짝 17차)", () => {
+    const hits = (name: string, ...written: string[]) => written.filter((serverName) => denies({ serverName }, name));
+    expect(hits("my.server", "my.server", "my_server", "my.*", "My.server", " my.server")).toEqual(["my.server"]);
+    expect(hits("docs_", "docs", "docs_")).toEqual(["docs_"]);
+    expect(hits("plugin:p:db", "plugin_p_db", "db", "plugin:p:db")).toEqual(["plugin:p:db"]);
+    expect(hits("claude.ai Slack", "claude_ai_Slack", "claude.ai Slack", "Slack")).toEqual(["claude.ai Slack"]);
+  });
+
+  it("막는 목록의 명령은 명령과 인자가 차례까지 모두 같아야 맞고, 환경 변수는 견주지 않는다", () => {
+    const hits = (...serverCommand: string[]) => denies({ serverCommand }, "x", { command: "npx", args: ["-y", "srv"], env: { A: "1" } });
+    expect([hits("npx", "-y", "srv"), hits("npx", "srv"), hits("npx"), hits("npx", "srv", "-y"), hits("npx", "-y", "srv", "--flag"), hits("npx", "-y", "*")]).toEqual([true, false, false, false, false, false]);
+    expect(denies({ serverCommand: ["srv"] }, "x", { command: "srv" })).toBe(true);
+    expect(denies({ serverCommand: ["srv"] }, "x", remote("https://srv/"))).toBe(false);
+  });
+
+  it.each([
+    // 호스트는 대소문자와 끝의 점을 가리지 않고, 다 적은 호스트에 포트가 없으면 기본 포트에만 맞는다
+    ["https://mcp.example.com/*", ["https://mcp.example.com/api", "https://MCP.example.com./api", "https://mcp.example.com:443/api", "https://mcp.example.com", "https://me:pw@mcp.example.com/api"], ["https://mcp.example.com:8443/api", "http://mcp.example.com/api", "https://mcp.example.com.other.com/api", "https://a.mcp.example.com/api"]],
+    ["https://Mcp.Example.com./*", ["https://mcp.example.com/api"], ["https://example.com/api"]],
+    // 경로를 적지 않으면 모든 경로에 맞고, 적은 경로는 대소문자를 가린다
+    ["https://mcp.example.com", ["https://mcp.example.com", "https://mcp.example.com/a/b?c=1"], ["https://mcp.example.com:8443/a"]],
+    ["https://mcp.example.com:443/*", ["https://mcp.example.com/mcp"], ["https://mcp.example.com:444/mcp"]],
+    ["HTTPS://mcp.example.com/*", ["https://mcp.example.com/mcp", "Https://mcp.example.com/mcp"], ["http://mcp.example.com/mcp"]],
+    ["https://mcp.example.com/Api", ["https://mcp.example.com/Api"], ["https://mcp.example.com/api", "https://mcp.example.com/Api/v2", "https://mcp.example.com"]],
+    ["https://mcp.example.com/", ["https://mcp.example.com", "https://mcp.example.com/"], ["https://mcp.example.com/api"]],
+    ["https://mcp.example.com:8443/*", ["https://mcp.example.com:8443/api"], ["https://mcp.example.com/api", "https://mcp.example.com:443/api"]],
+    ["https://mcp.example.com:*/*", ["https://mcp.example.com/api", "https://mcp.example.com:8443/api"], ["http://mcp.example.com/api"]],
+    // 호스트에 별표가 있으면 모든 포트에 맞는다
+    ["https://*.example.com/*", ["https://api.example.com/x", "https://api.internal.example.com:8443/x"], ["https://example.com/x", "https://api.example.org/x"]],
+    ["http://localhost:*/*", ["http://localhost:3000/mcp", "http://localhost/mcp"], ["https://localhost:3000/mcp"]],
+    ["http://[::1]:*/*", ["http://[::1]:3000/mcp", "http://[::1]/mcp"], ["http://[::2]:3000/mcp"]],
+    // 방식의 별표는 방식마다 기본 포트에만 맞는다
+    ["*://mcp.example.com/*", ["https://mcp.example.com/a", "http://mcp.example.com/a", "http://mcp.example.com:80/a", "wss://mcp.example.com/a"], ["https://mcp.example.com:8443/a", "http://mcp.example.com:443/a"]],
+    ["*://mcp.example.com:*/*", ["https://mcp.example.com:8443/a", "http://mcp.example.com/a"], ["https://other.example.com/a"]],
+    // 주소 꼴이 아닌 글과 값을 모르는 환경 변수는 글자 그대로 견준다
+    ["*", ["https://mcp.example.com/a", "http://localhost:3000"], []],
+    ["https://${MCP_HOST}/*", ["https://${MCP_HOST}/mcp"], ["https://mcp.example.com/mcp"]],
+    ["${MCP_BASE}/mcp", ["${MCP_BASE}/mcp"], ["${MCP_OTHER}/mcp"]],
+  ])("주소 항목 %s 에 맞는 주소와 맞지 않는 주소(공식 문서 managed-mcp 「How serverUrl entries match」, 짝 17차)", (serverUrl, inside, outside) => {
+    const hits = (url: string) => denies({ serverUrl }, "x", remote(url));
+    expect(inside.filter((url) => !hits(url))).toEqual([]);
+    expect(outside.filter(hits)).toEqual([]);
+    // 명령으로 띄우는 서버에는 맞지 않는다
+    expect(denies({ serverUrl }, "x", { command: "npx" })).toBe(false);
   });
 
   it("어느 층에서 막았거나, 관리 정책의 허용 목록 밖이거나, 그 프로젝트에서 끈 서버는 막힌 것이다", () => {
-    expect(mcpAllowed(context([{ deniedMcpServers: [{ serverName: "a" }] }]), ["a"], null)).toBe(false);
-    expect(mcpAllowed(context([{}], { allowedMcpServers: [{ serverName: "b" }] }), ["a"], null)).toBe(false);
-    expect(mcpAllowed(context([{}], { allowedMcpServers: [{ serverName: "a" }] }), ["a"], null)).toBe(true);
-    const project = { key: "k", normKey: "k", mcpServers: [], enabledMcpjsonServers: [], disabledMcpjsonServers: [], disabledMcpServers: ["a"] };
-    expect(mcpAllowed(context([{}], null, project), ["a"], null)).toBe(false);
-    expect(mcpAllowed(context([{}]), ["a"], null)).toBe(true);
+    expect(mcpAllowed(context([{ deniedMcpServers: [{ serverName: "a" }] }]), "a", null)).toBe(false);
+    expect(mcpAllowed(context([{}], { allowedMcpServers: [{ serverName: "b" }] }), "a", null)).toBe(false);
+    expect(mcpAllowed(context([{}], { allowedMcpServers: [{ serverName: "a" }] }), "a", null)).toBe(true);
+    const project = { key: "k", normKey: "k", mcpServers: [], enabledMcpjsonServers: [], disabledMcpjsonServers: [], disabledMcpServers: ["a", "my_server"] };
+    expect(mcpAllowed(context([{}], null, project), "a", null)).toBe(false);
+    // 끈 이름도 붙인 이름 그대로 적힌다
+    expect(mcpAllowed(context([{}], null, project), "my.server", null)).toBe(true);
+    expect(mcpAllowed(context([{}]), "a", null)).toBe(true);
   });
 
   it("막는 목록은 모든 층을 본다. 앞 층이 비어 있고 프로젝트·로컬·관리 정책 층 하나에서만 막아도 막힌 것이다", () => {
     const deny = { deniedMcpServers: [{ serverName: "s" }] };
-    expect(mcpAllowed(context([{}, deny, {}]), ["s"], null)).toBe(false);
-    expect(mcpAllowed(context([{}, {}, deny]), ["s"], null)).toBe(false);
-    expect(mcpAllowed(context([{}, {}, {}], deny), ["s"], null)).toBe(false);
-    expect(mcpAllowed(context([{}, {}, {}]), ["s"], null)).toBe(true);
+    expect(mcpAllowed(context([{}, deny, {}]), "s", null)).toBe(false);
+    expect(mcpAllowed(context([{}, {}, deny]), "s", null)).toBe(false);
+    expect(mcpAllowed(context([{}, {}, {}], deny), "s", null)).toBe(false);
+    expect(mcpAllowed(context([{}, {}, {}]), "s", null)).toBe(true);
   });
 
   it("권한 거부 규칙이 서버의 도구를 모두 막는지 가른다. 도구 하나를 막는 규칙과 괄호가 붙은 규칙은 서버를 막지 않는다", () => {
     const denied = (rules: readonly string[], name: string, plugin: string | null = null): string[] =>
-      rules.filter((rule) => mcpToolsDenied([view({ permissions: { deny: [rule] } })], [mcpToolForm(name, plugin)]));
+      rules.filter((rule) => mcpToolsDenied([view({ permissions: { deny: [rule] } })], mcpToolForm(name, plugin)));
     const whole = ["mcp__docs", "mcp__docs__*", "mcp__docs_*", "mcp__do*", "mcp__*", "mcp__*__*", "*"];
     expect(denied(whole, "docs")).toEqual(whole);
     const part = ["mcp__docs__read", "mcp__docs__read_*", "mcp__docs__*_read", "mcp__*__", "mcp__doc", "mcp__docs2", "mcp__docs2__*", "mcp__docs(repo:x)", "mcp__docs__*(repo:x)", "docs", "Bash", "Bash(*)", "Skill(mcp__docs__*)"];
@@ -222,11 +262,9 @@ describe("막음과 승인", () => {
   it("권한 규칙은 어느 층의 거부 규칙이든 듣고, 허용 규칙과 묻는 규칙은 막지 않는다", () => {
     const layers = (...values: Record<string, unknown>[]) => values.map(view);
     const deny = { permissions: { deny: ["Read(./.env)", "mcp__docs"] } };
-    for (const at of [0, 1, 2]) expect(mcpToolsDenied(layers(...[0, 1, 2].map((index) => (index === at ? deny : {}))), ["docs"])).toBe(true);
-    expect(mcpToolsDenied(layers({ permissions: { allow: ["mcp__docs"], ask: ["mcp__docs__*"] } }, {}), ["docs"])).toBe(false);
-    expect(mcpToolsDenied([], ["docs"])).toBe(false);
-    // 이름이 둘일 수 있는 플러그인의 서버는 그 가운데 하나만 막아도 막힌 것이다
-    expect(mcpToolsDenied(layers({ permissions: { deny: ["mcp__plugin_b_db"] } }), ["plugin_a_db", "plugin_b_db"])).toBe(true);
+    for (const at of [0, 1, 2]) expect(mcpToolsDenied(layers(...[0, 1, 2].map((index) => (index === at ? deny : {}))), "docs")).toBe(true);
+    expect(mcpToolsDenied(layers({ permissions: { allow: ["mcp__docs"], ask: ["mcp__docs__*"] } }, {}), "docs")).toBe(false);
+    expect(mcpToolsDenied([], "docs")).toBe(false);
   });
 
   it(".mcp.json의 서버는 모두 켜기나 켠 목록에 있어야 승인이고, 끈 목록이 먼저다", () => {
@@ -248,25 +286,63 @@ describe("막음과 승인", () => {
     expect(projectServerApproved(context([{ enabledMcpjsonServers: ["s"] }], { enableAllProjectMcpServers: false }), "s")).toBe(true);
   });
 
-  it("허용 목록은 듣는 층 모두에서 본다. 어느 층의 허용 목록 밖이면 막힌 것이고, 둘 이상이면 그 모두에 들어야 허용이다(「6단계 1부 계획 전 결정」 2번)", () => {
-    expect(mcpAllowed(context([{ allowedMcpServers: [{ serverName: "b" }] }]), ["a"], null)).toBe(false);
-    expect(mcpAllowed(context([{ allowedMcpServers: [{ serverName: "a" }] }]), ["a"], null)).toBe(true);
-    expect(mcpAllowed(context([{}, { allowedMcpServers: [{ serverName: "b" }] }, {}]), ["a"], null)).toBe(false);
-    expect(mcpAllowed(context([{ allowedMcpServers: [{ serverName: "a" }] }, { allowedMcpServers: [{ serverName: "b" }] }]), ["a"], null)).toBe(false);
-    expect(mcpAllowed(context([{ allowedMcpServers: [{ serverName: "a" }] }], { allowedMcpServers: [{ serverName: "a" }] }), ["a"], null)).toBe(true);
-    expect(mcpAllowed(context([{ allowedMcpServers: [] }]), ["a"], null)).toBe(false);
+  /** 허용 목록에 이름만 적은 층 */
+  const names = (...listed: string[]) => ({ allowedMcpServers: listed.map((serverName) => ({ serverName })) });
+  const local = (command: string, ...args: string[]) => ({ command, args });
+
+  it("허용 목록은 층마다의 항목을 하나로 합친다. 어느 층에든 있으면 허용이고, 목록이 있는데 어디에도 없으면 막힌 것이다(공식 문서 managed-mcp 「How a server is evaluated」, 짝 17차)", () => {
+    const open = (layers: Record<string, unknown>[], managed: Record<string, unknown> | null = null) => mcpAllowed(context(layers, managed), "a", local("a"));
+    expect([open([names("b")]), open([names("a")]), open([{}, names("b"), {}]), open([{ allowedMcpServers: [] }])]).toEqual([false, true, false, false]);
+    expect([open([names("a"), names("b")]), open([names("b"), names("a")]), open([names("b"), {}, names("a")]), open([names("b"), names("c")])]).toEqual([true, true, true, false]);
+    expect([open([names("a")], names("b")), open([{}, names("a")], { allowedMcpServers: [] }), open([names("b")], names("a")), open([names("b")], names("b"))]).toEqual([true, true, true, false]);
+    // 막는 목록이 앞선다
+    expect(open([{ ...names("a"), deniedMcpServers: [{ serverName: "a" }] }])).toBe(false);
   });
 
-  it("플러그인 서버는 허용 목록의 이름 항목으로는 허용되지 않고 명령과 주소의 항목으로만 견준다. 막는 목록은 등록 이름으로 막는다(「6단계 1부 계획 전 결정」 2번)", () => {
-    const names = ["plugin:p:db"];
-    const definition = { command: "npx", args: ["srv"] };
-    expect(mcpAllowed(context([{ allowedMcpServers: [{ serverName: "plugin:p:db" }] }]), names, definition, true)).toBe(false);
-    expect(mcpAllowed(context([{ allowedMcpServers: [{ serverName: "db" }] }]), names, definition, true)).toBe(false);
-    expect(mcpAllowed(context([{ allowedMcpServers: [{ serverCommand: ["npx", "srv"] }] }]), names, definition, true)).toBe(true);
-    expect(mcpAllowed(context([{}], { allowedMcpServers: [{ serverName: "plugin:p:db" }] }), names, definition, true)).toBe(false);
-    expect(mcpAllowed(context([{}]), names, definition, true)).toBe(true);
-    expect(mcpAllowed(context([{ deniedMcpServers: [{ serverName: "plugin:p:db" }] }]), names, definition, true)).toBe(false);
-    // 일반 서버는 지금처럼 이름 항목으로 허용된다
-    expect(mcpAllowed(context([{ allowedMcpServers: [{ serverName: "plugin:p:db" }] }]), names, definition)).toBe(true);
+  it("관리 정책이 자기 허용 목록만 쓰게 하면(allowManagedMcpServersOnly) 다른 층의 목록은 치지 않는다. 관리 정책이 목록을 주지 않았으면 막지 않고, 다른 층에 적은 그 열쇠는 듣지 않는다(공식 문서 managed-settings 「Keys read from every admin source」, 짝 17차)", () => {
+    const open = (user: Record<string, unknown>, managed: Record<string, unknown>) => mcpAllowed(context([user], managed), "a", local("a"));
+    const only = { allowManagedMcpServersOnly: true };
+    expect([open(names("a"), { ...only, ...names("b") }), open(names("b"), { ...only, ...names("a") }), open(names("b"), only), open({ ...only, ...names("a") }, names("b"))]).toEqual([false, true, true, true]);
+    // 사용자가 막은 것은 그대로 막힌다
+    expect(open({ deniedMcpServers: [{ serverName: "a" }] }, { ...only, ...names("a") })).toBe(false);
+  });
+
+  it("허용 목록에 그 종류의 항목(명령으로 띄우는 서버는 명령, 원격은 주소)이 하나라도 있으면 이름만으로는 허용되지 않는다(공식 문서 managed-mcp의 네 예시, 짝 17차)", () => {
+    const allowed = (list: Record<string, unknown>[]) => (name: string, definition: Record<string, unknown>) => mcpAllowed(context([{ allowedMcpServers: list }]), name, definition);
+    const files = ["npx", "-y", "@modelcontextprotocol/server-filesystem", "."] as const;
+    const byUrl = allowed([{ serverUrl: "https://mcp.example.com/*" }, { serverUrl: "https://*.internal.example.com/*" }]);
+    expect([byUrl("a", remote("https://mcp.example.com/api")), byUrl("a", remote("https://api.internal.example.com/mcp")), byUrl("a", remote("https://external.example.com/mcp")), byUrl("a", local("any"))]).toEqual([true, true, false, false]);
+    const byCommand = allowed([{ serverCommand: [...files] }]);
+    expect([byCommand("a", local(...files)), byCommand("a", local("node", "server.js")), byCommand("my-api", remote("https://x.example.com/"))]).toEqual([true, false, false]);
+    const mixed = allowed([{ serverName: "github" }, { serverCommand: [...files] }]);
+    expect([mixed("local-tool", local(...files)), mixed("local-tool", local("node", "server.js")), mixed("github", local("node", "server.js")), mixed("github", remote("https://x.example.com/")), mixed("other-api", remote("https://x.example.com/"))]).toEqual([true, false, false, true, false]);
+    const byName = allowed([{ serverName: "github" }, { serverName: "internal-tool" }]);
+    expect([byName("github", local("any")), byName("internal-tool", local("any")), byName("github", remote("https://x.example.com/")), byName("other", local("any"))]).toEqual([true, true, true, false]);
+    // 주소 항목만 있으면 명령으로 띄우는 서버는 이름으로 허용된다. 항목은 어느 층에 있든 하나로 센다
+    const urlAndName = [{ serverName: "docs" }, { serverUrl: "https://other.example.com/*" }];
+    expect([allowed(urlAndName)("docs", local("docs")), allowed(urlAndName)("docs", remote("https://docs.example.com/mcp"))]).toEqual([true, false]);
+    expect(mcpAllowed(context([{ allowedMcpServers: [urlAndName[0]] }, { allowedMcpServers: [urlAndName[1]] }]), "docs", remote("https://docs.example.com/mcp"))).toBe(false);
+    // 막는 목록은 이름과 명령과 주소를 저마다 본다
+    const both = context([{ allowedMcpServers: [{ serverUrl: "https://*.example.com/*" }], deniedMcpServers: [{ serverUrl: "https://staging.example.com/*" }] }]);
+    expect(["https://mcp.example.com/api", "https://staging.example.com/api", "https://staging.example.com:8443/api", "https://other.com/mcp"].map((url) => mcpAllowed(both, "a", remote(url)))).toEqual([true, false, true, false]);
+  });
+
+  it("허용 목록의 이름 항목은 영문자·숫자·-·_만 적을 수 있다. 플러그인 서버의 등록 이름과 기호가 든 이름은 명령과 주소의 항목으로만 허용된다. 막는 목록은 등록 이름으로 막는다(「6단계 1부 계획 전 결정」 2번)", () => {
+    const name = "plugin:p:db";
+    const definition = local("npx", "srv");
+    expect(mcpAllowed(context([names("plugin:p:db")]), name, definition)).toBe(false);
+    expect(mcpAllowed(context([names("db")]), name, definition)).toBe(false);
+    expect(mcpAllowed(context([{ allowedMcpServers: [{ serverCommand: ["npx", "srv"] }] }]), name, definition)).toBe(true);
+    expect(mcpAllowed(context([{}], names("plugin:p:db")), name, definition)).toBe(false);
+    expect(mcpAllowed(context([{}]), name, definition)).toBe(true);
+    expect(mcpAllowed(context([{ deniedMcpServers: [{ serverName: "plugin:p:db" }] }]), name, definition)).toBe(false);
+    expect([mcpAllowed(context([names("my.server", "claude.ai Slack")]), "my.server", definition), mcpAllowed(context([names("my.server", "claude.ai Slack")]), "claude.ai Slack", null), mcpAllowed(context([names("my-server_2")]), "my-server_2", definition)]).toEqual([false, false, true]);
+  });
+
+  it("도구가 잇지 않는 정의를 가른다. 주소가 빈 원격 서버, 방식 없이 주소만 적은 서버, 앱 안에서만 등록하는 서버다(공식 문서 mcp, 짝 17차)", () => {
+    const connects = [{ command: "npx" }, { type: "stdio", command: "npx", url: "" }, { command: "npx", url: "" }, { type: "http", url: "https://a.example/mcp" }, { type: "sse", url: "${MCP_URL}" }, { type: "ws", url: "wss://a.example" }, { type: "streamable-http", url: "https://a.example" }, { type: "http", url: " " }, {}, null];
+    expect(connects.filter((definition) => !mcpConnects(definition))).toEqual([]);
+    const skipped = [{ type: "http", url: "" }, { type: "sse", url: "" }, { url: "" }, { type: "http", command: "npx", url: "" }, { url: "https://a.example/mcp" }, { type: "sdk", name: "x" }];
+    expect(skipped.filter(mcpConnects)).toEqual([]);
   });
 });

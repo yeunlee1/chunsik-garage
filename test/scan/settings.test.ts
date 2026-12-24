@@ -104,6 +104,11 @@ describe("관리 정책", () => {
     await rm(join(root, "managed-settings.d"), { recursive: true, force: true });
     await put(join(root, "managed-settings.json"), JSON.stringify({ allowedMcpServers: "x" }));
     expect(viewOf((await readManagedLayer(root)).value).allowedMcpServers).toEqual([]);
+    // 허용 목록을 관리 정책의 것으로 묶는 열쇠도 틀리면 엄한 값(참)이다. 글자 참거짓은 그 참거짓이고 null은 열쇠를 지운다(짝 17차)
+    for (const [written, read] of [["x", true], [3, true], ["true", true], ["false", false], [null, false], [true, true], [false, false]] as const) {
+      await put(join(root, "managed-settings.json"), JSON.stringify({ allowManagedMcpServersOnly: written }));
+      expect([written, viewOf((await readManagedLayer(root)).value).allowManagedMcpServersOnly]).toEqual([written, read]);
+    }
   });
 
   it("관리 정책이 없으면 파일도 값도 없다. 풀리지 않는 드롭인은 따로 알린다", async () => {

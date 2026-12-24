@@ -19,45 +19,118 @@ export function definitionHash(saltHex: string, definition: Json): string | null
 
 const wildcard = (pattern: string): RegExp => new RegExp(`^${pattern.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
 
-/** 막는 목록·허용 목록의 한 항목이 서버에 맞는지. 이름은 기록에 남는 꼴들 가운데 하나와 맞으면 된다. byName이 거짓이면 이름 항목은 보지 않는다(플러그인 서버의 허용 목록) */
-export function matcherHits(matcher: McpMatcher, names: readonly string[], definition: Json | null, byName = true): boolean {
-  if (byName && matcher.serverName !== undefined && names.includes(matcher.serverName)) return true;
-  if (matcher.serverUrl !== undefined && definition !== null && typeof definition.url === "string" && wildcard(matcher.serverUrl).test(definition.url)) return true;
-  if (matcher.serverCommand !== undefined && definition !== null && typeof definition.command === "string") {
-    const args = Array.isArray(definition.args) ? definition.args : [];
-    const command = [definition.command, ...args];
-    if (command.length === matcher.serverCommand.length && command.every((part, i) => part === matcher.serverCommand![i])) return true;
-  }
-  return false;
+/** 주소를 견주는 네 토막. 방식과 호스트는 작은 글자로 맞추고 호스트 끝의 점은 뗀다. 포트를 적지 않았으면 빈 글이다 */
+interface UrlParts {
+  scheme: string;
+  host: string;
+  port: string;
+  path: string;
 }
 
-/** 한 맥락의 설정 층들과 그 프로젝트의 .claude.json 기록. */
+/** 주소 꼴(<방식>://<호스트>)이 아니면 null이다. 별표와 환경 변수가 든 항목도 받으려고 URL로 풀지 않는다 */
+function urlParts(text: string): UrlParts | null {
+  const [, scheme, authority, rest] = /^([^:/?#]+):\/\/([^/?#]*)(.*)$/s.exec(text) ?? [];
+  const [, host, port] = /^(?:.*@)?(\[[^\]]*\]|[^:]*)(?::(.*))?$/s.exec(authority ?? "") ?? [];
+  if (scheme === undefined || rest === undefined || host === undefined) return null;
+  return { scheme: scheme.toLowerCase(), host: host.toLowerCase().replace(/\.$/, ""), port: port ?? "", path: rest === "" || rest.startsWith("/") ? rest : `/${rest}` };
+}
+
+const DEFAULT_PORTS: ReadonlyMap<string, string> = new Map([["https", "443"], ["http", "80"], ["wss", "443"], ["ws", "80"]]);
+
+/**
+ * 주소 항목이 서버의 주소에 맞는지(공식 문서 managed-mcp 「How serverUrl entries match」). 호스트는 대소문자를 가리지 않고 경로는 가린다.
+ * 포트를 적지 않은 항목은 호스트를 다 적었으면 방식의 기본 포트에만, 호스트에 별표가 있으면 모든 포트에 맞는다. 경로를 적지 않은 항목은 모든 경로에 맞는다.
+ * 환경 변수(${이름})의 값은 모르므로 글자 그대로 견준다
+ */
+function urlHits(pattern: string, url: string): boolean {
+  const want = urlParts(pattern);
+  const has = urlParts(url);
+  if (want === null || has === null) return wildcard(pattern).test(url);
+  const usual = DEFAULT_PORTS.get(has.scheme) ?? "";
+  const port = has.port === "" ? usual : has.port;
+  const portHits = want.port === "" ? want.host.includes("*") || port === usual : wildcard(want.port).test(port);
+  return portHits && wildcard(want.scheme).test(has.scheme) && wildcard(want.host).test(has.host) && (want.path === "" || wildcard(want.path).test(has.path || "/"));
+}
+
+/** 명령 항목은 명령과 인자가 차례까지 모두 같아야 맞는다. 환경 변수는 견주지 않는다(공식 문서 managed-mcp 「How serverCommand entries match」) */
+function commandHits(wanted: readonly string[], definition: Json): boolean {
+  if (typeof definition.command !== "string") return false;
+  const command = [definition.command, ...(Array.isArray(definition.args) ? definition.args : [])];
+  return command.length === wanted.length && command.every((part, i) => part === wanted[i]);
+}
+
+/** 막는 목록·허용 목록의 한 항목이 서버의 명령이나 주소에 맞는지 */
+const definitionHits = (matcher: McpMatcher, definition: Json | null): boolean =>
+  definition !== null && ((matcher.serverUrl !== undefined && typeof definition.url === "string" && urlHits(matcher.serverUrl, definition.url)) || (matcher.serverCommand !== undefined && commandHits(matcher.serverCommand, definition)));
+
+/** 주소로 잇는 원격 서버인지. 방식(type)을 적지 않은 정의는 명령으로 띄우는 서버로 읽는다(공식 문서 mcp) */
+const isRemote = (definition: Json): boolean => typeof definition.type === "string" && definition.type !== "stdio";
+
+/**
+ * 도구가 잇는 정의인지. 주소가 빈 원격 서버는 나중에 채울 자리로 보아 잇지 않고(not configured), 방식 없이 주소만 적은 서버와 앱 안에서만 등록하는 서버(sdk)는 건너뛴다(공식 문서 mcp, 짝 17차).
+ * 정의를 읽지 못했으면 잇는 것으로 본다
+ */
+export function mcpConnects(definition: Json | null): boolean {
+  if (definition === null) return true;
+  if (isRemote(definition)) return definition.type !== "sdk" && definition.url !== "";
+  return typeof definition.command === "string" || typeof definition.url !== "string";
+}
+
+/** 한 맥락(전역이나 프로젝트 하나)에서 서버를 막고 승인하는 설정 */
 export interface McpContext {
   /** 이 맥락에서 듣는 설정 층(사용자, 프로젝트, 로컬, 관리 정책) */
   layers: readonly SettingsView[];
+  /** 층마다의 허용 목록을 합친 것. 아무 층도 정하지 않았으면 null(제한 없음)이다 */
+  allowed: readonly McpMatcher[] | null;
+  /** 그 프로젝트의 .claude.json 기록 */
   project: ClaudeJsonProject | null;
 }
 
 /**
- * 이 맥락에서 막히지 않았는지. 어느 층의 deniedMcpServers에 걸리거나, 어느 층의 허용 목록 밖이거나, 그 프로젝트에서 끈 서버면 막힌 것이다.
- * 허용 목록이 둘 이상이면 그 모두에 들어야 한다. 플러그인 서버(plugin)는 허용 목록의 이름 항목으로는 허용되지 않는다(Claude Code 2.1.325 실측, 「6단계 1부 계획 전 결정」 2번)
+ * 맥락을 만든다. ordered는 관리 정책을 뺀 층(뒤가 앞을 이긴다)이다. 허용 목록은 층마다의 항목을 합치고,
+ * 관리 정책이 자기 것만 쓰게 했으면(allowManagedMcpServersOnly) 다른 층의 목록은 치지 않는다(공식 문서 managed-mcp 「How a server is evaluated」, 짝 17차)
  */
-export function mcpAllowed(context: McpContext, names: readonly string[], definition: Json | null, plugin = false): boolean {
-  for (const layer of context.layers) if (layer.deniedMcpServers.some((m) => matcherHits(m, names, definition))) return false;
-  for (const layer of context.layers) if (layer.allowedMcpServers !== null && !layer.allowedMcpServers.some((m) => matcherHits(m, names, definition, !plugin))) return false;
-  if (context.project !== null && names.some((name) => context.project!.disabledMcpServers.includes(name))) return false;
-  return true;
+export function mcpContext(ordered: readonly SettingsView[], managed: SettingsView, project: ClaudeJsonProject | null): McpContext {
+  const layers = [...ordered, managed];
+  const lists = (managed.allowManagedMcpServersOnly ? [managed] : layers).flatMap((layer) => (layer.allowedMcpServers === null ? [] : [layer.allowedMcpServers]));
+  return { layers, allowed: lists.length === 0 ? null : lists.flat(), project };
+}
+
+/** 허용 목록의 이름 항목에 적을 수 있는 이름. 플러그인 서버의 등록 이름(plugin:<플러그인>:<서버>)과 claude.ai 연결의 이름은 적을 수 없다(공식 문서 managed-mcp 「How serverName entries match」, Claude Code 2.1.325 실측) */
+const ALLOWED_NAME = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * 합친 허용 목록이 이 서버를 허용하는지. 원격 서버는 주소 항목에, 명령으로 띄우는 서버는 명령 항목에 맞아야 하고,
+ * 목록에 그 종류의 항목이 하나도 없을 때만 이름 항목을 쳐 준다(공식 문서 managed-mcp 「How a server is evaluated」, 짝 17차)
+ */
+function inAllowlist(allowed: readonly McpMatcher[], name: string, definition: Json | null): boolean {
+  if (definition !== null) {
+    const kind = isRemote(definition) ? "serverUrl" : "serverCommand";
+    const entries = allowed.filter((matcher) => matcher[kind] !== undefined);
+    if (entries.length > 0) return entries.some((matcher) => definitionHits(matcher, definition));
+  }
+  return ALLOWED_NAME.test(name) && allowed.some((matcher) => matcher.serverName === name);
 }
 
 /**
- * 권한 규칙이 이 서버의 도구를 모두 막는지. forms는 도구 이름의 서버 자리에 적히는 꼴(names.ts의 mcpToolForm)이다. 거부 규칙이 서버 자리까지만 적었거나(이름에 __가 들었으면 그 앞까지만 적은 것도),
+ * 이 맥락에서 막히지 않았는지. 어느 층의 deniedMcpServers에 걸리거나, 합친 허용 목록에 들지 않거나, 그 프로젝트에서 끈 서버면 막힌 것이다.
+ * name은 사용자가 붙인 이름 그대로다(플러그인 서버는 등록 이름). 도구 이름에 적히는 꼴로는 맞지 않는다(짝 17차)
+ */
+export function mcpAllowed(context: McpContext, name: string, definition: Json | null): boolean {
+  if (context.layers.some((layer) => layer.deniedMcpServers.some((matcher) => matcher.serverName === name || definitionHits(matcher, definition)))) return false;
+  if (context.allowed !== null && !inAllowlist(context.allowed, name, definition)) return false;
+  return !(context.project?.disabledMcpServers.includes(name) ?? false);
+}
+
+/**
+ * 권한 규칙이 이 서버의 도구를 모두 막는지. form은 도구 이름의 서버 자리에 적히는 꼴(names.ts의 mcpToolForm)이다. 거부 규칙이 서버 자리까지만 적었거나(이름에 __가 들었으면 그 앞까지만 적은 것도),
  * 그 서버의 어느 도구에나 맞는 별표 꼴이면 도구가 모두 빠진다. 도구 하나를 막는 규칙과 괄호가 붙은 규칙은 서버를 막지 않는다(공식 문서 permissions 「MCP」·「Tool name wildcards」).
  * 연결은 그대로 하므로(공식 문서 mcp 「Set rules for a server's skills」) mcpAllowed와 따로 본다
  */
-export function mcpToolsDenied(layers: readonly SettingsView[], forms: readonly string[]): boolean {
+export function mcpToolsDenied(layers: readonly SettingsView[], form: string): boolean {
   // 규칙에 글자 그대로 나올 수 없는 도구 이름이다. 이것까지 맞으면 어느 도구에나 맞는 규칙이다
-  const anyTool = "\u0000";
-  return layers.some((layer) => layer.deny.some((rule) => forms.some((form) => rule === `mcp__${form}` || rule === `mcp__${callForm(form)}` || wildcard(rule).test(`mcp__${form}__${anyTool}`))));
+  const anyTool = `mcp__${form}__\u0000`;
+  return layers.some((layer) => layer.deny.some((rule) => rule === `mcp__${form}` || rule === `mcp__${callForm(form)}` || wildcard(rule).test(anyTool)));
 }
 
 /** 프로젝트의 .mcp.json에 든 서버가 승인됐는지. 끈 목록에 있으면 아니고, 모두 켜기나 켠 목록에 있으면 승인이다. */

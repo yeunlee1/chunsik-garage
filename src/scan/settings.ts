@@ -99,12 +99,14 @@ export const SKILL_OVERRIDE_MODES: ReadonlySet<string> = new Set(["on", "name-on
 const PERMISSION_LISTS = new Set(["allow", "deny", "ask"]);
 /** 곁의 제한 목록(deny·ask)을 전혀 읽지 못하면 보류하는 허용 칸(공식 문서 managed-settings 「Keys that fail closed」) */
 const PERMISSION_GRANTS = ["allow", "additionalDirectories"];
+/** 엄한 값이 참인 열쇠 */
+const STRICT_WHEN_TRUE = new Set(["allowManagedHooksOnly", "allowManagedMcpServersOnly"]);
 const MANAGED_LISTS = new Set(["deniedMcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers"]);
 
 /**
  * 관리 정책 파일 하나에서 스캐너가 읽는 열쇠의 틀린 값을 도구처럼 고친다. 도구는 관리 정책의 틀린 값을 버리거나 엄한 값으로 읽고 나머지를 지킨다
  * (공식 문서 managed-settings 「Find entries Claude Code dropped」). 고치지 않고 합치면 뒤 파일의 틀린 값이 앞 파일의 맞는 값을 덮는다.
- * null은 그 열쇠를 지운다. disableAllHooks는 틀리면(글자 참거짓도) 버리고, allowManagedHooksOnly(엄한 값 참)와 enableAllProjectMcpServers(엄한 값 거짓)는 틀리면 엄한 값이다.
+ * null은 그 열쇠를 지운다. disableAllHooks는 틀리면(글자 참거짓도) 버리고, allowManagedHooksOnly·allowManagedMcpServersOnly(엄한 값 참)와 enableAllProjectMcpServers(엄한 값 거짓)는 틀리면 엄한 값이다.
  * permissions는 칸마다 고치고 defaultMode가 틀리면 default로 읽는다. allowedMcpServers가 틀리면 빈 허용 목록이다. enabledPlugins와 skillOverrides는 틀린 항목을 버리고, 다 틀리면 열쇠를 버린다.
  * 파일마다 고친 뒤 합치는 차례는 이 스캐너가 고른 것이다(문서는 차례를 적지 않았다, 설계 27)
  */
@@ -114,7 +116,7 @@ export function sanitizeManagedPart(value: Json): Json {
     if (v === null) continue;
     if (key === "disableAllHooks") {
       if (typeof v === "boolean") out[key] = v;
-    } else if (key === "allowManagedHooksOnly") {
+    } else if (STRICT_WHEN_TRUE.has(key)) {
       out[key] = failClosedBoolean(v, true);
     } else if (key === "enableAllProjectMcpServers") {
       out[key] = failClosedBoolean(v, false);
@@ -186,8 +188,10 @@ export interface SettingsView {
   skillOverrides: Record<string, string>;
   enabledPlugins: Record<string, boolean>;
   deniedMcpServers: McpMatcher[];
-  /** 관리 정책의 허용 목록. 없으면 null(제한 없음) */
+  /** 허용 목록. 이 층이 정하지 않았으면 null이다. 층마다의 목록은 합쳐서 듣는다(mcp.ts의 mcpContext) */
   allowedMcpServers: McpMatcher[] | null;
+  /** 관리 정책의 허용 목록만 쓰게 하는지. 관리 정책에 적은 것만 듣는다 */
+  allowManagedMcpServersOnly: boolean;
   enabledMcpjsonServers: string[];
   disabledMcpjsonServers: string[];
   /** 프로젝트 .mcp.json의 서버를 모두 승인하는지. 이 층이 정하지 않았으면 null이다(층의 우선순위로 고르려고 정하지 않은 것과 거짓을 가른다) */
@@ -232,6 +236,7 @@ export function viewOf(value: Record<string, unknown> | null): SettingsView {
     enabledPlugins: plugins,
     deniedMcpServers: matchers(v.deniedMcpServers),
     allowedMcpServers: Array.isArray(v.allowedMcpServers) ? matchers(v.allowedMcpServers) : null,
+    allowManagedMcpServersOnly: v.allowManagedMcpServersOnly === true,
     enabledMcpjsonServers: strings(v.enabledMcpjsonServers),
     disabledMcpjsonServers: strings(v.disabledMcpjsonServers),
     enableAllProjectMcpServers: typeof v.enableAllProjectMcpServers === "boolean" ? v.enableAllProjectMcpServers : null,

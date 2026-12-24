@@ -8,7 +8,7 @@ import { hookFingerprint } from "../adapters/common/hook-fingerprint.ts";
 import { hookCommandStrings, hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";
 import { mcpInstallKey, skillInstallKey } from "./identity.ts";
 import { emptyInstructionSet, readGlobalInstructions, readProjectInstructions } from "./instructions.ts";
-import { definitionHash, mcpAllowed, mcpToolsDenied, projectServerApproved, type McpContext } from "./mcp.ts";
+import { definitionHash, mcpAllowed, mcpConnects, mcpContext, mcpToolsDenied, projectServerApproved, type McpContext } from "./mcp.ts";
 import { envSecretKeys, secretSpots, sortSecrets } from "./secrets.ts";
 import { mcpRecordNames, mcpToolForm, skillRecordNames } from "./names.ts";
 import { conflictPairs } from "./permissions.ts";
@@ -81,14 +81,25 @@ function overrideIn(context: Context, names: readonly string[]): string | null {
 }
 
 /** 관리 정책이 그 서버를 막거나 허용 목록으로 정하는지(사용자가 바꿀 수 없다). */
-function managedHits(managed: SettingsView, names: readonly string[], definition: Record<string, unknown> | null): boolean {
-  if (managed.allowedMcpServers !== null) return true;
-  return !mcpAllowed({ layers: [managed], project: null }, names, definition);
+const managedHits = (managed: SettingsView, name: string, definition: Record<string, unknown> | null): boolean => managed.allowedMcpServers !== null || !mcpAllowed(mcpContext([], managed, null), name, definition);
+
+/** 켜짐을 정할 서버 하나 */
+interface ServerAt {
+  /** 설정이 그 서버를 가리키는 이름. 사용자가 붙인 이름 그대로이고, 플러그인 서버는 등록 이름(plugin:<플러그인>:<서버>)이다 */
+  name: string;
+  /** 도구 이름의 서버 자리에 적히는 꼴(names.ts의 mcpToolForm) */
+  form: string;
+  definition: Record<string, unknown> | null;
 }
 
-/** 맥락마다 켜졌는지(on)를 보아 서버의 켜짐과 도구를 쓸 수 있는 곳을 낸다. 권한 규칙이 그 서버의 도구를 모두 막은 맥락은 켜져 있어도(연결은 그대로 한다) 쓸 수 있는 곳이 아니다. forms는 도구 이름의 서버 자리에 적히는 꼴이다 */
-function serverStateIn(contexts: readonly Context[], forms: readonly string[], on: (context: Context) => boolean): Pick<McpFact, "enabled" | "enabledPlaces"> {
-  return { enabled: contexts.some(on), enabledPlaces: enabledPlacesIn(contexts, (context) => on(context) && !mcpToolsDenied(context.mcp.layers, forms)) };
+/**
+ * 맥락마다 켜졌는지를 보아 서버의 켜짐과 도구를 쓸 수 있는 곳을 낸다. offered는 그 맥락에서 싣는 서버인지(플러그인이 켜졌는지, .mcp.json의 것이 승인됐는지)다. 도구가 잇지 않는 정의는 어디서도 켜져 있지 않다(짝 17차).
+ * 권한 규칙이 그 서버의 도구를 모두 막은 맥락은 켜져 있어도(연결은 그대로 한다) 쓸 수 있는 곳이 아니다
+ */
+function serverStateIn(contexts: readonly Context[], { name, form, definition }: ServerAt, offered: (context: Context) => boolean = () => true): Pick<McpFact, "enabled" | "enabledPlaces"> {
+  const connects = mcpConnects(definition);
+  const on = (context: Context): boolean => connects && offered(context) && mcpAllowed(context.mcp, name, definition);
+  return { enabled: contexts.some(on), enabledPlaces: enabledPlacesIn(contexts, (context) => on(context) && !mcpToolsDenied(context.mcp.layers, form)) };
 }
 
 const normalizedCommand = (text: string): string => text.replace(/\\/g, "/").toLowerCase();
@@ -187,7 +198,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
 
   // 프로젝트와 맥락
   const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
-  const global: Context = { projectRoot: null, ordered: [userView], managed: managedView, mcp: { layers: [userView, managedView], project: null } };
+  const global: Context = { projectRoot: null, ordered: [userView], managed: managedView, mcp: mcpContext([userView], managedView, null) };
   const projectLayers = new Map<string, { project: SettingsLayer; local: SettingsLayer }>();
   const contexts = new Map<string, Context>();
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
@@ -204,12 +215,8 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     const localView = viewOf(local.value);
     // 프로젝트마다의 값은 본 저장소 뿌리의 열쇠로만 찾는다. 같은 뿌리를 다르게 적은 열쇠는 합치고, 하위 폴더와 워크트리의 열쇠는 보지 않는다(설계 10 「프로젝트를 세는 단위와 셋팅을 읽는 곳은 같다」)
     const entry = mergeClaudeJsonEntries(claudeJson.projects.filter((p) => p.normKey === ref.normRoot));
-    contexts.set(ref.normRoot, {
-      projectRoot: ref.normRoot,
-      ordered: [userView, projectView, localView],
-      managed: managedView,
-      mcp: { layers: [userView, projectView, localView, managedView], project: entry },
-    });
+    const ordered = [userView, projectView, localView];
+    contexts.set(ref.normRoot, { projectRoot: ref.normRoot, ordered, managed: managedView, mcp: mcpContext(ordered, managedView, entry) });
   }
   const everyContext = [global, ...contexts.values()];
 
@@ -392,9 +399,9 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     }
     for (const server of plugin.mcpServers) {
       const recordNames = [...new Set(pluginNames.flatMap((pluginName) => mcpRecordNames(server.name, pluginName)))].sort();
-      // 막는 목록과 허용 목록은 플러그인 서버를 등록 이름(plugin:<플러그인>:<서버>)으로만 견준다. 플러그인 안의 서버 이름과 도구 이름 꼴로는 막히지 않는다(Claude Code 2.1.325 실측, 「6단계 1부 계획 전 결정」 2번)
-      const denyNames = [...new Set(pluginNames.map((pluginName) => `plugin:${pluginName}:${server.name}`))].sort();
-      const toolForms = pluginNames.map((pluginName) => mcpToolForm(server.name, pluginName));
+      // 막는 목록과 허용 목록은 플러그인 서버를 등록 이름(plugin:<플러그인>:<서버>)으로만 견준다. 플러그인 안의 서버 이름과 도구 이름 꼴로는 막히지 않는다(Claude Code 2.1.325 실측, 「6단계 1부 계획 전 결정」 2번).
+      // 지금 붙는 이름은 구성 요소의 이름 하나다(공식 문서 plugins-manifest-reference 「Metadata precedence」). 마켓 항목의 이름은 지난 기록을 찾는 데만 쓴다(짝 17차)
+      const at: ServerAt = { name: `plugin:${plugin.name}:${server.name}`, form: mcpToolForm(server.name, plugin.name), definition: server.definition };
       mcpServers.push({
         scope: "plugin",
         name: server.name,
@@ -402,8 +409,8 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
         projectRoot: null,
         pluginId: plugin.id,
         definitionHash: server.definition === null ? null : definitionHash(input.salt, server.definition),
-        ...serverStateIn(everyContext, toolForms, (context) => enabledIn.includes(context) && mcpAllowed(context.mcp, denyNames, server.definition, true)),
-        managedFixed: managedHits(managedView, denyNames, server.definition),
+        ...serverStateIn(everyContext, at, (context) => enabledIn.includes(context)),
+        managedFixed: managedHits(managedView, at.name, server.definition),
       });
     }
     plugins.push({
@@ -449,18 +456,17 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
 
   // MCP 서버(플러그인 것은 위에서 넣었다)
   const addServer = (scope: "user" | "local" | "project", entry: McpDefinitionEntry, projectRoot: string | null, contextsOfScope: readonly Context[], approved = true): void => {
-    const names = mcpRecordNames(entry.name, null);
     // 정의에 그대로 적힌 비밀값은 자리만 남긴다(0.2.0). 같은 프로젝트의 열쇠 여럿에 든 같은 서버는 위에서 한 번만 들어온다
     for (const spot of secretSpots(entry.definition)) secrets.push({ scope, server: entry.name, projectRoot, ...spot });
     mcpServers.push({
       scope,
       name: entry.name,
-      recordNames: names,
+      recordNames: mcpRecordNames(entry.name, null),
       projectRoot,
       pluginId: null,
       definitionHash: entry.definition === null ? null : definitionHash(input.salt, entry.definition),
-      ...serverStateIn(contextsOfScope, [mcpToolForm(entry.name, null)], (context) => approved && mcpAllowed(context.mcp, names, entry.definition)),
-      managedFixed: managedHits(managedView, names, entry.definition),
+      ...serverStateIn(contextsOfScope, { name: entry.name, form: mcpToolForm(entry.name, null), definition: entry.definition }, () => approved),
+      managedFixed: managedHits(managedView, entry.name, entry.definition),
     });
   };
   for (const entry of claudeJson.userMcpServers) addServer("user", entry, null, everyContext);
@@ -486,9 +492,8 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   }
   const claudeAiNames = [...new Set([...claudeJson.claudeAiEverConnected, ...input.claudeAiNames.filter((n) => n.startsWith("claude.ai "))])].sort();
   for (const name of claudeAiNames) {
-    const names = mcpRecordNames(name, null);
-    const state = serverStateIn([global], [mcpToolForm(name, null)], (context) => mcpAllowed(context.mcp, names, null));
-    mcpServers.push({ scope: "claude-ai", name, recordNames: names, projectRoot: null, pluginId: null, definitionHash: null, ...state, managedFixed: managedHits(managedView, names, null) });
+    const state = serverStateIn([global], { name, form: mcpToolForm(name, null), definition: null });
+    mcpServers.push({ scope: "claude-ai", name, recordNames: mcpRecordNames(name, null), projectRoot: null, pluginId: null, definitionHash: null, ...state, managedFixed: managedHits(managedView, name, null) });
   }
 
   // 프로젝트

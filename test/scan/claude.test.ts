@@ -495,6 +495,73 @@ describe("scanClaudeSetup", () => {
     expect(await enabled({ deniedMcpServers: ["ctx", "blocked", "loc", "pj", "plugin:pa:db", "claude.ai Gmail"].map((serverName) => ({ serverName })) })).toMatchObject({ ctx: false, blocked: false, loc: false, pj: false, db: false, "claude.ai Gmail": false });
   });
 
+  describe("설정이 서버를 가리키는 법(짝 17차)", () => {
+    const [everywhere, nowhere] = [{ outside: true, except: [] }, { outside: false, except: [] }];
+    /** 사용자 범위의 서버를 servers로 바꾸고 설정을 둔 뒤 훑어, 서버마다 켜짐과 쓸 수 있는 곳을 낸다 */
+    const scanWith = async (settings: { user?: object; project?: object; managed?: object }, servers: Record<string, object> = {}, projectEntry: object = {}) => {
+      const [home, proj] = [input.homedir, join(root, "work", "proj")];
+      await put(join(home, ".claude", "settings.json"), json({ enabledPlugins: { "pa@m": true, "guide@m": true }, ...settings.user }));
+      await put(join(proj, ".claude", "settings.json"), json(settings.project ?? {}));
+      await put(join(root, "managed", "managed-settings.json"), json(settings.managed ?? {}));
+      await put(join(home, ".claude.json"), json({ mcpServers: servers, projects: { [proj.replace(/\\/g, "/")]: { mcpServers: { loc: { command: "loc" } }, enabledMcpjsonServers: ["pj"], ...projectEntry } } }));
+      const scanned = await scanClaudeSetup(input);
+      return Object.fromEntries(scanned.mcpServers.map(({ name, enabled, enabledPlaces, recordNames, managedFixed }) => [name, { enabled, enabledPlaces, recordNames, managedFixed }]));
+    };
+    const named = (...names: string[]) => names.map((serverName) => ({ serverName }));
+
+    it("막는 목록과 프로젝트에서 끈 목록은 붙인 이름 그대로만 듣는다. 도구 이름에 적히는 꼴은 호출 기록을 찾는 데만 쓴다", async () => {
+      const servers = { "my.server": { command: "a" }, docs_: { command: "b" } };
+      const on = { enabled: true, enabledPlaces: everywhere };
+      const open = await scanWith({ user: { deniedMcpServers: named("my_server", "docs") } }, servers, { disabledMcpServers: ["my_server", "docs"] });
+      expect(open).toMatchObject({ "my.server": { ...on, recordNames: ["my.server", "my_server"] }, docs_: { ...on, recordNames: ["docs", "docs_"] } });
+      const off = { enabled: false, enabledPlaces: nowhere };
+      expect(await scanWith({ user: { deniedMcpServers: named("my.server", "docs_") } }, servers)).toMatchObject({ "my.server": off, docs_: off });
+      expect(await scanWith({ managed: { deniedMcpServers: named("my_server") } }, servers)).toMatchObject({ "my.server": { ...on, managedFixed: false } });
+      expect(await scanWith({}, servers, { disabledMcpServers: ["my.server"] })).toMatchObject({ "my.server": { enabled: true, enabledPlaces: { outside: true, except: [normalizePath(join(root, "work", "proj"))] } }, docs_: on });
+    });
+
+    it("마켓 항목의 이름과 매니페스트의 이름이 다른 플러그인의 서버는 매니페스트의 이름으로만 막힌다. 지난 기록은 두 이름으로 찾는다", async () => {
+      const claude = join(input.homedir, ".claude");
+      const guide = join(claude, "plugins", "cache", "m", "guide", "1.0.0");
+      await put(join(guide, ".claude-plugin", "plugin.json"), json({ name: "actual" }));
+      await put(join(guide, ".mcp.json"), json({ mcpServers: { docs: { command: "docs" } } }));
+      await put(join(claude, "plugins", "installed_plugins.json"), json({ version: 2, plugins: { "guide@m": [{ scope: "user", installPath: guide, version: "1.0.0" }] } }));
+      await put(join(root, "market-m", ".claude-plugin", "marketplace.json"), json({ name: "m", plugins: [{ name: "guide", source: "./guide" }] }));
+      const docs = async (user: object) => (await scanWith({ user })).docs!;
+      const on = { enabled: true, enabledPlaces: everywhere, recordNames: ["plugin:actual:docs", "plugin:guide:docs", "plugin_actual_docs", "plugin_guide_docs"] };
+      expect(await docs({})).toMatchObject(on);
+      for (const deny of ["mcp__plugin_guide_docs__*", "mcp__plugin_guide_docs"]) expect(await docs({ permissions: { deny: [deny] } })).toMatchObject(on);
+      expect(await docs({ deniedMcpServers: named("plugin:guide:docs") })).toMatchObject(on);
+      for (const deny of ["mcp__plugin_actual_docs__*", "mcp__plugin_actual_docs"]) expect(await docs({ permissions: { deny: [deny] } })).toMatchObject({ enabled: true, enabledPlaces: nowhere });
+      expect(await docs({ deniedMcpServers: named("plugin:actual:docs") })).toMatchObject({ enabled: false, enabledPlaces: nowhere });
+    });
+
+    it("허용 목록은 층마다의 항목을 합쳐 듣고, 관리 정책이 자기 것만 쓰게 하면 그것만 듣는다", async () => {
+      const servers = { docs: { command: "docs" }, api: { type: "http", url: "https://api.example.com/mcp" } };
+      const enabled = async (settings: Parameters<typeof scanWith>[0]) => Object.entries(await scanWith(settings, servers)).filter(([, server]) => server.enabled).map(([name]) => name).sort();
+      expect(await enabled({ user: { allowedMcpServers: named("docs") }, project: { allowedMcpServers: named("loc") } })).toEqual(["docs", "loc"]);
+      expect(await enabled({ user: { allowedMcpServers: named("docs") }, managed: { allowedMcpServers: named("api") } })).toEqual(["api", "docs"]);
+      expect(await enabled({ user: { allowedMcpServers: named("docs") }, managed: { allowedMcpServers: named("api"), allowManagedMcpServersOnly: true } })).toEqual(["api"]);
+      // 그 종류의 항목이 있으면 이름만으로는 허용되지 않는다
+      expect(await enabled({ user: { allowedMcpServers: [...named("docs", "api"), { serverCommand: ["other"] }] } })).toEqual(["api"]);
+      expect(await enabled({ user: { allowedMcpServers: [...named("docs", "api"), { serverUrl: "https://other.example.com/*" }] } })).toEqual(["docs"]);
+    });
+
+    it("막는 주소는 호스트의 대소문자와 기본 포트와 생략한 경로를 도구처럼 견준다", async () => {
+      const servers = { api: { type: "http", url: "https://docs.example.com/mcp" } };
+      const enabled = async (serverUrl: string) => (await scanWith({ user: { deniedMcpServers: [{ serverUrl }] } }, servers)).api!.enabled;
+      for (const url of ["https://docs.example.com", "https://docs.example.com:443/*", "https://DOCS.example.com/*", "https://docs.example.com/*"]) expect([url, await enabled(url)]).toEqual([url, false]);
+      for (const url of ["https://docs.example.com/MCP", "https://docs.example.com:8443/*"]) expect([url, await enabled(url)]).toEqual([url, true]);
+    });
+
+    it("주소가 빈 원격 서버는 도구가 잇지 않아 어디서도 켜져 있지 않다. 플러그인이 자리만 둔 서버도 같다", async () => {
+      await put(join(input.homedir, ".claude", "plugins", "cache", "m", "pa", "1.0.0", ".mcp.json"), json({ mcpServers: { db: { type: "http", url: "" }, live: { type: "http", url: "https://live.example/mcp" } } }));
+      const scanned = await scanWith({}, { soon: { type: "http", url: "" }, untyped: { url: "https://a.example/mcp" }, api: { type: "sse", url: "https://a.example/sse" } });
+      const off = { enabled: false, enabledPlaces: nowhere };
+      expect(scanned).toMatchObject({ soon: off, untyped: off, db: off, live: { enabled: true, enabledPlaces: everywhere }, api: { enabled: true, enabledPlaces: everywhere } });
+    });
+  });
+
   it("플러그인: 켜짐, 관리 정책이 강제로 켬, 구성 요소, 사용 집계", () => {
     expect(find(facts.plugins, "pa")).toMatchObject({ id: "pa@m", entryName: "pa", scopes: ["user"], marketplaceEntry: "ok", enabled: true, compositionKnown: true, managedForced: false, hasHooks: true, components: ["hooks", "mcpServers", "skills"], dependencies: ["helper"], skills: ["pa:s1"], usageLastUsedMs: 1_760_000_600_000 });
     expect(find(facts.plugins, "forced")).toMatchObject({ enabled: true, managedForced: true, managedFixed: true });

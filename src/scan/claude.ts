@@ -8,7 +8,7 @@ import { hookFingerprint } from "../adapters/common/hook-fingerprint.ts";
 import { hookCommandStrings, hookCommandTexts, hookMapValid, preToolUseGuards, type ShellGuard } from "./hooks.ts";
 import { mcpInstallKey, skillInstallKey } from "./identity.ts";
 import { emptyInstructionSet, readGlobalInstructions, readProjectInstructions, type InstructionSet } from "./instructions.ts";
-import { definitionHash, mcpAllowed, mcpConnects, mcpContext, mcpEndpoint, mcpToolsDenied, projectServerChoice, type McpContext } from "./mcp.ts";
+import { definitionHash, mcpAllowed, mcpBlocks, mcpConnects, mcpContext, mcpEndpoint, mcpToolsDenied, projectServerChoice, type McpContext } from "./mcp.ts";
 import { envSecretKeys, secretSpots, sortSecrets } from "./secrets.ts";
 import { mcpRecordNames, mcpToolForm, skillRecordNames } from "./names.ts";
 import { conflictPairs } from "./permissions.ts";
@@ -707,6 +707,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     onElsewhere,
     skills: skills.map((skill) => ({ ...skill, installKey: skillInstallKey(skill) })),
     mcpServers: mcpServers.map((server) => ({ ...server, installKey: mcpInstallKey(server) })),
+    mcpBlocks: everyContext.map((context) => ({ projectRoot: context.projectRoot, ...mcpBlocks(context.mcp) })),
     projects,
     problems: uniqueProblems,
     secrets: [...sortSecrets(secrets), ...(await defaultCopySecrets(input))],

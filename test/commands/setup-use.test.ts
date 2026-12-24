@@ -287,6 +287,11 @@ describe("Claude Code의 지난 MCP 연결 실패(짝 17차)", () => {
     expect(await seen()).toEqual(all);
     busy.paths = [join(b, ".mcp.json")];
     expect(await seen()).toEqual([2 / 6, 2, 4, [{ name: "old", sessions: 2 }]]);
+    // 그 이름을 설정에서 막았거나 .mcp.json의 것으로 쓰지 않기로 했으면 b의 .mcp.json에 무엇이 적혔든 이어지지 않는다(짝 18차)
+    for (const off of [{ deniedMcpServers: [{ serverName: "old" }] }, { disabledMcpjsonServers: ["old"] }]) {
+      await put(join(home, ".claude", "settings.json"), json({ enableAllProjectMcpServers: true, ...off }));
+      expect([off, await seen()]).toEqual([off, [0, 0, 6, []]]);
+    }
   });
 });
 
@@ -359,6 +364,19 @@ describe("Claude Code가 지금 잇는 서버(짝 18차)", () => {
     await put(join(a, ".mcp.json"), json({ mcpServers: { ours: DOCS } }));
     await settings({ ...on, enabledMcpjsonServers: ["ours"] });
     expect(await seen()).toEqual([3, 2, 2, 2, ["plugin:guide:docs"]]);
+  });
+
+  it("플러그인의 이름이 바뀌었으면 옛 이름으로 남은 실패도 지금 이름의 서버를 고치라고 한다", async () => {
+    await use("mcp__plugin_guide_docs__get", "plugin:guide:docs");
+    await userServers({ other: { command: "other" } });
+    await plugin("actual");
+    const on = { enabledPlugins: { "guide@work": true } };
+    await settings(on);
+    expect(await seen()).toEqual([2, 6, 6, 6, ["plugin:actual:docs"]]);
+    await settings({ ...on, deniedMcpServers: [{ serverName: "plugin:guide:docs" }] });
+    expect(await seen()).toEqual([2, 6, 6, 6, ["plugin:actual:docs"]]);
+    await settings({ ...on, deniedMcpServers: [{ serverName: "plugin:actual:docs" }] });
+    expect(await seen()).toEqual([1, 0, 0, 0, []]);
   });
 });
 

@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeJsonPath } from "../../src/adapters/claude/locate.ts";
 import { readClaudeJson } from "../../src/scan/claude-json.ts";
-import { definitionHash, mcpAllowed, mcpConnects, mcpContext, mcpEndpoint, mcpToolsDenied, projectServerChoice, type McpContext } from "../../src/scan/mcp.ts";
+import { definitionHash, mcpAllowed, mcpConnects, mcpBlocks, mcpContext, mcpEndpoint, mcpToolsDenied, projectServerChoice, type McpContext } from "../../src/scan/mcp.ts";
 import { callForm, mcpRecordNames, mcpToolForm, skillRecordNames, toolForm } from "../../src/scan/names.ts";
 import { viewOf } from "../../src/scan/settings.ts";
 import { assistant, parseLines, toolResult, toolUse, user } from "../helpers/claude-lines.ts";
@@ -376,6 +376,25 @@ describe("막음과 승인", () => {
       expect(choice([{ ...mode("bypassPermissions", off.permissions), ...accepted }])).toBe("asks");
       expect([choice([BYPASS, off, {}]), choice([BYPASS, {}, off]), choice([BYPASS, {}, {}], off)]).toEqual(["asks", "asks", "asks"]);
       expect(choice([BYPASS, { permissions: { disableBypassPermissionsMode: "enable" } }, {}])).toBe("approved");
+    });
+  });
+
+  describe("mcpBlocks: 다른 파일을 읽지 못해도 이름만으로 막힌 것이 확실한 서버(짝 18차)", () => {
+    const blocks = (layers: Record<string, unknown>[], managed: Record<string, unknown> | null = null, project: McpContext["project"] = null) => mcpBlocks(context(layers, managed, project));
+    it("막는 목록의 이름과 그 프로젝트에서 끈 이름을 층마다의 것을 합쳐 낸다. 주소나 명령으로 적은 항목은 이름을 말하지 않는다", () => {
+      expect(blocks([{}])).toEqual({ denied: [], rejected: [], connectorsOff: false, allowedNames: null });
+      expect(blocks([{ deniedMcpServers: [{ serverName: "b" }, { serverUrl: "https://x/*" }, { serverCommand: ["c"] }] }, { deniedMcpServers: [{ serverName: "a" }, { serverName: "b" }] }], { deniedMcpServers: [{ serverName: "m" }] }, projectEntry({ disabledMcpServers: ["claude.ai Gmail"] })).denied).toEqual(["a", "b", "claude.ai Gmail", "m"]);
+    });
+    it("거절한 프로젝트 서버와 claude.ai 연결 끄기도 어느 층에서든 듣는다", () => {
+      expect(blocks([{ disabledMcpjsonServers: ["b"] }, {}, { disabledMcpjsonServers: ["a", "b"] }], null, projectEntry({ disabledMcpjsonServers: ["c"] })).rejected).toEqual(["a", "b", "c"]);
+      expect([blocks([{}, { disableClaudeAiConnectors: true }]).connectorsOff, blocks([{}], { disableClaudeAiConnectors: true }).connectorsOff, blocks([{ disableClaudeAiConnectors: false }]).connectorsOff]).toEqual([true, true, false]);
+    });
+    it("허용 목록은 이름 항목뿐일 때만 이름으로 말한다. 주소나 명령 항목이 있으면 정의를 알아야 한다. 허용 목록에 적을 수 없는 이름은 쳐 주지 않는다", () => {
+      const names = (...listed: string[]) => ({ allowedMcpServers: listed.map((serverName) => ({ serverName })) });
+      expect(blocks([names("b", "claude.ai Gmail"), names("a", "b")]).allowedNames).toEqual(["a", "b"]);
+      expect(blocks([{ allowedMcpServers: [] }]).allowedNames).toEqual([]);
+      expect(blocks([{ allowedMcpServers: [{ serverName: "a" }, { serverUrl: "https://x/*" }] }]).allowedNames).toBeNull();
+      expect(blocks([names("a"), { allowedMcpServers: [{ serverCommand: ["c"] }] }]).allowedNames).toBeNull();
     });
   });
 

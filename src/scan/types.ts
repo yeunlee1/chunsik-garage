@@ -223,6 +223,20 @@ export type SetupProblem = {
     }
 );
 
+/** 한 맥락에서 이름만으로 막힌 것이 확실한 서버(mcp.ts의 mcpBlocks). 서버를 찾는 다른 파일을 읽지 못해도 이어지지 않는다(S5, 짝 18차) */
+export interface McpBlocks {
+  /** 프로젝트의 정규화한 뿌리. 프로젝트 밖이면 null이다 */
+  projectRoot: string | null;
+  /** 막는 목록(deniedMcpServers)이나 그 프로젝트에서 끈 목록에 이름으로 적힌 서버 */
+  denied: string[];
+  /** .mcp.json의 서버 가운데 거절한 이름. 다른 곳에 적은 같은 이름의 서버는 막지 않는다 */
+  rejected: string[];
+  /** claude.ai 연결을 모두 껐다 */
+  connectorsOff: boolean;
+  /** 이름만 적은 허용 목록. 목록이 없거나 주소·명령 항목이 있으면 null이다 */
+  allowedNames: string[] | null;
+}
+
 export interface ClaudeSetupFacts {
   tool: "claude-code";
   home: string;
@@ -251,6 +265,8 @@ export interface ClaudeSetupFacts {
   onElsewhere: { skills: string[]; plugins: string[] };
   skills: SkillFact[];
   mcpServers: McpFact[];
+  /** 프로젝트 밖과, 셋팅을 읽은 프로젝트마다 하나 */
+  mcpBlocks: McpBlocks[];
   projects: ProjectFact[];
   /** S3의 재료(종류, 주인, 경로 차례) */
   problems: SetupProblem[];

@@ -1,7 +1,7 @@
 // 시험에서 셋팅 사실을 손으로 짓는 도구. 적지 않은 것은 "다 읽었고 아무것도 없다"의 값이다
 import { emptyInstructionSet, instructionWords, type InstructionFile, type InstructionSet } from "../../src/scan/instructions.ts";
 import type { CodexSafetyFact } from "../../src/scan/codex-settings.ts";
-import type { ClaudeSetupFacts, CodexPluginFact, CodexProjectFact, CodexSetupFacts, EnabledPlaces, GeminiProjectFact, GeminiSetupFacts, HookCommandOwner, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
+import type { ClaudeSetupFacts, CodexPluginFact, CodexProjectFact, CodexSetupFacts, EnabledPlaces, GeminiProjectFact, GeminiSetupFacts, HookCommandOwner, McpBlocks, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
 import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import { skillNameForm, type HeaderMarks } from "../../src/scan/skills.ts";
 
@@ -142,6 +142,9 @@ export function plugin(id: string, input: Partial<PluginFact> = {}): PluginFact 
   };
 }
 
+/** 이름으로 막은 서버가 없는 맥락. projectRoot를 주지 않으면 프로젝트 밖이다 */
+export const mcpBlocks = (input: Partial<McpBlocks> = {}): McpBlocks => ({ projectRoot: null, denied: [], rejected: [], connectorsOff: false, allowedNames: null, ...input });
+
 /** Claude Code의 셋팅 사실. 모든 파일을 읽었고 설치, 프로젝트, 지침, 훅이 하나도 없다 */
 export function facts(input: Partial<ClaudeSetupFacts> = {}): ClaudeSetupFacts {
   return {
@@ -158,6 +161,7 @@ export function facts(input: Partial<ClaudeSetupFacts> = {}): ClaudeSetupFacts {
     onElsewhere: { skills: [], plugins: [] },
     skills: [],
     mcpServers: [],
+    mcpBlocks: [mcpBlocks()],
     projects: [],
     problems: [],
     secrets: [],

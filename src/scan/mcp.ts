@@ -4,6 +4,7 @@ import type { ClaudeJsonProject } from "./claude-json.ts";
 import { canonicalJson } from "./json.ts";
 import { callForm } from "./names.ts";
 import type { McpMatcher, SettingsView } from "./settings.ts";
+import type { McpBlocks } from "./types.ts";
 
 type Json = Record<string, unknown>;
 
@@ -171,6 +172,21 @@ export function mcpToolsDenied(layers: readonly SettingsView[], form: string): b
 
 /** 이 맥락에서 거절한 프로젝트 서버의 이름 */
 const rejectedServers = ({ layers, project }: McpContext): string[] => [...new Set([...layers.flatMap((layer) => layer.disabledMcpjsonServers), ...(project?.disabledMcpjsonServers ?? [])])].sort();
+
+/**
+ * 이 맥락에서 이름만으로 막힌 것이 확실한 서버(짝 18차). 막는 목록과 거절한 목록은 합쳐서 듣고 풀 수 없으므로, 켜고 끄는 다른 파일을 읽지 못해도 성립한다.
+ * 허용 목록은 주소나 명령 항목이 하나라도 있으면 정의를 알아야 해서 이름만으로 말하지 않는다
+ */
+export function mcpBlocks(context: McpContext): Omit<McpBlocks, "projectRoot"> {
+  const denied = [...context.layers.flatMap((layer) => layer.deniedMcpServers.flatMap(({ serverName }) => serverName ?? [])), ...(context.project?.disabledMcpServers ?? [])];
+  const byName = context.allowed !== null && context.allowed.every((matcher) => matcher.serverUrl === undefined && matcher.serverCommand === undefined);
+  return {
+    denied: [...new Set(denied)].sort(),
+    rejected: rejectedServers(context),
+    connectorsOff: context.layers.some((layer) => layer.disableClaudeAiConnectors),
+    allowedNames: byName ? [...new Set(context.allowed!.flatMap(({ serverName }) => (serverName !== undefined && ALLOWED_NAME.test(serverName) ? [serverName] : [])))].sort() : null,
+  };
+}
 
 /** 프로젝트의 .mcp.json에 든 서버를 쓰기로 했는지. approved는 묻지 않고 싣는다. rejected는 어떻게 시작해도 싣지 않는다. asks는 아직 답하지 않아 대화에서는 묻고, 묻지 못하는 실행(-p, SDK)은 그대로 싣는다 */
 export type ProjectServerChoice = "approved" | "asks" | "rejected";

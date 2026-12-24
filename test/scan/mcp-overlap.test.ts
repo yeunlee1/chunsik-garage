@@ -240,3 +240,19 @@ describe("쓸지 아직 답하지 않은 프로젝트 서버", () => {
     expect(await onIn({ mcpJson, user: { ...bypass, skipDangerousModePermissionPrompt: true }, project: { permissions: { defaultMode: "plan" } } })).toEqual({ ...off, "project b docs": "b", "project b my.server": "b" });
   });
 });
+
+describe("이름으로 막은 서버(mcpBlocks)", () => {
+  it("프로젝트 밖과 셋팅을 읽은 프로젝트마다, 그곳에서 듣는 층의 것을 합쳐 낸다", async () => {
+    const facts = await scan({
+      user: { deniedMcpServers: named("old"), disableClaudeAiConnectors: true },
+      project: { disabledMcpjsonServers: ["wiki"], allowedMcpServers: named("docs") },
+      entry: { disabledMcpServers: ["claude.ai Gmail"] },
+    });
+    const outside = { projectRoot: null, denied: ["old"], rejected: [], connectorsOff: true, allowedNames: null };
+    expect(facts.mcpBlocks).toEqual([
+      outside,
+      { ...outside, projectRoot: normalizePath(join(root, "a")), denied: ["claude.ai Gmail", "old"], rejected: ["wiki"], allowedNames: ["docs"] },
+      { ...outside, projectRoot: normalizePath(join(root, "b")) },
+    ]);
+  });
+});

@@ -9,8 +9,8 @@ import { failedConnections, highestMainVersion, mergedSetupRules, setupToolRules
 import type { ProjectUsage } from "../../src/core/projects.ts";
 import { toolTotals } from "../../src/core/totals.ts";
 import type { HookSource, ShellGuard } from "../../src/scan/hooks.ts";
-import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, GeminiSetupFacts, SetupProblem } from "../../src/scan/types.ts";
-import { codexFacts, codexProject, codexSafety, EVERYWHERE, facts, geminiFacts, geminiProject, instructionFile, instructions, instructionText, mcpServer, NEAR_GUIDE, plugin, project, SHORT_GUIDE } from "../helpers/facts.ts";
+import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, GeminiSetupFacts, McpBlocks, McpFact, SetupProblem } from "../../src/scan/types.ts";
+import { codexFacts, codexProject, codexSafety, EVERYWHERE, facts, geminiFacts, geminiProject, instructionFile, instructions, instructionText, mcpBlocks, mcpServer, NEAR_GUIDE, plugin, project, SHORT_GUIDE } from "../helpers/facts.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
 const windows = makeWindows(Date.UTC(2026, 10, 13, 3, 0), "Asia/Seoul");
@@ -551,10 +551,23 @@ describe("S5 MCP 연결이 안정적이다", () => {
       expect(counted({ mcpServers: [mcpServer("db", { enabled: false }), mcpServer("db", { scope: "project", projectRoot: B })] }, sessions)).toEqual([1, 2, ["db 1"]]);
     });
 
+    /** 플러그인의 서버. 매니페스트의 이름은 name이고, 마켓 항목의 이름(entry)으로 남은 지난 기록도 이 서버의 것이다 */
+    const inPlugin = (name: string, entry = name, input: Partial<McpFact> = {}) => mcpServer("db", { scope: "plugin", pluginId: `${entry}@m`, registeredName: `plugin:${name}:db`, recordNames: [...new Set([entry, name])].flatMap((one) => [`plugin:${one}:db`, `plugin_${one}_db`]), ...input });
+
     it("설정에 등록된 이름으로 견준다. 도구 이름에 적히는 꼴이나 플러그인 안의 이름과는 맞추지 않는다", () => {
-      const inPlugin = mcpServer("db", { scope: "plugin", pluginId: "pa@m", recordNames: ["plugin:old-pa:db", "plugin:pa:db", "plugin_old-pa_db", "plugin_pa_db"] });
-      expect(counted({ mcpServers: [inPlugin] }, [failed(A, "plugin:pa:db"), failed(A, "plugin:old-pa:db"), failed(A, "db"), failed(A, "plugin_pa_db")])).toEqual([2, 2, ["plugin:old-pa:db 1", "plugin:pa:db 1"]]);
+      expect(counted({ mcpServers: [inPlugin("pa")] }, [failed(A, "plugin:pa:db"), failed(A, "db"), failed(A, "plugin_pa_db")])).toEqual([1, 2, ["plugin:pa:db 1"]]);
       expect(counted({ mcpServers: [mcpServer("my.server", { recordNames: ["my.server", "my_server"] })] }, [failed(A, "my.server"), failed(A, "my_server")])).toEqual([1, 1, ["my.server 1"]]);
+    });
+
+    it("플러그인의 이름이 바뀐 서버의 실패는 지금 등록하는 이름 하나로 모은다. 옛 이름으로는 찾을 수도 막을 수도 없다(짝 18차)", () => {
+      const renamed = inPlugin("pa", "old-pa");
+      expect(counted({ mcpServers: [renamed] }, [failed(A, "plugin:old-pa:db"), failed(A, "plugin:old-pa:db"), failed(A, "plugin:pa:db")])).toEqual([3, 0, ["plugin:pa:db 3"]]);
+      // 한 세션에 두 이름이 남아도 서버 하나가 실패한 세션 하나다
+      expect(counted({ mcpServers: [renamed] }, [failed(A, "plugin:old-pa:db", "plugin:pa:db")])).toEqual([1, 0, ["plugin:pa:db 1"]]);
+      // 옛 이름을 지금 이름으로 쓰는 다른 플러그인이 켜져 있으면 그 플러그인의 것이다. 놓인 차례와 상관없다
+      for (const mcpServers of [[renamed, inPlugin("old-pa")], [inPlugin("old-pa"), renamed]]) expect(counted({ mcpServers }, [failed(A, "plugin:old-pa:db")])).toEqual([1, 0, ["plugin:old-pa:db 1"]]);
+      // 그 플러그인을 껐으면 옛 이름을 가진 서버의 것이다
+      expect(counted({ mcpServers: [inPlugin("old-pa", "old-pa", { enabled: false }), renamed] }, [failed(A, "plugin:old-pa:db")])).toEqual([1, 0, ["plugin:pa:db 1"]]);
     });
 
     it.each([
@@ -566,14 +579,84 @@ describe("S5 MCP 연결이 안정적이다", () => {
       ["켜 둔 플러그인의 서버 정의", { plugins: [plugin("pa@m", { mcpUnreadable: true })] }, ["plugin:pa:db A", "plugin:pa:db B"]],
       ["꺼 둔 플러그인의 서버 정의", { plugins: [plugin("pa@m", { enabled: false, mcpUnreadable: true })] }, []],
       ["설치 기록에 없는 플러그인", { pluginsWithoutInstall: ["pa@m"] }, ["plugin:pa:db A", "plugin:pa:db B"]],
+      ["구성을 읽지 못한 다른 플러그인", { plugins: [plugin("pb@m", { compositionKnown: false, mcpUnreadable: true })] }, []],
+      ["구성을 읽지 못했고 매니페스트의 이름이 같은 플러그인", { plugins: [plugin("pb@m", { name: "pa", mcpUnreadable: true })] }, ["plugin:pa:db A", "plugin:pa:db B"]],
+      ["구성을 읽지 못했고 마켓 항목의 이름이 같은 플러그인", { plugins: [plugin("pa@m", { name: "pb", entryName: "pa", mcpUnreadable: true })] }, ["plugin:pa:db A", "plugin:pa:db B"]],
+      ["매니페스트도 읽지 못해 이름을 모르는 플러그인", { plugins: [plugin("pb@m", { manifest: "unparsable", mcpUnreadable: true })] }, ["plugin:pa:db A", "plugin:pa:db B"]],
+      ["설치 기록에 없는 다른 플러그인", { pluginsWithoutInstall: ["pa2@m", "xpa@m"] }, []],
       ["사용자 스킬 폴더", { unreadableSkillPlaces: { user: true, projects: [], plugins: [] } }, ["plugin:pa:db A", "plugin:pa:db B"]],
       ["a의 스킬 폴더", { unreadableSkillPlaces: { user: false, projects: [A], plugins: [] } }, ["plugin:pa:db A"]],
       ["플러그인 안의 스킬 폴더", { unreadableSkillPlaces: { user: false, projects: [], plugins: ["pa@m"] } }, []],
       ["a가 묶일 본 저장소", { projects: [project(A, { rootUnread: "/work/a/.git" }), project(B)] }, ["old A", "plugin:pa:db A"]],
-      ["사용자 설정", { settings: mode(null, null, "unreadable") }, ["old A", "old B", "plugin:pa:db A", "plugin:pa:db B"]],
+      // 설정 파일은 서버를 켤 뿐 정의하지 않는다. 정의가 보이지 않는 서버는 지운 것이 확실하다. 플러그인은 설치 기록 없이 설정에만 있을 수 있다
+      ["사용자 설정", { settings: mode(null, null, "unreadable") }, ["plugin:pa:db A", "plugin:pa:db B"]],
+      ["관리 정책", { settings: { ...mode(null), managedParts: [{ path: "/etc/x.json", status: "unparsable" }] } }, ["plugin:pa:db A", "plugin:pa:db B"]],
+      ["a의 프로젝트 설정", { projects: [project(A, { settingsStatus: "unreadable" }), project(B)] }, ["plugin:pa:db A"]],
+      ["a의 로컬 설정", { projects: [project(A, { localSettingsStatus: "unparsable" }), project(B)] }, ["plugin:pa:db A"]],
     ] as [string, Partial<ClaudeSetupFacts>, string[]][])("서버를 찾거나 켜는 곳을 읽지 못했으면 지웠는지 가릴 수 없어 센다. 그 곳이 정하는 서버와 프로젝트에서만이다: %s", (_name, setup, expected) => {
       const found = ["old", "plugin:pa:db"].flatMap((name) => [A, B].filter((root) => counted({ mcpServers: [mcpServer("db")], ...setup }, [failed(root, name)])[0] === 1).map((root) => `${name} ${root === A ? "A" : "B"}`));
       expect(found).toEqual(expected);
+    });
+
+    describe("설정을 읽지 못했으면 꺼진 것으로 보이는 서버는 실은 켜져 있을 수 있어 센다(짝 18차)", () => {
+      const locked = { projects: [project(A, { localSettingsStatus: "unreadable" }), project(B)] };
+      /** 그 이름의 실패를 세는 프로젝트. NOWHERE의 세션은 작업 폴더를 모른다 */
+      const where = (name: string, setup: Partial<ClaudeSetupFacts>) => ([["A", A], ["B", B], ["밖", null]] as const).filter(([, cwd]) => counted({ mcpServers: [mcpServer("db")], ...setup }, [failed(cwd, name)])[0] === 1).map(([label]) => label);
+
+      it("정의가 보이는 서버만이고, 읽지 못한 설정이 듣는 프로젝트에서만이다", () => {
+        const off = (input: Partial<McpFact> = {}) => ({ mcpServers: [mcpServer("db"), mcpServer("old", { enabled: false, enabledPlaces: NOWHERE, ...input })] });
+        expect(where("old", off())).toEqual([]);
+        expect(where("old", { ...off(), ...locked })).toEqual(["A"]);
+        expect(where("old", { ...off(), settings: mode(null, null, "unreadable") })).toEqual(["A", "B", "밖"]);
+        // 다른 프로젝트에 적은 서버는 이 프로젝트의 것이 아니다
+        expect(where("old", { ...off({ scope: "project", projectRoot: B }), ...locked })).toEqual([]);
+        expect(where("old", { ...off({ scope: "project", projectRoot: A }), ...locked })).toEqual(["A"]);
+        // 이름이 같은 플러그인 안의 서버는 이 이름으로 등록되지 않는다
+        expect(where("old", { ...off({ scope: "plugin", pluginId: "pa@m", registeredName: "plugin:pa:old" }), ...locked })).toEqual([]);
+      });
+    });
+
+    describe("이름으로 막은 서버는 다른 파일을 읽지 못해도 켜져 있지 않다(짝 18차)", () => {
+      const GMAIL = "claude.ai Gmail";
+      /** 두 프로젝트와 바깥의 막은 이름이 같다 */
+      const blocked = (input: Partial<McpBlocks>): Partial<ClaudeSetupFacts> => ({ mcpBlocks: [null, A, B].map((projectRoot) => mcpBlocks({ projectRoot, ...input })) });
+      const sessionsOf = (name: string, setup: Partial<ClaudeSetupFacts>): unknown => counted({ mcpServers: [mcpServer("db")], ...setup }, [failed(A, name)])[0];
+      const UNREAD: [string, Partial<ClaudeSetupFacts>][] = [
+        ["a의 .mcp.json", { projects: [project(A, { mcpJsonStatus: "unreadable" }), project(B)] }],
+        ["a가 묶일 본 저장소", { projects: [project(A, { rootUnread: "/work/a/.git" }), project(B)] }],
+        ["~/.claude.json", { claudeJson: "unreadable" }],
+        ["사용자 설정", { settings: mode(null, null, "unreadable"), mcpServers: [mcpServer("db"), mcpServer("old", { enabled: false })] }],
+      ];
+
+      it.each(UNREAD)("막는 목록에 이름을 적은 서버: %s", (_name, setup) => {
+        expect([sessionsOf("old", setup), sessionsOf("old", { ...setup, ...blocked({ denied: ["old"] }) }), sessionsOf("old", { ...setup, ...blocked({ denied: ["other"] }) })]).toEqual([1, 0, 1]);
+      });
+      it("claude.ai 연결을 모두 껐으면 그 연결만 빠진다. 연결은 .mcp.json에서 오지 않는다", () => {
+        const [mcpJson, , claudeJson] = UNREAD.map(([, setup]) => setup) as [Partial<ClaudeSetupFacts>, Partial<ClaudeSetupFacts>, Partial<ClaudeSetupFacts>];
+        expect([sessionsOf(GMAIL, claudeJson), sessionsOf(GMAIL, { ...claudeJson, ...blocked({ connectorsOff: true }) }), sessionsOf("old", { ...claudeJson, ...blocked({ connectorsOff: true }) })]).toEqual([1, 0, 1]);
+        expect([sessionsOf(GMAIL, mcpJson), sessionsOf("old", mcpJson)]).toEqual([0, 1]);
+      });
+      it("허용 목록 밖의 이름은 설정을 모두 읽었을 때만 막힌 것이 확실하다. 다른 설정이 목록을 넓힐 수 있다", () => {
+        const [mcpJson, , claudeJson, settings] = UNREAD.map(([, setup]) => setup) as Partial<ClaudeSetupFacts>[];
+        for (const setup of [mcpJson!, claudeJson!]) expect([sessionsOf("old", { ...setup, ...blocked({ allowedNames: ["db"] }) }), sessionsOf("old", { ...setup, ...blocked({ allowedNames: ["db", "old"] }) })]).toEqual([0, 1]);
+        expect(sessionsOf("old", { ...settings!, ...blocked({ allowedNames: ["db"] }) })).toBe(1);
+        // 플러그인의 서버는 허용 목록에 이름으로 적을 수 없다
+        expect([sessionsOf("plugin:pa:db", { pluginsFile: "unreadable" }), sessionsOf("plugin:pa:db", { pluginsFile: "unreadable", ...blocked({ allowedNames: ["db"] }) })]).toEqual([1, 0]);
+      });
+      it(".mcp.json에서 거절한 이름은 그 파일이나 설정을 읽지 못해도 거기서 오지 않는다. 다른 파일은 그대로 본다", () => {
+        const [mcpJson, , claudeJson] = UNREAD.map(([, setup]) => setup) as Partial<ClaudeSetupFacts>[];
+        const rejected = blocked({ rejected: ["old"] });
+        expect([sessionsOf("old", { ...mcpJson!, ...rejected }), sessionsOf("old", { ...claudeJson!, ...rejected })]).toEqual([0, 1]);
+        const inFile = { mcpServers: [mcpServer("db"), mcpServer("old", { scope: "project", projectRoot: A, enabled: false, enabledPlaces: NOWHERE })], projects: [project(A, { settingsStatus: "unreadable" }), project(B)] };
+        expect([sessionsOf("old", inFile), sessionsOf("old", { ...inFile, ...rejected })]).toEqual([1, 0]);
+      });
+      it("프로젝트마다의 막은 이름은 그 프로젝트에서만 듣고, 셋팅을 읽지 않은 프로젝트에서는 바깥의 것을 본다", () => {
+        const setup = { claudeJson: "unreadable" as const, mcpBlocks: [mcpBlocks(), mcpBlocks({ projectRoot: A, denied: ["old"] })] };
+        const at = (cwd: string | null) => counted({ mcpServers: [mcpServer("db")], ...setup }, [failed(cwd, "old")])[0];
+        expect([at(A), at(B), at(null)]).toEqual([0, 1, 1]);
+        const outside = { ...setup, mcpBlocks: [mcpBlocks({ denied: ["old"] }), mcpBlocks({ projectRoot: A })] };
+        expect([A, B, null].map((cwd) => counted({ mcpServers: [mcpServer("db")], ...outside }, [failed(cwd, "old")])[0])).toEqual([1, 0, 0]);
+      });
     });
   });
 });

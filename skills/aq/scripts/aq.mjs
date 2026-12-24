@@ -845,14 +845,27 @@ function projectSettingsUnread(facts) {
 function enablementUnread(facts) {
   return globalSettingsUnread(facts) || projectSettingsUnread(facts);
 }
-var pluginServersUnread = (facts) => unread(facts.pluginsFile) || facts.plugins.some((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.mcpUnreadable)) || facts.pluginsWithoutInstall.length > 0 || facts.unreadableSkillPlaces.user;
+var pluginServersUnread = (facts, owner = null) => {
+  const mayOwn = (plugin) => owner === null || plugin.name === owner || plugin.entryName === owner || unread(plugin.manifest);
+  return unread(facts.pluginsFile) || facts.plugins.some((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.mcpUnreadable) && mayOwn(plugin)) || facts.pluginsWithoutInstall.some((id) => owner === null || id.startsWith(`${owner}@`)) || facts.unreadableSkillPlaces.user;
+};
 function mcpPlacesUnread(facts) {
   return unread(facts.claudeJson) || pluginServersUnread(facts) || facts.projects.some((project) => unread(project.mcpJsonStatus)) || facts.unreadableSkillPlaces.projects.length > 0;
 }
+var CONNECTOR = "claude.ai ";
 function serverUnread(facts, name, project) {
-  if (enablementUnread(facts) || project !== null && project.rootUnread !== null) return true;
-  if (name.startsWith("plugin:")) return pluginServersUnread(facts) || project !== null && facts.unreadableSkillPlaces.projects.includes(project.normRoot);
-  return unread(facts.claudeJson) || project !== null && unread(project.mcpJsonStatus);
+  const root = project?.normRoot ?? null;
+  const blocksIn = (at2) => facts.mcpBlocks.find(({ projectRoot: projectRoot2 }) => projectRoot2 === at2);
+  const { denied, rejected, connectorsOff, allowedNames } = blocksIn(root) ?? blocksIn(null);
+  const connector = name.startsWith(CONNECTOR);
+  if (denied.includes(name) || connector && connectorsOff) return false;
+  const settingsUnread = globalSettingsUnread(facts) || project !== null && (unread(project.settingsStatus) || unread(project.localSettingsStatus));
+  if (!settingsUnread && allowedNames !== null && !allowedNames.includes(name)) return false;
+  if (project !== null && project.rootUnread !== null) return true;
+  if (name.startsWith("plugin:")) return settingsUnread || pluginServersUnread(facts, name.split(":")[1]) || root !== null && facts.unreadableSkillPlaces.projects.includes(root);
+  const inMcpJson = !connector && !rejected.includes(name);
+  const defined = facts.mcpServers.some((server) => server.name === name && server.scope !== "plugin" && (server.projectRoot === null || server.projectRoot === root) && (server.scope !== "project" || inMcpJson));
+  return settingsUnread && defined || unread(facts.claudeJson) || inMcpJson && project !== null && unread(project.mcpJsonStatus);
 }
 
 // src/core/installs/same.ts
@@ -1234,7 +1247,8 @@ function s3(problems) {
   for (const problem of problems) counts[PROBLEM_COUNTERS[problem.kind]]++;
   return scored(problems.length, { danglingLinks: counts.danglingLinks, noFrontmatter: counts.noFrontmatter, problems: problems.length, unparsable: counts.unparsable });
 }
-var registeredNames = (server) => server.recordNames.includes(server.name) ? [server.name] : server.recordNames.filter((name) => name.includes(":"));
+var registeredName = (server) => server.registeredName ?? server.name;
+var pastNames = (server) => server.registeredName === void 0 ? [server.name] : server.recordNames.filter((name) => name.includes(":"));
 function failedConnections(tool, lookup) {
   const { setup } = tool;
   const servers = /* @__PURE__ */ new Map();
@@ -1242,9 +1256,13 @@ function failedConnections(tool, lookup) {
   for (const session of tool.totals.mainSessions) {
     if (!session.mcpConnectionFailure) continue;
     const project = lookup(session.cwd);
-    const connects = (name) => setup.mcpServers.some((server) => registeredNames(server).includes(name) && isOnIn(server.connectPlaces ?? server.enabledPlaces, project?.normRoot ?? null));
-    const counted = session.mcpFailedServers.filter((name) => connects(name) || tool.tool === "claude-code" && serverUnread(tool.setup, name, project));
-    if (counted.length === 0 && session.mcpFailedServers.length > 0) {
+    const connected = setup.mcpServers.filter((server) => isOnIn(server.connectPlaces ?? server.enabledPlaces, project?.normRoot ?? null));
+    const currentName = (name) => {
+      const server = connected.find((one) => registeredName(one) === name) ?? connected.find((one) => pastNames(one).includes(name));
+      return server === void 0 ? null : registeredName(server);
+    };
+    const counted = new Set(session.mcpFailedServers.flatMap((name) => currentName(name) ?? (tool.tool === "claude-code" && serverUnread(tool.setup, name, project) ? name : [])));
+    if (counted.size === 0 && session.mcpFailedServers.length > 0) {
       leftOut++;
       continue;
     }
@@ -14923,6 +14941,16 @@ function mcpToolsDenied(layers, form) {
   return layers.some((layer) => layer.deny.some((rule2) => rule2 === `mcp__${form}` || rule2 === `mcp__${callForm(form)}` || wildcard(rule2).test(anyTool)));
 }
 var rejectedServers = ({ layers, project }) => [.../* @__PURE__ */ new Set([...layers.flatMap((layer) => layer.disabledMcpjsonServers), ...project?.disabledMcpjsonServers ?? []])].sort();
+function mcpBlocks(context) {
+  const denied = [...context.layers.flatMap((layer) => layer.deniedMcpServers.flatMap(({ serverName }) => serverName ?? [])), ...context.project?.disabledMcpServers ?? []];
+  const byName2 = context.allowed !== null && context.allowed.every((matcher) => matcher.serverUrl === void 0 && matcher.serverCommand === void 0);
+  return {
+    denied: [...new Set(denied)].sort(),
+    rejected: rejectedServers(context),
+    connectorsOff: context.layers.some((layer) => layer.disableClaudeAiConnectors),
+    allowedNames: byName2 ? [...new Set(context.allowed.flatMap(({ serverName }) => serverName !== void 0 && ALLOWED_NAME.test(serverName) ? [serverName] : []))].sort() : null
+  };
+}
 function projectServerChoice(context, name) {
   if (rejectedServers(context).includes(name)) return "rejected";
   let approveAll = null;
@@ -15653,6 +15681,7 @@ async function scanClaudeSetup(input) {
     onElsewhere,
     skills: skills.map((skill) => ({ ...skill, installKey: skillInstallKey(skill) })),
     mcpServers: mcpServers.map((server) => ({ ...server, installKey: mcpInstallKey(server) })),
+    mcpBlocks: everyContext.map((context) => ({ projectRoot: context.projectRoot, ...mcpBlocks(context.mcp) })),
     projects,
     problems: uniqueProblems,
     secrets: [...sortSecrets(secrets), ...await defaultCopySecrets(input)],

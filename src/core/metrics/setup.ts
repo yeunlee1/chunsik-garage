@@ -302,8 +302,10 @@ function s3(problems: readonly CountedProblem[]): Measurement {
   return scored(problems.length, { danglingLinks: counts.danglingLinks, noFrontmatter: counts.noFrontmatter, problems: problems.length, unparsable: counts.unparsable });
 }
 
-/** 도구가 서버를 등록한 이름. 연결 실패의 기록에 이 이름이 남는다. 플러그인 서버는 plugin:<플러그인>:<서버>이고, 플러그인의 두 이름(마켓 항목, 매니페스트)마다 하나다 */
-const registeredNames = (server: McpFact): string[] => (server.recordNames.includes(server.name) ? [server.name] : server.recordNames.filter((name) => name.includes(":")));
+/** 도구가 지금 서버를 등록하는 이름. 연결 실패의 기록에 이 이름이 남는다 */
+const registeredName = (server: McpFact): string => server.registeredName ?? server.name;
+/** 지난 기록에 남았을 수 있는 등록 이름. 플러그인 서버는 플러그인의 두 이름(마켓 항목, 매니페스트)마다 하나다 */
+const pastNames = (server: McpFact): string[] => (server.registeredName === undefined ? [server.name] : server.recordNames.filter((name) => name.includes(":")));
 
 /** 점수 구간의 주 세션에 남은 MCP 연결 실패(failedConnections) */
 export interface FailedConnections {
@@ -317,7 +319,8 @@ export interface FailedConnections {
 
 /**
  * 지난 연결 실패 가운데 지금 켜 둔 서버의 것만 센다. 실패하던 서버를 지우거나 끄면 더 고칠 것이 없는데, 지난 기록이 점수 구간을 지날 때까지 값을 깎고 그 서버를 고치라고 하게 되기 때문이다(짝 17차).
- * 어느 서버인지 남지 않은 실패와, 서버를 찾거나 켜는 곳을 읽지 못해 지웠는지 가릴 수 없는 실패는 센다. lookup은 세션의 작업 폴더를 프로젝트에 잇는다
+ * 어느 서버인지 남지 않은 실패와, 서버를 찾거나 켜는 곳을 읽지 못해 지웠는지 가릴 수 없는 실패는 센다. 플러그인의 이름이 바뀐 서버의 실패는 지금 등록하는 이름으로 모은다. 옛 이름으로는 찾을 수도 막을 수도 없다(짝 18차).
+ * lookup은 세션의 작업 폴더를 프로젝트에 잇는다
  */
 export function failedConnections(tool: ToolSetup, lookup: ProjectLookup): FailedConnections {
   const { setup } = tool;
@@ -326,9 +329,14 @@ export function failedConnections(tool: ToolSetup, lookup: ProjectLookup): Faile
   for (const session of tool.totals.mainSessions) {
     if (!session.mcpConnectionFailure) continue;
     const project = lookup(session.cwd);
-    const connects = (name: string): boolean => setup.mcpServers.some((server) => registeredNames(server).includes(name) && isOnIn(server.connectPlaces ?? server.enabledPlaces, project?.normRoot ?? null));
-    const counted = session.mcpFailedServers.filter((name) => connects(name) || (tool.tool === "claude-code" && serverUnread(tool.setup, name, project)));
-    if (counted.length === 0 && session.mcpFailedServers.length > 0) {
+    const connected = setup.mcpServers.filter((server) => isOnIn(server.connectPlaces ?? server.enabledPlaces, project?.normRoot ?? null));
+    /** 지금 켜 둔 서버의 이름. 지금 이름이 맞는 서버를 먼저 찾는다 */
+    const currentName = (name: string): string | null => {
+      const server = connected.find((one) => registeredName(one) === name) ?? connected.find((one) => pastNames(one).includes(name));
+      return server === undefined ? null : registeredName(server);
+    };
+    const counted = new Set(session.mcpFailedServers.flatMap((name) => currentName(name) ?? (tool.tool === "claude-code" && serverUnread(tool.setup, name, project) ? name : [])));
+    if (counted.size === 0 && session.mcpFailedServers.length > 0) {
       leftOut++;
       continue;
     }

@@ -29,8 +29,11 @@ export const CODEX_SHELL_TOOLS: readonly string[] = ["shell"];
 const NON_TOOL_ITEMS: ReadonlySet<string> = new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
 /** 호출 층(response_item)의 도구 호출 종류 */
 const CALL_TYPES: ReadonlySet<string> = new Set(["function_call", "custom_tool_call", "web_search_call"]);
-/** 명령 글의 SKILL.md. 뒤는 글의 끝이거나 빈칸·따옴표(역빗금으로 가린 것도)·명령 구분 글자여야 한다. SKILL.md.bak 같은 다른 파일은 아니다(짝 5차) */
-const SKILL_MD = /SKILL\.md(?=[\s"'`;|&)<>,\]}]|\\["'`]|$)/gi;
+/**
+ * 명령 글의 SKILL.md. 뒤는 글의 끝이거나 빈칸·따옴표(역빗금으로 가린 것도)·명령 구분 글자여야 한다. 이름이 더 이어진 것(SKILL.md.bak)은 스킬 파일이 아니다(짝 5차).
+ * 다만 이름이 같은 옛 머리말이 든 사본일 수 있어, 이어진 글을 따로 받아 함께 적힌 파일로만 센다(짝 15차)
+ */
+const SKILL_MD = /SKILL\.md([\w.~-]{0,40})(?=[\s"'`;|&)<>,\]}]|\\["'`]|$)/gi;
 /** 따옴표 글자. 셸마다 겹치거나(team''s) 가려서(team'\''s, team`'s) 적는 법이 달라, 명령의 경로와 깐 스킬의 자리(core/stage.ts의 codexSkillPlace)에서 모두 떼고 견준다(짝 13차) */
 const QUOTES = /["'`]/g;
 /** 따옴표로 감싸지 않은 경로는 이 글자 바로 뒤에서 시작한다 */
@@ -47,10 +50,11 @@ const EARLIER_COMMANDS = /^.*[;&|]/s;
 const COMMENT_START = /(?:^|[\s;|&()])#/;
 /**
  * 파일 글을 읽는 명령과 함수. 경로보다 앞의 같은 마디에 있으면 그 파일을 연 것이다. Codex가 스킬을 쓸 때 SKILL.md를 여는 흔한 꼴(cat, sed -n, head, Get-Content, type)과
- * 코드 실행 도구의 함수(readFile), PowerShell에서 부르는 닷넷 읽기([IO.File]::ReadAllText, 짝 14차), 파이썬·루비의 open()과 read()를 담았다
+ * 코드 실행 도구의 함수(readFile), PowerShell에서 부르는 닷넷 읽기([IO.File]::ReadAllText, 짝 14차), 파이썬·루비의 open()과 read()를 담았다.
+ * 앞뒤에 빈칸이 없어도 된다. 중괄호 바로 뒤의 명령(if(…){Get-Content …}), 화살표 함수·배열·쉼표·물음표 뒤의 함수, 꺾쇠로 넣은 파일(cat<경로)이 그렇다(짝 15차)
  */
 const READ_VERB =
-  /(?:^|[\s"'(`=.:])(?:(?:cat|tac|type|gc|get-content|sed|head|tail|less|more|nl|bat|batcat|awk|gawk|cut|iconv|perl|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile|readalltext|readalllines|readlines|readallbytes|opentext|openread|streamreader|file_get_contents)(?=[\s"'`()\]]|$)|(?:open|read)\()/i;
+  /(?:^|[\s"'(`=.:{}[,>+?])(?:(?:cat|tac|type|gc|get-content|sed|head|tail|less|more|nl|bat|batcat|awk|gawk|cut|iconv|perl|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile|readalltext|readalllines|readlines|readallbytes|opentext|openread|streamreader|file_get_contents)(?=[\s"'`()\]<]|$)|(?:open|read)\()/i;
 /**
  * 파일 글을 읽지 않는 것이 분명한 명령과 함수. 경로를 찍거나, 있는지·언제 것인지만 보거나, 견주거나, 옮기거나 쓰는 것이다(짝 5차). 읽는 이름과 함께 있으면 읽은 것이다(Write-Output (Get-Content …)).
  * 변수에 담는 것($f = Get-Item …)은 뒤에서 읽을 수 있어 뺀다
@@ -94,7 +98,7 @@ export function commandTextOf(raw: string): string {
 export interface SkillFileRef {
   /** 스킬 폴더의 이름(견주는 꼴). SKILL.md만 적었으면 비어 있다 */
   folder: string;
-  /** 깐 스킬의 자리와 맞춰 볼 자리들. 위쪽에 skills 폴더가 없으면 비어 있다 */
+  /** 깐 스킬의 자리와 맞춰 볼 자리들. 위쪽에 skills 폴더가 없거나 SKILL.md의 사본(SKILL.md.bak)이면 비어 있다 */
   places: string[];
   /** 읽는 명령에 적혔으면 true, 읽지 않는 것이 분명한 명령에만 적혔으면 false다. 둘 다 아니면 null이다(변수나 목록에 담아 뒤에서 읽기, 직접 만든 함수) */
   read: boolean | null;
@@ -144,10 +148,11 @@ export function skillFiles(text: string): SkillFileRef[] {
     return COMMENT_START.test(line) ? null : line.replace(EARLIER_COMMANDS, "");
   };
   const files = new Map<string, SkillFileRef>();
-  for (const { index: at, 0: file } of command.matchAll(SKILL_MD)) {
+  for (const { index: at, 0: file, 1: tail } of command.matchAll(SKILL_MD)) {
     const found = fileBefore(command.slice(Math.max(0, at - PATH_WINDOW), at));
     if (found === null) continue;
-    const { id, folder, places } = found;
+    const { folder } = found;
+    const [id, places] = tail === "" ? [found.id, found.places] : [`${found.id}\n${tail}`, []];
     const known = files.get(id);
     // 읽은 것이 분명한 파일과 견줄 자리가 없는 파일은 다시 볼 것이 없다
     if (known !== undefined && (known.read === true || places.length === 0)) continue;

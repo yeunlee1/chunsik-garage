@@ -7656,7 +7656,7 @@ var EXEC_TOOLS = /* @__PURE__ */ new Map([
 var CODEX_SHELL_TOOLS = ["shell"];
 var NON_TOOL_ITEMS = /* @__PURE__ */ new Set(["UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan", "HookPrompt", "SubAgentActivity", "EnteredReviewMode", "ExitedReviewMode"]);
 var CALL_TYPES = /* @__PURE__ */ new Set(["function_call", "custom_tool_call", "web_search_call"]);
-var SKILL_MD = /SKILL\.md(?=[\s"'`;|&)<>,\]}]|\\["'`]|$)/gi;
+var SKILL_MD = /SKILL\.md([\w.~-]{0,40})(?=[\s"'`;|&)<>,\]}]|\\["'`]|$)/gi;
 var QUOTES = /["'`]/g;
 var BEFORE_PATH = /^.*[\s(=,;|&<>]/s;
 var HIDDEN = /((?<!\\)\\+|`)([^\p{L}\p{N}._\\/-])/gu;
@@ -7664,7 +7664,7 @@ var PATH_WINDOW = 4096;
 var LINE_CONTINUED = /(?:\\|(?<=\s)`)\r?\n/g;
 var EARLIER_COMMANDS = /^.*[;&|]/s;
 var COMMENT_START = /(?:^|[\s;|&()])#/;
-var READ_VERB = /(?:^|[\s"'(`=.:])(?:(?:cat|tac|type|gc|get-content|sed|head|tail|less|more|nl|bat|batcat|awk|gawk|cut|iconv|perl|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile|readalltext|readalllines|readlines|readallbytes|opentext|openread|streamreader|file_get_contents)(?=[\s"'`()\]]|$)|(?:open|read)\()/i;
+var READ_VERB = /(?:^|[\s"'(`=.:{}[,>+?])(?:(?:cat|tac|type|gc|get-content|sed|head|tail|less|more|nl|bat|batcat|awk|gawk|cut|iconv|perl|rg|grep|egrep|select-string|sls|findstr|readfile|readfilesync|readtextfile|readalltext|readalllines|readlines|readallbytes|opentext|openread|streamreader|file_get_contents)(?=[\s"'`()\]<]|$)|(?:open|read)\()/i;
 var NOT_READING = /(?<![\w./\\$-]|=\s*(?:[$@]?\(\s*)?)(?:echo|printf|write-(?:output|host)|ls|dir|gci|(?:get|copy|move|remove|new)-item|get-(?:childitem|filehash)|stat|wc|(?:md5|sha\d*)sum|test|test-path|cp|copy|mv|move|rm|del|ln|mkdir|touch|chmod|tee|tee-object|(?:set|add)-content|out-file|diff|cmp|git)(?=["'`(\s]|$)(?!\s*=)|\[\s+(?:!\s*)?-\w\s|(?<!\w)(?:exists|isfile|stat|copy\w*|write\w*)(?:sync)?\(/i;
 var WRITES_TO = /(?<![=-])>\s*[^\s"'`>]*$/;
 function unescapeCode(text) {
@@ -7710,10 +7710,12 @@ function skillFiles(text) {
     return COMMENT_START.test(line) ? null : line.replace(EARLIER_COMMANDS, "");
   };
   const files = /* @__PURE__ */ new Map();
-  for (const { index: at2, 0: file } of command2.matchAll(SKILL_MD)) {
+  for (const { index: at2, 0: file, 1: tail } of command2.matchAll(SKILL_MD)) {
     const found = fileBefore(command2.slice(Math.max(0, at2 - PATH_WINDOW), at2));
     if (found === null) continue;
-    const { id, folder, places } = found;
+    const { folder } = found;
+    const [id, places] = tail === "" ? [found.id, found.places] : [`${found.id}
+${tail}`, []];
     const known6 = files.get(id);
     if (known6 !== void 0 && (known6.read === true || places.length === 0)) continue;
     const quote = /^\\?["'`]/.exec(command2.slice(at2 + file.length, at2 + file.length + 2))?.[0];

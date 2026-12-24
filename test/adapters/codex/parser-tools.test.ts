@@ -174,6 +174,8 @@ describe("스킬 파일 읽기(규칙 2.0.0)", () => {
     expect(skillHeaderMarks(`${wide}\n---\nname: a\ndescription: b\n  ${wide}\n---\n${wide}`)).toEqual(["a"]);
     expect(skillFilePlaces(`echo ${"\\".repeat(400_000)}; cat /home/u/.codex/skills/a/SKILL.md`)).toEqual([".codex/skills/a"]);
     for (const cmd of [`x ${" ".repeat(400_000)}echo`, `x = (${" ".repeat(400_000)}echo`, `x [${" ".repeat(400_000)}`]) expect(skillFiles(`${cmd} /home/u/.codex/skills/a/SKILL.md`)).toHaveLength(1);
+    // 이름이 아주 길게 이어져도 같다. 상한보다 길게 이어진 것은 사본의 이름으로 보지 않는다
+    for (const text of ["SKILL.md".repeat(50_000), `SKILL.md.${"a".repeat(400_000)}`]) expect(skillFiles(`cat ${text}; cat /home/u/.codex/skills/a/SKILL.md`)).toHaveLength(1);
     // 한 줄에 스킬 파일 이름이 아주 많아도 같다(짝 14차)
     expect(skillFiles(`${"SKILL.md ".repeat(50_000)}; cat /home/u/.codex/skills/a/SKILL.md`)).toEqual([{ folder: "", places: [], read: null }, { folder: "a", places: [".codex/skills/a"], read: true }]);
   });
@@ -283,6 +285,13 @@ describe("스킬 파일 읽기(규칙 2.0.0)", () => {
       expect(texts(cmd, ofKit), cmd).not.toContain(both[0]);
     }
     expect(texts(`ls ${kit}/SKILL.md; cat ${mine}/SKILL.md`, ofMine)).toEqual([`.codex/skills/helper|${whole("깐 것")}`]);
+    // 스킬 파일의 옛 사본(SKILL.md.bak)은 이름이 같은 머리말을 낸다. 사본을 읽고 깐 것은 찾기만 했으면 읽은 것이 아니고, 둘 다 읽었으면 이름으로 맞는다(짝 15차)
+    for (const tail of [".bak", ".old", "~", "-2026", ".bak.1"]) {
+      const old = `${mine}/SKILL.md${tail}`;
+      for (const cmd of [`if (Test-Path ${old}) { Get-Content ${old} } else { Get-Content ${mine}/SKILL.md }`, `cat '${old}'; Select-String -Quiet 없는말 '${mine}/SKILL.md'`]) expect(texts(cmd, ofKit), cmd).toEqual([unclear[0]]);
+      expect(texts(`cat ${old} ${mine}/SKILL.md`, ofKit, ofMine)).toEqual([both[0]]);
+      expect(texts(`cat ${old}`, ofMine)).toEqual([]);
+    }
     // 다른 이름의 끝이 SKILL.md인 파일은 스킬 파일이 아니다
     expect(texts(`cat /tmp/xSKILL.md ${mine}/SKILL.md`, ofMine)).toEqual([both[0]]);
     // 여러 폴더를 한꺼번에 가리켜 머리말의 수가 우연히 맞아도 분명하지 않다
@@ -331,6 +340,15 @@ describe("스킬 파일 읽기(규칙 2.0.0)", () => {
       `ruby -e 'puts File.read("${unix}")'`,
       `php -r 'echo file_get_contents("${unix}");'`,
       `iconv -f cp949 -t utf-8 ${unix}`,
+      // 읽는 이름 앞뒤에 빈칸이 없어도 같다. 중괄호 바로 뒤의 명령, 화살표 함수와 배열과 쉼표와 물음표 뒤의 함수, 꺾쇠로 넣은 파일(짝 15차)
+      `if(Test-Path '${windows}'){Get-Content -Raw -LiteralPath '${windows}'}`,
+      `if($a){'없음'}gc '${windows}'`,
+      `node -e "const f=()=>readFileSync('${unix}','utf8');console.log(f())"`,
+      `node -e "console.log([readFileSync('${unix}','utf8')].join())"`,
+      `node -e "console.log('',readFileSync('${unix}','utf8'))"`,
+      `node -e "console.log(''+readFileSync('${unix}','utf8'))"`,
+      `node -e "console.log(existsSync('${unix}')?readFileSync('${unix}','utf8'):'')"`,
+      `cat<${unix}`,
       // 읽는 이름이 함께 있으면 찍거나 있는지 보는 명령이 앞에 있어도 읽은 것이다. 한 번이라도 읽었으면 읽은 것이다
       `Write-Output (Get-Content -Raw ${unix})`,
       `ls ${unix}; test -f ${unix} && cat ${unix}; ls ${unix}`,

@@ -14626,6 +14626,18 @@ async function markdownFilesUnder(dir) {
   await walk(dir, []);
   return { paths: paths.sort(), unreadableDirs: unreadableDirs.sort() };
 }
+var PATHS_KEY = /^(["']?)paths\1\s*:(?=\s|$)/;
+var EMPTY_PATHS = /* @__PURE__ */ new Set(["", "~", "null", '""', "''", "[]", "-"]);
+function scopedByPaths(text) {
+  const lines2 = text.split("\n").map((line) => line.trimEnd());
+  const end = lines2.findIndex((line, index) => index > 0 && line === "---");
+  const at2 = lines2.findIndex((line) => PATHS_KEY.test(line));
+  if (lines2[0].trim() !== "---" || at2 === -1 || at2 > end) return false;
+  const rest = lines2.slice(at2 + 1, end);
+  const next = rest.findIndex((line) => /^[^\s#-]/.test(line));
+  const value = [lines2[at2].replace(PATHS_KEY, ""), ...next === -1 ? rest : rest.slice(0, next)].map((line) => line.replace(/(?:^|\s)#.*$/, "")).join(" ");
+  return !EMPTY_PATHS.has(value.replace(/\s/g, ""));
+}
 var escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function countMentions(text, targets) {
   const unified = text.replace(/\\/g, "/").toLowerCase();
@@ -14769,6 +14781,7 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
       whole = false;
       continue;
     }
+    if (imports?.outerRules?.has(path) && scopedByPaths(read.text)) continue;
     const info = await entryInfo(path);
     if (info.realPath !== null && readReal.has(info.realPath)) continue;
     if (info.realPath !== null) readReal.add(info.realPath);
@@ -14800,21 +14813,28 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
   return { set, mentions, cut };
 }
 var inReadingOrder = (main2, rules) => ({ paths: [...main2, ...[...rules.paths, ...rules.unreadableDirs].sort()], unreadableDirs: rules.unreadableDirs });
-async function ruleFilesUnder(dir, excludes, within) {
+async function ruleFilesUnder(dir, excludes, project) {
   const found = await markdownFilesUnder(dir);
-  const inside2 = within === null ? null : await insideOf(within);
+  const inside2 = project === null ? null : await insideOf(project.root);
   let cut = false;
+  const outer = /* @__PURE__ */ new Set();
   const kept = async (paths, excluding) => {
     const out = [];
     for (const path of paths) {
       const real = await realpath7(path).catch(() => null);
       if (excluding && (excludedBy(excludes, path) || real !== null && normalizePath(real) !== normalizePath(path) && excludedBy(excludes, real))) continue;
-      if (inside2 === null || real === null || inside2(normalizePath(real))) out.push(path);
-      else cut = true;
+      if (inside2 !== null && real !== null && !inside2(normalizePath(real))) {
+        if (!project.outside) {
+          cut = true;
+          continue;
+        }
+        outer.add(path);
+      }
+      out.push(path);
     }
     return out;
   };
-  return { paths: await kept(found.paths, true), unreadableDirs: await kept(found.unreadableDirs, false), cut };
+  return { paths: await kept(found.paths, true), unreadableDirs: await kept(found.unreadableDirs, false), cut, outer };
 }
 async function globalInstructionPaths(claudeHome2, excludes = []) {
   return inReadingOrder([join28(claudeHome2, "CLAUDE.md")].filter((path) => !excludedBy(excludes, path)), await ruleFilesUnder(join28(claudeHome2, "rules"), excludes, null));
@@ -14823,8 +14843,8 @@ async function projectInstructionPaths(root, excludes = [], outside2 = false) {
   const kept = (...paths) => paths.filter((path) => !excludedBy(excludes, path));
   const present2 = [];
   for (const path of kept(join28(root, "CLAUDE.md"), join28(root, ".claude", "CLAUDE.md"), join28(root, "CLAUDE.local.md"))) if ((await entryInfo(path)).isFile) present2.push(path);
-  const rules = await ruleFilesUnder(join28(root, ".claude", "rules"), excludes, outside2 ? null : root);
-  return { ...inReadingOrder(present2.length > 0 ? present2 : kept(join28(root, "AGENTS.md"), join28(root, ".claude", "AGENTS.md")), rules), cut: rules.cut };
+  const rules = await ruleFilesUnder(join28(root, ".claude", "rules"), excludes, { root, outside: outside2 });
+  return { ...inReadingOrder(present2.length > 0 ? present2 : kept(join28(root, "AGENTS.md"), join28(root, ".claude", "AGENTS.md")), rules), cut: rules.cut, outer: rules.outer };
 }
 async function readGlobalInstructions(claudeHome2, mentionTargets, options = null) {
   const found = await globalInstructionPaths(claudeHome2, options?.excludes);
@@ -14833,7 +14853,7 @@ async function readGlobalInstructions(claudeHome2, mentionTargets, options = nul
 async function readProjectInstructions(root, global, options = null) {
   const approved = options?.outside === true;
   const found = await projectInstructionPaths(root, options?.excludes, approved);
-  const { set, cut } = await readInstructionSet(found.paths, [], realPaths(global), options === null ? null : { ...options, within: approved ? null : root }, found.unreadableDirs);
+  const { set, cut } = await readInstructionSet(found.paths, [], realPaths(global), options === null ? null : { ...options, within: approved ? null : root, outerRules: found.outer }, found.unreadableDirs);
   if (options?.outside === null && (cut || found.cut)) set.loading = "more";
   return set;
 }

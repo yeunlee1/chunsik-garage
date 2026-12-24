@@ -68,6 +68,8 @@ export interface ImportOptions {
   within: string | null;
   /** 싣지 않을 지침의 무늬(Claude Code의 claudeMdExcludes). 맞는 파일은 읽지 않고 그 파일이 가져오는 것도 따르지 않는다(짝 17차) */
   excludes?: readonly string[];
+  /** 실제 경로가 프로젝트 밖인 규칙 파일. 머리말의 paths로 맞는 파일을 정해 둔 것은 싣지 않는다 */
+  outerRules?: ReadonlySet<string>;
   /**
    * 가져오기 규칙. 주지 않으면 Claude Code의 것(`@~/`를 홈으로 풀고 네 단계까지)이다. gemini는 `~`를 풀지 않고 가져오는 파일의 폴더 기준으로 풀며
    * 다섯 단계까지 따른다(공개 소스 Gemini CLI v0.68.0의 utils/memoryImportProcessor.ts, 설계 「0.4.0에서 정한 것」)
@@ -120,6 +122,14 @@ export interface FoundFiles {
   unreadableDirs: string[];
 }
 
+/** 프로젝트의 지침 파일 */
+export interface ProjectFiles extends FoundFiles {
+  /** 실제 경로가 프로젝트 밖이라 넣지 않은 규칙이 있다 */
+  cut: boolean;
+  /** 넣은 규칙 가운데 실제 경로가 프로젝트 밖인 것 */
+  outer: ReadonlySet<string>;
+}
+
 /** 같은 실제 폴더를 여러 연결로 만나도 이만큼만 연다. 서로 가리키는 연결이 여럿이면 길의 가짓수가 폴더 수보다 훨씬 빨리 는다 */
 const SAME_FOLDER_VISITS = 8;
 
@@ -168,6 +178,21 @@ export async function markdownFilesUnder(dir: string): Promise<FoundFiles> {
   };
   await walk(dir, []);
   return { paths: paths.sort(), unreadableDirs: unreadableDirs.sort() };
+}
+
+const PATHS_KEY = /^(["']?)paths\1\s*:(?=\s|$)/;
+const EMPTY_PATHS: ReadonlySet<string> = new Set(["", "~", "null", '""', "''", "[]", "-"]);
+
+/** 규칙 파일의 머리말이 paths로 맞는 파일을 정해 두었는지. 값이 비었으면 정하지 않은 것이다(Claude Code 2.1.356에서 확인, 짝 19차) */
+function scopedByPaths(text: string): boolean {
+  const lines = text.split("\n").map((line) => line.trimEnd());
+  const end = lines.findIndex((line, index) => index > 0 && line === "---");
+  const at = lines.findIndex((line) => PATHS_KEY.test(line));
+  if (lines[0]!.trim() !== "---" || at === -1 || at > end) return false;
+  const rest = lines.slice(at + 1, end);
+  const next = rest.findIndex((line) => /^[^\s#-]/.test(line));
+  const value = [lines[at]!.replace(PATHS_KEY, ""), ...(next === -1 ? rest : rest.slice(0, next))].map((line) => line.replace(/(?:^|\s)#.*$/, "")).join(" ");
+  return !EMPTY_PATHS.has(value.replace(/\s/g, ""));
 }
 
 export interface MentionTarget {
@@ -374,6 +399,8 @@ export async function readInstructionSet(
       whole = false;
       continue;
     }
+    // 프로젝트 밖의 규칙은 승인해도 paths가 없는 것만 실린다(공식 문서 memory 「Share rules across projects with symlinks」, 짝 19차)
+    if (imports?.outerRules?.has(path) && scopedByPaths(read.text)) continue;
     const info = await entryInfo(path);
     if (info.realPath !== null && readReal.has(info.realPath)) continue;
     if (info.realPath !== null) readReal.add(info.realPath);
@@ -411,24 +438,32 @@ const inReadingOrder = (main: readonly string[], rules: FoundFiles): FoundFiles 
 
 /**
  * 규칙 폴더에서 싣는 파일. 연결을 거쳐 찾은 규칙 파일은 그 대상의 경로가 무늬에 맞아도 싣지 않는다(대소문자만 다르게 적힌 것은 연결이 아니다).
- * within이 있으면 실제 경로가 그 폴더 안인 것만이고, 밖이라 뺀 것이 있으면 cut이 참이다. 도구는 프로젝트 밖의 규칙 파일을 바깥 가져오기처럼 승인받은 뒤에만 싣는다(Claude Code 2.1.356에서 확인, 짝 18차)
+ * 프로젝트의 규칙이면 실제 경로가 그 뿌리(root) 밖인 것을 가른다. 도구는 그런 파일을 바깥 가져오기처럼 승인받은 뒤에만 싣는다(Claude Code 2.1.356에서 확인, 짝 18차).
+ * 승인했으면(outside) outer에 함께 내고, 아니면 빼고 cut으로 알린다
  */
-async function ruleFilesUnder(dir: string, excludes: readonly string[], within: string | null): Promise<FoundFiles & { cut: boolean }> {
+async function ruleFilesUnder(dir: string, excludes: readonly string[], project: { root: string; outside: boolean } | null): Promise<ProjectFiles> {
   const found = await markdownFilesUnder(dir);
-  const inside = within === null ? null : await insideOf(within);
+  const inside = project === null ? null : await insideOf(project.root);
   let cut = false;
+  const outer = new Set<string>();
   const kept = async (paths: readonly string[], excluding: boolean): Promise<string[]> => {
     const out: string[] = [];
     for (const path of paths) {
       // 실제 경로를 풀지 못하면 밖이라고 할 수 없다. 찾은 경로로 두면 읽을 때 읽지 못한 것으로 남는다
       const real = await realpath(path).catch(() => null);
       if (excluding && (excludedBy(excludes, path) || (real !== null && normalizePath(real) !== normalizePath(path) && excludedBy(excludes, real)))) continue;
-      if (inside === null || real === null || inside(normalizePath(real))) out.push(path);
-      else cut = true;
+      if (inside !== null && real !== null && !inside(normalizePath(real))) {
+        if (!project!.outside) {
+          cut = true;
+          continue;
+        }
+        outer.add(path);
+      }
+      out.push(path);
     }
     return out;
   };
-  return { paths: await kept(found.paths, true), unreadableDirs: await kept(found.unreadableDirs, false), cut };
+  return { paths: await kept(found.paths, true), unreadableDirs: await kept(found.unreadableDirs, false), cut, outer };
 }
 
 /** Claude Code의 전역 지침 파일: <홈>/CLAUDE.md와 <홈>/rules 아래의 .md(설계 10 「지침 파일의 범위」). excludes는 싣지 않을 지침의 무늬다 */
@@ -441,12 +476,12 @@ export async function globalInstructionPaths(claudeHome: string, excludes: reado
  * 앞의 셋이 하나도 없으면 Claude Code가 대신 읽는 AGENTS.md와 .claude/AGENTS.md를 넣는다(기본 설정, 설계 10 「지침 파일의 범위」). excludes의 무늬에 맞는 것은 없는 것으로 친다(짝 17차).
  * outside가 거짓이면 실제 경로가 프로젝트 밖인 규칙 파일은 넣지 않고 cut으로 알린다
  */
-export async function projectInstructionPaths(root: string, excludes: readonly string[] = [], outside = false): Promise<FoundFiles & { cut: boolean }> {
+export async function projectInstructionPaths(root: string, excludes: readonly string[] = [], outside = false): Promise<ProjectFiles> {
   const kept = (...paths: string[]): string[] => paths.filter((path) => !excludedBy(excludes, path));
   const present: string[] = [];
   for (const path of kept(join(root, "CLAUDE.md"), join(root, ".claude", "CLAUDE.md"), join(root, "CLAUDE.local.md"))) if ((await entryInfo(path)).isFile) present.push(path);
-  const rules = await ruleFilesUnder(join(root, ".claude", "rules"), excludes, outside ? null : root);
-  return { ...inReadingOrder(present.length > 0 ? present : kept(join(root, "AGENTS.md"), join(root, ".claude", "AGENTS.md")), rules), cut: rules.cut };
+  const rules = await ruleFilesUnder(join(root, ".claude", "rules"), excludes, { root, outside });
+  return { ...inReadingOrder(present.length > 0 ? present : kept(join(root, "AGENTS.md"), join(root, ".claude", "AGENTS.md")), rules), cut: rules.cut, outer: rules.outer };
 }
 
 /** Claude Code의 지침을 읽는 법. 홈을 주면 가져오기를 따르고, excludes의 무늬에 맞는 지침은 읽지 않는다 */
@@ -474,7 +509,7 @@ export async function readGlobalInstructions(
 export async function readProjectInstructions(root: string, global: InstructionSet, options: GuideOptions | null = null): Promise<InstructionSet> {
   const approved = options?.outside === true;
   const found = await projectInstructionPaths(root, options?.excludes, approved);
-  const { set, cut } = await readInstructionSet(found.paths, [], realPaths(global), options === null ? null : { ...options, within: approved ? null : root }, found.unreadableDirs);
+  const { set, cut } = await readInstructionSet(found.paths, [], realPaths(global), options === null ? null : { ...options, within: approved ? null : root, outerRules: found.outer }, found.unreadableDirs);
   if (options?.outside === null && (cut || found.cut)) set.loading = "more";
   return set;
 }

@@ -281,6 +281,25 @@ describe("규칙 폴더 안의 연결(짝 18차, Claude Code 2.1.356에서 확�
     expect(await read({ outside: null, excludes: ["**/team/**"] })).toEqual([[own], "known", []]);
   });
 
+  it("프로젝트 밖의 규칙은 승인해도 paths로 맞는 파일을 정해 둔 것을 싣지 않는다. 안의 규칙과 사용자 범위의 규칙은 싣는다", async () => {
+    const scoped = { list: 'paths:\n  - "src/**"', flat: 'paths:\n- "src/**"', flow: 'paths: ["src/**"]', lines: 'paths: [\n  "src/**"\n]', text: "paths: src/**", star: "paths: **/*.ts", quoted: '"paths": ["src/**"]', colon: "paths : docs/**", late: "description: 설명\npaths: # 맞는 파일\n  - docs/**\nother: x" };
+    const open = { plain: null, empty: "paths:", then: "paths:\nother: x", none: "paths: []", blank: 'paths: ""', nothing: "paths: null", tilde: "paths: ~", comment: "paths: # 설명", dash: "paths:\n  -", spread: "paths: [ ]", upper: 'Paths: ["src/**"]', inside: 'other:\n  paths: ["src/**"]' };
+    const texts = { ...Object.fromEntries(Object.entries({ ...scoped, ...open }).map(([name, head]) => [name, head === null ? "규칙\n" : `---\n${head}\n---\n규칙\n`])), body: "규칙\npaths: src/**\n---\n", late2: "---\nother: x\n---\npaths: src/**\n", unclosed: "---\npaths: src/**\n규칙\n", spaced: "---  \npaths: src/**\n---  \n규칙\n" };
+    for (const [name, text] of Object.entries(texts)) await put(at("shared", `${name}.md`), name === "plain" ? text : text.replaceAll("\n", name === "list" ? "\r\n" : "\n"));
+    const every = Object.keys(texts).sort(), loaded = [...Object.keys(open), "body", "late2", "unclosed"].sort();
+    const names = async (options: { outside?: boolean }) => ((await read(options))[0] as string[]).map((path) => basename(path, ".md")).sort();
+    await linkDir(at("shared"), at("proj", ".claude", "rules", "team"));
+    expect(await names({ outside: true })).toEqual(loaded);
+    expect(await names({ outside: false })).toEqual([]);
+    await linkDir(at("shared"), at("home", ".claude", "rules", "team"));
+    expect((await readGlobalInstructions(at("home", ".claude"), [], { homedir: at("home") })).set.files.map((file) => basename(file.path, ".md")).sort()).toEqual(every);
+    // 같은 폴더가 프로젝트 안에 있으면 승인과 상관없이 모두 지침이다
+    for (const [name, text] of Object.entries(texts)) await put(at("proj", "docs", `${name}.md`), text);
+    await linkDir(at("proj", "docs"), at("proj", ".claude", "rules", "own"));
+    expect(await names({ outside: true })).toEqual([...every, ...loaded].sort());
+    expect(await names({ outside: false })).toEqual(every);
+  });
+
   it("규칙 폴더나 .claude 자체가 밖을 가리켜도 규칙은 승인을 보고, .claude 안의 CLAUDE.md는 그대로 싣는다", async () => {
     await rule(at("shared", "CLAUDE.md"));
     await rule(at("shared", "rules", "base.md"));

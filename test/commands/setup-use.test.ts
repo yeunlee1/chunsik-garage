@@ -439,6 +439,10 @@ describe("Claude Code의 지침", () => {
     expect(await seen()).toEqual(none);
     await approvals(true);
     expect(await seen()).toEqual(project);
+    // 승인했어도 맞는 파일을 정해 둔(paths) 바깥 규칙은 실리지 않는다(짝 19차)
+    await put(join(root, "shared", "rules", "base.md"), `---\npaths:\n  - "src/**"\n---\n${NEAR_GUIDE}`);
+    expect(await seen()).toEqual(none);
+    await put(join(root, "shared", "rules", "base.md"), NEAR_GUIDE);
     for (const approved of [true, false]) {
       await approvals(approved);
       busy.paths = [join(home, ".claude.json")];

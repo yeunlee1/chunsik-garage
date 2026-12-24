@@ -90,9 +90,12 @@ export interface McpFact {
    * 플러그인의 것은 플러그인이 켜져 있고 직접 적은 서버와 같은 곳을 가리키지 않는다(짝 18차). Codex의 사용자 범위 서버는 사용자 설정만 본다. 프로젝트가 켠 것은 그 프로젝트의 사실이 따로 있다
    */
   enabled: boolean;
-  /** 켜져 있고 그 도구를 쓸 수 있는 곳(서버를 쓴 날을 셀 때 본다). Claude Code의 권한 규칙이 도구를 모두 막은 곳은 빠진다. 연결은 그대로라 enabled는 바뀌지 않는다 */
+  /**
+   * 켜져 있고 그 도구를 쓸 수 있는 곳(서버를 쓴 날을 셀 때 본다). Claude Code의 권한 규칙이 도구를 모두 막은 곳은 빠진다. 연결은 그대로라 enabled는 바뀌지 않는다.
+   * 앞선 서버를 적은 파일을 지금 열지 못해 이어지는지 확실하지 않은 곳도 빠진다(짝 19차)
+   */
   enabledPlaces: EnabledPlaces;
-  /** 연결하는 곳(지난 연결 실패를 셀 때 본다). 권한 규칙 때문에 enabledPlaces와 다를 때만 있다(짝 17차) */
+  /** 연결하거나, 열지 못한 파일에 따라 연결할 수 있는 곳(지난 연결 실패를 셀 때 본다). enabledPlaces와 다를 때만 있다(짝 17·19차) */
   connectPlaces?: EnabledPlaces;
   /** 관리 정책이 막거나 허용 목록으로 정한다(바꿀 수 없음) */
   managedFixed: boolean;
@@ -256,7 +259,7 @@ export interface ClaudeSetupFacts {
   hooks: ClaudeHooksFacts;
   pluginsFile: FileStatus;
   plugins: PluginFact[];
-  /** 어느 맥락에서 켜져 있는데 설치 기록이 없는 플러그인("<이름>@<마켓>", 구성을 모르는 플러그인) */
+  /** 어느 맥락에서 켜져 있는데 설치 기록에도 로컬 마켓에도 받아 둔 사본에도 없는 플러그인("<이름>@<마켓>", 구성을 모르는 플러그인) */
   pluginsWithoutInstall: string[];
   /**
    * 켜져 있는데 사용자 설정에 끄는 값을 적어도 꺼지는 곳이 없는 사용자 범위의 스킬(폴더 이름)과 플러그인(ID). 프로젝트 밖에서는 이미 꺼져 있고 프로젝트의 설정이 켰거나,

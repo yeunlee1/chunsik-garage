@@ -286,7 +286,7 @@ interface SwitchFiles {
 
 /**
  * 도구 하나에서 셋팅을 켜고 끄는 파일의 상태. 읽지 못한 것이 있으면 놓친 날이 있을 뿐 아니라, 센 날 가운데 꺼 둔 것의 날이 섞였을 수 있다(짝 13차).
- * 플러그인 목록과 .mcp.json은 무엇이 있는지만 적으므로, 읽지 못하면 놓치기만 한다.
+ * 플러그인 목록과 .mcp.json은 무엇이 있는지만 적으므로, 읽지 못하면 놓치기만 한다. 거기에 적힌 서버가 대신했을 수 있는 다른 서버는 스캐너가 쓸 수 있는 곳(enabledPlaces)에서 이미 뺐다(짝 19차).
  * 설정 파일은 모든 종류를 정하고, Claude Code의 .claude.json과 Gemini CLI의 mcp-server-enablement.json은 서버만 정한다. 이 둘을 읽지 못해도 훅과 스킬이 켜졌는지는 안다(짝 17차)
  */
 function switchFiles(tool: ToolSetup): SwitchFiles {

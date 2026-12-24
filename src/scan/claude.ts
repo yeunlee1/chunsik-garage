@@ -12,7 +12,7 @@ import { definitionHash, mcpAllowed, mcpBlocks, mcpConnects, mcpContext, mcpEndp
 import { envSecretKeys, secretSpots, sortSecrets } from "./secrets.ts";
 import { mcpRecordNames, mcpToolForm, skillRecordNames } from "./names.ts";
 import { conflictPairs } from "./permissions.ts";
-import { mcpMapOf, readSkillsDirPlugins, scanPlugins, SKILLS_DIR, type McpDefinitionEntry, type PluginInstall, type SkillsDirPluginRef } from "./plugins.ts";
+import { mcpMapOf, readSkillsDirPlugins, scanPlugins, SKILLS_DIR, splitId, type McpDefinitionEntry, type PluginInstall, type SkillsDirPluginRef } from "./plugins.ts";
 import { groupProjects } from "./projects.ts";
 import { managedSettingsDir, readLayer, readManagedLayer, viewOf, type SettingsLayer, type SettingsView } from "./settings.ts";
 import { scanSkillPath, scanSkillRoot, type SkillFolder, type SkillRootScan } from "./skills.ts";
@@ -112,15 +112,37 @@ interface DirectServer extends ServerAt {
 
 const DIRECT_ORDER = { local: 0, project: 1, user: 2 } as const;
 
+/** 플러그인의 차례를 정하는 것 */
+type PluginPlace = Pick<PluginInstall, "id" | "marketplace" | "scopes" | "installPath">;
+
+/** 지금 열지 못해, 이 맥락에서 앞서 싣는 서버를 다 알 수 없게 하는 곳(짝 19차) */
+interface Unseen {
+  /** ~/.claude.json. 사용자·로컬 범위의 서버와, 그 프로젝트에서 끈 서버가 적힌다 */
+  claudeJson: boolean;
+  /** 그 프로젝트의 .mcp.json */
+  mcpJson: boolean;
+  /** 서버를 다 보지 못한 켜진 플러그인 */
+  plugins: readonly PluginPlace[];
+}
+
+/** 이 맥락에서 싣는 서버. sure는 열지 못한 곳에 무엇이 적혔든 싣는 것이고, may는 거기에 적힌 것에 따라 실릴 수 있는 것까지다. 다 읽었으면 둘이 같다 */
+interface Loaded<T> {
+  sure: ReadonlySet<T>;
+  may: ReadonlySet<T>;
+}
+
 /**
  * 이 맥락에서 싣는 직접 적은 서버. 이름이 같은 서버를 여러 범위에 적었으면 로컬, 프로젝트, 사용자 차례로 앞선 하나만 싣는다. 앞선 것이 막혔거나 주소가 비었어도 뒤의 것이 대신하지 않는다
  * (공식 문서 mcp 「Scope hierarchy and precedence」, Claude Code 2.1.356에서 확인, 짝 18차)
  */
-function directServersIn(context: Context, servers: readonly DirectServer[]): Set<DirectServer> {
+function directServersIn(context: Context, servers: readonly DirectServer[], unseen: Unseen): Loaded<DirectServer> {
   const here = servers.filter((server) => server.contexts.includes(context));
   const first = new Map<string, number>();
   for (const { name, scope } of here) first.set(name, Math.min(first.get(name) ?? DIRECT_ORDER.user, DIRECT_ORDER[scope]));
-  return new Set(here.filter(({ name, scope }) => DIRECT_ORDER[scope] === first.get(name)));
+  const may = here.filter(({ name, scope }) => DIRECT_ORDER[scope] === first.get(name));
+  // 열지 못한 .mcp.json에 이름이 같은 서버가 있으면, 쓰기로 해 둔 이름은 사용자 범위의 것이 아니라 그것이 실린다
+  const maybeReplaced = ({ name, scope }: DirectServer): boolean => unseen.mcpJson && scope === "user" && projectServerChoice(context.mcp, name) === "approved";
+  return { sure: new Set(may.filter((server) => !maybeReplaced(server))), may: new Set(may) };
 }
 
 /** 플러그인 서버 하나 */
@@ -135,39 +157,45 @@ interface PluginServer extends ServerAt {
 
 /**
  * 이 맥락에서 싣는 플러그인 서버. 직접 적은 서버와 같은 곳을 가리키면 직접 적은 것만 싣고, 플러그인끼리 주소가 같으면 먼저 켠 플러그인의 것 하나만 싣는다. 명령이 같은 플러그인 서버는 모두 싣는다.
- * 꺼졌거나 막힌 서버는 자리를 차지하지 않는다. 플러그인의 차례는 설정 층(사용자, 프로젝트, 로컬, 관리 정책)을 합친 enabledPlugins의 열쇠 차례다.
+ * 꺼졌거나 막힌 서버는 자리를 차지하지 않는다. 플러그인의 차례는 설정 층(사용자, 프로젝트, 로컬, 관리 정책)을 합친 enabledPlugins의 열쇠 차례이고, 한 플러그인 안에서는 파일에 적은 차례다(짝 19차).
  * 스킬 폴더에 둔 플러그인은 설정에 적은 자리와 상관없이 그 뒤에 사용자 폴더, 프로젝트 폴더, 폴더 이름의 차례로 온다(Claude Code 2.1.356에서 확인, 짝 18차)
  */
-function pluginServersIn(context: Context, direct: ReadonlySet<DirectServer>, servers: readonly PluginServer[]): Set<PluginServer> {
-  const taken: Record<"command" | "url", Set<string>> = { command: new Set(), url: new Set() };
-  for (const server of direct) {
-    const endpoint = linksIn(context, server) ? mcpEndpoint(server.definition) : null;
-    if (endpoint !== null) taken[endpoint.kind].add(endpoint.key);
-  }
+function pluginServersIn(context: Context, direct: Loaded<DirectServer>, servers: readonly PluginServer[], unseen: Unseen): Loaded<PluginServer> {
   const order = [...new Set([...context.ordered, context.managed].flatMap((layer) => Object.keys(layer.enabledPlugins)))];
-  const placeOf = ({ plugin }: PluginServer): number => (plugin.marketplace !== SKILLS_DIR ? order.indexOf(plugin.id) : plugin.scopes.includes("user") ? order.length : order.length + 1);
-  const inOrder = (a: PluginServer, b: PluginServer): number => placeOf(a) - placeOf(b) || cmp(a.plugin.installPath, b.plugin.installPath);
-  const loaded = new Set<PluginServer>();
-  for (const server of servers.filter((one) => one.contexts.includes(context) && linksIn(context, one)).sort(inOrder)) {
-    const endpoint = mcpEndpoint(server.definition);
-    if (endpoint !== null && taken[endpoint.kind].has(endpoint.key)) continue;
-    if (endpoint?.kind === "url") taken.url.add(endpoint.key);
-    loaded.add(server);
-  }
-  return loaded;
+  const placeOf = ({ id, marketplace, scopes }: PluginPlace): number => (marketplace !== SKILLS_DIR ? order.indexOf(id) : scopes.includes("user") ? order.length : order.length + 1);
+  const inOrder = (a: PluginPlace, b: PluginPlace): number => placeOf(a) - placeOf(b) || cmp(a.installPath, b.installPath);
+  const here = servers.filter((server) => server.contexts.includes(context) && linksIn(context, server)).sort((a, b) => inOrder(a.plugin, b.plugin));
+  const loadedAfter = (ahead: ReadonlySet<DirectServer>): PluginServer[] => {
+    const taken: Record<"command" | "url", Set<string>> = { command: new Set(), url: new Set() };
+    for (const server of ahead) {
+      const endpoint = linksIn(context, server) ? mcpEndpoint(server.definition) : null;
+      if (endpoint !== null) taken[endpoint.kind].add(endpoint.key);
+    }
+    return here.filter(({ definition }) => {
+      const endpoint = mcpEndpoint(definition);
+      if (endpoint !== null && taken[endpoint.kind].has(endpoint.key)) return false;
+      if (endpoint?.kind === "url") taken.url.add(endpoint.key);
+      return true;
+    });
+  };
+  // 열지 못한 .mcp.json에는 어느 서버든, 다 보지 못한 앞선 플러그인에는 주소가 같은 서버가 더 있을 수 있다
+  const maybeHidden = ({ plugin, definition }: PluginServer): boolean => unseen.mcpJson || (mcpEndpoint(definition)?.kind === "url" && unseen.plugins.some((other) => inOrder(other, plugin) < 0));
+  // 그 프로젝트에서 끈 서버를 모르면 앞선 서버가 꺼져 있을 수 있다
+  return { sure: new Set(loadedAfter(direct.may).filter((server) => !maybeHidden(server))), may: new Set(unseen.claudeJson ? here : loadedAfter(direct.sure)) };
 }
 
 /**
- * 맥락마다 켜졌는지를 보아 서버의 켜짐과, 도구를 쓸 수 있는 곳과 연결하는 곳을 낸다. offered는 그 맥락에서 싣는 서버인지(플러그인이 켜졌는지, .mcp.json의 것이 승인됐는지, 같은 서버가 앞서 있지 않은지)다.
+ * 맥락마다 켜졌는지를 보아 서버의 켜짐과, 도구를 쓸 수 있는 곳과 연결하는 곳을 낸다. may와 sure는 그 맥락에서 싣는 서버인지(플러그인이 켜졌는지, .mcp.json의 것이 승인됐는지, 같은 서버가 앞서 있지 않은지)다.
+ * 열지 못한 곳 때문에 앞선 서버를 다 알지 못하면, 쓸 수 있는 곳은 확실한 곳(sure)만이고 연결하는 곳은 그럴 수 있는 곳(may)까지다. 쓴 날로는 단계를 열고 실패로는 고칠 것을 말하기 때문이다(짝 19차).
  * 권한 규칙이 그 서버의 도구를 모두 막은 맥락은 켜져 있어도(연결은 그대로 한다) 쓸 수 있는 곳이 아니다
  */
-function serverStateIn(contexts: readonly Context[], server: ServerAt, offered: (context: Context) => boolean): Pick<McpFact, "enabled" | "enabledPlaces" | "connectPlaces"> {
-  const on = (context: Context): boolean => offered(context) && linksIn(context, server);
-  const denied = (context: Context): boolean => mcpToolsDenied(context.mcp.layers, server.form);
-  const connect = enabledPlacesIn(contexts, on);
-  const enabled = contexts.some(on);
-  if (!contexts.some((context) => on(context) && denied(context))) return { enabled, enabledPlaces: connect };
-  return { enabled, enabledPlaces: enabledPlacesIn(contexts, (context) => on(context) && !denied(context)), connectPlaces: connect };
+function serverStateIn(contexts: readonly Context[], server: ServerAt, may: (context: Context) => boolean, sure = may): Pick<McpFact, "enabled" | "enabledPlaces" | "connectPlaces"> {
+  const connects = (context: Context): boolean => may(context) && linksIn(context, server);
+  const usable = (context: Context): boolean => connects(context) && sure(context) && !mcpToolsDenied(context.mcp.layers, server.form);
+  const connect = enabledPlacesIn(contexts, connects);
+  const enabled = contexts.some(connects);
+  if (contexts.every((context) => usable(context) || !connects(context))) return { enabled, enabledPlaces: connect };
+  return { enabled, enabledPlaces: enabledPlacesIn(contexts, usable), connectPlaces: connect };
 }
 
 const normalizedCommand = (text: string): string => text.replace(/\\/g, "/").toLowerCase();
@@ -326,9 +354,13 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     ...active.flatMap((ref) => projectSkillScans.get(ref.normRoot)!.pluginDirs.map((path) => ({ path, scope: "project" as const, projectRoot: ref.normRoot }))),
   ];
 
-  // 플러그인. 사용자 범위(또는 범위를 모르는) 기록이 있으면 모든 맥락을, 프로젝트·로컬 범위만 있으면 그 프로젝트의 맥락만 본다.
+  // 플러그인. 사용자 범위(또는 범위를 모르는) 기록이 있으면 모든 맥락을, 프로젝트·로컬 범위만 있으면 그 프로젝트의 맥락만 본다. 로컬 마켓의 것은 기록과 상관없이 모든 맥락을,
+  // 기록 없이 받아 둔 것은 사용자가 스스로 켠 맥락(사용자 설정, 깃 저장소의 로컬 설정, 관리 정책)만 본다(plugins.ts의 PluginReach, 짝 19차).
   // 스킬 폴더에 둔 플러그인은 설치 기록에 없어도 구성을 아는 플러그인이다(설계 10 「스킬 폴더에 둔 플러그인」)
-  const pluginsScan = await scanPlugins(home);
+  const switchedOn = [...new Set(everyContext.flatMap((context) => [...context.ordered, context.managed].flatMap((layer) => Object.keys(layer.enabledPlugins))))]
+    .filter((id) => everyContext.some((context) => pluginEnabledIn(context, id, false)))
+    .sort();
+  const pluginsScan = await scanPlugins(home, switchedOn);
   const allPlugins = [...pluginsScan.plugins, ...(await readSkillsDirPlugins(skillsDirRefs))].sort(
     (a, b) => cmp(a.id, b.id) || cmp(normalizePath(a.installPath), normalizePath(b.installPath)),
   );
@@ -338,7 +370,13 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     return out;
   };
   const userScoped = (plugin: PluginInstall): boolean => plugin.scopes.some((scope) => scope !== "project" && scope !== "local");
-  const pluginContexts = (plugin: PluginInstall): Context[] => (userScoped(plugin) ? everyContext : contextsOfPaths(plugin.projectPaths));
+  const gitRoots = new Set(active.filter((ref) => ref.kind === "git").map((ref) => ref.normRoot));
+  const ownSwitchOn = ({ projectRoot, ordered: [user, , local] }: Context, id: string): boolean =>
+    [managedView, user, projectRoot !== null && gitRoots.has(projectRoot) ? local : undefined].some((layer) => layer?.enabledPlugins[id] === true);
+  const pluginContexts = (plugin: PluginInstall): Context[] => {
+    if (plugin.reach === "fetched") return everyContext.filter((context) => ownSwitchOn(context, plugin.id));
+    return plugin.reach === "everywhere" || userScoped(plugin) ? everyContext : contextsOfPaths(plugin.projectPaths);
+  };
 
   // 훅 명령의 글(메모리에서만 쓴다): 스킬 경로가 나오는지 보는 데 쓴다
   // 관리 정책의 훅 명령은 파일마다 모은다. 합친 값에서는 뒤 파일의 틀린 hooks가 앞 파일의 명령을 덮는다. ㉠과 달리 검사에 걸린 파일의 명령도 넣는다.
@@ -531,15 +569,9 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     });
   }
 
-  // 켜져 있는데 installed_plugins.json에 설치 기록이 없는 플러그인. 구성을 모르는 플러그인이다(설계 10, 16.2 A2)
+  // 켜져 있는데 어디에 깔렸는지 찾지 못한 플러그인. 구성을 모르는 플러그인이다(설계 10, 16.2 A2). 도구에 든 플러그인(@builtin)은 플러그인으로 세지 않는다(설계 10 「도구에 든 플러그인」)
   const installedIds = new Set(allPlugins.map((p) => p.id));
-  const mentionedIds = new Set<string>(Object.keys(managedView.enabledPlugins));
-  for (const context of everyContext) for (const layer of context.ordered) for (const id of Object.keys(layer.enabledPlugins)) mentionedIds.add(id);
-  // 도구에 든 플러그인(@builtin)은 플러그인으로 세지 않는다(설계 10 「도구에 든 플러그인」)
-  const pluginsWithoutInstall = [...mentionedIds]
-    .filter((id) => !installedIds.has(id) && !id.endsWith("@builtin"))
-    .filter((id) => everyContext.some((context) => pluginEnabledIn(context, id, false)))
-    .sort();
+  const pluginsWithoutInstall = switchedOn.filter((id) => !installedIds.has(id) && !id.endsWith("@builtin"));
 
   // 사용자 설정의 env에 그대로 적힌 비밀값의 자리(0.2.0). 값은 여기서 버린다
   const userSettings: unknown = userLayer.value;
@@ -583,8 +615,21 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
     if (status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
     for (const entry of entries ?? []) addServer("project", entry, ref.normRoot, loadsProjectServer(context, ref.normRoot, entry.name) ? [context] : []);
   }
-  const directIn = new Map(everyContext.map((context) => [context, directServersIn(context, direct)]));
-  const pluginsIn = new Map(everyContext.map((context) => [context, pluginServersIn(context, directIn.get(context)!, pluginServers)]));
+  const lockedPlugins: { plugin: PluginPlace; on: (context: Context) => boolean }[] = [
+    ...allPlugins.flatMap((plugin) => (plugin.serversLocked ? [{ plugin, on: (context: Context) => pluginContexts(plugin).includes(context) && pluginEnabledIn(context, plugin.id, plugin.defaultEnabled) }] : [])),
+    ...pluginsScan.locked.map((id) => ({ plugin: { id, marketplace: splitId(id).marketplace, scopes: [], installPath: "" }, on: (context: Context) => pluginEnabledIn(context, id, false) })),
+    // 사용자 스킬 폴더의 목록을 열지 못했으면 거기에 둔 플러그인을 모른다
+    ...(unreadableSkillPlaces.user ? [{ plugin: { id: "", marketplace: SKILLS_DIR, scopes: ["user"], installPath: "" }, on: () => true }] : []),
+  ];
+  const loadedIn = new Map(everyContext.map((context) => {
+    const unseen: Unseen = {
+      claudeJson: claudeJson.status === "unreadable" || claudeJson.status === "unparsable",
+      mcpJson: context.projectRoot !== null && mcpJsonStatus.get(context.projectRoot) === "unreadable",
+      plugins: lockedPlugins.filter(({ on }) => on(context)).map(({ plugin }) => plugin),
+    };
+    const directLoaded = directServersIn(context, direct, unseen);
+    return [context, { unseen, direct: directLoaded, plugins: pluginServersIn(context, directLoaded, pluginServers, unseen) }] as const;
+  }));
   const mcpServers: Omit<McpFact, "installKey">[] = [
     ...direct.map((server) => ({
       scope: server.scope,
@@ -593,7 +638,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       projectRoot: server.projectRoot,
       pluginId: null,
       definitionHash: server.definition === null ? null : definitionHash(input.salt, server.definition),
-      ...serverStateIn(server.scope === "user" ? everyContext : [contexts.get(server.projectRoot!)!], server, (context) => directIn.get(context)!.has(server)),
+      ...serverStateIn(server.scope === "user" ? everyContext : [contexts.get(server.projectRoot!)!], server, (context) => loadedIn.get(context)!.direct.may.has(server), (context) => loadedIn.get(context)!.direct.sure.has(server)),
       managedFixed: managedHits(managedView, server.name, server.definition),
     })),
     ...pluginServers.map((server) => ({
@@ -604,7 +649,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       projectRoot: null,
       pluginId: server.plugin.id,
       definitionHash: server.definition === null ? null : definitionHash(input.salt, server.definition),
-      ...serverStateIn(everyContext, server, (context) => pluginsIn.get(context)!.has(server)),
+      ...serverStateIn(everyContext, server, (context) => loadedIn.get(context)!.plugins.may.has(server), (context) => loadedIn.get(context)!.plugins.sure.has(server)),
       managedFixed: managedHits(managedView, server.name, server.definition),
     })),
   ];
@@ -652,7 +697,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   const userPluginGuards: ShellGuard[] = [];
   for (const plugin of allPlugins) {
     // ㉠은 어느 프로젝트에서든 도는 훅만 본다. 관리 정책이 강제로 켰어도 프로젝트 범위로 깔았거나 프로젝트의 스킬 폴더에 둔 것은 그 프로젝트에서만 돈다
-    if (!userScoped(plugin)) continue;
+    if (plugin.reach === "recorded" && !userScoped(plugin)) continue;
     const forced = managedView.enabledPlugins[plugin.id] === true;
     const userEnabled = !forced && userView.enabledPlugins[plugin.id] === true && pluginEnabledIn(global, plugin.id, plugin.defaultEnabled);
     if (!forced && !userEnabled) continue;

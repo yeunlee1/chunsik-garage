@@ -1,15 +1,25 @@
 // 같은 MCP 서버를 여러 곳에 적었을 때 어느 것이 실리는지와, 쓸지 아직 답하지 않은 프로젝트 서버가 실렸는지를 시험한다. 장면은 실제 Claude Code 2.1.356으로 확인한 것과 같다(설계 10, 11.3 S5·E6, 짝 18차)
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { isOnIn } from "../../src/core/projects.ts";
 import { scanClaudeSetup } from "../../src/scan/claude.ts";
-import type { ClaudeSetupFacts } from "../../src/scan/types.ts";
+import type { ClaudeSetupFacts, McpFact } from "../../src/scan/types.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
+
+/** 점검하는 동안 열리지 않는 파일과 폴더 */
+const busy = vi.hoisted(() => ({ paths: [] as string[] }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  const unlessBusy = <T extends (path: never, ...rest: never[]) => unknown>(call: T) =>
+    ((path: string, ...rest: never[]) => (busy.paths.includes(path) ? Promise.reject(Object.assign(new Error("EBUSY"), { code: "EBUSY" })) : call(path as never, ...rest))) as unknown as T;
+  return { ...real, readFile: unlessBusy(real.readFile), readdir: unlessBusy(real.readdir) };
+});
 
 let root: string;
 beforeEach(async () => {
+  busy.paths = [];
   root = await makeTemp();
 });
 afterEach(async () => removeTemp(root));
@@ -33,6 +43,10 @@ interface Setup {
   folders?: Record<string, [name: string, servers: Servers]>;
   /** 작업 폴더(뿌리부터)마다 기록에 나온 서버의 이름 */
   seen?: Record<string, string[]>;
+  /** 점검하는 동안 열리지 않는 파일이나 폴더(뿌리부터) */
+  locked?: string[];
+  /** a의 .mcp.json이 풀리지 않는다 */
+  brokenMcpJson?: boolean;
 }
 
 const json = (value: unknown): string => JSON.stringify(value);
@@ -60,6 +74,8 @@ async function scan(setup: Setup): Promise<ClaudeSetupFacts> {
   await put(at("home", ".claude", "plugins", "installed_plugins.json"), json({ version: 2, plugins: Object.fromEntries(entries.map(([name]) => [`${name}@m`, [{ scope: "user", installPath: installOf(name), version: "1.0.0" }]])) }));
   await put(at("market", ".claude-plugin", "marketplace.json"), json({ name: "m", plugins: entries.map(([name]) => ({ name, source: `./${name}` })) }));
   await put(at("home", ".claude", "plugins", "known_marketplaces.json"), json({ m: { source: { source: "github" }, installLocation: at("market") } }));
+  if (setup.brokenMcpJson) await put(at("a", ".mcp.json"), "{");
+  busy.paths = (setup.locked ?? []).map((path) => at(path));
   return scanClaudeSetup({
     env: {},
     homedir: at("home"),
@@ -74,15 +90,21 @@ async function scan(setup: Setup): Promise<ClaudeSetupFacts> {
 }
 
 /** 서버마다 켜진 곳. 서버는 범위와 이름(플러그인 서버는 등록 이름), 곳은 프로젝트 밖(밖)과 두 프로젝트(a, b)다 */
-async function onIn(setup: Setup): Promise<Record<string, string>> {
-  const facts = await scan(setup);
+const placesOf = (facts: ClaudeSetupFacts, places: (server: McpFact) => McpFact["enabledPlaces"]): Record<string, string> => {
   const where = [["밖", null], ["a", normalizePath(join(root, "a"))], ["b", normalizePath(join(root, "b"))]] as const;
   return Object.fromEntries(
     facts.mcpServers.map((server) => {
       const seat = server.scope === "project" ? `project ${server.projectRoot!.split("/").at(-1)}` : server.scope;
-      return [server.registeredName ?? `${seat} ${server.name}`, where.filter(([, project]) => isOnIn(server.enabledPlaces, project)).map(([name]) => name).join(" ")];
+      return [server.registeredName ?? `${seat} ${server.name}`, where.filter(([, project]) => isOnIn(places(server), project)).map(([name]) => name).join(" ")];
     }),
   );
+};
+const onIn = async (setup: Setup): Promise<Record<string, string>> => placesOf(await scan(setup), (server) => server.enabledPlaces);
+/** 서버마다 쓴 날을 세는 곳과 실패를 세는 곳. 둘이 같으면 하나만 적는다 */
+async function bothIn(setup: Setup): Promise<Record<string, string | [use: string, failures: string]>> {
+  const facts = await scan(setup);
+  const [use, failures] = [placesOf(facts, (server) => server.enabledPlaces), placesOf(facts, (server) => server.connectPlaces ?? server.enabledPlaces)];
+  return Object.fromEntries(Object.keys(use).map((name) => [name, use[name] === failures[name] ? use[name]! : [use[name]!, failures[name]!]]));
 }
 
 const http = (url: string, rest: object = {}) => ({ type: "http", url, ...rest });
@@ -176,6 +198,75 @@ describe("플러그인끼리 주소가 같으면 먼저 켠 플러그인의 것 
   it("명령이 같은 플러그인 서버는 모두 싣는다", async () => {
     const command = { command: "npx", args: ["tool"] };
     expect(await onIn({ user: on("alpha", "beta"), plugins: { alpha: { x: command }, beta: { y: command } } })).toEqual({ [alpha]: ALL, [beta]: ALL });
+  });
+
+  it("한 플러그인이 같은 주소를 여러 이름으로 적었으면 파일에 먼저 적은 이름 하나만 싣는다(짝 19차)", async () => {
+    for (const [first, second] of [["zeta", "alpha"], ["alpha", "zeta"]] as const) {
+      const guide = { [first]: http(DOCS), [second]: http(`${DOCS}/`), other: http(`${DOCS}?team=1`) };
+      expect(await onIn({ user: on("guide"), plugins: { guide } })).toEqual({ [`plugin:guide:${first}`]: ALL, [`plugin:guide:${second}`]: NONE, "plugin:guide:other": ALL });
+      // 먼저 적은 것을 이름으로 막았으면 다음 것이다
+      expect(await onIn({ user: { ...on("guide"), deniedMcpServers: named(`plugin:guide:${first}`) }, plugins: { guide } })).toEqual({ [`plugin:guide:${first}`]: NONE, [`plugin:guide:${second}`]: ALL, "plugin:guide:other": ALL });
+    }
+  });
+});
+
+describe("앞선 서버를 적은 파일을 지금 열지 못하면, 쓴 날은 확실히 실리는 서버만 세고 실패는 실릴 수 있는 서버까지 센다(짝 19차)", () => {
+  const plugins = { guide: { docs: http(DOCS), tool: { command: "npx", args: ["-y", "tool"] } } };
+  const [docs, tool] = ["plugin:guide:docs", "plugin:guide:tool"];
+  const all = { enableAllProjectMcpServers: true };
+
+  it("프로젝트의 .mcp.json: 그 프로젝트의 플러그인 서버와, 이름이 같은 프로젝트 서버를 쓰기로 한 사용자 서버가 확실하지 않다", async () => {
+    const setup = { user: { ...on("guide"), ...all }, plugins, servers: { mine: { command: "mine" }, free: { command: "free" } }, project: { disabledMcpjsonServers: ["free"] }, mcpJson: { mine: http(DOCS) } };
+    const project = { "project a mine": "a", "project b mine": "b" };
+    expect(await bothIn(setup)).toEqual({ ...project, "user mine": "밖", "user free": ALL, [docs]: "밖", [tool]: ALL });
+    const { "project a mine": _, ...rest } = project;
+    expect(await bothIn({ ...setup, locked: ["a/.mcp.json"] })).toEqual({ ...rest, "user mine": ["밖", "밖 a"], "user free": ALL, [docs]: ["밖", "밖 a"], [tool]: ["밖 b", ALL] });
+    // 아직 답하지 않은 프로젝트 서버는 이름이 같은 사용자 서버를 가리지 않는다
+    expect(await bothIn({ ...setup, user: on("guide"), locked: ["a/.mcp.json"] })).toEqual({ "project b mine": NONE, "user mine": ALL, "user free": ALL, [docs]: ["밖 b", ALL], [tool]: ["밖 b", ALL] });
+  });
+
+  it("풀리지 않는 .mcp.json의 서버는 도구도 싣지 않으므로 확실하다. 직접 적은 서버가 확실히 앞서면 플러그인의 것은 실패도 세지 않는다", async () => {
+    const setup = { user: { ...on("guide"), ...all }, plugins };
+    expect(await bothIn({ ...setup, brokenMcpJson: true })).toEqual({ [docs]: ALL, [tool]: ALL });
+    expect(await bothIn({ ...setup, locked: ["a/.mcp.json"] })).toEqual({ [docs]: ["밖 b", ALL], [tool]: ["밖 b", ALL] });
+    const servers = { mine: http(DOCS) };
+    expect(await bothIn({ user: on("guide"), plugins, servers, locked: ["a/.mcp.json"] })).toEqual({ "user mine": ALL, [docs]: NONE, [tool]: ["밖 b", ALL] });
+  });
+
+  it("이름이 같은 프로젝트 서버가 대신할 수 있으면 사용자 서버에 가려진 플러그인 서버의 실패는 센다", async () => {
+    const setup = { user: { ...on("guide"), ...all }, plugins, servers: { mine: http(DOCS) }, mcpJson: { mine: http(`${DOCS}/v2`) } };
+    expect(await bothIn(setup)).toEqual({ "project a mine": "a", "project b mine": "b", "user mine": "밖", [docs]: "a b", [tool]: ALL });
+    expect(await bothIn({ ...setup, locked: ["a/.mcp.json"] })).toEqual({ "project b mine": "b", "user mine": ["밖", "밖 a"], [docs]: ["b", "a b"], [tool]: ["밖 b", ALL] });
+  });
+
+  it("~/.claude.json: 그 프로젝트에서 껐을 수 있어, 무엇에 가려졌든 플러그인 서버의 실패를 센다", async () => {
+    const setup = { user: { ...on("guide"), ...all }, plugins, mcpJson: { mine: http(DOCS) } };
+    const project = { "project a mine": "a", "project b mine": "b", [tool]: ALL };
+    expect(await bothIn(setup)).toEqual({ ...project, [docs]: "밖" });
+    expect(await bothIn({ ...setup, locked: ["home/.claude.json"] })).toEqual({ ...project, [docs]: ["밖", ALL] });
+    expect(await bothIn({ ...setup, user: { ...setup.user, deniedMcpServers: named(docs) }, locked: ["home/.claude.json"] })).toEqual({ ...project, [docs]: NONE });
+  });
+
+  it("앞선 플러그인의 정의: 뒤에 오는 플러그인의 주소로 잇는 서버만 확실하지 않다", async () => {
+    const two = { ...plugins, other: { wiki: http(`${DOCS}/wiki`) } };
+    const wiki = "plugin:other:wiki";
+    const cache = (name: string, file: string) => `home/.claude/plugins/cache/m/${name}/1.0.0/${file}`;
+    const locked = { user: on("other", "guide"), plugins: two, locked: [cache("other", ".mcp.json")] };
+    expect(await bothIn(locked)).toEqual({ [docs]: [NONE, ALL], [tool]: ALL });
+    expect(await bothIn({ ...locked, user: on("guide", "other") })).toEqual({ [docs]: ALL, [tool]: ALL });
+    // 꺼 둔 플러그인은 앞서지 않는다. 한 프로젝트에서만 켰으면 거기서만이다
+    expect(await bothIn({ ...locked, user: { enabledPlugins: { "other@m": false, "guide@m": true } } })).toEqual({ [docs]: ALL, [tool]: ALL });
+    expect(await bothIn({ ...locked, user: { enabledPlugins: { "other@m": false, "guide@m": true } }, project: on("other") })).toEqual({ [docs]: ["밖 b", ALL], [tool]: ALL });
+    expect(await bothIn({ ...locked, locked: [] })).toEqual({ [docs]: ALL, [tool]: ALL, [wiki]: ALL });
+  });
+
+  it("설치 기록이나 사용자 스킬 폴더의 목록: 거기에 있을 플러그인 뒤에 오는 것이 확실하지 않다", async () => {
+    const servers = { s: http(DOCS) };
+    const setup = { user: on("guide"), plugins, folders: { "a/.claude/skills/ours": ["ours", servers] as [string, Servers], "home/.claude/skills/mine": ["mine", { t: http(`${DOCS}/t`) }] as [string, Servers] } };
+    expect(await bothIn(setup)).toEqual({ [docs]: ALL, [tool]: ALL, "plugin:mine:t": ALL, "plugin:ours:s": NONE });
+    expect(await bothIn({ ...setup, locked: ["home/.claude/plugins/installed_plugins.json"] })).toEqual({ "plugin:mine:t": [NONE, ALL], "plugin:ours:s": [NONE, "a"] });
+    expect(await bothIn({ ...setup, user: {}, locked: ["home/.claude/plugins/installed_plugins.json"] })).toEqual({ "plugin:mine:t": ALL, "plugin:ours:s": "a" });
+    expect(await bothIn({ ...setup, user: {}, locked: ["home/.claude/skills"] })).toEqual({ [docs]: NONE, [tool]: NONE, "plugin:ours:s": [NONE, "a"] });
   });
 });
 

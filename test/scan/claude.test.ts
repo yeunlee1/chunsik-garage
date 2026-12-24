@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
+import { isOnIn } from "../../src/core/projects.ts";
 import { scanClaudeSetup, type ScanInput } from "../../src/scan/claude.ts";
 import * as fsModule from "../../src/scan/fs.ts";
 import { installKeysOf, mcpInstallKey, skillInstallKey } from "../../src/scan/identity.ts";
@@ -973,6 +974,61 @@ describe("scanClaudeSetup의 플러그인", () => {
     // 놓인 곳이 없으면 실제 경로도 없다
     await addPlugin("gone@demo", join(root, "plugins", "gone"), { name: "gone", source: "./gone" });
     expect(find((await scanClaudeSetup(input)).plugins, "gone")).toMatchObject({ exists: false, installRealPath: null });
+  });
+
+  it("로컬 마켓의 플러그인은 켠 곳마다, 기록 없이 받아 둔 플러그인은 사용자가 스스로 켠 곳에서만 실린다. 받아 온 마켓의 것에 기록이 있으면 그 범위다(짝 19차)", async () => {
+    const claude = join(input.homedir, ".claude");
+    // loose는 깃 저장소가 아닌 폴더다. 거기의 로컬 설정은 함께 쓰는 파일인지 가를 수 없어, 도구는 받아 둔 플러그인을 켜는 데 쓰지 않는다
+    const [proj, loose] = [join(root, "work", "proj"), join(root, "work", "loose")];
+    await put(join(loose, "x.txt"), "x");
+    input.cwds = [proj, loose];
+    const market = join(root, "market-own");
+    const cached = join(claude, "plugins", "cache", "own", "lint", "1.0.0");
+    for (const at of [join(market, "lint"), cached]) {
+      await put(join(at, ".claude-plugin", "plugin.json"), json({ name: "lint", version: "1.0.0" }));
+      await put(join(at, "skills", "tidy", "SKILL.md"), skill("tidy"));
+      await put(join(at, "hooks", "hooks.json"), json({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "lint-guard" }] }] } }));
+    }
+    await put(join(market, ".claude-plugin", "marketplace.json"), json({ name: "own", plugins: [{ name: "lint", source: "./lint" }] }));
+    const layers = {
+      user: join(claude, "settings.json"),
+      project: join(proj, ".claude", "settings.json"),
+      local: join(proj, ".claude", "settings.local.json"),
+      loose: join(loose, ".claude", "settings.local.json"),
+      managed: join(root, "managed", "managed-settings.json"),
+    };
+    const at = [["밖", null], ["proj", normalizePath(proj)], ["loose", normalizePath(loose)]] as const;
+    /** 한 층에서만 켰을 때 스킬이 켜진 곳과, 어디서나 도는 훅의 출처 */
+    const seen = async (source: string, records: object[], layer: keyof typeof layers): Promise<unknown> => {
+      await put(join(claude, "plugins", "known_marketplaces.json"), json({ own: { source: { source }, installLocation: market } }));
+      await put(join(claude, "plugins", "installed_plugins.json"), json({ version: 2, plugins: records.length === 0 ? {} : { "lint@own": records } }));
+      for (const [name, path] of Object.entries(layers)) await put(path, json(name === layer ? { enabledPlugins: { "lint@own": true } } : {}));
+      const scanned = await scanClaudeSetup(input);
+      expect([scanned.plugins.map(({ id }) => id), scanned.pluginsWithoutInstall]).toEqual([["lint@own"], []]);
+      const { enabledPlaces } = find(scanned.skills, "lint:tidy");
+      return [at.filter(([, project]) => isOnIn(enabledPlaces, project)).map(([name]) => name).join(" "), ...scanned.hooks.guards.map((guard) => guard.source)];
+    };
+    const elsewhere = [{ scope: "project", projectPath: join(root, "work", "other"), installPath: cached }];
+    const here = [{ scope: "project", projectPath: proj, installPath: cached }];
+    const mine = [{ scope: "user", installPath: cached }];
+    const everywhere = "밖 proj loose";
+    for (const records of [[], elsewhere, mine]) {
+      for (const [layer, want] of [["user", [everywhere, "user-plugin"]], ["project", ["proj"]], ["local", ["proj"]], ["loose", ["loose"]], ["managed", [everywhere, "managed-plugin"]]] as const) {
+        expect([records, layer, await seen("directory", records, layer)]).toEqual([records, layer, want]);
+      }
+    }
+    for (const [records, layer, want] of [
+      [[], "user", [everywhere, "user-plugin"]],
+      [[], "project", [""]],
+      [[], "local", ["proj"]],
+      [[], "loose", [""]],
+      [[], "managed", [everywhere, "managed-plugin"]],
+      [elsewhere, "user", [""]],
+      [here, "user", ["proj"]],
+      [mine, "project", ["proj"]],
+    ] as const) {
+      expect([records, layer, await seen("github", [...records], layer)]).toEqual([records, layer, want]);
+    }
   });
 
   it("enabledPlugins에 @builtin으로 끝나는 ID가 켜져 있어도 설치 기록이 없는 플러그인으로 세지 않는다", async () => {

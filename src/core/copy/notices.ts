@@ -48,7 +48,7 @@ const UNREADABLE_SETUP: Record<UnreadableSetup, Texts<string>> = {
 
 const UNCOUNTED: Record<UncountedPlugin, Texts<string>> = {
   composition_unknown: { en: "contents unknown", ko: "구성을 모름" },
-  not_installed: { en: "not in the install records", ko: "설치 기록에 없음" },
+  not_installed: { en: "installed location not found", ko: "설치된 곳을 찾지 못함" },
   skills_unreadable: { en: "skill folder could not be read", ko: "스킬 폴더를 읽지 못함" },
   mcp_unreadable: { en: "MCP definitions could not be read", ko: "MCP 정의를 읽지 못함" },
   hooks_unreadable: { en: "hooks could not be read", ko: "훅을 읽지 못함" },

@@ -295,7 +295,7 @@ describe("Claude Code의 지난 MCP 연결 실패(짝 17차)", () => {
   });
 });
 
-describe("Claude Code가 지금 잇는 서버(짝 18차)", () => {
+describe("Claude Code가 지금 잇는 서버(짝 18·19차)", () => {
   const settings = (value: unknown) => put(join(home, ".claude", "settings.json"), json(value));
   const userServers = (mcpServers: Record<string, object>) => put(join(home, ".claude.json"), json({ mcpServers }));
   /** 날마다 한 세션에서 tool을 부르고 failed의 연결이 실패했다. 앞의 나흘은 a, 나머지는 b에서 일했다 */
@@ -313,14 +313,14 @@ describe("Claude Code가 지금 잇는 서버(짝 18차)", () => {
     }
   }
   const DOCS = { type: "http", url: "https://docs.example.com/mcp" };
-  /** 마켓 work에서 설치한 플러그인 guide. 매니페스트의 이름은 name이고 서버 docs를 가졌다 */
-  async function plugin(name: string): Promise<void> {
+  /** 이 PC의 폴더로 더한 마켓 work의 플러그인 guide. 매니페스트의 이름은 name이고, records는 설치 기록이다 */
+  async function plugin(name: string, mcpServers: Record<string, object> = { docs: DOCS }, records: object[] = [{ scope: "user", installPath: join(root, "market", "guide") }]): Promise<void> {
     const [market, plugins] = [join(root, "market"), join(home, ".claude", "plugins")];
     await put(join(market, ".claude-plugin", "marketplace.json"), json({ name: "work", plugins: [{ name: "guide", source: "./guide" }] }));
     await put(join(market, "guide", ".claude-plugin", "plugin.json"), json({ name }));
-    await put(join(market, "guide", ".mcp.json"), json({ mcpServers: { docs: DOCS } }));
+    await put(join(market, "guide", ".mcp.json"), json({ mcpServers }));
     await put(join(plugins, "known_marketplaces.json"), json({ work: { source: { source: "directory" }, installLocation: market } }));
-    await put(join(plugins, "installed_plugins.json"), json({ version: 2, plugins: { "guide@work": [{ scope: "user", installPath: join(market, "guide") }] } }));
+    await put(join(plugins, "installed_plugins.json"), json({ version: 2, plugins: { "guide@work": records } }));
   }
   /** 켜진 서버의 수, S6이 센 서버의 사용일, 단계가 센 날, S5가 센 세션, 고칠 서버의 이름 */
   const seen = async () => {
@@ -377,6 +377,60 @@ describe("Claude Code가 지금 잇는 서버(짝 18차)", () => {
     expect(await seen()).toEqual([2, 6, 6, 6, ["plugin:actual:docs"]]);
     await settings({ ...on, deniedMcpServers: [{ serverName: "plugin:actual:docs" }] });
     expect(await seen()).toEqual([1, 0, 0, 0, []]);
+  });
+
+  it("한 플러그인이 같은 주소를 두 이름으로 적었으면 파일에 먼저 적은 이름의 서버다(짝 19차)", async () => {
+    await use("mcp__plugin_guide_zulu__get", "plugin:guide:zulu");
+    await userServers({ other: { command: "other" } });
+    await settings({ enabledPlugins: { "guide@work": true } });
+    await plugin("guide", { zulu: DOCS, alpha: DOCS });
+    expect(await seen()).toEqual([2, 6, 6, 6, ["plugin:guide:zulu"]]);
+    await plugin("guide", { alpha: DOCS, zulu: DOCS });
+    expect(await seen()).toEqual([2, 0, 0, 0, []]);
+  });
+
+  it("이 PC의 폴더로 더한 마켓의 플러그인은 설치 기록이 없거나 다른 프로젝트에만 있어도, 켠 곳에서 쓴 날과 실패를 센다(짝 19차)", async () => {
+    await use("mcp__plugin_guide_docs__get", "plugin:guide:docs");
+    await userServers({ other: { command: "other" } });
+    const on = json({ enabledPlugins: { "guide@work": true } });
+    for (const records of [[], [{ scope: "project", projectPath: b, installPath: join(root, "copy") }]]) {
+      await plugin("guide", { docs: DOCS }, records);
+      await rm(join(a, ".claude"), { recursive: true, force: true });
+      await settings({});
+      expect(await seen()).toEqual([1, 0, 0, 0, []]);
+      await put(join(a, ".claude", "settings.json"), on);
+      expect(await seen()).toEqual([2, 4, 4, 4, ["plugin:guide:docs"]]);
+      await settings(JSON.parse(on));
+      expect(await seen()).toEqual([2, 6, 6, 6, ["plugin:guide:docs"]]);
+    }
+  });
+
+  it("플러그인의 서버를 대신하는 서버가 적힌 파일을 지금 열지 못해도 단계가 오르지 않고, 이어지고 있을 수 있는 서버의 실패가 사라지지 않는다(짝 19차)", async () => {
+    await use("mcp__plugin_guide_docs__get", "plugin:guide:docs");
+    await plugin("guide");
+    const on = { enabledPlugins: { "guide@work": true }, enableAllProjectMcpServers: true };
+    const team = (mine: object) => Promise.all([a, b].map((project) => put(join(project, ".mcp.json"), json({ mcpServers: { mine } }))));
+    const name = ["plugin:guide:docs"];
+    await settings(on);
+    // 팀의 서버가 플러그인의 것을 대신한다. a의 파일을 열지 못하면 a에서는 어느 쪽인지 모른다
+    await team(DOCS);
+    expect(await seen()).toEqual([3, 0, 0, 0, []]);
+    busy.paths = [join(a, ".mcp.json")];
+    expect(await seen()).toEqual([2, 0, 0, 4, name]);
+    busy.paths = [];
+    // 그 서버를 두 프로젝트에서 껐으면 플러그인의 것이 이어진다. 껐다고 적은 파일을 열지 못해도 실패는 남는다
+    const off = { disabledMcpServers: ["mine"] };
+    await put(join(home, ".claude.json"), json({ projects: Object.fromEntries([a, b].map((project) => [project.replace(/\\/g, "/"), off])) }));
+    expect(await seen()).toEqual([1, 6, 6, 6, name]);
+    busy.paths = [join(home, ".claude.json")];
+    expect(await seen()).toEqual([3, 0, 0, 6, name]);
+    busy.paths = [];
+    // 이름이 같은 팀의 서버가 개인 서버를 대신해 플러그인의 것도 이어진다
+    await userServers({ mine: DOCS });
+    await team({ type: "http", url: `${DOCS.url}/v2` });
+    expect(await seen()).toEqual([4, 6, 6, 6, name]);
+    busy.paths = [join(a, ".mcp.json")];
+    expect(await seen()).toEqual([3, 2, 2, 6, name]);
   });
 });
 

@@ -212,8 +212,8 @@ export const EFFICIENCY_COPY: Record<"E1" | "E2" | "E3" | "E4" | "E5" | "E6" | "
       problem: "{value} of the servers whose use was judged were confirmed uncalled.",
       prescription: "Turn off servers you do not call. In Claude Code, add them to the deniedMcpServers list in your user settings (write a plugin's server as plugin:<plugin>:<server>); in Codex, set enabled = false in config.toml.",
       prescriptionByTool: {
-        "claude-code": "In Claude Code, block a server you do not call by adding { \"serverName\": \"<name>\" } to the deniedMcpServers list in your user settings (settings.json in the config folder, ~/.claude by default). Turning it off in /mcp applies only to the project you have open.",
-        codex: "In Codex, turn off a server you do not call by setting enabled = false in its [mcp_servers.<name>] table in your user config.toml. Restart Codex after the change.",
+        "claude-code": "In Claude Code, block a server you do not call by adding { \"serverName\": \"<name>\" } to the deniedMcpServers list in your user settings (settings.json in the config folder, ~/.claude by default). Write a plugin's server as plugin:<plugin>:<server>. Turning it off in /mcp applies only to the project you have open.",
+        codex: "In Codex, turn off a server you do not call by setting enabled = false in its [mcp_servers.<name>] table in your user config.toml. If a project's .codex/config.toml adds the server or turns it on, turn it off there. Restart Codex after the change.",
       },
       method: "Servers confirmed uncalled, divided by the sum of servers called and servers confirmed uncalled. Confirming non-use requires this tool to have watched the same definition for more than 14 days; a call in the scoring window can establish use on the first checkup. Servers whose definition is not on this PC, such as those connected through claude.ai, are left out.",
       evidence: "Turned on {enabled} · can be judged {judgeable} · judged {judged} (called {used}, uncalled {unused}) · cannot be judged by design {structural}",
@@ -239,8 +239,8 @@ export const EFFICIENCY_COPY: Record<"E1" | "E2" | "E3" | "E4" | "E5" | "E6" | "
       problem: "부르는지 판정된 서버 가운데 {value}는 부르지 않은 것으로 확인됐습니다.",
       prescription: "부르지 않는 서버는 끄세요. Claude Code에서는 사용자 설정의 deniedMcpServers 목록에 더하고(플러그인에 든 서버는 plugin:<플러그인>:<서버>로 적음), Codex에서는 config.toml에 enabled = false를 적습니다.",
       prescriptionByTool: {
-        "claude-code": "Claude Code에서는 부르지 않는 서버를 사용자 설정(설정 폴더의 settings.json, 기본은 ~/.claude/settings.json)의 deniedMcpServers 목록에 { \"serverName\": \"<이름>\" }으로 더해 막으세요. /mcp에서 끄면 지금 연 프로젝트에서만 꺼집니다.",
-        codex: "Codex에서는 부르지 않는 서버를 사용자 config.toml의 [mcp_servers.<이름>]에 enabled = false를 적어 끄세요. 바꾼 뒤에는 Codex를 다시 시작해야 합니다.",
+        "claude-code": "Claude Code에서는 부르지 않는 서버를 사용자 설정(설정 폴더의 settings.json, 기본은 ~/.claude/settings.json)의 deniedMcpServers 목록에 { \"serverName\": \"<이름>\" }으로 더해 막으세요. 플러그인에 든 서버는 plugin:<플러그인>:<서버>로 적습니다. /mcp에서 끄면 지금 연 프로젝트에서만 꺼집니다.",
+        codex: "Codex에서는 부르지 않는 서버를 사용자 config.toml의 [mcp_servers.<이름>]에 enabled = false를 적어 끄세요. 프로젝트의 .codex/config.toml이 더했거나 켠 서버는 그 파일에서 끄세요. 바꾼 뒤에는 Codex를 다시 시작해야 합니다.",
       },
       method: "안 부른 것이 확인된 서버를, 부른 서버와 안 부른 것이 확인된 서버의 합으로 나눈 값입니다. 안 부른 것을 확인하려면 이 도구가 같은 정의의 서버를 14일 넘게 지켜봐야 하지만, 점수 구간에 부른 기록이 있으면 첫 점검에서도 부른 것으로 판정할 수 있습니다. claude.ai에 연결한 서버처럼 정의가 이 PC에 없는 서버는 뺍니다.",
       evidence: "켜져 있음 {enabled} · 판정할 수 있음 {judgeable} · 판정됨 {judged}(부름 {used}, 안 부름 {unused}) · 구조상 판정할 수 없음 {structural}",

@@ -216,8 +216,8 @@ describe("규칙마다 덧붙는 것", () => {
     expect(e6([toolValue({}), toolValue({ tool: "codex", candidates: ["A4:codex:db"] })])).toBe(byTool.codex);
     expect(e6([toolValue({ tool: "codex", candidates: ["A4:codex:db"] }), toolValue({ candidates: ["A3:claude-code:db"] })])).toBe(`${byTool["claude-code"]}\n${byTool.codex}`);
     expect(e6([toolValue({}), toolValue({ tool: "codex" })])).toBe(RULE_COPY.E6.ko.prescription);
-    expect(byTool["claude-code"]).toBe('Claude Code에서는 부르지 않는 서버를 사용자 설정(설정 폴더의 settings.json, 기본은 ~/.claude/settings.json)의 deniedMcpServers 목록에 { "serverName": "<이름>" }으로 더해 막으세요. /mcp에서 끄면 지금 연 프로젝트에서만 꺼집니다.');
-    expect(byTool.codex).toBe("Codex에서는 부르지 않는 서버를 사용자 config.toml의 [mcp_servers.<이름>]에 enabled = false를 적어 끄세요. 바꾼 뒤에는 Codex를 다시 시작해야 합니다.");
+    expect(byTool["claude-code"]).toBe('Claude Code에서는 부르지 않는 서버를 사용자 설정(설정 폴더의 settings.json, 기본은 ~/.claude/settings.json)의 deniedMcpServers 목록에 { "serverName": "<이름>" }으로 더해 막으세요. 플러그인에 든 서버는 plugin:<플러그인>:<서버>로 적습니다. /mcp에서 끄면 지금 연 프로젝트에서만 꺼집니다.');
+    expect(byTool.codex).toBe("Codex에서는 부르지 않는 서버를 사용자 config.toml의 [mcp_servers.<이름>]에 enabled = false를 적어 끄세요. 프로젝트의 .codex/config.toml이 더했거나 켠 서버는 그 파일에서 끄세요. 바꾼 뒤에는 Codex를 다시 시작해야 합니다.");
     expect(RULE_COPY.E6.ko.prescription).toBe("부르지 않는 서버는 끄세요. Claude Code에서는 사용자 설정의 deniedMcpServers 목록에 더하고(플러그인에 든 서버는 plugin:<플러그인>:<서버>로 적음), Codex에서는 config.toml에 enabled = false를 적습니다.");
     for (const lang of ["en", "ko"] as const) {
       const texts = RULE_COPY.E6[lang].prescriptionByTool!;
@@ -312,6 +312,9 @@ describe("규칙마다 덧붙는 것", () => {
     expect([ko.endsWith("훅은 Claude Code의 것만 셉니다."), en.endsWith("Hooks count only in Claude Code.")]).toEqual([true, true]);
     expect(RULE_COPY.E6.en.prescription).toContain("(write a plugin's server as plugin:<plugin>:<server>)");
     expect(RULE_COPY.E6.en.prescriptionByTool!["claude-code"]).toContain("Turning it off in /mcp applies only to the project you have open.");
+    // 사용자 범위의 후보만 나와도 다른 범위의 안 쓰는 서버가 함께 있을 수 있다. 도구마다의 처방에도 그것을 끄는 자리를 적는다(짝 15차)
+    const elsewhere = { en: ["Write a plugin's server as plugin:<plugin>:<server>.", "If a project's .codex/config.toml adds the server or turns it on, turn it off there."], ko: ["플러그인에 든 서버는 plugin:<플러그인>:<서버>로 적습니다.", "프로젝트의 .codex/config.toml이 더했거나 켠 서버는 그 파일에서 끄세요."] };
+    for (const lang of ["en", "ko"] as const) expect([RULE_COPY.E6[lang].prescriptionByTool!["claude-code"]!.includes(elsewhere[lang][0]!), RULE_COPY.E6[lang].prescriptionByTool!.codex!.includes(elsewhere[lang][1]!)], lang).toEqual([true, true]);
     const unread = (lang: "en" | "ko") => [RULE_COPY.F3[lang].method, RULE_COPY.F3[lang].reasons!.unreadable!.text, STAGE_CONDITION_COPY[lang].project_instructions.unknown!];
     const said = { ko: ["전역 지침이나 프로젝트 지침, 지침을 정하는 설정을 읽지 못해", "전역 지침, 일한 프로젝트의 지침 파일, 지침을 정하는 설정 파일 가운데", "전역 지침과 프로젝트 지침 파일, 설정 파일을 모두"], en: ["global or project instructions, or the settings that decide which ones load, could not be read", "Global instructions, an instruction file of a project you worked in, or a settings file", "all the instruction and settings files"] };
     for (const lang of ["ko", "en"] as const) for (const [i, text] of unread(lang).entries()) expect(text).toContain(said[lang][i]);

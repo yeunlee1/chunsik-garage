@@ -342,9 +342,21 @@ describe("요약의 문장", () => {
     expect(checkupSummary({ ...result, text }, null).text).toMatchObject({ fixFirst: [], noFixFirst: "지금은 고칠 것이 없습니다." });
   });
 
-  it("가장 잘하는 것이나 먼저 고칠 것이 없으면 빈 목록의 문장을 싣는다", () => {
-    const result = { ...baseResult(), lang: "ko" as const, findings: [finding("E1", { category: "average" })] };
-    const text = { ...result.text, ko: { ...result.text.ko, noStrengths: "아직 뚜렷한 강점을 찾지 못했습니다. 고칠 것부터 하나씩 해 봅시다.", noRepairs: "지금은 고칠 것이 없습니다." } };
-    expect(checkupSummary({ ...result, text }, null).text).toMatchObject({ best: null, noBest: "아직 뚜렷한 강점을 찾지 못했습니다. 고칠 것부터 하나씩 해 봅시다.", fixFirst: [], noFixFirst: "지금은 고칠 것이 없습니다." });
+  it("가장 잘하는 것이 없으면 고칠 것부터 하자고 하고, 먼저 고칠 것도 보이지 않으면 그 말을 하지 않는다", () => {
+    const base = baseResult();
+    const summary = (findings: CheckupResult["findings"], noRepairs: string | null, more: Partial<CheckupResult> = {}) => {
+      const result = { ...base, lang: "ko" as const, findings, ...more };
+      const text = { ...result.text, ko: { ...result.text.ko, noStrengths: "아직 뚜렷한 강점을 찾지 못했습니다. 고칠 것부터 하나씩 해 봅시다.", noRepairs } };
+      return checkupSummary({ ...result, text }, null).text;
+    };
+    const repair = [finding("I1", { category: "repair" })];
+    const scored = { score: { ...base.score, aq: 40, grade: "D", tier: 1, withheld: [] } as CheckupResult["score"] };
+    expect(summary(repair, null, scored)).toMatchObject({ best: null, noBest: "아직 뚜렷한 강점을 찾지 못했습니다. 고칠 것부터 하나씩 해 봅시다.", noFixFirst: null });
+    expect(summary(repair, null, scored).fixFirst).toHaveLength(1);
+    // 기록이 없어 AQ를 내지 않았다(고칠 것을 앞세우지 않는다), 사용자가 그대로 두기로 했다, 고칠 것이 없다
+    const withheld = { score: { ...base.score, aq: null, grade: null, tier: null, withheld: ["too_few_requests", "too_few_days"] } as CheckupResult["score"] };
+    expect(summary(repair, null, withheld)).toMatchObject({ best: null, noBest: null, fixFirst: [], noFixFirst: null });
+    expect(summary(repair, null, { ...scored, ignored: ["I1"] })).toMatchObject({ best: null, noBest: null, fixFirst: [], noFixFirst: null });
+    expect(summary([finding("E1", { category: "average" })], "지금은 고칠 것이 없습니다.", scored)).toMatchObject({ best: null, noBest: null, fixFirst: [], noFixFirst: "지금은 고칠 것이 없습니다." });
   });
 });

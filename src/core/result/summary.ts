@@ -67,7 +67,7 @@ export interface SummaryText {
   diagnosis: string;
   /** 가장 잘하는 것의 제목과 덧붙이는 말(규칙 이름과 잰 값). 없으면 null이다 */
   best: { title: string; detail: string } | null;
-  /** 가장 잘하는 것이 없을 때의 문장 */
+  /** 가장 잘하는 것이 없을 때의 문장. 고칠 것부터 하자는 말이라, 먼저 고칠 것을 싣지 않으면(AQ를 내지 않았거나 남은 것이 없음) null이다 */
   noBest: string | null;
   /** 먼저 고칠 것마다 제목과 덧붙이는 말(fixFirst와 같은 차례) */
   fixFirst: { title: string; detail: string }[];
@@ -300,7 +300,7 @@ export function checkupSummary(result: CheckupResult, reportPath: string | null)
       grade: result.text[lang].grade,
       diagnosis: result.text[lang].diagnosis,
       best: strength === null ? null : { title: strength.text[lang].title, detail: fill(SUMMARY_COPY[lang].best, { name: strength.text[lang].name, value: joinValue(strength.text[lang].value!, strength.text[lang].unit!, lang) }) },
-      noBest: result.text[lang].noStrengths,
+      noBest: repairs.length === 0 ? null : result.text[lang].noStrengths,
       fixFirst: repairs.map((finding, index) => ({ title: finding.text[lang].title, detail: fixDetail({ ...fixFirst[index]!, unguarded: unguardedTools(result.details.safeguards) }, lang) })),
       noFixFirst: result.text[lang].noRepairs,
       nextGrade: result.nextGrade?.text[lang] ?? null,

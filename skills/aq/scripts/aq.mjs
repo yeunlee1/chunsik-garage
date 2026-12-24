@@ -4097,7 +4097,7 @@ function checkupSummary(result, reportPath) {
       grade: result.text[lang].grade,
       diagnosis: result.text[lang].diagnosis,
       best: strength === null ? null : { title: strength.text[lang].title, detail: fill(SUMMARY_COPY[lang].best, { name: strength.text[lang].name, value: joinValue(strength.text[lang].value, strength.text[lang].unit, lang) }) },
-      noBest: result.text[lang].noStrengths,
+      noBest: repairs.length === 0 ? null : result.text[lang].noStrengths,
       fixFirst: repairs.map((finding, index) => ({ title: finding.text[lang].title, detail: fixDetail({ ...fixFirst[index], unguarded: unguardedTools(result.details.safeguards) }, lang) })),
       noFixFirst: result.text[lang].noRepairs,
       nextGrade: result.nextGrade?.text[lang] ?? null,

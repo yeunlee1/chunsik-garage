@@ -8,7 +8,7 @@ import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 
 import { join as join2 } from "node:path";
 
 // src/adapters/claude/locate.ts
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 function claudeHome(env, homedir2) {
   const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
   return fromEnv ? resolve(fromEnv) : join(homedir2, ".claude");

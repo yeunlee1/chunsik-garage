@@ -1,11 +1,11 @@
 // Claude Code 기록을 모아 세션 요약 목록과 읽은 양을 낸다. 바뀐 파일만 다시 읽고, 결과는 정규화한 경로 차례다(설계 8, 9.2~9.4, 9.8, 20.1)
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { open, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { originEntryKey, workspaceOf, type OriginEntry, type OriginIndex } from "../practice/origin.ts";
 import { makeWindows, type LocalDate } from "../adapters/common/dates.ts";
 import { readLines } from "../adapters/common/lines.ts";
-import { claudeHome, listClaudeFiles, type FileList, type LogFile } from "../adapters/claude/locate.ts";
+import { claudeHome, listClaudeFiles, parentSessionOf, type FileList, type LogFile } from "../adapters/claude/locate.ts";
 import { mostlyBroken, CLAUDE_USAGE_MARKERS } from "../adapters/claude/observation.ts";
 import { CLAUDE_PARSER_VERSION, ClaudeSessionParser } from "../adapters/claude/parser.ts";
 import type { SessionSummary } from "../adapters/types.ts";
@@ -74,7 +74,6 @@ export const hidesFolder = ({ kind, cwd, missing }: SessionSummary, partial: boo
   kind === "main" && cwd === null && (partial || missing.brokenLines + missing.tooLongLines + missing.tailFragments > 0);
 
 const foldersOf = (summaries: readonly SessionSummary[]): string[] => summaries.flatMap(({ cwd }) => (cwd === null ? [] : [cwd]));
-const inSubagents = (path: string): boolean => basename(path) === "subagents" || basename(dirname(path)) === "subagents";
 
 /** 끝난 시험 기록이 이만큼보다 늦게 바뀌었으면 끝난 뒤 이어 쓴 것으로 본다(Codex 수집과 같다) */
 const MIXED_MARGIN_MS = 10_000;
@@ -165,12 +164,6 @@ async function examSkillNames(file: LogFile, options: CollectOptions): Promise<s
   }
 }
 
-/** 읽지 못한 파일의 경로에서 시험 세션을 찾는다(하위 세션은 부모 폴더 이름으로) */
-function examOfPath(path: string, byId: ReadonlyMap<string, OriginEntry>): OriginEntry | undefined {
-  const dir = dirname(path);
-  return basename(dir) === "subagents" ? byId.get(basename(dirname(dir))) : byId.get(basename(path, ".jsonl"));
-}
-
 /**
  * 2교시 Claude 시험 기록을 세기 전에 가른다. 이름(사전에 정한 세션 ID, 하위 세션은 부모 폴더)이 등록된 것은 요약에 넣지 않고 빼고(쓴 스킬 이름만 읽어 그 문항의 근거로 남긴다),
  * 이름이 달라도 읽어 보니 첫 cwd가 등록 뒤의 문항 폴더이거나, cwd가 없고 첫 안내 표식이 있으면 뺀다(Codex 수집과 같은 근거).
@@ -235,7 +228,7 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
   // 크기도 보지 못한 시험 기록은 빼되, 끝난 문항이면 끝난 뒤 바뀌었는지 알 수 없다
   const unreadableFiles: string[] = [];
   for (const path of list.unreadableFiles) {
-    const entry = examOfPath(path, byId);
+    const entry = byId.get(parentSessionOf(home, path) ?? basename(path, ".jsonl"));
     if (entry === undefined) {
       unreadableFiles.push(path);
       continue;
@@ -307,7 +300,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
     summaries.push(summary);
   };
   const unreadableFiles = [...list.unreadableFiles];
-  const unplaced = [...list.unreadableDirs, ...list.unreadableFiles].filter((path) => !inSubagents(path));
+  const unplaced = [...list.unreadableDirs, ...list.unreadableFiles].filter((path) => parentSessionOf(home, path) === null);
   let unreadableFileBytes = 0;
   let bytes = 0;
   let fromCache = 0;

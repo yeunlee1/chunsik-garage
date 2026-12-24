@@ -5295,7 +5295,7 @@ import { join as join7 } from "node:path";
 
 // src/adapters/claude/locate.ts
 import { readdir as readdir2, stat as stat2 } from "node:fs/promises";
-import { join as join5, resolve } from "node:path";
+import { join as join5, relative, resolve, sep } from "node:path";
 function claudeHome(env, homedir2) {
   const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
   return fromEnv ? resolve(fromEnv) : join5(homedir2, ".claude");
@@ -5308,6 +5308,10 @@ function normalizePath(path, platform = process.platform) {
   return platform === "win32" ? absolute.toLowerCase() : absolute;
 }
 var isMissing = (error) => error?.code === "ENOENT";
+function parentSessionOf(home, path) {
+  const [, session, folder] = relative(join5(home, "projects"), path).split(sep);
+  return folder === "subagents" ? session : null;
+}
 async function listClaudeFiles(home, minMtimeMs, isExam2) {
   const projects = join5(home, "projects");
   const files = [];
@@ -5333,6 +5337,14 @@ async function listClaudeFiles(home, minMtimeMs, isExam2) {
       unreadableFiles.push(path);
     }
   };
+  const inside2 = async (dir) => {
+    try {
+      return await readdir2(dir, { withFileTypes: true });
+    } catch (error) {
+      if (!isMissing(error)) unreadableDirs.push(dir);
+      return [];
+    }
+  };
   for (const project of projectEntries) {
     if (!project.isDirectory()) continue;
     const projectDir = join5(projects, project.name);
@@ -5350,16 +5362,14 @@ async function listClaudeFiles(home, minMtimeMs, isExam2) {
       }
       if (!entry.isDirectory()) continue;
       const subDir = join5(projectDir, entry.name, "subagents");
-      let subs;
-      try {
-        subs = await readdir2(subDir, { withFileTypes: true });
-      } catch (error) {
-        if (!isMissing(error)) unreadableDirs.push(subDir);
-        continue;
-      }
-      for (const sub of subs) {
-        if (sub.isFile() && sub.name.endsWith(".jsonl")) {
-          await consider(join5(subDir, sub.name), sub.name.slice(0, -".jsonl".length), "sub", entry.name);
+      const considerSub = (dir, name) => consider(join5(dir, name), name.slice(0, -".jsonl".length), "sub", entry.name);
+      for (const sub of await inside2(subDir)) {
+        if (sub.isFile() && sub.name.endsWith(".jsonl")) await considerSub(subDir, sub.name);
+        if (sub.name !== "workflows") continue;
+        for (const run2 of await inside2(join5(subDir, "workflows"))) {
+          if (!run2.isDirectory()) continue;
+          const runDir = join5(subDir, "workflows", run2.name);
+          for (const log of await inside2(runDir)) if (log.isFile() && /^agent-.*\.jsonl$/.test(log.name)) await considerSub(runDir, log.name);
         }
       }
     }
@@ -5687,7 +5697,7 @@ function reviveSummary(value) {
 
 // src/state/folder.ts
 import { lstat as lstat2, readdir as readdir3, realpath as realpath2, rmdir as rmdir2, unlink as unlink2 } from "node:fs/promises";
-import { basename as basename2, dirname as dirname2, join as join6, relative } from "node:path";
+import { basename as basename2, dirname as dirname2, join as join6, relative as relative2 } from "node:path";
 var STATE_DIR_NAME = ".chunsik-garage";
 function stateDir(homedir2) {
   return join6(homedir2, STATE_DIR_NAME);
@@ -5787,7 +5797,7 @@ async function removeFiles(paths, root, boundary) {
     if (!info.isFile()) continue;
     const parent = dirname2(path);
     await assertInside(parent, boundary, true);
-    if (normalizePath(await realpath2(parent)) !== normalizePath(join6(boundary, relative(root, parent)))) {
+    if (normalizePath(await realpath2(parent)) !== normalizePath(join6(boundary, relative2(root, parent)))) {
       report.linked++;
       continue;
     }
@@ -7338,7 +7348,7 @@ var CODEX_USAGE_MARKERS = [
 // src/scan/skills.ts
 import { createHash as createHash5 } from "node:crypto";
 import { lstat as lstat6, readdir as readdir7, readFile as readFile5, realpath as realpath6 } from "node:fs/promises";
-import { basename as basename3, join as join13, relative as relative2 } from "node:path";
+import { basename as basename3, join as join13, relative as relative3 } from "node:path";
 
 // src/scan/fs.ts
 import { lstat as lstat5, readdir as readdir6, readFile as readFile4, realpath as realpath5, stat as stat3 } from "node:fs/promises";
@@ -7588,7 +7598,7 @@ async function contentHash(dir, maxBytes = CONTENT_HASH_MAX_BYTES) {
       } catch {
         return false;
       }
-      const rel = relative2(base, path).replace(/\\/g, "/");
+      const rel = relative3(base, path).replace(/\\/g, "/");
       entries.push(`${rel}\0${createHash5("sha256").update(data).digest("hex")}`);
     }
     return true;
@@ -8601,7 +8611,7 @@ var GeminiSessionParser = class {
 };
 
 // src/collect/claude.ts
-import { basename as basename5, dirname as dirname5, join as join21 } from "node:path";
+import { basename as basename5, join as join21 } from "node:path";
 import { open as open4, readFile as readFile6 } from "node:fs/promises";
 import { createHash as createHash8 } from "node:crypto";
 
@@ -11820,7 +11830,6 @@ function unreadableCount(read) {
 }
 var hidesFolder = ({ kind, cwd, missing }, partial) => kind === "main" && cwd === null && (partial || missing.brokenLines + missing.tooLongLines + missing.tailFragments > 0);
 var foldersOf = (summaries) => summaries.flatMap(({ cwd }) => cwd === null ? [] : [cwd]);
-var inSubagents = (path) => basename5(path) === "subagents" || basename5(dirname5(path)) === "subagents";
 var MIXED_MARGIN_MS = 1e4;
 var REGISTER_MARGIN_MS = 6e4;
 var MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
@@ -11882,10 +11891,6 @@ async function examSkillNames(file, options) {
     return [];
   }
 }
-function examOfPath(path, byId) {
-  const dir = dirname5(path);
-  return basename5(dir) === "subagents" ? byId.get(basename5(dirname5(dir))) : byId.get(basename5(path, ".jsonl"));
-}
 async function collectClaude(options) {
   const home = claudeHome(options.env, options.homedir);
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
@@ -11938,7 +11943,7 @@ async function collectClaude(options) {
   }
   const unreadableFiles = [];
   for (const path of list.unreadableFiles) {
-    const entry = examOfPath(path, byId);
+    const entry = byId.get(parentSessionOf(home, path) ?? basename5(path, ".jsonl"));
     if (entry === void 0) {
       unreadableFiles.push(path);
       continue;
@@ -12002,7 +12007,7 @@ async function collectFromList(home, list, options, exam) {
     summaries.push(summary);
   };
   const unreadableFiles = [...list.unreadableFiles];
-  const unplaced = [...list.unreadableDirs, ...list.unreadableFiles].filter((path) => !inSubagents(path));
+  const unplaced = [...list.unreadableDirs, ...list.unreadableFiles].filter((path) => parentSessionOf(home, path) === null);
   let unreadableFileBytes = 0;
   let bytes = 0;
   let fromCache = 0;
@@ -12147,7 +12152,6 @@ var isMissing5 = (error) => error?.code === "ENOENT";
 var DIGITS = /^\d+$/;
 var ROLLOUT = /^rollout-.*?-(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(\.zst)?$/i;
 async function listCodexFiles(home, minChangedMs, statFile = stat5) {
-  const sessions = join22(home, "sessions");
   const files = [];
   const unreadableDirs = [];
   let olderThanWindow = 0;
@@ -12157,8 +12161,8 @@ async function listCodexFiles(home, minChangedMs, statFile = stat5) {
     try {
       entries = await readdir8(dir, { withFileTypes: true });
     } catch (error) {
-      if (depth === 0 && isMissing5(error)) return false;
-      if (!isMissing5(error)) unreadableDirs.push(dir);
+      if (isMissing5(error)) return false;
+      unreadableDirs.push(dir);
       return true;
     }
     for (const entry of entries) {
@@ -12191,8 +12195,8 @@ async function listCodexFiles(home, minChangedMs, statFile = stat5) {
     }
     return true;
   };
-  const found = await walk(sessions, 0);
-  if (!found) return { sessionsFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unnamedFiles: 0 };
+  const found = [await walk(join22(home, "sessions"), 0), await walk(join22(home, "archived_sessions"), 3)];
+  if (!found.includes(true)) return { sessionsFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unnamedFiles: 0 };
   files.sort((a, b) => a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0);
   unreadableDirs.sort();
   return { sessionsFound: true, files, olderThanWindow, unreadableDirs, unnamedFiles };
@@ -14249,7 +14253,7 @@ async function collectWeb(entries, options) {
 }
 
 // src/scan/claude.ts
-import { basename as basename8, join as join30, relative as relative3 } from "node:path";
+import { basename as basename8, join as join30, relative as relative4 } from "node:path";
 
 // src/scan/enabled-places.ts
 function enabledPlacesIn(contexts, on) {
@@ -14263,7 +14267,7 @@ var enabledAnywhere = ({ outside: outside2, except }) => outside2 || except.leng
 // src/scan/instructions.ts
 import { createHash as createHash12 } from "node:crypto";
 import { lstat as lstat7, readlink } from "node:fs/promises";
-import { basename as basename7, dirname as dirname6, isAbsolute, join as join28, parse as parse2, resolve as resolve5 } from "node:path";
+import { basename as basename7, dirname as dirname5, isAbsolute, join as join28, parse as parse2, resolve as resolve5 } from "node:path";
 var MIN_LINE_CHARS = 20;
 var RULES_MAX_DEPTH = 8;
 var MAX_IMPORT_HOPS = 4;
@@ -14383,12 +14387,12 @@ function importsOf(text, style2 = "claude") {
 var NETWORK_PATH = /^(\\\\|\/\/)/;
 function importTarget(token, from, homedir2) {
   if (NETWORK_PATH.test(token)) return null;
-  const target = token.startsWith("~/") || token.startsWith("~\\") ? join28(homedir2, token.slice(2)) : isAbsolute(token) ? token : resolve5(dirname6(from), token);
+  const target = token.startsWith("~/") || token.startsWith("~\\") ? join28(homedir2, token.slice(2)) : isAbsolute(token) ? token : resolve5(dirname5(from), token);
   return NETWORK_PATH.test(target) ? null : target;
 }
 function geminiImportTarget(token, from) {
   if (/^(file|https?):\/\//i.test(token) || NETWORK_PATH.test(token)) return null;
-  const target = resolve5(dirname6(from), token);
+  const target = resolve5(dirname5(from), token);
   return NETWORK_PATH.test(target) ? null : target;
 }
 var MAX_LINK_HOPS = 40;
@@ -14416,7 +14420,7 @@ async function reachesNetwork(path, ops = { lstat: lstat7, readlink }) {
         return false;
       }
       if (NETWORK_PATH.test(target)) return true;
-      pending = join28(resolve5(dirname6(current), target), ...parts.slice(index + 1));
+      pending = join28(resolve5(dirname5(current), target), ...parts.slice(index + 1));
       followed = true;
     }
     if (!followed) return false;
@@ -14701,7 +14705,7 @@ function conflictPairs(user, project, local) {
 }
 
 // src/scan/projects.ts
-import { dirname as dirname7, isAbsolute as isAbsolute2, join as join29, parse as parse3, resolve as resolve6 } from "node:path";
+import { dirname as dirname6, isAbsolute as isAbsolute2, join as join29, parse as parse3, resolve as resolve6 } from "node:path";
 async function rootFromGitFile(dir, dotGit) {
   const own = (unread5 = null) => ({ dir, root: dir, unread: unread5 });
   const text = await readText2(dotGit);
@@ -14713,7 +14717,7 @@ async function rootFromGitFile(dir, dotGit) {
   const common = await readText2(pointer);
   if (common.status !== "ok") return own(common.status === "unreadable" ? pointer : null);
   const commonDir = resolve6(gitDir, common.text.trim());
-  return parse3(commonDir).base.toLowerCase() === ".git" ? { dir, root: dirname7(commonDir), unread: null } : own();
+  return parse3(commonDir).base.toLowerCase() === ".git" ? { dir, root: dirname6(commonDir), unread: null } : own();
 }
 async function gitRootFrom(start) {
   let dir = start;
@@ -14722,7 +14726,7 @@ async function gitRootFrom(start) {
     const info = await entryInfo(dotGit);
     if (info.exists && info.isDir) return { dir, root: dir, unread: null };
     if (info.exists && info.isFile) return rootFromGitFile(dir, dotGit);
-    const parent = dirname7(dir);
+    const parent = dirname6(dir);
     if (parent === dir) return null;
     dir = parent;
   }
@@ -14864,7 +14868,7 @@ async function scanClaudeSetup(input) {
   const userView = viewOf(userLayer.value);
   const managedView = viewOf(managedLayer.value);
   const problems = [];
-  const configPlace = (path) => `${input.env.CLAUDE_CONFIG_DIR?.trim() ? "$CLAUDE_CONFIG_DIR" : "~/.claude"}/${slashed(relative3(home, path))}`;
+  const configPlace = (path) => `${input.env.CLAUDE_CONFIG_DIR?.trim() ? "$CLAUDE_CONFIG_DIR" : "~/.claude"}/${slashed(relative4(home, path))}`;
   const unparsable = (layer, owner) => {
     for (const part of layer.parts) if (part.status === "unparsable") problems.push({ kind: "unparsable", owner, path: part.path, place: null });
   };
@@ -14880,7 +14884,7 @@ async function scanClaudeSetup(input) {
   const contexts = /* @__PURE__ */ new Map();
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
   const projectNames = projectNamesOf(refs);
-  const projectPlace = (ref, path) => `${projectNames.get(ref.normRoot)}/${slashed(relative3(ref.root, path))}`;
+  const projectPlace = (ref, path) => `${projectNames.get(ref.normRoot)}/${slashed(relative4(ref.root, path))}`;
   for (const ref of active) {
     const project = await readLayer(join30(ref.root, ".claude", "settings.json"));
     const local = await readLayer(join30(ref.root, ".claude", "settings.local.json"));
@@ -15229,7 +15233,7 @@ async function scanClaudeSetup(input) {
 }
 
 // src/scan/codex.ts
-import { isAbsolute as isAbsolute4, join as join34, relative as relative5, resolve as resolve9 } from "node:path";
+import { isAbsolute as isAbsolute4, join as join34, relative as relative6, resolve as resolve9 } from "node:path";
 
 // src/scan/codex-instructions.ts
 import { join as join31 } from "node:path";
@@ -15320,12 +15324,12 @@ function codexMcpFacts(input) {
 }
 
 // src/scan/codex-plugins.ts
-import { join as join33, relative as relative4, resolve as resolve7, sep } from "node:path";
+import { join as join33, relative as relative5, resolve as resolve7, sep as sep2 } from "node:path";
 import { lstat as lstat8 } from "node:fs/promises";
 
 // src/scan/codex-skills.ts
 import { readFile as readFile10 } from "node:fs/promises";
-import { basename as basename9, dirname as dirname8, join as join32 } from "node:path";
+import { basename as basename9, dirname as dirname7, join as join32 } from "node:path";
 var MAX_DEPTH = 6;
 var LIMITS = { maxDirectories: 2e3, maxEntries: 2e4 };
 var CODEX_MANIFEST_PATHS = [".codex-plugin/plugin.json", ".claude-plugin/plugin.json", ".cursor-plugin/plugin.json"];
@@ -15339,8 +15343,8 @@ function codexFrontmatterOk(bytes) {
   return front.unreadable.includes("description") || front.unreadable.includes("name");
 }
 async function manifestNamespace(pluginRoot) {
-  for (const relative8 of CODEX_MANIFEST_PATHS) {
-    const path = join32(pluginRoot, ...relative8.split("/"));
+  for (const relative9 of CODEX_MANIFEST_PATHS) {
+    const path = join32(pluginRoot, ...relative9.split("/"));
     if (!(await entryInfo(path)).isFile) continue;
     const read = await readText2(path);
     if (read.status !== "ok") return null;
@@ -15403,13 +15407,13 @@ async function scanCodexSkillRoot(root, limits = LIMITS, namespace = null) {
   }
   const namespaces = /* @__PURE__ */ new Map();
   const namespaceOf = async (dir) => {
-    for (let current = dir; ; current = dirname8(current)) {
+    for (let current = dir; ; current = dirname7(current)) {
       if (pluginRoots.has(current)) {
         if (!namespaces.has(current)) namespaces.set(current, await manifestNamespace(current));
         const namespace2 = namespaces.get(current);
         if (namespace2 !== null) return namespace2;
       }
-      if (current === root || dirname8(current) === current) return null;
+      if (current === root || dirname7(current) === current) return null;
     }
   };
   for (const { dir, viaLink } of found) {
@@ -15563,8 +15567,8 @@ function manifestPath(root, raw) {
   const rest = raw.slice(2);
   if (rest === "" || rest.split(/[\\/]/).includes("..") || rest.startsWith("/") || rest.startsWith("\\") || /^[A-Za-z]:/.test(rest)) return null;
   const resolved = resolve7(root, rest);
-  const inside2 = relative4(root, resolved);
-  return inside2 !== "" && !inside2.startsWith("..") && !inside2.startsWith(sep) ? resolved : null;
+  const inside2 = relative5(root, resolved);
+  return inside2 !== "" && !inside2.startsWith("..") && !inside2.startsWith(sep2) ? resolved : null;
 }
 function pluginServerOk(definition) {
   const copy2 = { ...definition };
@@ -15766,13 +15770,13 @@ async function scanCodexSetup(input) {
   const userRead = await readCodexConfig(userFile);
   const user = userRead.status === "ok" ? userRead.value : {};
   const problems = [];
-  const codexPlace = (path) => `${input.env.CODEX_HOME?.trim() ? "$CODEX_HOME" : "~/.codex"}/${slashed2(relative5(home, path))}`;
-  const homePlace = (path) => `~/${slashed2(relative5(input.homedir, path))}`;
+  const codexPlace = (path) => `${input.env.CODEX_HOME?.trim() ? "$CODEX_HOME" : "~/.codex"}/${slashed2(relative6(home, path))}`;
+  const homePlace = (path) => `~/${slashed2(relative6(input.homedir, path))}`;
   if (userRead.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: userFile, place: codexPlace(userFile) });
   const refs = await groupProjects(input.everyProject === true ? [...input.cwds, ...trustedPaths(user)] : input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
   const projectNames = projectNamesOf(refs);
-  const projectPlace = (ref, path) => `${projectNames.get(ref.normRoot)}/${slashed2(relative5(ref.root, path))}`;
+  const projectPlace = (ref, path) => `${projectNames.get(ref.normRoot)}/${slashed2(relative6(ref.root, path))}`;
   const homeReal = (await entryInfo(home)).realPath ?? normalizePath(home);
   const sameAsHome = async (dir) => normalizePath(dir) === normalizePath(home) || (await entryInfo(dir)).realPath === homeReal;
   const contexts = [{ projectRoot: null, merged: user, plugins: [] }];
@@ -15926,10 +15930,10 @@ async function scanCodexSetup(input) {
 
 // src/scan/gemini.ts
 import { lstat as lstat9 } from "node:fs/promises";
-import { dirname as dirname10, isAbsolute as isAbsolute5, join as join35, relative as relative6, resolve as resolve10 } from "node:path";
+import { dirname as dirname9, isAbsolute as isAbsolute5, join as join35, relative as relative7, resolve as resolve10 } from "node:path";
 
 // src/scan/gemini-settings.ts
-import { dirname as dirname9, posix, win32 } from "node:path";
+import { dirname as dirname8, posix, win32 } from "node:path";
 var QUOTE2 = 34;
 var BACKSLASH3 = 92;
 var SLASH = 47;
@@ -16018,7 +16022,7 @@ function trustRulesValid(rules) {
   return Object.values(rules).every((value) => typeof value === "string" && TRUST_LEVELS.has(value));
 }
 function trustRuleBases(rules) {
-  return Object.entries(rules).filter((entry) => typeof entry[1] === "string" && TRUST_LEVELS.has(entry[1])).map(([rulePath2, value]) => value === "TRUST_PARENT" ? dirname9(rulePath2) : rulePath2);
+  return Object.entries(rules).filter((entry) => typeof entry[1] === "string" && TRUST_LEVELS.has(entry[1])).map(([rulePath2, value]) => value === "TRUST_PARENT" ? dirname8(rulePath2) : rulePath2);
 }
 function geminiTrustOf(rules, root, platform = process.platform, realOf2 = (base) => base) {
   const norm = (path) => platform === "darwin" ? normalizePath(path, platform).toLowerCase() : normalizePath(path, platform);
@@ -16027,7 +16031,7 @@ function geminiTrustOf(rules, root, platform = process.platform, realOf2 = (base
   let level = null;
   for (const [rulePath2, value] of Object.entries(rules)) {
     if (typeof value !== "string" || !TRUST_LEVELS.has(value)) continue;
-    const base = norm(realOf2(value === "TRUST_PARENT" ? dirname9(rulePath2) : rulePath2));
+    const base = norm(realOf2(value === "TRUST_PARENT" ? dirname8(rulePath2) : rulePath2));
     const inside2 = target === base || target.startsWith(base.endsWith("/") ? base : `${base}/`);
     if (inside2 && rulePath2.length > longest) {
       longest = rulePath2.length;
@@ -16133,7 +16137,7 @@ async function importBoundary(dir, markers, ops = LOCAL_BOUNDARY_OPS) {
       if (await ops.reachesNetwork(path)) continue;
       if (await ops.exists(path)) return current;
     }
-    const parent = dirname10(current);
+    const parent = dirname9(current);
     if (parent === current) return start;
     current = parent;
   }
@@ -16148,7 +16152,7 @@ async function scanGeminiSetup(input) {
   const userRead = await readGeminiSettings(userFile);
   const user = userRead.value;
   const problems = [];
-  const geminiPlace = (path) => `${input.env.GEMINI_CLI_HOME?.trim() ? "$GEMINI_CLI_HOME/.gemini" : "~/.gemini"}/${slashed3(relative6(home, path))}`;
+  const geminiPlace = (path) => `${input.env.GEMINI_CLI_HOME?.trim() ? "$GEMINI_CLI_HOME/.gemini" : "~/.gemini"}/${slashed3(relative7(home, path))}`;
   if (userRead.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: userFile, place: geminiPlace(userFile) });
   const systemPaths = geminiSystemPaths(input.env, input.platform);
   const defaultsRead = await readGeminiSettings(systemPaths.defaults);
@@ -16178,7 +16182,7 @@ async function scanGeminiSetup(input) {
   const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
   const projectNames = projectNamesOf(refs);
-  const projectPlace = (ref, path) => `${projectNames.get(ref.normRoot)}/${slashed3(relative6(ref.root, path))}`;
+  const projectPlace = (ref, path) => `${projectNames.get(ref.normRoot)}/${slashed3(relative7(ref.root, path))}`;
   const homeReal = (await entryInfo(home)).realPath ?? normalizePath(home);
   const loading = (sure) => sure ? "known" : "more";
   const markersOf = (sure, layers) => sure ? boundaryMarkersOf(layers) : [];
@@ -16439,7 +16443,7 @@ async function gatherCheckupInput(options) {
 import { spawn as spawn3 } from "node:child_process";
 import { randomBytes as randomBytes8 } from "node:crypto";
 import { lstat as lstat10, mkdir as mkdir11, mkdtemp as mkdtemp4 } from "node:fs/promises";
-import { dirname as dirname16, join as join45 } from "node:path";
+import { dirname as dirname15, join as join45 } from "node:path";
 
 // src/practice/group.ts
 import { join as join36 } from "node:path";
@@ -19069,13 +19073,13 @@ async function runCodexItem(options) {
 // src/practice/public.ts
 import { createHash as createHash19, randomBytes as randomBytes5 } from "node:crypto";
 import { rm as rm4 } from "node:fs/promises";
-import { dirname as dirname13, join as join41, parse as parse4 } from "node:path";
+import { dirname as dirname12, join as join41, parse as parse4 } from "node:path";
 
 // src/practice/runner.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
 import { mkdtemp as mkdtemp3 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
-import { dirname as dirname11, join as join39 } from "node:path";
+import { dirname as dirname10, join as join39 } from "node:path";
 
 // src/practice/cases.ts
 import { createHash as createHash17 } from "node:crypto";
@@ -19961,7 +19965,7 @@ async function runOne(options, files, env, item2, timeoutMs) {
     const repo = join39(root, "repo");
     const scratch = join39(root, "scratch");
     for (const [path, body] of Object.entries(files)) {
-      await mkdir(dirname11(join39(repo, path)), { recursive: true });
+      await mkdir(dirname10(join39(repo, path)), { recursive: true });
       await writeFile2(join39(repo, path), body);
     }
     await mkdir(scratch, { recursive: true });
@@ -20005,7 +20009,7 @@ async function runOne(options, files, env, item2, timeoutMs) {
 // src/practice/submission.ts
 import { createHash as createHash18, randomBytes as randomBytes4 } from "node:crypto";
 import { rm as rm3 } from "node:fs/promises";
-import { dirname as dirname12, isAbsolute as isAbsolute7, join as join40, relative as relative7, sep as sep2 } from "node:path";
+import { dirname as dirname11, isAbsolute as isAbsolute7, join as join40, relative as relative8, sep as sep3 } from "node:path";
 var hashOf2 = (body) => createHash18("sha256").update(body).digest("hex");
 function manifestFingerprint(files) {
   const hash = createHash18("sha256");
@@ -20049,8 +20053,8 @@ async function snapshotAllowed(workspace, allowed) {
     const full = join40(workspace, ...parts);
     try {
       const real = await realpath(full);
-      const inside2 = relative7(root, real);
-      if (inside2 === "" || inside2 === ".." || inside2.startsWith(`..${sep2}`) || isAbsolute7(inside2)) return { status: "outside_workspace" };
+      const inside2 = relative8(root, real);
+      if (inside2 === "" || inside2 === ".." || inside2.startsWith(`..${sep3}`) || isAbsolute7(inside2)) return { status: "outside_workspace" };
       const body = await readFile(full);
       entries.push({ entry: { path, size: body.length, sha256: hashOf2(body) }, body });
     } catch {
@@ -20068,7 +20072,7 @@ async function freezeSubmission(options) {
   try {
     for (const { entry, body } of first.entries) {
       if (body === null) continue;
-      await mkdir(dirname12(join40(staging, "files", entry.path)), { recursive: true });
+      await mkdir(dirname11(join40(staging, "files", entry.path)), { recursive: true });
       await writeFile2(join40(staging, "files", entry.path), body);
     }
     await options.afterCopy?.();
@@ -20085,7 +20089,7 @@ async function freezeSubmission(options) {
     await mkdir(staging, { recursive: true });
     await writeFile2(join40(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
 `);
-    await mkdir(dirname12(options.dest), { recursive: true });
+    await mkdir(dirname11(options.dest), { recursive: true });
     await rename(staging, options.dest);
     return { status: "frozen", dir: options.dest, manifest };
   } catch {
@@ -20201,7 +20205,7 @@ async function findMarker(cwd) {
       return null;
     } catch {
     }
-    const up = dirname13(current);
+    const up = dirname12(current);
     if (up === current || parse4(current).root === current) return null;
     current = up;
   }
@@ -20380,7 +20384,7 @@ var PublicDesk = class {
   ready;
   /** 끊겼다 다시 연 창구면 장부에서 처리한 요청·순번·영수증과 닫힘을 되살리고, 처음이면 열림을 적는다 */
   async restore() {
-    await mkdir(dirname13(this.options.ledgerPath), { recursive: true });
+    await mkdir(dirname12(this.options.ledgerPath), { recursive: true });
     const marker2 = this.options.marker;
     const state = await readLedger(this.options.ledgerPath, { examId: marker2.examId, item: marker2.item });
     if (!state.opened && !state.damaged) {
@@ -20584,7 +20588,7 @@ import { join as join44 } from "node:path";
 // src/practice/supervisor.ts
 import { createHash as createHash22, randomBytes as randomBytes7, randomUUID } from "node:crypto";
 import { tmpdir as tmpdir6 } from "node:os";
-import { basename as basename10, dirname as dirname15, join as join43 } from "node:path";
+import { basename as basename10, dirname as dirname14, join as join43 } from "node:path";
 
 // src/practice/grade.ts
 import { createHash as createHash20 } from "node:crypto";
@@ -20701,7 +20705,7 @@ async function gradeItem(options) {
 // src/practice/workspace.ts
 import { createHash as createHash21, randomBytes as randomBytes6 } from "node:crypto";
 import { tmpdir as tmpdir5 } from "node:os";
-import { dirname as dirname14, join as join42 } from "node:path";
+import { dirname as dirname13, join as join42 } from "node:path";
 function gitSkeleton(platform = process.platform) {
   return {
     files: {
@@ -20723,10 +20727,10 @@ function treeFingerprint(files) {
 }
 async function readTree2(root, skip = () => false) {
   const out = {};
-  const walk = async (relative8) => {
-    const names2 = (await readdir(join42(root, relative8))).sort();
+  const walk = async (relative9) => {
+    const names2 = (await readdir(join42(root, relative9))).sort();
     for (const name of names2) {
-      const path = relative8 === "" ? name : `${relative8}/${name}`;
+      const path = relative9 === "" ? name : `${relative9}/${name}`;
       if (skip(path)) continue;
       const info = await lstat(join42(root, path));
       if (info.isSymbolicLink()) return false;
@@ -20757,7 +20761,7 @@ async function createWorkspace(options) {
   const files = { ...skeleton.files, ...buildStartTree(options.key, options.variant, options.publicCommand) };
   for (const sub of skeleton.dirs) await mkdir(join42(dir, sub), { recursive: true });
   for (const [path, body] of Object.entries(files)) {
-    await mkdir(dirname14(join42(dir, path)), { recursive: true });
+    await mkdir(dirname13(join42(dir, path)), { recursive: true });
     await writeFile2(join42(dir, path), body);
   }
   const expected2 = treeFingerprint(files);
@@ -20850,7 +20854,7 @@ async function removeWorkspace(record, root, options = {}) {
     if (options.expired && !["ENOENT", "ENOTDIR"].includes(error.code ?? "")) throw error;
     return;
   }
-  if (normalizePath(dirname15(real)) !== normalizePath(realRoot) || !basename10(real).startsWith(`aq-practice-${record.key}-`)) return;
+  if (normalizePath(dirname14(real)) !== normalizePath(realRoot) || !basename10(real).startsWith(`aq-practice-${record.key}-`)) return;
   try {
     const names2 = await readdir(real);
     if (names2.some((name) => name !== MARKER_DIR) && !await isMarked(real, record)) return;
@@ -22425,7 +22429,7 @@ async function publishPracticeReport(ctx, built, write) {
   const next = built.group && commands.length > 0 ? { next: commands } : {};
   try {
     if (!write) throw new Error("report_unwritten");
-    await mkdir11(dirname16(built.reportPath), { recursive: true });
+    await mkdir11(dirname15(built.reportPath), { recursive: true });
     await ctx.hooks?.beforeReportPublish?.();
     await writeDurable(built.reportPath, built.html);
   } catch {
@@ -22465,7 +22469,7 @@ async function practiceLink(ctx, save) {
       const href = built.group ? `../practice/groups/${encodeURIComponent(built.groupId)}/report.html` : `../practice/views/${encodeURIComponent(built.groupId)}.html`;
       try {
         if (order === null || !await order.held()) throw new Error("report_unwritten");
-        await mkdir11(dirname16(built.reportPath), { recursive: true });
+        await mkdir11(dirname15(built.reportPath), { recursive: true });
         await ctx.hooks?.beforeReportPublish?.();
         await writeDurable(built.reportPath, built.html);
       } catch {
@@ -22682,15 +22686,15 @@ function runNoticeText(notice, lang) {
 
 // src/commands/self.ts
 import { realpath as realpath7 } from "node:fs/promises";
-import { basename as basename11, dirname as dirname17 } from "node:path";
+import { basename as basename11, dirname as dirname16 } from "node:path";
 var SELF_SKILL_NAMES = ["aq"];
 var SELF_PLUGIN_NAMES = ["chunsik-garage"];
 var BUNDLE_FILE = "aq.mjs";
 async function selfIdentity(entryFile) {
   const skillRealPaths = [];
-  if (basename11(entryFile) === BUNDLE_FILE && basename11(dirname17(entryFile)) === "scripts") {
+  if (basename11(entryFile) === BUNDLE_FILE && basename11(dirname16(entryFile)) === "scripts") {
     try {
-      skillRealPaths.push(normalizePath(await realpath7(dirname17(dirname17(entryFile)))));
+      skillRealPaths.push(normalizePath(await realpath7(dirname16(dirname16(entryFile)))));
     } catch {
     }
   }
@@ -23632,7 +23636,7 @@ async function runTunePlan(options) {
 // src/commands/tune-run.ts
 import { randomBytes as randomBytes10 } from "node:crypto";
 import { realpath as realpath8 } from "node:fs/promises";
-import { dirname as dirname18, join as join53 } from "node:path";
+import { dirname as dirname17, join as join53 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
 // src/tune/engine.ts
@@ -23697,9 +23701,9 @@ function treeOf(text) {
         if (inner === null) return null;
         items.push(inner);
       }
-      const sep3 = tokens2[at2++];
-      if (sep3?.type === close) return done(sep3.end);
-      if (sep3?.type !== ",") return null;
+      const sep4 = tokens2[at2++];
+      if (sep4?.type === close) return done(sep4.end);
+      if (sep4?.type !== ",") return null;
     }
   };
   try {
@@ -24191,7 +24195,7 @@ async function runTuneUndo(options) {
 var realOf = (path) => realpath8(path).catch(() => path);
 async function inThisHome(item2, { env, homedir: homedir2 }) {
   const home = item2.tool === "codex" ? codexHome(env, homedir2) : claudeHome(env, homedir2);
-  return await realOf(home) === await realOf(dirname18(item2.file));
+  return await realOf(home) === await realOf(dirname17(item2.file));
 }
 function unreadNotices(found) {
   const paths = /* @__PURE__ */ new Map();
@@ -24222,7 +24226,7 @@ async function runTuneVerify(options) {
       if (value.kept === true && found.on === false) item2.state = "verified";
       if (value.kept === true && found.on === null) {
         unknown.push(found);
-        if (!here) elsewhere.set(item2.tool, dirname18(item2.file));
+        if (!here) elsewhere.set(item2.tool, dirname17(item2.file));
       }
       results.push({ id: item2.id, ...value, stillOn: found.on });
     }

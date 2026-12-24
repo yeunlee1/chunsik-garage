@@ -10,6 +10,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, stat: vi.fn(actual.stat) };
 });
 import { codexHome, groupCopies, listCodexFiles, type CodexLogFile, type StatFile } from "../../../src/adapters/codex/locate.ts";
+import { seal } from "../../helpers/temp-fs.ts";
 
 let root: string;
 beforeEach(async () => {
@@ -54,7 +55,7 @@ describe("listCodexFiles", () => {
     await touch(join(day, "notes.jsonl"), NEW);
     await touch(join(root, "sessions", name(ID_A)), NEW);
     await touch(join(root, "sessions", "2026", name(ID_A)), NEW);
-    await touch(join(root, "archived_sessions", name(ID_A)), NEW);
+    await touch(join(root, "archived_sessions", "2026", name(ID_A)), NEW);
     const list = await listCodexFiles(root, null);
     expect(list.sessionsFound).toBe(true);
     expect(list.files.map((file) => [file.recordId, file.compressed])).toEqual([
@@ -64,6 +65,24 @@ describe("listCodexFiles", () => {
     ]);
     expect(list.files.every((file) => file.size !== null && file.mtimeMs !== null)).toBe(true);
     expect(list.unnamedFiles).toBe(0);
+  });
+
+  it("보관한 대화의 기록(archived_sessions 바로 아래)도 찾는다. sessions가 없어도 찾은 것이고, 두 자리에 함께 있으면 같은 기록의 사본이다", async () => {
+    const archive = join(root, "archived_sessions");
+    await touch(join(archive, name(ID_A, ".jsonl.zst")), NEW);
+    await touch(join(archive, name(ID_B)), OLD);
+    await touch(join(archive, "rollout-2026-11-10T09-00-00-not-an-id.jsonl"), NEW);
+    const alone = await listCodexFiles(root, Date.parse("2026-06-01T00:00:00Z"), sameTimes);
+    expect(alone.files.map((file) => [file.path, file.recordId, file.compressed])).toEqual([[join(archive, name(ID_A, ".jsonl.zst")), ID_A, true]]);
+    expect(alone).toMatchObject({ sessionsFound: true, olderThanWindow: 1, unnamedFiles: 1, unreadableDirs: [] });
+    await touch(join(root, "sessions", "2026", "11", "10", name(ID_A)), NEW);
+    const both = await listCodexFiles(root, null);
+    expect(groupCopies(both.files).map((group) => [group.recordId, group.copies.map((copy) => copy.compressed)])).toEqual([[ID_A, [false, true]], [ID_B, [false]]]);
+    // 보관 폴더를 읽지 못해도 나머지는 찾고, 못 읽은 폴더로 낸다
+    await seal(archive, "dir");
+    const sealed = await listCodexFiles(root, null);
+    expect(sealed.files.map((file) => file.recordId)).toEqual([ID_A]);
+    expect(sealed).toMatchObject({ sessionsFound: true, unreadableDirs: [archive] });
   });
 
   it("대화를 되돌려 생긴 기록(rollout-<시각>-<UUID1>_<UUID2>)은 끝의 UUID2가 기록 파일 식별자이고 앞의 UUID1을 따로 적는다. 보통 이름은 그 칸이 null이다", async () => {

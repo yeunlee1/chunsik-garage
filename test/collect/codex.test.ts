@@ -1,7 +1,7 @@
 // Codex 기록 모으기(정본과 다음 사본, 압축 기록과 건너뛴 압축, 끊긴 압축, 읽지 못한 파일, 이어받은 앞부분 빼기, 구간 밖의 부모와 같은 세션 기록, 같은 세션의 기록 합치기, 캐시와 그 무효화, 쓰는 중인 파일, 목록의 차례)를 시험한다(설계 9.1~9.4, 9.8, 20.1, 「5단계 계획 전 결정」 2·3·7번)
-import { appendFile, mkdir, mkdtemp, open, readdir, readFile, rm, stat, truncate, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import * as zlib from "node:zlib";
 import { createHash } from "node:crypto";
 import { appendFileSync, ReadStream, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
@@ -112,6 +112,24 @@ describe("기록 폴더와 읽은 양", () => {
     const size = (await readFile(a)).length + (await readFile(join(dir(), `rollout-2026-11-11T12-00-00-${ID(2)}.jsonl`))).length;
     expect(result.read).toMatchObject({ files: 2, listedBytes: size, bytes: size, unreadableFiles: [], skippedCopies: 0 });
     expect(codexUnreadableCount(result.read)).toBe(0);
+  });
+
+  it("대화를 보관해 기록이 archived_sessions로 옮겨져도 같은 요약을 낸다. 보관한 부모에게서 이어받은 것도 다시 세지 않는다", async () => {
+    const paths = [
+      await rollout(1, [meta(ID(1)), record("r1", 10)]),
+      await rollout(2, [sub(ID(2), ID(1)), record("r1", 10), record("r2", 20)]),
+      await rollout(3, [meta(ID(3)), record("r3", 30)]),
+    ];
+    const before = await collectCodex(options({ cacheDir: null }));
+    expect(before.summaries.map(responses)).toEqual([1, 1, 1]);
+    const archive = join(root, ".codex", "archived_sessions");
+    await mkdir(archive);
+    for (const move of [paths.slice(0, 1), paths.slice(1)]) {
+      for (const path of move) await rename(path, join(archive, basename(path)));
+      const after = await collectCodex(options({ cacheDir: null }));
+      expect(new Map(after.summaries.map((summary) => [summary.sessionId, summary]))).toEqual(new Map(before.summaries.map((summary) => [summary.sessionId, summary])));
+      expect(after).toMatchObject({ detected: true, parentRecordMissing: 0, unverifiedInheritance: 0, read: { files: 3, bytes: before.read.bytes, unreadableDirs: [] } });
+    }
   });
 
   it("수집 구간보다 오래된 기록은 열지 않고 센다", async () => {

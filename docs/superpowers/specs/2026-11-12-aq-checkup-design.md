@@ -333,10 +333,12 @@ chunsik-garage/
 
 | 도구 | 위치 | 형식 |
 |---|---|---|
-| Claude Code | `<홈>/projects/<프로젝트>/<세션>.jsonl`, 하위 에이전트는 그 아래 `subagents/` | 한 줄에 JSON 하나 |
-| Codex | `<홈>/sessions/<연>/<월>/<일>/rollout-*.jsonl`, 오래된 것은 `.jsonl.zst` | 한 줄에 JSON 하나, 일부는 zstd 압축 |
+| Claude Code | `<홈>/projects/<프로젝트>/<세션>.jsonl`, 하위 에이전트는 `<세션>/subagents/`, 그 가운데 워크플로가 부른 것은 `<세션>/subagents/workflows/<실행>/agent-*.jsonl` | 한 줄에 JSON 하나 |
+| Codex | `<홈>/sessions/<연>/<월>/<일>/rollout-*.jsonl`, 보관한 대화는 `<홈>/archived_sessions/rollout-*.jsonl`, 오래된 것은 `.jsonl.zst` | 한 줄에 JSON 하나, 일부는 zstd 압축 |
 
 - `<홈>`은 환경 변수를 먼저 본다. Claude Code는 `CLAUDE_CONFIG_DIR`, Codex는 `CODEX_HOME`이 있으면 그 폴더이고, 없으면 `~/.claude`와 `~/.codex`다.
+- Codex에서 대화를 보관하면(`codex archive`, 앱의 보관) 기록 파일이 이름 그대로 `archived_sessions` 바로 아래로 옮겨진다(0.147.0과 0.166.0의 공개 소스). 보관해도 그날 한 일은 그대로라 다른 기록과 똑같이 센다. 세지 않으면 보관한 대화에서만 쓴 MCP 서버를 안 쓰는 것으로 보고 끄라고 권한다.
+- Claude Code의 워크플로 실행 폴더에 함께 있는 `journal.jsonl`은 대화가 아니라 진행 기록이라 읽지 않는다.
 - 쓰는 필드는 부록 A에 이름만 적었다.
 
 ### 9.2 논리 세션, 사본, 주 세션과 하위 세션
@@ -359,7 +361,7 @@ chunsik-garage/
 
 | 도구 | 주 세션 | 하위 세션 |
 |---|---|---|
-| Claude Code | `projects/<프로젝트>/` 바로 아래의 파일 | `subagents/` 아래의 파일. 부모는 그 폴더가 속한 세션이다 |
+| Claude Code | `projects/<프로젝트>/` 바로 아래의 파일 | `subagents/` 아래의 파일(워크플로가 부른 것도 든다). 부모는 그 폴더가 속한 세션이다 |
 | Codex | `session_meta`의 `thread_source`가 `user`인 세션. 값의 뜻을 모르는 세션도 주 세션으로 센다(아래) | `thread_source`가 `subagent`, `guardian_review`, `memory_consolidation`인 세션. 부모는 `session_meta`의 `parent_thread_id`다(「5단계 계획 전 결정」 1번) |
 
 - Codex에서 `thread_source`가 `user`도 아니고 하위라고 확인한 값도 아니면 그 세션은 **정체 모름**이다. 사람이 연 세션일 수 있다(다른 화면이나 다른 실행 방식이 다른 값을 쓸 수 있다). 그래서 하위 세션으로 넣지 않고 주 세션으로 센다. 값의 종류별 수와 "주 세션으로 셌다"는 것을 알림에 적는다. 값의 뜻은 구현 때 Codex의 문서나 소스로 확정해 목록에 넣는다.

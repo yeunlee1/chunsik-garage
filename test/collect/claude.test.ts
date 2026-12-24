@@ -7,6 +7,7 @@ import { rmSync, utimesSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClaudeSessionParser } from "../../src/adapters/claude/parser.ts";
 import { claudeObservation } from "../../src/adapters/claude/observation.ts";
+import * as locateModule from "../../src/adapters/claude/locate.ts";
 import { claudeHome, listClaudeFiles } from "../../src/adapters/claude/locate.ts";
 import { CLAUDE_PARSER_ID, collectClaude, collectFromList, overlappingSessions, unreadableCount, visibleFrom, type CollectOptions } from "../../src/collect/claude.ts";
 import { finishOrigin, readOrigins, registerOrigin } from "../../src/practice/origin.ts";
@@ -224,6 +225,32 @@ describe("collectClaude", () => {
     await touch(sub, ended - 5_000);
     await touch(main, ended + 60_000);
     expect((await collectClaude({ ...options(), practice })).practice).toEqual({ excluded: 2, uncertain: true, examSkills: {} });
+  });
+
+  it("워크플로가 부른 하위 에이전트의 기록도 센다. 부모가 시험 세션이면 크기를 보지 못한 것까지 시험 기록이다", async () => {
+    const stateDir = join(root, "state");
+    const flow = (id: string): string => join("p", id, "subagents", "workflows", "wf_1");
+    for (const id of ["ordinary", "exam"]) await session("p", id, sampleLines(id));
+    await session(flow("ordinary"), "agent-1", sampleLines("a"));
+    await session(flow("exam"), "agent-2", sampleLines("b"));
+    const unseen = await session(flow("exam"), "agent-3", sampleLines("c"));
+    const kinds = (result: Awaited<ReturnType<typeof collectClaude>>): unknown[] => result.summaries.map((value) => [value.sessionId, value.kind, value.parentSessionId]);
+    const every = await collectClaude(options());
+    expect(kinds(every)).toEqual([["exam", "main", null], ["agent-2", "sub", "exam"], ["agent-3", "sub", "exam"], ["ordinary", "main", null], ["agent-1", "sub", "ordinary"]]);
+    await registerOrigin(stateDir, "2026-11-11T00-00-00-000Z-abcdef", { item: "ledger", workspace: join(root, "fixture"), marker: "aq-exam-flow", registeredAt: new Date(FILE_TIME).toISOString() }, "claude-code", "exam");
+    const listFiles = locateModule.listClaudeFiles;
+    const spy = vi.spyOn(locateModule, "listClaudeFiles").mockImplementation(async (...args) => {
+      const list = await listFiles(...args);
+      return { ...list, files: list.files.filter((file) => file.path !== unseen), unreadableFiles: [unseen] };
+    });
+    try {
+      const result = await collectClaude({ ...options(), practice: await readOrigins(stateDir) });
+      expect(kinds(result)).toEqual([["ordinary", "main", null], ["agent-1", "sub", "ordinary"]]);
+      expect(result.practice).toEqual({ excluded: 3, uncertain: false, examSkills: {} });
+      expect(result.read.unreadableFiles).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("구간보다 오래된 시험 기록은 오래된 파일 수에 세지 않는다", async () => {
@@ -825,9 +852,9 @@ describe("collectClaude", () => {
     const home = claudeHome({}, root);
     const at = (...parts: string[]): string => join(home, "projects", ...parts);
     const listed = await listClaudeFiles(home, null);
-    // s6과 하위 세션 하나는 목록에 든 뒤 열지 못하고, s8과 하위 세션 하나는 크기를 보지 못한 것으로, 폴더 둘은 목록을 읽지 못한 것으로 넘긴다
+    // s6과 하위 세션 하나는 목록에 든 뒤 열지 못하고, s8과 하위 세션 둘은 크기를 보지 못한 것으로, 프로젝트 폴더 하나와 하위 세션의 폴더들은 목록을 읽지 못한 것으로 넘긴다
     const gone = await session(sub, "agent-3", [line()]);
-    const list = { ...(await listClaudeFiles(home, null)), unreadableFiles: [at("p", "s8.jsonl"), at(sub, "agent-4.jsonl")], unreadableDirs: [at("q"), at(sub)] };
+    const list = { ...(await listClaudeFiles(home, null)), unreadableFiles: [at("p", "s8.jsonl"), at(sub, "agent-4.jsonl"), at(sub, "workflows", "wf_1", "agent-5.jsonl")], unreadableDirs: [at("q"), at(sub), at(sub, "workflows"), at(sub, "workflows", "wf_1")] };
     expect(list.files).toHaveLength(listed.files.length + 1);
     await rm(lost[3]!);
     await rm(gone);

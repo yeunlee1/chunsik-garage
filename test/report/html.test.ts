@@ -365,6 +365,26 @@ describe("다음 등급으로 가는 셋팅 방법(0.3.0, 사용자 추가 요�
     expect(reportHtml({ ...view, nextPlan: null }, art)).not.toContain('<section class="next"');
   });
 
+  it("잘하고 있는 것이나 보통인 것이 차례에 들어도 할 일의 제목과 처방을 적고, 그 항목의 단에는 처방을 붙이지 않는다", () => {
+    // F1(가장 높은 추론 강도의 몫)을 Codex 하나로 65%(점수 0.86, 잘하고 있는 것)와 70%(0.71, 보통)로 잰다. 다른 규칙은 그대로 두기로 해 F1만 차례에 남긴다
+    const sessions = (xhigh: number) => [0, 1, 2].map((index) => ({ days: { [`2026-11-1${index}`]: { responses: 100, humanRequests: 10, efforts: { xhigh, high: 100 - xhigh } } } }));
+    const { ko, en } = RULE_COPY.F1;
+    for (const [xhigh, category, column] of [[65, "strength", "h-good"], [70, "average", null]] as const) {
+      const input = evaluationInput([codexTool({ sessions: sessions(xhigh) })]);
+      const checked = checkupResult({ input, evaluation: evaluate(input), collected: [collected({ tool: "codex" })], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false }, ignored: RULES.map((spec) => spec.id).filter((id) => id !== "F1") });
+      expect(checked.findings.find((finding) => finding.ruleId === "F1")!.category).toBe(category);
+      expect(checked.nextGrade!.steps.map((step) => step.ruleId)).toEqual(["F1"]);
+      const html = reportHtml(viewOf(checked), art);
+      const section = between(html, '<section class="next"', "</section>");
+      for (const copy of [ko, en]) {
+        expect(section, category).toContain(esc(copy.fix));
+        expect(section, category).toContain(esc(copy.prescriptionByTool!.codex!));
+        expect(section, category).not.toContain(esc(copy.good));
+        if (column !== null) expect(between(html, `id="${column}"`, "</section>")).not.toContain(esc(copy.prescriptionByTool!.codex!));
+      }
+    }
+  });
+
   it("도구마다 재는 규칙을 두 도구로 쟀으면 만점이 아닌 도구마다 지금 값과 목표를 적고, 평균값에 목표를 붙이지 않는다(짝 3차 필수 2번)", () => {
     // F1(높은 추론 강도의 몫)을 Claude Code는 30%(만점), Codex는 90%(만점 아님)로 잰다. 다른 규칙은 그대로 두기로 해 F1만 차례에 남긴다
     const sessions = (xhigh: number) => [0, 1, 2].map((index) => ({ days: { [`2026-11-1${index}`]: { responses: 50, humanRequests: 10, efforts: { xhigh, high: 50 - xhigh } } } }));

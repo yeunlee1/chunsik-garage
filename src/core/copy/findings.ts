@@ -204,6 +204,18 @@ export function ruleValueText(ruleId: RuleId, value: number, lang: Lang): string
   return joinValue(shown.value, shown.unit, lang);
 }
 
+/** 다음 등급으로 가는 차례에 적는 할 일과 처방. 잘하고 있는 것과 보통인 것도 만점이 아니면 차례에 들므로, 분류와 상관없이 정비할 것의 제목과 처방을 쓴다 */
+export interface StepText {
+  title: string;
+  /** 도구가 둘 이상 걸리면 도구마다 한 줄이다(줄바꿈으로 나눈다) */
+  prescription: string;
+}
+
+export function stepText(finding: FindingInput, details: FindingDetails, lang: Lang): StepText {
+  const copy = RULE_COPY[finding.ruleId][lang];
+  return { title: copy.fix, prescription: prescriptionOf(finding, copy, details) };
+}
+
 export function findingText(finding: FindingInput, details: FindingDetails, lang: Lang): FindingText {
   const copy = RULE_COPY[finding.ruleId][lang];
   const places = rulePlaces(ruleSpec(finding.ruleId));

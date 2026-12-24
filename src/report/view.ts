@@ -2,7 +2,7 @@
 import type { LocalDate } from "../adapters/common/dates.ts";
 import { stageConditionText } from "../core/copy/next-grade.ts";
 import type { ToolId } from "../adapters/types.ts";
-import type { FindingText } from "../core/copy/findings.ts";
+import { stepText, type FindingText, type StepText } from "../core/copy/findings.ts";
 import type { ResultText } from "../core/copy/grades.ts";
 import type { Lang, Texts } from "../core/copy/lang.ts";
 import { daysBefore } from "../core/installs/age.ts";
@@ -90,7 +90,7 @@ export interface ReportView {
   /** 사용자가 그대로 두기로 한 규칙(0.3.0). 정비할 것에 꼬리표를 붙이고 진단 칸의 먼저 고칠 것에서 뺀다 */
   ignored: ResultFinding["ruleId"][];
   /** 다음 등급까지 할 일의 차례(0.3.0, 다음 등급으로 가는 셋팅 방법). 없으면 null이다 */
-  nextPlan: { grade: string; need: number; reaches: boolean; mean: number; steps: { ruleId: ResultFinding["ruleId"]; aq: number }[]; stage: { stage: number; ceiling: number; conditions: Texts<string>[] } | null } | null;
+  nextPlan: { grade: string; need: number; reaches: boolean; mean: number; steps: { ruleId: ResultFinding["ruleId"]; aq: number; text: Texts<StepText> }[]; stage: { stage: number; ceiling: number; conditions: Texts<string>[] } | null } | null;
   /** 「일부만 읽었다」 띠를 띄울 도구마다 읽지 못한 비율(낼 수 없으면 null)과 그 비율이 아래 경계인지다(설계 9.8, 20.1) */
   partialReads: { tool: ToolId; share: number | null; lowerBound: boolean }[];
 }
@@ -160,7 +160,10 @@ export function reportView(result: CheckupResult, run: ReportRun): ReportView {
             need: result.nextGrade.need,
             reaches: result.nextGrade.reaches,
             mean: result.nextGrade.mean,
-            steps: result.nextGrade.steps.map((step) => ({ ruleId: step.ruleId, aq: step.aq })),
+            steps: result.nextGrade.steps.map((step) => {
+              const finding = result.findings.find((candidate) => candidate.ruleId === step.ruleId)!;
+              return { ruleId: step.ruleId, aq: step.aq, text: { en: stepText(finding, result.details, "en"), ko: stepText(finding, result.details, "ko") } };
+            }),
             stage: result.nextGrade.stage === null ? null : { stage: result.nextGrade.stage.stage, ceiling: result.nextGrade.stage.ceiling, conditions: result.nextGrade.stage.conditions.map((condition) => ({ en: stageConditionText(condition, "en"), ko: stageConditionText(condition, "ko") })) },
           },
     partialReads: result.coverage.filter((coverage) => coverage.partial).map((coverage) => ({ tool: coverage.tool, share: coverage.unreadableShare, lowerBound: coverage.lowerBound })),

@@ -124,8 +124,8 @@ function serversBlock(finding: ViewFinding, view: ReportView): string {
 }
 
 /** 처방. 도구마다의 처방이면 도구마다 한 줄이다. 두 언어는 같은 도구를 가리켜 줄 수가 같다 */
-function fixLines(finding: ViewFinding): string {
-  const lines = { en: finding.text.en.prescription?.split("\n") ?? [], ko: finding.text.ko.prescription?.split("\n") ?? [] };
+function fixLines(text: Texts<{ prescription: string | null }>): string {
+  const lines = { en: text.en.prescription?.split("\n") ?? [], ko: text.ko.prescription?.split("\n") ?? [] };
   return lines.en.map((_, index) => `<p class="fix">→ ${both(textsOf((l) => lines[l][index] ?? ""))}</p>`).join("");
 }
 
@@ -183,8 +183,8 @@ function nextPath(view: ReportView, lang: Lang): string {
           : finding.value === null || finding.score === null || finding.text.en.value === null
             ? []
             : [textsOf((l) => nowLine(l, pooled ? nowText(step.ruleId, finding.value!, finding.tools, l) : joinValue(finding.text[l].value!, finding.text[l].unit!, l), finding.value!, finding.score!, null))];
-      const fix = fixLines(finding);
-      return `<li class="step"><div class="sh"><b>${both(textsOf((l) => finding.text[l].title))}</b><span class="aq">${both(copy("nextAfter", { aq: step.aq }))}</span></div>${lines.map((line) => `<p class="now">${both(line)}</p>`).join("")}${fix}${ruleChips(finding, view, lang, true)}</li>`;
+      const fix = fixLines(step.text);
+      return `<li class="step"><div class="sh"><b>${both(textsOf((l) => step.text[l].title))}</b><span class="aq">${both(copy("nextAfter", { aq: step.aq }))}</span></div>${lines.map((line) => `<p class="now">${both(line)}</p>`).join("")}${fix}${ruleChips(finding, view, lang, true)}</li>`;
     })
     .join("");
   const list = steps === "" ? "" : `<ol class="steps">${steps}</ol>`;
@@ -222,7 +222,7 @@ function item(finding: ViewFinding, view: ReportView, lang: Lang): string {
       : `<span class="tag up">${both(textsOf((l) => fill(SUMMARY_COPY[l].gain, { axis: AXIS_NAMES[finding.axis][l], gain })))}</span>`;
   const kept = view.ignored.includes(finding.ruleId) ? `<span class="tag kept">${both(REPORT_COPY.kept)}</span>` : "";
   const description = finding.text.en.description || finding.text.ko.description ? `<p>${both(textsOf((l) => finding.text[l].description))}</p>` : "";
-  const prescription = finding.category === "strength" ? "" : fixLines(finding);
+  const prescription = finding.category === "strength" ? "" : fixLines(finding.text);
   const named = ruleChips(finding, view, lang, repair);
   const phrase = textsOf((l) => fill(REPORT_COPY.phrase[l], { name: finding.text[l].name }));
   const button = repair && finding.targets.length > 0 ? `<button type="button" class="act" data-act="copy" data-phrase-en="${esc(phrase.en)}" data-phrase-ko="${esc(phrase.ko)}">${both(REPORT_COPY.clean)}</button>` : "";

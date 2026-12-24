@@ -173,7 +173,7 @@ function ownSuccesses(name: string, successes: Readonly<Record<string, number>>,
  * 물려받으므로(공식 문서 sub-agents) 맨 위 부모의 작업 폴더로 본다. 자기 작업 폴더는 하위 폴더나 따로 뗀 작업 폴더일 수 있고 프로젝트 목록에도 들지 않는다(설계 9.2절).
  * 부모의 기록이 없을 때만 자기 작업 폴더로 본다(짝 13차)
  */
-function sessionFolders(summaries: readonly SessionSummary[]): (summary: SessionSummary) => string | null {
+export function sessionFolders(summaries: readonly SessionSummary[]): (summary: SessionSummary) => string | null {
   const byId = new Map(summaries.map((summary) => [summary.sessionId, summary] as const));
   return (summary) => {
     let top = summary;

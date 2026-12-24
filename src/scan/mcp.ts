@@ -1,4 +1,4 @@
-// MCP 서버 정의의 지문(이 PC의 무작위 값을 섞은 HMAC, 원문은 버린다)과, 한 맥락(전역이나 프로젝트 하나)에서 서버가 막혔는지·승인됐는지를 가른다(순수 함수, 설계 10, 11.3 E6, 19.1)
+// MCP 서버 정의의 지문(이 PC의 무작위 값을 섞은 HMAC, 원문은 버린다)과, 한 맥락(전역이나 프로젝트 하나)에서 서버가 막혔는지·승인됐는지, 두 정의가 같은 서버인지를 가른다(순수 함수, 설계 10, 11.3 E6, 19.1)
 import { createHmac } from "node:crypto";
 import type { ClaudeJsonProject } from "./claude-json.ts";
 import { canonicalJson } from "./json.ts";
@@ -52,10 +52,12 @@ function urlHits(pattern: string, url: string): boolean {
   return portHits && wildcard(want.scheme).test(has.scheme) && wildcard(want.host).test(has.host) && (want.path === "" || wildcard(want.path).test(has.path || "/"));
 }
 
+/** 명령과 인자(차례대로) */
+const commandOf = ({ command, args }: Json): unknown[] => [command, ...(Array.isArray(args) ? args : [])];
+
 /** 명령 항목은 명령과 인자가 차례까지 모두 같아야 맞는다. 환경 변수는 견주지 않는다(공식 문서 managed-mcp 「How serverCommand entries match」) */
 function commandHits(wanted: readonly string[], definition: Json): boolean {
-  if (typeof definition.command !== "string") return false;
-  const command = [definition.command, ...(Array.isArray(definition.args) ? definition.args : [])];
+  const command = commandOf(definition);
   return command.length === wanted.length && command.every((part, i) => part === wanted[i]);
 }
 
@@ -76,6 +78,24 @@ export function mcpConnects(definition: Json | null): boolean {
   return typeof definition.command === "string" || typeof definition.url !== "string";
 }
 
+/**
+ * 서버가 닿는 곳. 직접 적은 서버와 플러그인 서버는 이름이 달라도 이것이 같으면 같은 서버다. 명령으로 띄우는 서버는 명령과 인자, 원격 서버는 주소이고 환경 변수·머리말과 http·sse의 차이는 보지 않는다.
+ * 주소는 방식과 호스트의 대소문자, 기본 포트, 경로 끝의 빗금 하나가 달라도 같다(공식 문서 mcp 「Scope hierarchy and precedence」, Claude Code 2.1.356에서 확인, 짝 18차).
+ * 환경 변수(${이름})의 값은 모르므로 글자 그대로 견준다. 정의를 읽지 못했거나, 도구가 잇지 않거나, 글자가 아닌 것이 섞인 정의면 null이다
+ */
+export function mcpEndpoint(definition: Json | null): { kind: "command" | "url"; key: string } | null {
+  if (definition === null || !mcpConnects(definition)) return null;
+  if (!isRemote(definition)) {
+    const command = commandOf(definition);
+    return command.every((part) => typeof part === "string") ? { kind: "command", key: JSON.stringify(command) } : null;
+  }
+  if (typeof definition.url !== "string") return null;
+  if (!URL.canParse(definition.url)) return { kind: "url", key: definition.url };
+  const url = new URL(definition.url);
+  url.pathname = url.pathname.replace(/\/$/, "");
+  return { kind: "url", key: url.href };
+}
+
 /** 한 맥락(전역이나 프로젝트 하나)에서 서버를 막고 승인하는 설정 */
 export interface McpContext {
   /** 이 맥락에서 듣는 설정 층(사용자, 프로젝트, 로컬, 관리 정책) */
@@ -84,6 +104,22 @@ export interface McpContext {
   allowed: readonly McpMatcher[] | null;
   /** 그 프로젝트의 .claude.json 기록 */
   project: ClaudeJsonProject | null;
+  /** 설정만으로 시작한 세션이 프로젝트 서버를 쓸지 묻지 않고 싣는다 */
+  skipsApproval: boolean;
+}
+
+/** 프로젝트·로컬 설정에 적으면 듣지 않는 기본 모드(공식 문서 settings-reference 「permissions.defaultMode」) */
+const MODES_NOT_FROM_PROJECT: ReadonlySet<string> = new Set(["auto", "bypassPermissions"]);
+
+/**
+ * 기본 모드가 권한 우회이고 우회로 들어가는 확인창도 이미 받아들였는지. 그런 세션은 프로젝트 서버의 확인창도 띄우지 않는다(공식 문서 mcp 「Project scope」, 짝 18차).
+ * 기본 모드는 관리 정책, 로컬, 프로젝트, 사용자 차례로 먼저 정한 것이고, 확인창을 받아들인 표시는 사용자 설정과 관리 정책의 것만 듣는다. 어느 층이든 우회를 막으면 다른 모드로 시작한다
+ */
+function startsInBypass([user, ...inner]: readonly SettingsView[], managed: SettingsView): boolean {
+  if (user === undefined) return false;
+  const chosen = inner.map((layer) => layer.mode).filter((mode) => mode !== null && !MODES_NOT_FROM_PROJECT.has(mode));
+  const mode = managed.mode ?? chosen.at(-1) ?? user.mode;
+  return mode === "bypassPermissions" && (user.skipBypassPrompt || managed.skipBypassPrompt) && ![user, ...inner, managed].some((layer) => layer.bypassDisabled);
 }
 
 /**
@@ -93,7 +129,7 @@ export interface McpContext {
 export function mcpContext(ordered: readonly SettingsView[], managed: SettingsView, project: ClaudeJsonProject | null): McpContext {
   const layers = [...ordered, managed];
   const lists = (managed.allowManagedMcpServersOnly ? [managed] : layers).flatMap((layer) => (layer.allowedMcpServers === null ? [] : [layer.allowedMcpServers]));
-  return { layers, allowed: lists.length === 0 ? null : lists.flat(), project };
+  return { layers, allowed: lists.length === 0 ? null : lists.flat(), project, skipsApproval: startsInBypass(ordered, managed) };
 }
 
 /** 허용 목록의 이름 항목에 적을 수 있는 이름. 플러그인 서버의 등록 이름(plugin:<플러그인>:<서버>)과 claude.ai 연결의 이름은 적을 수 없다(공식 문서 managed-mcp 「How serverName entries match」, Claude Code 2.1.325 실측) */
@@ -133,15 +169,20 @@ export function mcpToolsDenied(layers: readonly SettingsView[], form: string): b
   return layers.some((layer) => layer.deny.some((rule) => rule === `mcp__${form}` || rule === `mcp__${callForm(form)}` || wildcard(rule).test(anyTool)));
 }
 
-/** 프로젝트의 .mcp.json에 든 서버가 승인됐는지. 끈 목록에 있으면 아니고, 모두 켜기나 켠 목록에 있으면 승인이다. */
-export function projectServerApproved(context: McpContext, name: string): boolean {
-  const disabled = new Set([...context.layers.flatMap((l) => l.disabledMcpjsonServers), ...(context.project?.disabledMcpjsonServers ?? [])]);
-  if (disabled.has(name)) return false;
+/** 이 맥락에서 거절한 프로젝트 서버의 이름 */
+const rejectedServers = ({ layers, project }: McpContext): string[] => [...new Set([...layers.flatMap((layer) => layer.disabledMcpjsonServers), ...(project?.disabledMcpjsonServers ?? [])])].sort();
+
+/** 프로젝트의 .mcp.json에 든 서버를 쓰기로 했는지. approved는 묻지 않고 싣는다. rejected는 어떻게 시작해도 싣지 않는다. asks는 아직 답하지 않아 대화에서는 묻고, 묻지 못하는 실행(-p, SDK)은 그대로 싣는다 */
+export type ProjectServerChoice = "approved" | "asks" | "rejected";
+
+/** 끈 목록에 있으면 거절이고, 모두 켜기나 켠 목록에 있거나 확인창을 건너뛰면 승인이다 */
+export function projectServerChoice(context: McpContext, name: string): ProjectServerChoice {
+  if (rejectedServers(context).includes(name)) return "rejected";
   // 일괄 승인은 우선순위가 가장 높은 층이 정한 값이다. 층은 낮은 것부터(사용자, 프로젝트, 로컬, 관리 정책) 온다. 신뢰한 폴더의 규칙이고,
   // 스캐너는 신뢰 기록을 읽지 않으므로 목록의 프로젝트(주 세션이 돈 폴더)를 신뢰한 폴더로 본다(공식 문서 settings-reference 「enableAllProjectMcpServers」, 설계 27)
   let approveAll: boolean | null = null;
   for (const layer of context.layers) if (layer.enableAllProjectMcpServers !== null) approveAll = layer.enableAllProjectMcpServers;
-  if (approveAll === true) return true;
+  if (approveAll === true || context.skipsApproval) return "approved";
   const enabled = new Set([...context.layers.flatMap((l) => l.enabledMcpjsonServers), ...(context.project?.enabledMcpjsonServers ?? [])]);
-  return enabled.has(name);
+  return enabled.has(name) ? "approved" : "asks";
 }

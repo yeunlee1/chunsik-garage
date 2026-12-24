@@ -10467,6 +10467,7 @@ var PERMISSION_LISTS = /* @__PURE__ */ new Set(["allow", "deny", "ask"]);
 var BYPASS_OFF = "disable";
 var PERMISSION_GRANTS = ["allow", "additionalDirectories"];
 var STRICT_WHEN_TRUE = /* @__PURE__ */ new Set(["allowManagedHooksOnly", "allowManagedMcpServersOnly", "disableClaudeAiConnectors"]);
+var STRICT_WHEN_FALSE = /* @__PURE__ */ new Set(["enableAllProjectMcpServers", "skipDangerousModePermissionPrompt"]);
 var MANAGED_LISTS = /* @__PURE__ */ new Set(["deniedMcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers"]);
 var excludePatterns = (value) => Array.isArray(value) && value.every((item2) => typeof item2 === "string") ? value : null;
 function sanitizeManagedPart(value) {
@@ -10477,7 +10478,7 @@ function sanitizeManagedPart(value) {
       if (typeof v === "boolean") out[key] = v;
     } else if (STRICT_WHEN_TRUE.has(key)) {
       out[key] = failClosedBoolean(v, true);
-    } else if (key === "enableAllProjectMcpServers") {
+    } else if (STRICT_WHEN_FALSE.has(key)) {
       out[key] = failClosedBoolean(v, false);
     } else if (key === "permissions") {
       if (!isObject5(v)) continue;
@@ -10556,7 +10557,9 @@ function viewOf(value) {
   return {
     defaultMode,
     bypass: defaultMode === "bypass",
+    mode: typeof mode === "string" ? mode : null,
     bypassDisabled: permissions.disableBypassPermissionsMode === BYPASS_OFF,
+    skipBypassPrompt: v.skipDangerousModePermissionPrompt === true,
     allow: strings3(permissions.allow),
     deny: strings3(permissions.deny),
     skillOverrides: overrides,
@@ -14865,9 +14868,9 @@ function urlHits(pattern, url) {
   const portHits = want.port === "" ? want.host.includes("*") || port === usual : wildcard(want.port).test(port);
   return portHits && wildcard(want.scheme).test(has.scheme) && wildcard(want.host).test(has.host) && (want.path === "" || wildcard(want.path).test(has.path || "/"));
 }
+var commandOf = ({ command: command2, args }) => [command2, ...Array.isArray(args) ? args : []];
 function commandHits(wanted, definition) {
-  if (typeof definition.command !== "string") return false;
-  const command2 = [definition.command, ...Array.isArray(definition.args) ? definition.args : []];
+  const command2 = commandOf(definition);
   return command2.length === wanted.length && command2.every((part, i) => part === wanted[i]);
 }
 var definitionHits = (matcher, definition) => definition !== null && (matcher.serverUrl !== void 0 && typeof definition.url === "string" && urlHits(matcher.serverUrl, definition.url) || matcher.serverCommand !== void 0 && commandHits(matcher.serverCommand, definition));
@@ -14877,10 +14880,29 @@ function mcpConnects(definition) {
   if (isRemote(definition)) return definition.type !== "sdk" && definition.url !== "";
   return typeof definition.command === "string" || typeof definition.url !== "string";
 }
+function mcpEndpoint(definition) {
+  if (definition === null || !mcpConnects(definition)) return null;
+  if (!isRemote(definition)) {
+    const command2 = commandOf(definition);
+    return command2.every((part) => typeof part === "string") ? { kind: "command", key: JSON.stringify(command2) } : null;
+  }
+  if (typeof definition.url !== "string") return null;
+  if (!URL.canParse(definition.url)) return { kind: "url", key: definition.url };
+  const url = new URL(definition.url);
+  url.pathname = url.pathname.replace(/\/$/, "");
+  return { kind: "url", key: url.href };
+}
+var MODES_NOT_FROM_PROJECT = /* @__PURE__ */ new Set(["auto", "bypassPermissions"]);
+function startsInBypass([user, ...inner], managed) {
+  if (user === void 0) return false;
+  const chosen = inner.map((layer) => layer.mode).filter((mode2) => mode2 !== null && !MODES_NOT_FROM_PROJECT.has(mode2));
+  const mode = managed.mode ?? chosen.at(-1) ?? user.mode;
+  return mode === "bypassPermissions" && (user.skipBypassPrompt || managed.skipBypassPrompt) && ![user, ...inner, managed].some((layer) => layer.bypassDisabled);
+}
 function mcpContext(ordered, managed, project) {
   const layers = [...ordered, managed];
   const lists2 = (managed.allowManagedMcpServersOnly ? [managed] : layers).flatMap((layer) => layer.allowedMcpServers === null ? [] : [layer.allowedMcpServers]);
-  return { layers, allowed: lists2.length === 0 ? null : lists2.flat(), project };
+  return { layers, allowed: lists2.length === 0 ? null : lists2.flat(), project, skipsApproval: startsInBypass(ordered, managed) };
 }
 var ALLOWED_NAME = /^[A-Za-z0-9_-]+$/;
 function inAllowlist(allowed, name, definition) {
@@ -14900,14 +14922,14 @@ function mcpToolsDenied(layers, form) {
   const anyTool = `mcp__${form}__\0`;
   return layers.some((layer) => layer.deny.some((rule2) => rule2 === `mcp__${form}` || rule2 === `mcp__${callForm(form)}` || wildcard(rule2).test(anyTool)));
 }
-function projectServerApproved(context, name) {
-  const disabled = /* @__PURE__ */ new Set([...context.layers.flatMap((l) => l.disabledMcpjsonServers), ...context.project?.disabledMcpjsonServers ?? []]);
-  if (disabled.has(name)) return false;
+var rejectedServers = ({ layers, project }) => [.../* @__PURE__ */ new Set([...layers.flatMap((layer) => layer.disabledMcpjsonServers), ...project?.disabledMcpjsonServers ?? []])].sort();
+function projectServerChoice(context, name) {
+  if (rejectedServers(context).includes(name)) return "rejected";
   let approveAll = null;
   for (const layer of context.layers) if (layer.enableAllProjectMcpServers !== null) approveAll = layer.enableAllProjectMcpServers;
-  if (approveAll === true) return true;
+  if (approveAll === true || context.skipsApproval) return "approved";
   const enabled = /* @__PURE__ */ new Set([...context.layers.flatMap((l) => l.enabledMcpjsonServers), ...context.project?.enabledMcpjsonServers ?? []]);
-  return enabled.has(name);
+  return enabled.has(name) ? "approved" : "asks";
 }
 
 // src/scan/secrets.ts
@@ -15160,10 +15182,35 @@ function overrideIn(context, names2) {
   return value;
 }
 var managedHits = (managed, name, definition) => managed.allowedMcpServers !== null || !mcpAllowed(mcpContext([], managed, null), name, definition);
-function serverStateIn(contexts, { name, form, definition }, offered = () => true) {
-  const connects = mcpConnects(definition);
-  const on = (context) => connects && offered(context) && mcpAllowed(context.mcp, name, definition);
-  const denied = (context) => mcpToolsDenied(context.mcp.layers, form);
+var linksIn = (context, { name, definition }) => mcpConnects(definition) && mcpAllowed(context.mcp, name, definition);
+var DIRECT_ORDER = { local: 0, project: 1, user: 2 };
+function directServersIn(context, servers) {
+  const here = servers.filter((server) => server.contexts.includes(context));
+  const first = /* @__PURE__ */ new Map();
+  for (const { name, scope } of here) first.set(name, Math.min(first.get(name) ?? DIRECT_ORDER.user, DIRECT_ORDER[scope]));
+  return new Set(here.filter(({ name, scope }) => DIRECT_ORDER[scope] === first.get(name)));
+}
+function pluginServersIn(context, direct, servers) {
+  const taken = { command: /* @__PURE__ */ new Set(), url: /* @__PURE__ */ new Set() };
+  for (const server of direct) {
+    const endpoint = linksIn(context, server) ? mcpEndpoint(server.definition) : null;
+    if (endpoint !== null) taken[endpoint.kind].add(endpoint.key);
+  }
+  const order = [...new Set([...context.ordered, context.managed].flatMap((layer) => Object.keys(layer.enabledPlugins)))];
+  const placeOf = ({ plugin }) => plugin.marketplace !== SKILLS_DIR ? order.indexOf(plugin.id) : plugin.scopes.includes("user") ? order.length : order.length + 1;
+  const inOrder = (a, b) => placeOf(a) - placeOf(b) || cmp2(a.plugin.installPath, b.plugin.installPath);
+  const loaded = /* @__PURE__ */ new Set();
+  for (const server of servers.filter((one) => one.contexts.includes(context) && linksIn(context, one)).sort(inOrder)) {
+    const endpoint = mcpEndpoint(server.definition);
+    if (endpoint !== null && taken[endpoint.kind].has(endpoint.key)) continue;
+    if (endpoint?.kind === "url") taken.url.add(endpoint.key);
+    loaded.add(server);
+  }
+  return loaded;
+}
+function serverStateIn(contexts, server, offered) {
+  const on = (context) => offered(context) && linksIn(context, server);
+  const denied = (context) => mcpToolsDenied(context.mcp.layers, server.form);
   const connect = enabledPlacesIn(contexts, on);
   const enabled = contexts.some(on);
   if (!contexts.some((context) => on(context) && denied(context))) return { enabled, enabledPlaces: connect };
@@ -15255,6 +15302,10 @@ async function scanClaudeSetup(input) {
     contexts.set(ref.normRoot, { projectRoot: ref.normRoot, ordered, managed: managedView, mcp: mcpContext(ordered, managedView, entry) });
   }
   const everyContext = [global, ...contexts.values()];
+  const seenServers = new Map(active.map((ref) => {
+    const cwds = new Set(ref.cwds);
+    return [ref.normRoot, new Set((input.seenServers ?? []).flatMap(({ cwd, names: names2 }) => cwds.has(normalizePath(cwd, input.platform)) ? names2 : []))];
+  }));
   const excludesOf = (...views) => views.flatMap((view) => view.claudeMdExcludes);
   const outerExcludes = excludesOf(userView, managedView);
   const globalRead = await readGlobalInstructions(home, active, { homedir: input.homedir, excludes: outerExcludes });
@@ -15381,7 +15432,7 @@ async function scanClaudeSetup(input) {
   addOwnSkills(userSkillScan, "user", null, everyContext, configPlace);
   for (const ref of active) addOwnSkills(projectSkillScans.get(ref.normRoot), "project", ref.normRoot, [contexts.get(ref.normRoot)], (path) => projectPlace(ref, path));
   const plugins = [];
-  const mcpServers = [];
+  const pluginServers = [];
   for (const plugin of allPlugins) {
     if (plugin.manifest === "unparsable") problems.push({ kind: "unparsable", owner: "plugin", path: join30(plugin.installPath, ".claude-plugin", "plugin.json"), place: null });
     const enabledIn = pluginContexts(plugin).filter((context) => pluginEnabledIn(context, plugin.id, plugin.defaultEnabled));
@@ -15419,18 +15470,15 @@ async function scanClaudeSetup(input) {
         }
       }
     }
-    for (const server of plugin.mcpServers) {
-      const recordNames = [...new Set(pluginNames.flatMap((pluginName) => mcpRecordNames(server.name, pluginName)))].sort();
-      const at2 = { name: `plugin:${plugin.name}:${server.name}`, form: mcpToolForm(server.name, plugin.name), definition: server.definition };
-      mcpServers.push({
-        scope: "plugin",
-        name: server.name,
-        recordNames,
-        projectRoot: null,
-        pluginId: plugin.id,
-        definitionHash: server.definition === null ? null : definitionHash(input.salt, server.definition),
-        ...serverStateIn(everyContext, at2, (context) => enabledIn.includes(context)),
-        managedFixed: managedHits(managedView, at2.name, server.definition)
+    for (const { name, definition } of plugin.mcpServers) {
+      pluginServers.push({
+        name: `plugin:${plugin.name}:${name}`,
+        form: mcpToolForm(name, plugin.name),
+        definition,
+        plugin,
+        shortName: name,
+        recordNames: [...new Set(pluginNames.flatMap((pluginName) => mcpRecordNames(name, pluginName)))].sort(),
+        contexts: enabledIn
       });
     }
     plugins.push({
@@ -15465,18 +15513,16 @@ async function scanClaudeSetup(input) {
   const pluginsWithoutInstall = [...mentionedIds].filter((id) => !installedIds.has(id) && !id.endsWith("@builtin")).filter((id) => everyContext.some((context) => pluginEnabledIn(context, id, false))).sort();
   const userSettings = userLayer.value;
   const secrets = envSecretKeys(typeof userSettings === "object" && userSettings !== null ? userSettings.env : void 0).map((key) => ({ scope: "settings", server: null, projectRoot: null, field: "env", key }));
-  const addServer = (scope, entry, projectRoot2, contextsOfScope, approved = true) => {
-    for (const spot of secretSpots(entry.definition)) secrets.push({ scope, server: entry.name, projectRoot: projectRoot2, ...spot });
-    mcpServers.push({
-      scope,
-      name: entry.name,
-      recordNames: mcpRecordNames(entry.name, null),
-      projectRoot: projectRoot2,
-      pluginId: null,
-      definitionHash: entry.definition === null ? null : definitionHash(input.salt, entry.definition),
-      ...serverStateIn(contextsOfScope, { name: entry.name, form: mcpToolForm(entry.name, null), definition: entry.definition }, () => approved),
-      managedFixed: managedHits(managedView, entry.name, entry.definition)
-    });
+  const direct = [];
+  const addServer = (scope, { name, definition }, projectRoot2, loadedIn) => {
+    for (const spot of secretSpots(definition)) secrets.push({ scope, server: name, projectRoot: projectRoot2, ...spot });
+    direct.push({ scope, name, form: mcpToolForm(name, null), definition, recordNames: mcpRecordNames(name, null), projectRoot: projectRoot2, contexts: loadedIn });
+  };
+  const loadsProjectServer = (context, root, name) => {
+    const choice = projectServerChoice(context.mcp, name);
+    if (choice !== "asks") return choice === "approved";
+    const others = new Set(direct.filter((server) => server.contexts.includes(context) && linksIn(context, server)).flatMap((server) => server.recordNames));
+    return mcpRecordNames(name, null).some((record) => seenServers.get(root).has(record) && !others.has(record));
   };
   for (const entry of claudeJson.userMcpServers) addServer("user", entry, null, everyContext);
   const mcpJsonStatus = /* @__PURE__ */ new Map();
@@ -15495,8 +15541,33 @@ async function scanClaudeSetup(input) {
     const status = read2.status !== "ok" ? read2.status : entries === null ? "unparsable" : "ok";
     mcpJsonStatus.set(ref.normRoot, status);
     if (status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
-    for (const entry of entries ?? []) addServer("project", entry, ref.normRoot, [context], projectServerApproved(context.mcp, entry.name));
+    for (const entry of entries ?? []) addServer("project", entry, ref.normRoot, loadsProjectServer(context, ref.normRoot, entry.name) ? [context] : []);
   }
+  const directIn = new Map(everyContext.map((context) => [context, directServersIn(context, direct)]));
+  const pluginsIn = new Map(everyContext.map((context) => [context, pluginServersIn(context, directIn.get(context), pluginServers)]));
+  const mcpServers = [
+    ...direct.map((server) => ({
+      scope: server.scope,
+      name: server.name,
+      recordNames: server.recordNames,
+      projectRoot: server.projectRoot,
+      pluginId: null,
+      definitionHash: server.definition === null ? null : definitionHash(input.salt, server.definition),
+      ...serverStateIn(server.scope === "user" ? everyContext : [contexts.get(server.projectRoot)], server, (context) => directIn.get(context).has(server)),
+      managedFixed: managedHits(managedView, server.name, server.definition)
+    })),
+    ...pluginServers.map((server) => ({
+      scope: "plugin",
+      name: server.shortName,
+      recordNames: server.recordNames,
+      registeredName: server.name,
+      projectRoot: null,
+      pluginId: server.plugin.id,
+      definitionHash: server.definition === null ? null : definitionHash(input.salt, server.definition),
+      ...serverStateIn(everyContext, server, (context) => pluginsIn.get(context).has(server)),
+      managedFixed: managedHits(managedView, server.name, server.definition)
+    }))
+  ];
   const claudeAiNames = [.../* @__PURE__ */ new Set([...claudeJson.claudeAiEverConnected, ...input.claudeAiNames.filter((n) => n.startsWith("claude.ai "))])].sort();
   for (const name of claudeAiNames) {
     const state = serverStateIn(everyContext, { name, form: mcpToolForm(name, null), definition: null }, (context) => !context.mcp.layers.some((layer) => layer.disableClaudeAiConnectors));
@@ -16721,6 +16792,17 @@ function registeredDuring(before, after) {
   for (const record of after.records) for (const entry of record.entries) if (known6.get(keyOf2(record.examId, entry.item, entry.round)) !== JSON.stringify(entry)) tools2.add(record.tool);
   return [...tools2].sort();
 }
+function serversSeen(summaries) {
+  const folderOf = sessionFolders(summaries);
+  const seen = /* @__PURE__ */ new Map();
+  for (const summary of summaries) {
+    const cwd = folderOf(summary);
+    if (cwd === null) continue;
+    const names2 = Object.values(summary.days).flatMap((day3) => [...day3.loadedMcpServers, ...Object.keys(day3.mcpCalls), ...Object.keys(day3.mcpAttributions), ...Object.keys(day3.mcpFailedServers)]);
+    seen.set(cwd, /* @__PURE__ */ new Set([...seen.get(cwd) ?? [], ...names2]));
+  }
+  return [...seen].map(([cwd, names2]) => ({ cwd, names: [...names2].sort() }));
+}
 var showsProject = (summary, dates) => summary.kind === "main" && summary.cwd !== null && Object.entries(summary.days).some(([date, day3]) => dates.has(date) && day3.responses > 0);
 async function gatherCheckupInput(options) {
   const collectOptions = { env: options.env, homedir: options.homedir, clock: options.clock, cacheDir: options.cacheDir, rescan: options.rescan };
@@ -16763,6 +16845,7 @@ async function gatherCheckupInput(options) {
     platform: options.platform,
     cwds: places,
     claudeAiNames: [...claudeAiNames].sort(),
+    seenServers: serversSeen(claude.summaries),
     salt: options.state.salt,
     ...options.managedDir === void 0 ? {} : { managedDir: options.managedDir },
     ...spans.length === 0 ? {} : { usage: attribute }

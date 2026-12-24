@@ -117,6 +117,10 @@ describe("관리 정책", () => {
       await put(join(root, "managed-settings.json"), JSON.stringify({ disableClaudeAiConnectors: written }));
       expect([written, viewOf((await readManagedLayer(root)).value).disableClaudeAiConnectors]).toEqual([written, read]);
     }
+    // 권한 우회의 확인창을 받아들인 표시는 틀리면 받아들이지 않은 것이다(엄한 값 거짓, 짝 18차)
+    for (const [written, read] of [["x", false], [3, false], ["true", true], ["false", false], [null, false], [true, true], [false, false]] as const) {
+      expect([written, viewOf(sanitizeManagedPart({ skipDangerousModePermissionPrompt: written })).skipBypassPrompt]).toEqual([written, read]);
+    }
     // 권한 우회를 막는 칸은 값이 하나뿐이라 무엇을 적든 막는 것이고, null은 적지 않은 것이다
     for (const [written, read] of [["disable", true], ["disabled", true], [true, true], [false, true], [null, false]] as const) {
       expect([written, viewOf(sanitizeManagedPart({ permissions: { disableBypassPermissionsMode: written } })).bypassDisabled]).toEqual([written, read]);
@@ -215,6 +219,13 @@ describe("viewOf", () => {
     // 싣지 않을 지침의 무늬는 모두 글자일 때만 듣는다. 틀린 것이 섞이면 도구가 그 설정을 싣지 않는다(짝 17차)
     expect(viewOf({ claudeMdExcludes: ["**/a/CLAUDE.md", "/b/**"] }).claudeMdExcludes).toEqual(["**/a/CLAUDE.md", "/b/**"]);
     for (const wrong of ["**/CLAUDE.md", ["**/CLAUDE.md", 1], null, undefined]) expect(viewOf({ claudeMdExcludes: wrong }).claudeMdExcludes).toEqual([]);
+  });
+
+  it("기본 모드의 글, 권한 우회를 막는 칸, 우회의 확인창을 받아들인 표시를 낸다. 틀린 값은 적지 않은 것이다(짝 18차)", () => {
+    const read = (value: Record<string, unknown> | null) => (({ mode, bypassDisabled, skipBypassPrompt }) => [mode, bypassDisabled, skipBypassPrompt])(viewOf(value));
+    expect(read({ permissions: { defaultMode: "plan", disableBypassPermissionsMode: "disable" }, skipDangerousModePermissionPrompt: true })).toEqual(["plan", true, true]);
+    expect(read({ permissions: { defaultMode: 5, disableBypassPermissionsMode: true }, skipDangerousModePermissionPrompt: "true" })).toEqual([null, false, false]);
+    expect(read(null)).toEqual([null, false, false]);
   });
 
   it("권한 우회가 아닌 기본 모드는 모두 권한 우회가 아니다", () => {

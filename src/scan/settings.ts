@@ -105,6 +105,8 @@ const BYPASS_OFF = "disable";
 const PERMISSION_GRANTS = ["allow", "additionalDirectories"];
 /** 엄한 값이 참인 열쇠 */
 const STRICT_WHEN_TRUE = new Set(["allowManagedHooksOnly", "allowManagedMcpServersOnly", "disableClaudeAiConnectors"]);
+/** 엄한 값이 거짓인 열쇠 */
+const STRICT_WHEN_FALSE = new Set(["enableAllProjectMcpServers", "skipDangerousModePermissionPrompt"]);
 const MANAGED_LISTS = new Set(["deniedMcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers"]);
 /** claudeMdExcludes의 값. 목록이 아니거나 글자가 아닌 항목이 섞이면 도구가 그 값을 쓰지 않는다(Claude Code 2.1.356에서 확인, 짝 17차) */
 const excludePatterns = (value: unknown): string[] | null => (Array.isArray(value) && value.every((item) => typeof item === "string") ? value : null);
@@ -112,7 +114,7 @@ const excludePatterns = (value: unknown): string[] | null => (Array.isArray(valu
 /**
  * 관리 정책 파일 하나에서 스캐너가 읽는 열쇠의 틀린 값을 도구처럼 고친다. 도구는 관리 정책의 틀린 값을 버리거나 엄한 값으로 읽고 나머지를 지킨다
  * (공식 문서 managed-settings 「Find entries Claude Code dropped」). 고치지 않고 합치면 뒤 파일의 틀린 값이 앞 파일의 맞는 값을 덮는다.
- * null은 그 열쇠를 지운다. disableAllHooks는 틀리면(글자 참거짓도) 버리고, allowManagedHooksOnly·allowManagedMcpServersOnly·disableClaudeAiConnectors(엄한 값 참)와 enableAllProjectMcpServers(엄한 값 거짓)는 틀리면 엄한 값이다.
+ * null은 그 열쇠를 지운다. disableAllHooks는 틀리면(글자 참거짓도) 버리고, allowManagedHooksOnly·allowManagedMcpServersOnly·disableClaudeAiConnectors(엄한 값 참)와 enableAllProjectMcpServers·skipDangerousModePermissionPrompt(엄한 값 거짓)는 틀리면 엄한 값이다.
  * permissions는 칸마다 고치고 defaultMode가 틀리면 default로, disableBypassPermissionsMode가 틀리면 막는 것으로 읽는다. allowedMcpServers가 틀리면 빈 허용 목록이다. enabledPlugins와 skillOverrides는 틀린 항목을 버리고, 다 틀리면 열쇠를 버린다. claudeMdExcludes는 틀린 항목이 하나라도 있으면 열쇠를 버린다.
  * 파일마다 고친 뒤 합치는 차례는 이 스캐너가 고른 것이다(문서는 차례를 적지 않았다, 설계 27)
  */
@@ -124,7 +126,7 @@ export function sanitizeManagedPart(value: Json): Json {
       if (typeof v === "boolean") out[key] = v;
     } else if (STRICT_WHEN_TRUE.has(key)) {
       out[key] = failClosedBoolean(v, true);
-    } else if (key === "enableAllProjectMcpServers") {
+    } else if (STRICT_WHEN_FALSE.has(key)) {
       out[key] = failClosedBoolean(v, false);
     } else if (key === "permissions") {
       if (!isObject(v)) continue;
@@ -192,8 +194,12 @@ export interface SettingsView {
   /** permissions.defaultMode. 문자열이 아니면 정하지 않은 것(null)으로 본다 */
   defaultMode: ModeFact;
   bypass: boolean;
+  /** permissions.defaultMode의 글. 프로젝트·로컬 층에서는 듣지 않는 값이 있어 층을 합칠 때 가른다(mcp.ts) */
+  mode: string | null;
   /** 권한 우회를 못 쓰게 막는지(permissions.disableBypassPermissionsMode). 어느 층이든 듣는다(공식 문서 settings-reference) */
   bypassDisabled: boolean;
+  /** 권한 우회로 들어갈 때의 확인창을 이미 받아들였는지(skipDangerousModePermissionPrompt). 받아들이면 도구가 사용자 설정에 적는다 */
+  skipBypassPrompt: boolean;
   allow: string[];
   deny: string[];
   skillOverrides: Record<string, string>;
@@ -245,7 +251,9 @@ export function viewOf(value: Record<string, unknown> | null): SettingsView {
   return {
     defaultMode,
     bypass: defaultMode === "bypass",
+    mode: typeof mode === "string" ? mode : null,
     bypassDisabled: permissions.disableBypassPermissionsMode === BYPASS_OFF,
+    skipBypassPrompt: v.skipDangerousModePermissionPrompt === true,
     allow: strings(permissions.allow),
     deny: strings(permissions.deny),
     skillOverrides: overrides,

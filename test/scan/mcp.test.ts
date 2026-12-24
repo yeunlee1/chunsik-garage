@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeJsonPath } from "../../src/adapters/claude/locate.ts";
 import { readClaudeJson } from "../../src/scan/claude-json.ts";
-import { definitionHash, mcpAllowed, mcpConnects, mcpContext, mcpToolsDenied, projectServerApproved, type McpContext } from "../../src/scan/mcp.ts";
+import { definitionHash, mcpAllowed, mcpConnects, mcpContext, mcpEndpoint, mcpToolsDenied, projectServerChoice, type McpContext } from "../../src/scan/mcp.ts";
 import { callForm, mcpRecordNames, mcpToolForm, skillRecordNames, toolForm } from "../../src/scan/names.ts";
 import { viewOf } from "../../src/scan/settings.ts";
 import { assistant, parseLines, toolResult, toolUse, user } from "../helpers/claude-lines.ts";
@@ -171,6 +171,54 @@ describe("정의의 지문", () => {
   });
 });
 
+/** 두 정의가 같은 곳을 가리키는지. 잇지 않는 정의는 어느 것과도 같지 않다 */
+const sameEndpoint = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => mcpEndpoint(a) !== null && JSON.stringify(mcpEndpoint(a)) === JSON.stringify(mcpEndpoint(b));
+
+describe("mcpEndpoint(짝 18차, Claude Code 2.1.356에서 확인)", () => {
+  it("명령으로 띄우는 서버는 명령과 인자가 차례까지 같으면 같은 서버다. 환경 변수와 방식의 표기는 견주지 않는다", () => {
+    const server = { command: "npx", args: ["-y", "srv"] };
+    const others = [{ ...server, env: { A: "1" } }, { ...server, type: "stdio" }, { command: "npx", args: ["srv", "-y"] }, { command: "npx", args: ["-y", "srv", "--x"] }, { command: "npx" }, { command: "npx -y srv" }];
+    expect(others.map((other) => sameEndpoint(server, other))).toEqual([true, true, false, false, false, false]);
+    expect(sameEndpoint({ command: "srv" }, { command: "srv", args: [] })).toBe(true);
+  });
+
+  it.each([
+    ["https://mcp.example.com/mcp", ["https://mcp.example.com/mcp/", "HTTPS://MCP.Example.com/mcp", "https://mcp.example.com:443/mcp"], ["http://mcp.example.com/mcp", "https://mcp.example.com/MCP", "https://mcp.example.com/mcp//", "https://mcp.example.com/mcp?a=1", "https://me@mcp.example.com/mcp", "https://mcp.example.com./mcp", "https://mcp.example.com:8443/mcp", "https://mcp.example.com"]],
+    ["https://mcp.example.com", ["https://mcp.example.com/"], ["https://mcp.example.com/mcp"]],
+    ["https://mcp.example.com/mcp?a=1", ["https://mcp.example.com/mcp/?a=1"], ["https://mcp.example.com/mcp?a=2", "https://mcp.example.com/mcp?a=1/"]],
+    // 풀리지 않는 주소와 값을 모르는 환경 변수는 글자 그대로 견준다
+    ["${MCP_BASE}/mcp", ["${MCP_BASE}/mcp"], ["${MCP_OTHER}/mcp", "${MCP_BASE}/mcp/"]],
+  ])("주소 %s 와 같은 주소와 다른 주소", (url, same, different) => {
+    const hits = (other: string) => sameEndpoint({ type: "http", url }, { type: "http", url: other });
+    expect(same.filter((other) => !hits(other))).toEqual([]);
+    expect(different.filter(hits)).toEqual([]);
+  });
+
+  it("방식(http, sse)과 머리말이 달라도 주소가 같으면 같은 서버이고, 명령과 주소는 서로 다르다", () => {
+    const url = "https://mcp.example.com/mcp";
+    expect(sameEndpoint({ type: "http", url }, { type: "sse", url, headers: { A: "1" } })).toBe(true);
+    expect(mcpEndpoint({ command: url })!.kind).toBe("command");
+    expect(mcpEndpoint({ type: "http", url })!.kind).toBe("url");
+  });
+
+  it("도구가 잇지 않는 정의와 읽지 못한 정의는 어느 서버와도 같지 않다", () => {
+    const none = [null, { url: "https://mcp.example.com/mcp" }, { type: "http", url: "" }, { type: "http" }, { type: "sdk", command: "x" }, { command: 3 }, {}, { command: "x", args: ["a", 1] }];
+    expect(none.map((definition) => mcpEndpoint(definition as Record<string, unknown> | null))).toEqual(none.map(() => null));
+  });
+});
+
+/** 그 프로젝트의 .claude.json 기록 */
+const projectEntry = (input: Partial<NonNullable<McpContext["project"]>> = {}): NonNullable<McpContext["project"]> => ({
+  key: "k",
+  normKey: "k",
+  mcpServers: [],
+  enabledMcpjsonServers: [],
+  disabledMcpjsonServers: [],
+  disabledMcpServers: [],
+  outsideGuidesApproved: false,
+  ...input,
+});
+
 describe("막음과 승인", () => {
   const view = (value: Record<string, unknown> | null) => viewOf(value);
   const context = (layers: Record<string, unknown>[], managed: Record<string, unknown> | null = null, project: McpContext["project"] = null): McpContext => mcpContext(layers.map(view), view(managed), project);
@@ -227,7 +275,7 @@ describe("막음과 승인", () => {
     expect(mcpAllowed(context([{ deniedMcpServers: [{ serverName: "a" }] }]), "a", null)).toBe(false);
     expect(mcpAllowed(context([{}], { allowedMcpServers: [{ serverName: "b" }] }), "a", null)).toBe(false);
     expect(mcpAllowed(context([{}], { allowedMcpServers: [{ serverName: "a" }] }), "a", null)).toBe(true);
-    const project = { key: "k", normKey: "k", mcpServers: [], enabledMcpjsonServers: [], disabledMcpjsonServers: [], disabledMcpServers: ["a", "my_server"], outsideGuidesApproved: false };
+    const project = projectEntry({ disabledMcpServers: ["a", "my_server"] });
     expect(mcpAllowed(context([{}], null, project), "a", null)).toBe(false);
     // 끈 이름도 붙인 이름 그대로 적힌다
     expect(mcpAllowed(context([{}], null, project), "my.server", null)).toBe(true);
@@ -267,23 +315,68 @@ describe("막음과 승인", () => {
     expect(mcpToolsDenied([], "docs")).toBe(false);
   });
 
-  it(".mcp.json의 서버는 모두 켜기나 켠 목록에 있어야 승인이고, 끈 목록이 먼저다", () => {
-    expect(projectServerApproved(context([{ enableAllProjectMcpServers: true }]), "s")).toBe(true);
-    expect(projectServerApproved(context([{ enabledMcpjsonServers: ["s"] }]), "s")).toBe(true);
-    expect(projectServerApproved(context([{ enableAllProjectMcpServers: true, disabledMcpjsonServers: ["s"] }]), "s")).toBe(false);
-    expect(projectServerApproved(context([{}]), "s")).toBe(false);
-    const project = { key: "k", normKey: "k", mcpServers: [], enabledMcpjsonServers: ["s"], disabledMcpjsonServers: [], disabledMcpServers: [], outsideGuidesApproved: false };
-    expect(projectServerApproved(context([{}], null, project), "s")).toBe(true);
+  const choice = (layers: Record<string, unknown>[], managed: Record<string, unknown> | null = null, project: McpContext["project"] = null) => projectServerChoice(context(layers, managed, project), "s");
+
+  it(".mcp.json의 서버는 모두 켜기나 켠 목록에 있으면 승인, 끈 목록에 있으면 거절, 어느 쪽도 아니면 아직 묻는 것이다. 끈 목록이 먼저다", () => {
+    expect(choice([{ enableAllProjectMcpServers: true }])).toBe("approved");
+    expect(choice([{ enabledMcpjsonServers: ["s"] }])).toBe("approved");
+    expect(choice([{}], null, projectEntry({ enabledMcpjsonServers: ["s"] }))).toBe("approved");
+    expect(choice([{ enableAllProjectMcpServers: true, disabledMcpjsonServers: ["s"] }])).toBe("rejected");
+    expect(choice([{ enabledMcpjsonServers: ["s"] }, {}, { disabledMcpjsonServers: ["s"] }])).toBe("rejected");
+    expect(choice([{ enabledMcpjsonServers: ["s"] }], null, projectEntry({ disabledMcpjsonServers: ["s"] }))).toBe("rejected");
+    expect(choice([{}])).toBe("asks");
+    expect(choice([{ enabledMcpjsonServers: ["other"], disabledMcpjsonServers: ["another"] }])).toBe("asks");
   });
 
   it("일괄 승인은 우선순위가 가장 높은 층이 정한 값이다(신뢰한 폴더). 위 층의 거짓이 아래 층의 참을 덮고, 정하지 않은 층은 덮지 않는다", () => {
     // 층은 사용자, 프로젝트, 로컬 차례이고 관리 정책이 맨 위다
-    expect(projectServerApproved(context([{ enableAllProjectMcpServers: true }], { enableAllProjectMcpServers: false }), "s")).toBe(false);
-    expect(projectServerApproved(context([{ enableAllProjectMcpServers: true }, { enableAllProjectMcpServers: false }]), "s")).toBe(false);
-    expect(projectServerApproved(context([{ enableAllProjectMcpServers: false }, { enableAllProjectMcpServers: true }]), "s")).toBe(true);
-    expect(projectServerApproved(context([{ enableAllProjectMcpServers: true }, {}, {}], {}), "s")).toBe(true);
+    expect(choice([{ enableAllProjectMcpServers: true }], { enableAllProjectMcpServers: false })).toBe("asks");
+    expect(choice([{ enableAllProjectMcpServers: true }, { enableAllProjectMcpServers: false }])).toBe("asks");
+    expect(choice([{ enableAllProjectMcpServers: false }, { enableAllProjectMcpServers: true }])).toBe("approved");
+    expect(choice([{ enableAllProjectMcpServers: true }, {}, {}], {})).toBe("approved");
     // 일괄 승인이 꺼져도 켠 목록에 있으면 승인이다
-    expect(projectServerApproved(context([{ enabledMcpjsonServers: ["s"] }], { enableAllProjectMcpServers: false }), "s")).toBe(true);
+    expect(choice([{ enabledMcpjsonServers: ["s"] }], { enableAllProjectMcpServers: false })).toBe("approved");
+  });
+
+  describe("권한 우회로 시작하고 그 확인창도 받아들인 사용자에게는 프로젝트 서버를 쓸지 묻지 않는다(공식 문서 mcp 「Project scope」, 짝 18차)", () => {
+    const mode = (defaultMode: string, rest: Record<string, unknown> = {}) => ({ permissions: { defaultMode, ...rest } });
+    const accepted = { skipDangerousModePermissionPrompt: true };
+    const BYPASS = { ...mode("bypassPermissions"), ...accepted };
+
+    it("기본 모드와 받아들인 표시가 둘 다 있어야 한다", () => {
+      expect(choice([BYPASS])).toBe("approved");
+      expect(choice([mode("bypassPermissions")])).toBe("asks");
+      expect(choice([{ ...mode("bypassPermissions"), skipDangerousModePermissionPrompt: "true" }])).toBe("asks");
+      expect(choice([accepted])).toBe("asks");
+      expect(choice([{ ...mode("acceptEdits"), ...accepted }])).toBe("asks");
+      expect(choice([])).toBe("asks");
+    });
+
+    it("거절한 서버는 그래도 싣지 않는다", () => {
+      expect(choice([BYPASS, { disabledMcpjsonServers: ["s"] }])).toBe("rejected");
+    });
+
+    it("기본 모드는 관리 정책, 로컬, 프로젝트, 사용자 차례로 먼저 정한 것이다. 프로젝트와 로컬에 적은 권한 우회와 auto는 듣지 않는다", () => {
+      expect(choice([BYPASS, mode("plan"), {}])).toBe("asks");
+      expect(choice([BYPASS, {}, mode("default")])).toBe("asks");
+      expect(choice([BYPASS, mode("auto"), {}])).toBe("approved");
+      expect(choice([BYPASS, mode("plan"), mode("bypassPermissions")])).toBe("asks");
+      expect(choice([accepted, mode("bypassPermissions"), mode("bypassPermissions")])).toBe("asks");
+      expect(choice([BYPASS, {}, {}], mode("default"))).toBe("asks");
+      expect(choice([{ ...mode("plan"), ...accepted }, mode("plan"), {}], mode("bypassPermissions"))).toBe("approved");
+    });
+
+    it("받아들인 표시는 사용자 설정과 관리 정책의 것만 듣는다", () => {
+      expect(choice([mode("bypassPermissions"), accepted, accepted])).toBe("asks");
+      expect(choice([mode("bypassPermissions"), {}, {}], accepted)).toBe("approved");
+    });
+
+    it("어느 층이든 권한 우회를 못 쓰게 막으면 다른 모드로 시작해 묻는다", () => {
+      const off = { permissions: { disableBypassPermissionsMode: "disable" } };
+      expect(choice([{ ...mode("bypassPermissions", off.permissions), ...accepted }])).toBe("asks");
+      expect([choice([BYPASS, off, {}]), choice([BYPASS, {}, off]), choice([BYPASS, {}, {}], off)]).toEqual(["asks", "asks", "asks"]);
+      expect(choice([BYPASS, { permissions: { disableBypassPermissionsMode: "enable" } }, {}])).toBe("approved");
+    });
   });
 
   /** 허용 목록에 이름만 적은 층 */

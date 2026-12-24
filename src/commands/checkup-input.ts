@@ -21,6 +21,7 @@ import type { EvaluationInput } from "../core/evaluate.ts";
 import { usedSkillNames } from "../core/installs/signals.ts";
 import type { SelfIdentity } from "../core/installs/candidates.ts";
 import type { CollectedTool } from "../core/result/tools.ts";
+import { sessionFolders } from "../core/stage.ts";
 import { scanClaudeSetup } from "../scan/claude.ts";
 import { scanCodexSetup } from "../scan/codex.ts";
 import { scanGeminiSetup } from "../scan/gemini.ts";
@@ -119,6 +120,19 @@ function registeredDuring(before: OriginIndex | null, after: OriginIndex | null)
   return [...tools].sort();
 }
 
+/** 작업 폴더마다 Claude Code 기록에 나온 MCP 서버의 이름(ScanInput의 seenServers). 실렸거나, 불렸거나, 연결에 실패한 것이다. 하위 세션이 본 것은 띄운 세션의 폴더로 모은다 */
+export function serversSeen(summaries: readonly SessionSummary[]): { cwd: string; names: string[] }[] {
+  const folderOf = sessionFolders(summaries);
+  const seen = new Map<string, Set<string>>();
+  for (const summary of summaries) {
+    const cwd = folderOf(summary);
+    if (cwd === null) continue;
+    const names = Object.values(summary.days).flatMap((day) => [...day.loadedMcpServers, ...Object.keys(day.mcpCalls), ...Object.keys(day.mcpAttributions), ...Object.keys(day.mcpFailedServers)]);
+    seen.set(cwd, new Set([...(seen.get(cwd) ?? []), ...names]));
+  }
+  return [...seen].map(([cwd, names]) => ({ cwd, names: [...names].sort() }));
+}
+
 /** 프로젝트 목록에 드는 세션. 주 세션 가운데 수집 구간에 응답이 있는 것이고, 작업 폴더가 없는 세션은 넣지 않는다 */
 const showsProject = (summary: SessionSummary, dates: ReadonlySet<string>): boolean =>
   summary.kind === "main" && summary.cwd !== null && Object.entries(summary.days).some(([date, day]) => dates.has(date) && day.responses > 0);
@@ -170,6 +184,7 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
     platform: options.platform,
     cwds: places,
     claudeAiNames: [...claudeAiNames].sort(),
+    seenServers: serversSeen(claude.summaries),
     salt: options.state.salt,
     ...(options.managedDir === undefined ? {} : { managedDir: options.managedDir }),
     ...(spans.length === 0 ? {} : { usage: attribute }),

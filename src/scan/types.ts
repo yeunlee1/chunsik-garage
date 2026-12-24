@@ -79,11 +79,16 @@ export interface McpFact {
   name: string;
   /** 세션 기록의 이름과 맞출 꼴(names.ts의 mcpRecordNames) */
   recordNames: string[];
+  /** 도구가 지금 등록하는 이름이 name과 다르면 그 이름. 플러그인 서버의 plugin:<플러그인>:<서버>다. 연결 실패의 기록과 막는 목록이 쓰는 이름이다(짝 18차) */
+  registeredName?: string;
   projectRoot: string | null;
   pluginId: string | null;
   /** 정의의 지문(이 PC의 무작위 값을 섞은 HMAC). 정의가 PC에 없거나, 읽지 못하거나, 너무 깊게 중첩돼 정규화하지 못하면 null */
   definitionHash: string | null;
-  /** 어느 맥락에서든 켜져 있다(막히지 않았고, .mcp.json의 것은 승인됐고, 플러그인의 것은 플러그인이 켜져 있다). Codex의 사용자 범위 서버는 사용자 설정만 본다. 프로젝트가 켠 것은 그 프로젝트의 사실이 따로 있다 */
+  /**
+   * 어느 맥락에서든 켜져 있다. 막히지 않았고, 이름이 같은 더 앞선 범위의 서버(로컬, 프로젝트, 사용자 차례)가 없고, .mcp.json의 것은 승인됐거나 기록에 실렸고,
+   * 플러그인의 것은 플러그인이 켜져 있고 직접 적은 서버와 같은 곳을 가리키지 않는다(짝 18차). Codex의 사용자 범위 서버는 사용자 설정만 본다. 프로젝트가 켠 것은 그 프로젝트의 사실이 따로 있다
+   */
   enabled: boolean;
   /** 켜져 있고 그 도구를 쓸 수 있는 곳(서버를 쓴 날을 셀 때 본다). Claude Code의 권한 규칙이 도구를 모두 막은 곳은 빠진다. 연결은 그대로라 enabled는 바뀌지 않는다 */
   enabledPlaces: EnabledPlaces;

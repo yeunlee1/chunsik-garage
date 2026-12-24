@@ -7,10 +7,11 @@ import { CLAUDE_COVERAGE } from "../../src/adapters/claude/observation.ts";
 import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
 import { MAX_LINE_BYTES } from "../../src/adapters/common/lines.ts";
 import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
-import { gatherCheckupInput, type CheckupInputOptions } from "../../src/commands/checkup-input.ts";
+import { gatherCheckupInput, serversSeen, type CheckupInputOptions } from "../../src/commands/checkup-input.ts";
 import { evaluate } from "../../src/core/evaluate.ts";
 import { NO_SELF } from "../../src/core/installs/candidates.ts";
 import { assistant, attachment, user } from "../helpers/claude-lines.ts";
+import { summary } from "../helpers/summaries.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 const NOW = Date.parse("2026-11-12T03:00:00Z");
@@ -143,6 +144,13 @@ describe("gatherCheckupInput", () => {
     const { facts } = await gatherCheckupInput(options());
     expect(facts.claude.mcpServers.map((server) => server.name)).toEqual(["claude.ai Drive", "claude.ai Mail", "db"]);
   });
+  it("기록에 나온 서버의 이름을 작업 폴더마다 스캐너에 넘겨, 쓸지 답하지 않은 프로젝트 서버가 실렸는지 가른다(짝 18차)", async () => {
+    await put(join(proj, ".mcp.json"), JSON.stringify({ mcpServers: { called: { command: "a" }, failed: { command: "b" }, quiet: { command: "c" } } }));
+    const failed = attachment("2026-11-11T01:00:06Z", { type: "deferred_tools_delta", failedMcpServers: [{ name: "failed", error: "x" }] });
+    await session("p-proj", "s4", [...turn("c-1", join(proj, "sub"), { mcpServer: "called" }), failed]);
+    const { facts } = await gatherCheckupInput(options());
+    expect(facts.claude.mcpServers.filter((server) => server.scope === "project").map((server) => [server.name, server.enabled])).toEqual([["called", true], ["failed", true], ["quiet", false]]);
+  });
   it("읽지 못한 파일이 있으면 스킬 사용과 MCP 호출의 관측이 빠짐없지 않다", async () => {
     await session("p-proj", "broken", ["{깨진 줄", "{또 깨진 줄", user({ at: "2026-11-11T03:00:00Z", content: "x", origin: "human" })]);
     const { input, collected } = await gatherCheckupInput(options());
@@ -194,6 +202,25 @@ describe("gatherCheckupInput", () => {
     expect([collected.claude.detected, collected.codex.detected, collected.gemini.detected]).toEqual([false, false, false]);
     expect(input.tools.map((tool) => tool.summaries)).toEqual([[], [], [], [], []]);
     expect(evaluate(input).score).toMatchObject({ aq: null, grade: null });
+  });
+});
+
+describe("serversSeen", () => {
+  it("실렸거나, 불렸거나, 쓴 것으로 적혔거나, 연결에 실패한 서버의 이름을 작업 폴더마다 모은다. 하위 세션이 본 것은 띄운 세션의 폴더로 모은다(짝 18차)", () => {
+    const [first, second] = ["2026-11-10", "2026-11-11"];
+    const seen = serversSeen([
+      summary({ sessionId: "main", cwd: "C:/work/a", days: { [first]: { loadedMcpServers: ["loaded"], mcpCalls: { called: 1 } }, [second]: { mcpAttributions: { attributed: 1 }, mcpFailedServers: { failed: 1 }, mcpCalls: { called: 1 } } } }),
+      summary({ sessionId: "again", cwd: "C:/work/a", days: { [first]: { mcpCalls: { later: 1 } } } }),
+      summary({ sessionId: "sub", kind: "sub", parentSessionId: "main", cwd: "C:/work/a/tree", days: { [first]: { mcpCalls: { inner: 1 } } } }),
+      summary({ sessionId: "orphan", kind: "sub", parentSessionId: "gone", cwd: "C:/work/b", days: { [first]: { mcpFailedServers: { alone: 1 } } } }),
+      summary({ sessionId: "unknown", cwd: null, days: { [first]: { mcpCalls: { nowhere: 1 } } } }),
+      summary({ sessionId: "none", cwd: "C:/work/c", days: { [first]: {} } }),
+    ]);
+    expect(seen).toEqual([
+      { cwd: "C:/work/a", names: ["attributed", "called", "failed", "inner", "later", "loaded"] },
+      { cwd: "C:/work/b", names: ["alone"] },
+      { cwd: "C:/work/c", names: [] },
+    ]);
   });
 });
 

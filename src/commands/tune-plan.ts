@@ -185,7 +185,8 @@ export async function everywhere(options: Omit<JudgeOptions, "cache">, judged: J
   const { env, homedir, tmpdir, platform, managedDir } = options;
   // 수만 세므로 정의의 지문에 섞는 무작위 값은 쓰지 않는다
   const input = { env, homedir, tmpdir, platform, cwds: [...new Set([...judged.folders, ...known.folders])].sort(), salt: "" };
-  // 기록에서만 이름을 안 claude.ai 연결은 넘기지 않는다. 같은 이름의 연결이 켜져 있으면 그 서버를 원래 고르지 않는다(candidatesOf의 A3)
+  // 기록에서만 이름을 안 claude.ai 연결은 넘기지 않는다. 같은 이름의 연결이 켜져 있으면 그 서버를 원래 고르지 않는다(candidatesOf의 A3).
+  // 기록에 나온 서버의 이름(seenServers)도 넘기지 않는다. 여기에서 세는 것은 끄려는 서버와 이름이 같은 서버뿐인데, 그 이름의 기록은 끄려는 서버의 것일 수 있다(짝 18차)
   const claude = await scanClaudeSetup({ ...input, claudeAiNames: [], ...(managedDir === undefined ? {} : { managedDir }) });
   const codex = await scanCodexSetup({ ...input, everyProject: true });
   return { facts: { claude, codex }, claudeJson: claudeJsonPath(env, homedir), unplaced: [...known.unread, ...judged.unplaced] };

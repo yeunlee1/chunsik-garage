@@ -8,7 +8,7 @@ import type { ProjectUsage } from "../projects.ts";
 import { projectSettingsUnread, unread } from "../readability.ts";
 import { RULES } from "../rules.ts";
 import { ruleScore, settleScore } from "../score.ts";
-import { globalsRead, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type ToolSetup } from "./setup.ts";
+import { globalSetsOf, globalsRead, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type ToolSetup } from "./setup.ts";
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -22,6 +22,8 @@ export interface ToolProject {
   name: string | null;
   /** 그 도구가 읽는 프로젝트 지침 */
   instructions: InstructionSet;
+  /** 그 프로젝트에서 함께 실리는 전역 지침 */
+  global: InstructionSet;
   /** 깃 저장소가 아니어도 그 도구의 지침 파일이나 프로젝트 쪽 설정이 이미 있어 프로젝트로 다루는 폴더다 */
   treated: boolean;
 }
@@ -32,18 +34,25 @@ export interface ToolProject {
  * 제미나이도 같다. 신뢰하지 않은 폴더에는 지침이 없고, 프로젝트 쪽 설정은 신뢰한 프로젝트의 .gemini/settings.json이 있는 것이다(설계 「0.4.0에서 정한 것」)
  */
 export function toolProjects(tool: ToolSetup): ToolProject[] {
+  const global = tool.setup.globalInstructions;
   const projects: ToolProject[] =
     tool.tool === "codex"
       ? tool.setup.projects
           .filter((project) => project.scanned)
-          .map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || (project.configStatus !== null && project.configStatus !== "missing") }))
+          .map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, global, treated: hasInstructionFiles(project.instructions) || (project.configStatus !== null && project.configStatus !== "missing") }))
       : tool.tool === "gemini"
         ? tool.setup.projects
             .filter((project) => project.scanned)
-            .map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || (project.settingsStatus !== null && project.settingsStatus !== "missing") }))
+            .map((project) => ({
+              normRoot: project.normRoot,
+              name: null,
+              instructions: project.instructions,
+              global: project.globalInstructions ?? global,
+              treated: hasInstructionFiles(project.instructions) || (project.settingsStatus !== null && project.settingsStatus !== "missing"),
+            }))
         : tool.setup.projects
             .filter(scanned)
-            .map((project) => ({ normRoot: project.normRoot, name: project.name, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings }));
+            .map((project) => ({ normRoot: project.normRoot, name: project.name, instructions: project.instructions, global, treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings }));
   return projects.sort((a, b) => byText(a.normRoot, b.normRoot));
 }
 
@@ -152,14 +161,14 @@ function f4(tools: readonly ToolSetup[], names: ReadonlyMap<string, string>): { 
   let comparedProjects = 0;
   let worst: (WorstOverlap & { overlapping: number; globalLines: number }) | null = null;
   for (const tool of [...tools].sort((a, b) => byText(a.tool, b.tool))) {
-    const global = tool.setup.globalInstructions;
+    const globals = globalSetsOf(tool.setup);
     const projects = toolProjects(tool);
-    if (instructionsUnread(global) || projects.some((project) => instructionsUnread(project.instructions))) unreadable = true;
-    const lines = new Set(global.lineHashes);
-    globalLines += lines.size;
-    // 전역 지침이 없거나 견줄 줄(20자 이상)이 없으면 이 도구에서는 견줄 것이 없다
-    if (global.files.length === 0 || lines.size === 0) continue;
+    if ([...globals, ...projects.map((project) => project.instructions)].some(instructionsUnread)) unreadable = true;
+    globalLines += new Set(globals.flatMap((set) => set.lineHashes)).size;
     for (const project of projects) {
+      const lines = new Set(project.global.lineHashes);
+      // 전역 지침이 없거나 견줄 줄(20자 이상)이 없으면 견줄 것이 없다
+      if (project.global.files.length === 0 || lines.size === 0) continue;
       // 프로젝트 지침이 없거나 전역 지침과 같은 파일뿐이면 견주지 않는다. Codex의 프로젝트 지침에는 같은 파일 표시가 없어 같은 파일도 견준다(설계 「5단계 2부 계획 전 결정」 5번)
       if (!project.instructions.files.some((file) => !file.sameAsGlobal)) continue;
       comparedProjects++;

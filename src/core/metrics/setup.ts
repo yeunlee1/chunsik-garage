@@ -6,6 +6,7 @@ import type { InstructionFile, InstructionSet, InstructionWord } from "../../sca
 import type { ClaudeHooksFacts, ClaudeSetupFacts, CodexSetupFacts, GeminiSetupFacts, SetupProblem } from "../../scan/types.ts";
 import { blank, countGate, scored, unmeasured, type Measurement } from "../measure.ts";
 import { sameInstall } from "../installs/same.ts";
+import type { ProjectUsage } from "../projects.ts";
 import { codexSettingsUnread, enablementUnread, geminiSettingsUnread, globalSettingsUnread, mcpPlacesUnread, projectSettingsUnread } from "../readability.ts";
 import type { ToolUsage } from "../totals.ts";
 
@@ -80,6 +81,22 @@ export function globalInstructionPresence(set: InstructionSet): InstructionPrese
   const words = set.loading === "unknown" ? [] : countedWords(set.files);
   if ((unread ? surelyBytesOf(words) : bytesOf(words)) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
   return unread ? "unknown" : "absent";
+}
+
+/** 도구가 싣는 전역 지침의 묶음들. 첫째는 프로젝트 밖의 것이다. 제미나이는 프로젝트 설정이 정한 이름으로 전역 지침도 읽어, 묶음이 다른 프로젝트의 것이 더 있다(짝 16차) */
+export const globalSetsOf = (setup: ToolSetup["setup"]): InstructionSet[] => [setup.globalInstructions, ...(setup.tool === "gemini" ? setup.projects.flatMap((project) => project.globalInstructions ?? []) : [])];
+
+/**
+ * 도구의 전역 지침의 상태. 제미나이에서 프로젝트 설정이 더한 이름의 전역 지침은 그 프로젝트에서만 실린다.
+ * 프로젝트 밖에서 실리는 것이 없으면, 그 도구로 일한 프로젝트마다 실릴 때만 전역 지침이 있다고 본다(짝 16차)
+ */
+export function toolGlobalPresence({ tool, setup }: ToolSetup, usage: ProjectUsage): InstructionPresence {
+  const outside = globalInstructionPresence(setup.globalInstructions);
+  if (setup.tool !== "gemini" || outside === "present") return outside;
+  const worked = new Set(usage.projects.filter((use) => tool in use.sessions).map((use) => use.project.normRoot));
+  const inside = setup.projects.filter((project) => project.scanned && worked.has(project.normRoot)).map((project) => globalInstructionPresence(project.globalInstructions ?? setup.globalInstructions));
+  if (inside.length === 0 || inside.includes("absent")) return outside;
+  return inside.includes("unknown") ? "unknown" : "present";
 }
 
 /** 프로젝트 설정과 로컬 설정에 적은 권한 우회는 이 버전부터 듣지 않는다(설계 11.3 「㉡을 보는 곳」) */
@@ -158,14 +175,14 @@ function safeguardOf(tool: ToolSetup): ToolSafeguard {
 }
 
 /** 도구마다 전역 지침을 다 읽었는가. 읽지 못한 것이 있으면 프로젝트의 글이 그것을 옮겨 적은 것인지 가릴 수 없다(짝 14차) */
-export const globalsRead = (tools: readonly ToolSetup[]): boolean => !tools.some((tool) => instructionsUnread(tool.setup.globalInstructions));
+export const globalsRead = (tools: readonly ToolSetup[]): boolean => !tools.some((tool) => globalSetsOf(tool.setup).some(instructionsUnread));
 
 /**
  * 프로젝트에만 쓴 지침의 바이트. 어느 도구의 것이든 전역 지침을 옮겨 적은 곳은 뺀다. 실리는지 모르는 지침은 세지 않는다(짝 15차).
  * bytes는 읽은 그대로의 셈이다. 전역 지침이나 그 프로젝트의 지침을 다 읽지 못했으면 옮겨 적은 글이 섞였을 수 있는 위쪽 경계이고, 그때 확실한 것은 sure까지다(짝 16차)
  */
 export function projectBytesOf(tools: readonly ToolSetup[]): (set: InstructionSet) => { bytes: number; sure: number } {
-  const global = new Set(tools.flatMap((tool) => tool.setup.globalInstructions.files.flatMap((file) => wordRuns(wordsOf(file)))));
+  const global = new Set(tools.flatMap((tool) => globalSetsOf(tool.setup).flatMap((set) => set.files.flatMap((file) => wordRuns(wordsOf(file))))));
   return (set) => {
     const words = set.loading === "unknown" ? [] : countedWords(set.files.filter((file) => !file.sameAsGlobal), global);
     return { bytes: bytesOf(words), sure: surelyBytesOf(words) };
@@ -185,9 +202,9 @@ function responseShare(tools: readonly ToolSetup[], states: readonly (boolean | 
   return covered / total;
 }
 
-function s1(tools: readonly ToolSetup[]): Measurement {
+function s1(tools: readonly ToolSetup[], usage: ProjectUsage): Measurement {
   // 모르는 도구(지침이 모자라는데 읽지 못한 것이 있음)는 분자와 분모에서 빼고 남은 도구로 잰다. 남은 도구가 없으면 못 잰다(S2와 같은 꼴)
-  const presence = tools.map((tool) => globalInstructionPresence(tool.setup.globalInstructions));
+  const presence = tools.map((tool) => toolGlobalPresence(tool, usage));
   const known = presence.filter((state) => state !== "unknown").length;
   const withInstructions = presence.filter((state) => state === "present").length;
   const evidence = { tools: known, withInstructions, unreadTools: tools.length - known };
@@ -196,7 +213,7 @@ function s1(tools: readonly ToolSetup[]): Measurement {
 }
 
 /** 전역 지침이 없다고 확인된 도구(도구의 차례). 지침을 읽지 못해 모르는 도구는 넣지 않는다 */
-const withoutGlobalInstructions = (tools: readonly ToolSetup[]): ToolId[] => tools.filter((tool) => globalInstructionPresence(tool.setup.globalInstructions) === "absent").map((tool) => tool.tool);
+const withoutGlobalInstructions = (tools: readonly ToolSetup[], usage: ProjectUsage): ToolId[] => tools.filter((tool) => toolGlobalPresence(tool, usage) === "absent").map((tool) => tool.tool);
 
 function s2(tools: readonly ToolSetup[], safeguards: readonly ToolSafeguard[]): Measurement {
   // 안전장치를 정하는 설정을 읽지 못한 도구만 분자와 분모에서 빼고 남은 도구로 잰다. 남은 도구가 없으면 못 잰다(설계 「5단계 계획 전 결정」 4번)
@@ -260,13 +277,16 @@ function s5(tool: ToolSetup): Measurement {
   return countGate(true, totals.mainSessions.length, 1, evidence) ?? scored(failedSessions / totals.mainSessions.length, evidence);
 }
 
-/** 도구를 합쳐서 재는 셋팅 규칙. tools는 점수에 넣는 도구다. missingGlobal은 S1에서 전역 지침이 없는 도구, safeguards는 S2의 근거이고 도구의 차례 그대로다. setupProblems는 S3가 센 문제다 */
-export function mergedSetupRules(tools: readonly ToolSetup[]): Record<"S1" | "S2" | "S3", Measurement> & { missingGlobal: ToolId[]; safeguards: ToolSafeguard[]; setupProblems: CountedProblem[] } {
+/** 도구를 합쳐서 재는 셋팅 규칙. tools는 점수에 넣는 도구이고 usage는 같은 도구들로 만든 것이다. missingGlobal은 S1에서 전역 지침이 없는 도구, safeguards는 S2의 근거이고 도구의 차례 그대로다. setupProblems는 S3가 센 문제다 */
+export function mergedSetupRules(
+  tools: readonly ToolSetup[],
+  usage: ProjectUsage = { projects: [], unlinkedSessions: 0 },
+): Record<"S1" | "S2" | "S3", Measurement> & { missingGlobal: ToolId[]; safeguards: ToolSafeguard[]; setupProblems: CountedProblem[] } {
   const safeguards = tools.map(safeguardOf);
   const setupProblems = countedProblems(tools);
   // 셋팅을 읽은 도구가 없으면(웹 채팅만 있으면) 문제가 없다고 말할 수 없다. 0개를 만점으로 세지 않는다(설계 「0.5.0에서 정한 것」)
   const S3 = tools.length === 0 ? unmeasured("no_data", { danglingLinks: 0, noFrontmatter: 0, problems: 0, unparsable: 0 }) : s3(setupProblems);
-  return { S1: s1(tools), S2: s2(tools, safeguards), S3, missingGlobal: withoutGlobalInstructions(tools), safeguards, setupProblems };
+  return { S1: s1(tools, usage), S2: s2(tools, safeguards), S3, missingGlobal: withoutGlobalInstructions(tools, usage), safeguards, setupProblems };
 }
 
 /** 도구 하나에서 재는 셋팅 규칙 */

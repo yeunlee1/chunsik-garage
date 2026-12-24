@@ -2,13 +2,15 @@
 import { describe, expect, it } from "vitest";
 import { CLAUDE_COVERAGE } from "../../src/adapters/claude/observation.ts";
 import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
+import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
 import { makeWindows } from "../../src/adapters/common/dates.ts";
 import type { ToolCoverage } from "../../src/adapters/types.ts";
 import { highestMainVersion, mergedSetupRules, setupToolRules, type ToolSetup } from "../../src/core/metrics/setup.ts";
+import type { ProjectUsage } from "../../src/core/projects.ts";
 import { toolTotals } from "../../src/core/totals.ts";
 import type { HookSource, ShellGuard } from "../../src/scan/hooks.ts";
-import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, SetupProblem } from "../../src/scan/types.ts";
-import { codexFacts, codexProject, codexSafety, facts, instructionFile, instructions, instructionText, mcpServer, plugin, project, SHORT_GUIDE } from "../helpers/facts.ts";
+import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, GeminiSetupFacts, SetupProblem } from "../../src/scan/types.ts";
+import { codexFacts, codexProject, codexSafety, facts, geminiFacts, geminiProject, instructionFile, instructions, instructionText, mcpServer, plugin, project, SHORT_GUIDE } from "../helpers/facts.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
 const windows = makeWindows(Date.UTC(2026, 10, 13, 3, 0), "Asia/Seoul");
@@ -34,6 +36,9 @@ const codexTool = (setup: Partial<CodexSetupFacts> = {}, options: Omit<ToolOptio
   setup: codexFacts(setup),
   highestVersion: "0.166.0",
 });
+const geminiTool = (setup: Partial<GeminiSetupFacts> = {}): ToolSetup => ({ tool: "gemini", totals: toolTotals([], windows, ["run_shell_command"]), coverage: GEMINI_COVERAGE, setup: geminiFacts(setup), highestVersion: null });
+/** 이 프로젝트들에서 제미나이 CLI로 하루씩 일했다 */
+const workedIn = (...roots: string[]): ProjectUsage => ({ projects: roots.map((root) => ({ project: project(root), sessions: { gemini: 1 }, total: 1, days: { gemini: [D] }, dayCount: 1 })), unlinkedSessions: 0 });
 const hooks = (input: Partial<ClaudeSetupFacts["hooks"]> = {}): ClaudeSetupFacts["hooks"] => ({ ...facts().hooks, ...input });
 const guard = (source: HookSource = "user", input: Partial<ShellGuard> = {}): ShellGuard => ({ source, pluginId: null, coversShell: true, canBlock: true, ...input });
 const mode = (user: "bypass" | "other" | null, managed: "bypass" | "other" | null = null, status: FileStatus = "ok"): ClaudeSetupFacts["settings"] => ({
@@ -89,6 +94,44 @@ describe("S1 전역 지침이 있다", () => {
     expect(loaded("unknown")).toEqual({ status: "unmeasured", reason: "unreadable", evidence: { tools: 0, withInstructions: 0, unreadTools: 1 } });
     expect(loaded("more")).toMatchObject({ status: "scored", value: 1 });
   });
+
+  it("읽지 못한 지침이 있으면 한 파일 안에 되풀이한 글도 한 번만 센다. 읽지 못한 지침을 되풀이해 옮겨 적은 것일 수 있다(짝 16차)", () => {
+    const s1 = (input: Parameters<typeof instructions>[0]) => mergedSetupRules([tool({ globalInstructions: instructions(input) })]).S1;
+    const main = instructionText("/home/u/.claude/CLAUDE.md", SHORT_GUIDE);
+    const rule = instructionText("/home/u/.claude/rules/b.md", [SHORT_GUIDE, SHORT_GUIDE, SHORT_GUIDE].join("\n"));
+    expect([main.contentBytes, rule.contentBytes]).toEqual([133, 399]);
+    // 다 읽으면 규칙 파일의 글은 모두 CLAUDE.md를 옮겨 적은 것이다
+    expect(s1({ files: [main, rule] })).toMatchObject({ status: "scored", value: 0 });
+    expect(s1({ files: [rule], unreadable: [main.path] })).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    expect(s1({ files: [rule], loading: "more" })).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    // 다 읽었을 때의 셈은 그대로이고, 서로 다른 낱말만으로 기준을 넘으면 무엇을 옮겨 적었든 지침은 있다
+    expect(s1({ files: [rule] })).toMatchObject({ status: "scored", value: 1 });
+    const long = instructionText("/home/u/.claude/rules/c.md", Array.from({ length: 40 }, (_, index) => `word${index}`).join(" "));
+    expect(s1({ files: [long], unreadable: [main.path] })).toMatchObject({ status: "scored", value: 1 });
+  });
+
+  it("제미나이에서 프로젝트 설정이 더한 이름의 전역 지침은 그 프로젝트에서만 실린다. 프로젝트 밖에서 실리는 것이 없으면 일한 프로젝트마다 실릴 때만 있다(짝 16차)", () => {
+    const set = (bytes: number, loading: "known" | "more" = "known") => instructions({ loading, files: bytes === 0 ? [] : [instructionFile("/home/u/.gemini/AGENTS.md", { bytes })] });
+    /** 프로젝트 밖과 프로젝트마다의 전역 지침, 일한 프로젝트로 본 S1과 지침이 없다고 확인된 도구 */
+    const seen = (outside: number, inside: Record<string, ReturnType<typeof set> | null>, worked = Object.keys(inside), loading: "known" | "more" = "known") => {
+      const projects = Object.entries(inside).map(([root, globalInstructions]) => geminiProject(root, { globalInstructions }));
+      const { S1, missingGlobal } = mergedSetupRules([geminiTool({ globalInstructions: set(outside, loading), projects })], workedIn(...worked));
+      return [S1.status === "scored" ? S1.value : S1.reason, missingGlobal.length];
+    };
+    expect(seen(0, { "/work/a": set(300) })).toEqual([1, 0]);
+    expect(seen(0, { "/work/a": set(300), "/work/b": set(250) })).toEqual([1, 0]);
+    expect(seen(0, { "/work/a": set(300), "/work/b": null })).toEqual([0, 1]);
+    expect(seen(0, { "/work/a": set(300), "/work/b": null }, ["/work/a"])).toEqual([1, 0]);
+    expect(seen(0, { "/work/a": set(300) }, [])).toEqual([0, 1]);
+    expect(seen(300, { "/work/a": set(0) })).toEqual([1, 0]);
+    // 다 알 수 없으면, 실리지 않는 프로젝트가 하나라도 확실할 때만 없다고 한다
+    expect(seen(0, { "/work/a": set(300), "/work/b": set(0, "more") })).toEqual(["unreadable", 0]);
+    expect(seen(0, { "/work/a": set(0, "more"), "/work/b": null })).toEqual([0, 1]);
+    expect(seen(0, { "/work/a": set(300), "/work/b": null }, undefined, "more")).toEqual(["unreadable", 0]);
+    // 스캐너가 읽지 않은 폴더(지금 PC에 없는 것)는 보지 않는다
+    const gone = geminiTool({ projects: [geminiProject("/work/a", { globalInstructions: set(300) }), geminiProject("/work/gone", { scanned: false, trusted: false })] });
+    expect(mergedSetupRules([gone], workedIn("/work/a", "/work/gone")).S1).toMatchObject({ status: "scored", value: 1 });
+  });
 });
 
 describe("S2 안전장치가 있다", () => {
@@ -137,20 +180,6 @@ describe("S2 안전장치가 있다", () => {
     expect(s2({ settings: mode("bypass", "other") }).S2).toMatchObject({ status: "scored", value: 1 });
   });
 
-  it("읽지 못한 지침이 있으면 한 파일 안에 되풀이한 글도 한 번만 센다. 읽지 못한 지침을 되풀이해 옮겨 적은 것일 수 있다(짝 16차)", () => {
-    const s1 = (input: Parameters<typeof instructions>[0]) => mergedSetupRules([tool({ globalInstructions: instructions(input) })]).S1;
-    const main = instructionText("/home/u/.claude/CLAUDE.md", SHORT_GUIDE);
-    const rule = instructionText("/home/u/.claude/rules/b.md", [SHORT_GUIDE, SHORT_GUIDE, SHORT_GUIDE].join("\n"));
-    expect([main.contentBytes, rule.contentBytes]).toEqual([133, 399]);
-    // 다 읽으면 규칙 파일의 글은 모두 CLAUDE.md를 옮겨 적은 것이다
-    expect(s1({ files: [main, rule] })).toMatchObject({ status: "scored", value: 0 });
-    expect(s1({ files: [rule], unreadable: [main.path] })).toMatchObject({ status: "unmeasured", reason: "unreadable" });
-    expect(s1({ files: [rule], loading: "more" })).toMatchObject({ status: "unmeasured", reason: "unreadable" });
-    // 다 읽었을 때의 셈은 그대로이고, 서로 다른 낱말만으로 기준을 넘으면 무엇을 옮겨 적었든 지침은 있다
-    expect(s1({ files: [rule] })).toMatchObject({ status: "scored", value: 1 });
-    const long = instructionText("/home/u/.claude/rules/c.md", Array.from({ length: 40 }, (_, index) => `word${index}`).join(" "));
-    expect(s1({ files: [long], unreadable: [main.path] })).toMatchObject({ status: "scored", value: 1 });
-  });
   describe("프로젝트 설정과 로컬 설정에 적은 권한 우회는 버전으로 갈라 본다", () => {
     const inProject = { settings: mode(null), projects: [project("/work/a"), project("/work/b", { hasSettings: true, settingsStatus: "ok" as const, bypassInProject: true })] };
     const inLocal = { settings: mode(null), projects: [project("/work/b", { hasLocalSettings: true, localSettingsStatus: "ok" as const, bypassInLocal: true })] };

@@ -297,6 +297,12 @@ export interface GeminiSafetyFact {
   shellAutoApproved: boolean | null;
 }
 
+/** 제미나이 CLI에서 꺼 둔 스킬. all이면 스킬을 통째로 껐고, names는 이름을 들어 끈 것(소문자)이다 */
+export interface GeminiSkillsOff {
+  all: boolean;
+  names: string[];
+}
+
 /** 제미나이 CLI 프로젝트마다의 셋팅 사실. 프로젝트 목록과 이름은 Claude Code의 ProjectFact와 같고 정규화한 뿌리로 잇는다 */
 export interface GeminiProjectFact {
   normRoot: string;
@@ -312,6 +318,13 @@ export interface GeminiProjectFact {
   settingsStatus: FileStatus | null;
   /** 프로젝트 뿌리의 지침(context.fileName과 GEMINI.md). 신뢰하지 않거나 읽지 않는 폴더면 빈 묶음이다 */
   instructions: InstructionSet;
+  /**
+   * 이 폴더에서 함께 실리는 전역 지침. 프로젝트 설정이 정한 지침 파일 이름은 전역 지침(<홈>/.gemini)에도 쓰인다. null이면 프로젝트 밖(GeminiSetupFacts의 globalInstructions)과 같다.
+   * 프로젝트 설정이나 신뢰를 읽지 못해 다른 전역 지침이 더 실릴 수 있으면 loading이 more다(짝 16차)
+   */
+  globalInstructions: InstructionSet | null;
+  /** 이 폴더에서 꺼 둔 스킬. null이면 프로젝트 밖(GeminiSetupFacts의 skillsOff)과 같다. 신뢰하지 않거나 그 설정을 읽지 못한 폴더도 그렇다 */
+  skillsOff: GeminiSkillsOff | null;
   /** 시스템 기본값, 사용자 층, 프로젝트 층, 시스템 설정을 차례로 얹은 안전 설정. 신뢰하지 않거나 읽지 않는 폴더, 그 설정을 읽지 못했으면 null */
   safety: GeminiSafetyFact | null;
 }
@@ -328,6 +341,10 @@ export interface GeminiSetupFacts {
   folderTrust: boolean;
   /** 신뢰 규칙 파일(trustedFolders.json)의 읽기 상태. 값이 신뢰 단계가 아니면 unparsable이다 */
   trustedFolders: FileStatus;
+  /** 명령으로 끈 MCP 서버를 적은 파일(mcp-server-enablement.json)의 읽기 상태(짝 16차) */
+  mcpEnablement: FileStatus;
+  /** 프로젝트 밖에서 꺼 둔 스킬(짝 16차) */
+  skillsOff: GeminiSkillsOff;
   globalInstructions: InstructionSet;
   /** 전역 지침에 목록의 프로젝트 경로나 이름이 나온 횟수(정규화한 뿌리 → 횟수) */
   globalMentions: Record<string, number>;

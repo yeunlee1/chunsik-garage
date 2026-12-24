@@ -5,6 +5,7 @@ import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import { makeWindows } from "../../src/adapters/common/dates.ts";
 import { CLAUDE_COVERAGE } from "../../src/adapters/claude/observation.ts";
 import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
+import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
 import { geminiMcpServerCandidates } from "../../src/adapters/gemini/parser.ts";
 import type { ToolSetup } from "../../src/core/metrics/setup.ts";
 import { projectUsage, projectLookup } from "../../src/core/projects.ts";
@@ -13,8 +14,8 @@ import { skillReadKeyText } from "../../src/adapters/codex/parser.ts";
 import { stageConditionText } from "../../src/core/copy/next-grade.ts";
 import { globalInstructionPresence } from "../../src/core/metrics/setup.ts";
 import { toolTotals } from "../../src/core/totals.ts";
-import type { ClaudeSetupFacts, CodexSetupFacts } from "../../src/scan/types.ts";
-import { codexFacts, codexPlugin, codexProject, EVERYWHERE, facts, hookOwner, instructionFile, instructions, instructionText, mcpServer, onlyAt, plugin, project, SHORT_GUIDE, skill } from "../helpers/facts.ts";
+import type { ClaudeSetupFacts, CodexSetupFacts, GeminiSetupFacts } from "../../src/scan/types.ts";
+import { codexFacts, codexPlugin, codexProject, EVERYWHERE, facts, geminiFacts, geminiProject, hookOwner, instructionFile, instructions, instructionText, mcpServer, onlyAt, plugin, project, SHORT_GUIDE, skill } from "../helpers/facts.ts";
 import { SELF } from "../helpers/ladder.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
@@ -26,6 +27,10 @@ const claude = (setup: Partial<ClaudeSetupFacts>, sessions: SummaryInput[] = [])
 const codex = (setup: Partial<CodexSetupFacts>, sessions: SummaryInput[] = []): { setup: ToolSetup; summaries: ReturnType<typeof summary>[] } => {
   const summaries = sessions.map((s) => summary({ tool: "codex", ...s }));
   return { setup: { tool: "codex", totals: toolTotals(summaries, windows, ["shell"]), coverage: CODEX_COVERAGE, setup: codexFacts(setup), highestVersion: "0.166.0" }, summaries };
+};
+const gemini = (setup: Partial<GeminiSetupFacts>, sessions: SummaryInput[] = []): { setup: ToolSetup; summaries: ReturnType<typeof summary>[] } => {
+  const summaries = sessions.map((s) => summary({ tool: "gemini", ...s }));
+  return { setup: { tool: "gemini", totals: toolTotals(summaries, windows, ["run_shell_command"]), coverage: GEMINI_COVERAGE, setup: geminiFacts(setup), highestVersion: null }, summaries };
 };
 const on = (date: string, cell: SummaryInput["days"] extends Record<string, infer D> | undefined ? D : never): SummaryInput => ({ days: { [date]: { responses: 1, ...cell } } });
 
@@ -89,13 +94,35 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     expect([keys(null), keys({ name: "|abc", whole: "|abc" }), keys({ name: "team:reply", whole: "team:reply|abc" })]).toEqual([[], [keyOf("|abc")], [keyOf("team:reply"), keyOf("team:reply|abc")]]);
   });
   it("Gemini CLI는 activate_skill 성공을 스킬 사용으로 센다. 내장 스킬과 이 도구의 스킬 이름은 빼고, 설치 목록은 보지 않는다(짝 5차)", () => {
-    // customUse가 Gemini CLI에서 보는 것은 도구 이름, 스킬·MCP 사실, 기록뿐이다
     const sessions = [on("2026-11-10", { skillSignals: { "skill-creator": { tool: 1 } } }), on("2026-11-11", { skillSignals: { aq: { tool: 1 } } }), on("2026-11-12", { skillSignals: { "team-style": { tool: 1 } } })];
-    const gemini = { setup: { tool: "gemini", setup: { skills: [], mcpServers: [] } } as unknown as ToolSetup, summaries: sessions.map((s) => summary(s)) };
-    const use = customUse([gemini], windows, SELF);
+    const use = customUse([gemini({}, sessions)], windows, SELF);
     expect(use.days.skills).toEqual(["2026-11-12"]);
     expect(use.ambiguousSkillDays).toBe(1);
     expect(GEMINI_BUILTIN_SKILLS).toEqual(["antigravity-support", "skill-creator"]);
+  });
+  it("Gemini CLI에서 꺼 둔 스킬의 지난 사용은 세지 않는다. 프로젝트에서 끈 것은 그 프로젝트의 세션에서만 꺼져 있고, 이름은 대소문자를 가리지 않는다(짝 16차)", () => {
+    const used = { skillSignals: { "Team-Style": { tool: 1 } } };
+    const sessions: SummaryInput[] = [
+      { cwd: "/work/a", ...on("2026-11-10", used) },
+      { cwd: "/work/b", ...on("2026-11-11", used) },
+      { cwd: null, ...on("2026-11-12", used) },
+      { cwd: "/work/a", ...on("2026-11-08", { skillSignals: { aq: { tool: 1 } } }) },
+    ];
+    const lookup = (cwd: string | null) => (cwd === null ? null : project(cwd));
+    const off = (names: string[], all = false) => ({ all, names });
+    const use = (setup: Partial<GeminiSetupFacts>) => customUse([gemini(setup, sessions)], windows, SELF, lookup);
+    const all = ["2026-11-10", "2026-11-11", "2026-11-12"];
+    expect(use({}).days.skills).toEqual(all);
+    expect(use({ skillsOff: off(["other"]) }).days.skills).toEqual(all);
+    expect(use({ skillsOff: off(["team-style"]) }).days.skills).toEqual([]);
+    expect(use({ skillsOff: off([], true) }).days.skills).toEqual([]);
+    // 꺼 둔 이름이면 이 도구의 스킬 이름과 같아도 볼 것이 없다
+    expect([use({}).ambiguousSkillDays, use({ skillsOff: off(["aq"]) }).ambiguousSkillDays]).toEqual([1, 0]);
+    const inA = (skillsOff: ReturnType<typeof off> | null, outside = off([])) => use({ skillsOff: outside, projects: [geminiProject("/work/a", { skillsOff }), geminiProject("/work/b")] }).days.skills;
+    expect(inA(null)).toEqual(all);
+    expect(inA(off(["team-style"]))).toEqual(["2026-11-11", "2026-11-12"]);
+    // 프로젝트의 값은 프로젝트 밖의 것까지 합친 것이다
+    expect(inA(off([]), off([], true))).toEqual(["2026-11-10"]);
   });
   it("Gemini CLI의 서버 이름이 다른 서버 이름의 앞부분이면 더 긴 이름에 맞는 성공을 그 서버의 것으로 본다. 꺼 둔 서버도 보고, 다른 프로젝트의 서버는 보지 않는다", () => {
     const day = (date: string, ...tools: string[]): SummaryInput => {
@@ -105,7 +132,7 @@ describe("사용자가 맞춘 도구를 쓴 날", () => {
     };
     const sessions = [day("2026-11-10", "mcp_team_local_lookup"), day("2026-11-11", "mcp_team_local_lookup", "mcp_team_search"), day("2026-11-12", "mcp_team_local_dev_lookup")];
     const lookup = (cwd: string | null) => (cwd === "/work/a" ? project("/work/a") : null);
-    const use = (servers: ReturnType<typeof mcpServer>[], at: typeof lookup = lookup) => customUse([{ setup: { tool: "gemini", setup: { skills: [], mcpServers: servers } } as unknown as ToolSetup, summaries: sessions.map((s) => summary({ tool: "gemini", ...s })) }], windows, SELF, at).days.mcp;
+    const use = (servers: ReturnType<typeof mcpServer>[], at: typeof lookup = lookup) => customUse([gemini({ mcpServers: servers }, sessions)], windows, SELF, at).days.mcp;
     const team = mcpServer("team");
     const off = (name: string, projectRoot: string | null = null) => mcpServer(name, { enabled: false, projectRoot, scope: projectRoot === null ? "user" : "project" });
     expect(use([team])).toEqual(["2026-11-10", "2026-11-11", "2026-11-12"]);
@@ -298,6 +325,24 @@ describe("지침 사실", () => {
     // 프로젝트의 지침 가운데 읽지 못한 것이 있을 때도 같다
     expect(at(instructions(), instructions({ files: [copied], unreadable: ["/work/a/.claude/CLAUDE.md"] }))).toEqual({ global: "absent", project: "unknown", any: "unknown" });
   });
+  it("제미나이에서 프로젝트 설정이 더한 이름의 전역 지침은 그 프로젝트에서 일했을 때 지침이 있는 것이다. 전역 지침이 있다는 것은 일한 프로젝트마다 실릴 때만이다(짝 16차)", () => {
+    const own = instructions({ files: [instructionFile("/home/u/.gemini/AGENTS.md", { bytes: 300, contentBytes: 300 })] });
+    const seen = (inside: (ReturnType<typeof instructions> | null)[], worked = inside.map((_, index) => `/work/${index}`)) => {
+      const tool = gemini({ projects: inside.map((globalInstructions, index) => geminiProject(`/work/${index}`, { globalInstructions })) }, worked.map((cwd) => ({ cwd, days: { "2026-11-10": { responses: 1 } } }))).setup;
+      return instructionFacts([tool], usageOf([tool], worked));
+    };
+    expect(seen([own])).toEqual({ global: "present", project: "absent", any: "present" });
+    expect(seen([own, null])).toEqual({ global: "absent", project: "absent", any: "present" });
+    expect(seen([own, null], ["/work/1"])).toEqual({ global: "absent", project: "absent", any: "absent" });
+    expect(seen([instructions({ loading: "more" }), null])).toEqual({ global: "absent", project: "absent", any: "unknown" });
+    // 그 프로젝트에서 실리는 전역 지침을 다 읽지 못하면, 프로젝트의 글이 그것을 옮겨 적은 것인지 모른다
+    const written = (globalInstructions: ReturnType<typeof instructions> | null) => {
+      const tool = gemini({ projects: [geminiProject("/work/a", { globalInstructions, instructions: instructions({ files: [instructionFile("/work/a/GEMINI.md", { bytes: 300, contentBytes: 300 })] }) })] }, [{ cwd: "/work/a", days: { "2026-11-10": { responses: 1 } } }]).setup;
+      return instructionFacts([tool], usageOf([tool], ["/work/a"]));
+    };
+    expect(written(null)).toEqual({ global: "absent", project: "present", any: "present" });
+    expect(written(instructions({ loading: "more" }))).toEqual({ global: "unknown", project: "unknown", any: "unknown" });
+  });
   it("어느 지침을 싣는지 정하는 설정을 읽지 못했으면, 확실히 실리는 글이 기준을 넘을 때만 있고 모자라면 모름이다. 실리는지 모르는 글은 아무리 많아도 모름이다(짝 15차)", () => {
     const seen = (loading: "known" | "more" | "unknown", bytes: number, where: "global" | "project") => {
       const set = instructions({ loading, files: [instructionFile("/x/GEMINI.md", { bytes, contentBytes: bytes })] });
@@ -428,18 +473,16 @@ describe("쓴 날을 볼 수 있었는가(짝 5·6차)", () => {
     expect([inCodex({ configured: false, enabled: false, compositionKnown: false }), inCodex({ enabled: false, mcpUnreadable: true }), inCodex({ enabled: false }, ["p@m"])]).toEqual([true, true, true]);
   });
   it("Gemini CLI는 설정을 풀지 못했거나 너무 길어 버린 스킬 줄이 있으면 볼 수 없었던 것이다(짝 6차)", () => {
-    const gemini = (settings: "ok" | "unparsable", trust: { folderTrust: boolean; trustedFolders: "ok" | "missing" | "unparsable" } = { folderTrust: true, trustedFolders: "ok" }, managed: ("ok" | "unparsable")[] = []) =>
-      ({ tool: "gemini", setup: { settings, managedParts: managed.map((status) => ({ path: "/etc/gemini-cli/settings.json", status })), ...trust, projects: [], skills: [], mcpServers: [] } }) as unknown as ToolSetup;
+    const complete = (setup: Partial<GeminiSetupFacts>, input = seen()) => useObservationComplete(gemini({ folderTrust: true, trustedFolders: "ok", ...setup }).setup, input);
+    const managed = (...statuses: ("ok" | "unparsable")[]) => ({ managedParts: statuses.map((status) => ({ path: "/etc/gemini-cli/settings.json", status })) });
     // 시스템 설정은 서버를 거르고 작업 폴더 신뢰를 정한다(13차)
-    expect([useObservationComplete(gemini("ok", undefined, ["ok"]), seen()), useObservationComplete(gemini("ok", undefined, ["ok", "unparsable"]), seen())]).toEqual([true, false]);
+    expect([complete(managed("ok")), complete(managed("ok", "unparsable"))]).toEqual([true, false]);
     const dropped = summary({ missing: { lines: 0, brokenLines: 0, tailFragments: 0, tooLongLines: 1, unconfirmedTypes: {}, tooLongSkillLines: 1, tooLongMcpLines: 0 } });
-    expect(useObservationComplete(gemini("ok"), seen())).toBe(true);
-    expect(useObservationComplete(gemini("unparsable"), seen())).toBe(false);
-    expect(useObservationComplete(gemini("ok"), seen(undefined, [dropped]))).toBe(false);
+    expect([complete({}), complete({ settings: "unparsable" }), complete({}, seen(undefined, [dropped]))]).toEqual([true, false, false]);
     // 작업 폴더 신뢰가 켜져 있는데 신뢰 규칙 파일을 풀지 못하면 프로젝트 설정을 읽었는지 모른다(짝 7차). 신뢰가 꺼져 있으면 그 파일은 상관없다
-    expect(useObservationComplete(gemini("ok", { folderTrust: true, trustedFolders: "unparsable" }), seen())).toBe(false);
-    expect(useObservationComplete(gemini("ok", { folderTrust: false, trustedFolders: "unparsable" }), seen())).toBe(true);
-    expect(useObservationComplete(gemini("ok", { folderTrust: true, trustedFolders: "missing" }), seen())).toBe(true);
+    expect([complete({ trustedFolders: "unparsable" }), complete({ folderTrust: false, trustedFolders: "unparsable" }), complete({ trustedFolders: "missing" })]).toEqual([false, true, true]);
+    // 명령으로 끈 서버를 적은 파일을 읽지 못하면 꺼 둔 서버의 날이 섞였을 수 있다(짝 16차)
+    expect([complete({ mcpEnablement: "ok" }), complete({ mcpEnablement: "unparsable" }), complete({ mcpEnablement: "unreadable" })]).toEqual([true, false, false]);
   });
   it("Codex는 스킬 읽기의 출력 줄을 상한 때문에 버렸으면 볼 수 없었던 것이다(짝 7차)", () => {
     const dropped = summary({ tool: "codex", missing: { lines: 0, brokenLines: 0, tailFragments: 0, tooLongLines: 1, unconfirmedTypes: {}, tooLongSkillLines: 1, tooLongMcpLines: 0 } });

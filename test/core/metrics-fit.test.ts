@@ -2,13 +2,14 @@
 import { describe, expect, it } from "vitest";
 import { CLAUDE_COVERAGE } from "../../src/adapters/claude/observation.ts";
 import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
+import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
 import { makeWindows } from "../../src/adapters/common/dates.ts";
 import { fitToolRules, mergedFitRules, projectsToName } from "../../src/core/metrics/fit.ts";
 import type { ToolSetup } from "../../src/core/metrics/setup.ts";
 import { projectLookup, projectUsage } from "../../src/core/projects.ts";
 import { toolTotals } from "../../src/core/totals.ts";
-import type { ClaudeSetupFacts, CodexProjectFact, CodexSetupFacts, ProjectFact } from "../../src/scan/types.ts";
-import { codexFacts, codexProject, facts, instructionFile, instructions, instructionText, project, SHORT_GUIDE, skill } from "../helpers/facts.ts";
+import type { ClaudeSetupFacts, CodexProjectFact, CodexSetupFacts, GeminiSetupFacts, ProjectFact } from "../../src/scan/types.ts";
+import { codexFacts, codexProject, facts, geminiFacts, geminiProject, instructionFile, instructions, instructionText, project, SHORT_GUIDE, skill } from "../helpers/facts.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
 const windows = makeWindows(Date.UTC(2026, 10, 13, 3, 0), "Asia/Seoul");
@@ -32,6 +33,13 @@ const codexTool = (setup: Partial<CodexSetupFacts> = {}, sessions: SummaryInput[
   coverage: CODEX_COVERAGE,
   setup: codexFacts(setup),
   highestVersion: "0.166.0",
+});
+const geminiTool = (setup: Partial<GeminiSetupFacts> = {}, sessions: SummaryInput[] = []): ToolSetup => ({
+  tool: "gemini",
+  totals: toolTotals(sessions.map((s) => summary(s)), windows, ["run_shell_command"]),
+  coverage: GEMINI_COVERAGE,
+  setup: geminiFacts(setup),
+  highestVersion: null,
 });
 /** 주는 프로젝트 목록으로 잰다. 세션의 작업 폴더는 이미 정규화한 꼴로 적는다 */
 const mergedWith = (projects: ProjectFact[], ...tools: ToolSetup[]) => {
@@ -176,6 +184,16 @@ describe("F3 일한 프로젝트에 지침이 있다", () => {
     expect(measure({ files: [main, rule] })).toMatchObject({ status: "scored", value: 133 / 200 });
     expect(measure({ files: [rule], unreadable: [main.path] })).toMatchObject({ status: "unmeasured", reason: "unreadable" });
     expect(measure({ files: [rule] })).toMatchObject({ status: "scored", value: 1 });
+  });
+  it("제미나이에서 프로젝트 설정이 더한 이름의 전역 지침을 옮겨 적은 글도 프로젝트 지침이 아니다. 한 프로젝트의 것이라도 읽지 못하면 어느 글이 옮겨 적은 것인지 가릴 수 없다(짝 16차)", () => {
+    const text = Array.from({ length: 40 }, (_, index) => `rule${index}`).join(" ");
+    const guide = (path: string) => instructions({ files: [instructionText(path, text)] });
+    const list = [project("/work/a"), project("/work/b")];
+    const measure = (globalInstructions: ReturnType<typeof instructions> | null) =>
+      mergedWith(list, geminiTool({ projects: [geminiProject("/work/a", { globalInstructions }), geminiProject("/work/b", { instructions: guide("/work/b/GEMINI.md") })] }, at("/work/b", 3))).F3;
+    expect(measure(null)).toMatchObject({ status: "scored", value: 1 });
+    expect(measure(guide("/home/u/.gemini/AGENTS.md"))).toMatchObject({ status: "scored", value: 0 });
+    expect(measure(instructions({ loading: "more" }))).toMatchObject({ status: "unmeasured", reason: "unreadable" });
   });
   it("짧은 지침은 분량만큼 센다. 빈 파일은 세지 않고, 읽지 못한 파일뿐인 프로젝트는 모름이라 대상에서 뺀다", () => {
     const empty = instructions({ files: [instructionFile("/work/a/CLAUDE.md", { bytes: 3, hasContent: false })] });
@@ -344,6 +362,21 @@ describe("F4 전역과 프로젝트 지침이 겹치지 않는다", () => {
     const global = written("/home/u/.codex/AGENTS.md", ["c1", "c2"]);
     const same = codexProject("/work/z", { instructions: instructions({ files: [instructionFile("/home/u/.codex/AGENTS.md")], lineHashes: ["c1"] }) });
     expect(mergedWith([], codexTool({ globalInstructions: global, projects: [same] }))).toMatchObject({ F4: { status: "scored", value: 0.5 }, worstOverlap: { tool: "codex", normRoot: "/work/z", name: "/work/z" } });
+  });
+  it("제미나이는 프로젝트마다 거기서 함께 실리는 전역 지침과 견준다(짝 16차)", () => {
+    const outside = written("/home/u/.gemini/GEMINI.md", ["g1", "g2"]);
+    const own = written("/home/u/.gemini/AGENTS.md", ["g1", "g2", "a1", "a2"]);
+    const inProject = (root: string, lines: string[], globalInstructions: ReturnType<typeof instructions> | null) => geminiProject(root, { instructions: written(`${root}/GEMINI.md`, lines), globalInstructions });
+    const measure = (globalInstructions: ReturnType<typeof instructions> | null) => mergedWith([], geminiTool({ globalInstructions: outside, projects: [inProject("/work/a", ["g1", "a1", "a2"], globalInstructions), inProject("/work/b", ["a1", "a2"], null)] }));
+    expect(measure(null)).toMatchObject({ F4: { status: "scored", value: 1 / 2, evidence: { comparedProjects: 2, globalLines: 2, overlappingLines: 1 } }, worstOverlap: { normRoot: "/work/a" } });
+    expect(measure(own)).toMatchObject({ F4: { status: "scored", value: 3 / 4, evidence: { comparedProjects: 2, globalLines: 4, overlappingLines: 3 } }, worstOverlap: { normRoot: "/work/a" } });
+    expect(measure({ ...outside, loading: "more" })).toMatchObject({ F4: { status: "unmeasured", reason: "unreadable" }, worstOverlap: null });
+    // 다른 프로젝트에서만 실리는 전역 지침의 줄은 겹친 것이 아니다
+    const apart = mergedWith([], geminiTool({ globalInstructions: outside, projects: [inProject("/work/a", ["g1"], own), inProject("/work/b", ["a1", "a2"], null)] }));
+    expect(apart).toMatchObject({ F4: { status: "scored", value: 1 / 4, evidence: { comparedProjects: 2, globalLines: 4, overlappingLines: 1 } }, worstOverlap: { normRoot: "/work/a" } });
+    // 그 프로젝트에서 실리는 전역 지침이 없으면 견줄 것이 없다. 줄 수는 어느 묶음에 있든 한 번 센다
+    expect(mergedWith([], geminiTool({ globalInstructions: outside, projects: [inProject("/work/a", ["g1"], instructions())] })).F4).toEqual({ status: "unmeasured", reason: "not_applicable", evidence: { comparedProjects: 0, globalLines: 2, overlappingLines: 0 } });
+    expect(mergedWith([], geminiTool({ globalInstructions: outside, projects: [geminiProject("/work/a", { globalInstructions: own })] })).F4).toMatchObject({ reason: "not_applicable", evidence: { globalLines: 4 } });
   });
   it("Codex의 지침을 하나라도 읽지 못하면 Claude Code의 것이 다 보여도 unreadable이다", () => {
     const claude = tool({ globalInstructions: GLOBAL, projects: [withLines("/work/a", ["g1"])] });

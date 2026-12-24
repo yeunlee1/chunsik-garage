@@ -1,7 +1,7 @@
 // 시험에서 셋팅 사실을 손으로 짓는 도구. 적지 않은 것은 "다 읽었고 아무것도 없다"의 값이다
 import { emptyInstructionSet, instructionWords, type InstructionFile, type InstructionSet } from "../../src/scan/instructions.ts";
 import type { CodexSafetyFact } from "../../src/scan/codex-settings.ts";
-import type { ClaudeSetupFacts, CodexPluginFact, CodexProjectFact, CodexSetupFacts, EnabledPlaces, HookCommandOwner, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
+import type { ClaudeSetupFacts, CodexPluginFact, CodexProjectFact, CodexSetupFacts, EnabledPlaces, GeminiProjectFact, GeminiSetupFacts, HookCommandOwner, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
 import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import { skillNameForm, type HeaderMarks } from "../../src/scan/skills.ts";
 
@@ -192,6 +192,36 @@ export function codexFacts(input: Partial<CodexSetupFacts> = {}): CodexSetupFact
     skills: [],
     mcpServers: [],
     plugins: [],
+    projects: [],
+    problems: [],
+    secrets: [],
+    unreadableDirs: [],
+    unreadableSkillPlaces: { user: false, projects: [], plugins: [] },
+    ...input,
+  };
+}
+
+/** 신뢰한 제미나이 CLI 프로젝트. 설정 파일이 없고 지침이 없으며, 전역 지침과 꺼 둔 스킬은 프로젝트 밖과 같다 */
+export function geminiProject(normRoot: string, input: Partial<GeminiProjectFact> = {}): GeminiProjectFact {
+  return { normRoot, scanned: true, trusted: true, settingsStatus: "missing", instructions: emptyInstructionSet(), globalInstructions: null, skillsOff: null, safety: { approvalMode: "default", sandbox: false, shellAutoApproved: false }, ...input };
+}
+
+/** 제미나이 CLI의 셋팅 사실. 작업 폴더 신뢰를 껐고 모든 파일을 읽었으며 설치, 프로젝트, 지침이 하나도 없다 */
+export function geminiFacts(input: Partial<GeminiSetupFacts> = {}): GeminiSetupFacts {
+  return {
+    tool: "gemini",
+    home: "/home/u/.gemini",
+    settings: "ok",
+    managedParts: [],
+    folderTrust: false,
+    trustedFolders: "missing",
+    mcpEnablement: "missing",
+    skillsOff: { all: false, names: [] },
+    globalInstructions: emptyInstructionSet(),
+    globalMentions: {},
+    safety: { approvalMode: "default", sandbox: false, shellAutoApproved: false },
+    skills: [],
+    mcpServers: [],
     projects: [],
     problems: [],
     secrets: [],

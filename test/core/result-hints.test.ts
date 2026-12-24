@@ -1,10 +1,18 @@
 // 정밀 점검 단서 셋(전역 지침에 프로젝트가 여러 번 나온다, 여러 프로젝트 지침에 같은 줄이 되풀이된다, 전역 지침이 크다)을 시험한다. 점수에 넣지 않는 약한 신호다(설계 17)
 import { describe, expect, it } from "vitest";
 import { deepFiles, deepHints, LARGE_GLOBAL_TOKENS, MENTION_HINT_MIN, REPEATED_LINES_HINT_MIN } from "../../src/core/result/hints.ts";
-import { codexProject, instructions, project } from "../helpers/facts.ts";
+import type { GeminiSetupFacts } from "../../src/scan/types.ts";
+import { codexProject, geminiFacts, geminiProject, instructionFile, instructions, project } from "../helpers/facts.ts";
 import { claudeTool, codexTool, evaluationInput, type ClaudeToolInput } from "../helpers/evaluation.ts";
+import { cliTool } from "../helpers/ladder.ts";
 
 const hintsOf = (tool: ClaudeToolInput) => deepHints(evaluationInput([claudeTool(tool)]));
+/** 제미나이 CLI 하나의 입력 묶음 */
+const geminiInput = (setup: Partial<GeminiSetupFacts>) => {
+  const base = cliTool({ tool: "gemini", days: 1 }, []);
+  if (base.tool !== "gemini") throw new Error("제미나이 도구가 아니다");
+  return evaluationInput([{ ...base, setup: geminiFacts(setup) }]);
+};
 
 describe("정밀 점검 단서", () => {
   it("기준값은 3번, 3줄, E4의 만점 기준(어림 4,000토큰)이다", () => {
@@ -79,6 +87,22 @@ describe("정밀 점검 단서", () => {
     ]);
   });
 
+  it("제미나이에서 프로젝트 설정이 더한 이름의 전역 지침도 전역 지침으로 본다. 크기는 한 번에 실리는 묶음 가운데 가장 큰 것이다(짝 16차)", () => {
+    const outside = instructions({ files: [instructionFile("/h/.gemini/GEMINI.md")], lineHashes: ["g"], chars: { ascii: 0, other: 3000 } });
+    const own = instructions({ files: [instructionFile("/h/.gemini/AGENTS.md"), instructionFile("/h/.gemini/GEMINI.md")], lineHashes: ["a", "b", "g"], chars: { ascii: 0, other: 4001 }, unreadable: ["/h/.gemini/NOTES.md"] });
+    const lines = instructions({ files: [instructionFile("/work/p/GEMINI.md")], lineHashes: ["a", "b", "x"] });
+    const setup = (globalInstructions: typeof own | null) => ({ globalInstructions: outside, projects: [geminiProject("/work/p", { instructions: lines, globalInstructions }), geminiProject("/work/q", { instructions: lines })] });
+    expect(deepHints(geminiInput(setup(null)))).toEqual([{ kind: "repeated_project_lines", tool: "gemini", lines: 3, projects: ["/work/p", "/work/q"] }]);
+    expect(deepHints(geminiInput(setup(own)))).toEqual([
+      { kind: "instructions_unread", paths: ["/h/.gemini/NOTES.md"] },
+      { kind: "large_global_instructions", tool: "gemini", tokens: 4001 },
+    ]);
+    expect(deepFiles(geminiInput(setup(own))).map((file) => [file.scope, file.path, file.selected])).toEqual([
+      ["global", "/h/.gemini/GEMINI.md", true],
+      ["global", "/h/.gemini/AGENTS.md", true],
+      ["project", "/work/p/GEMINI.md", false],
+    ]);
+  });
   it("단서는 종류의 차례로 나온다", () => {
     const hints = hintsOf({
       setup: {

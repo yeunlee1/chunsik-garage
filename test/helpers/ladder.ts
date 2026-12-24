@@ -6,9 +6,9 @@ import type { EvaluationInput, ToolInput } from "../../src/core/evaluate.ts";
 import type { SelfIdentity } from "../../src/core/installs/candidates.ts";
 import { codexReadKey, codexSkillPlace } from "../../src/core/stage.ts";
 import { emptyInstructionSet, type InstructionSet } from "../../src/scan/instructions.ts";
-import type { GeminiSetupFacts, HookCommandOwner, McpFact, SkillFact } from "../../src/scan/types.ts";
+import type { HookCommandOwner, McpFact, SkillFact } from "../../src/scan/types.ts";
 import { claudeTool, codexTool, evaluationInput, webTool } from "./evaluation.ts";
-import { codexProject, EVERYWHERE, hookOwner, instructionFile, instructions, mcpServer, project, skill } from "./facts.ts";
+import { codexProject, EVERYWHERE, geminiFacts, geminiProject, hookOwner, instructionFile, instructions, mcpServer, project, skill } from "./facts.ts";
 import { summary, type DayInput, type SummaryInput } from "./summaries.ts";
 
 export type LadderTool = "claude-code" | "codex" | "gemini";
@@ -155,24 +155,11 @@ export function cliTool(user: LadderUser, roots: readonly string[], offset = 0, 
     });
   }
   if (tool === "gemini") {
-    const setup: GeminiSetupFacts = {
-      tool: "gemini",
-      home: "/home/u/.gemini",
-      settings: "ok",
-      managedParts: [],
-      folderTrust: false,
-      trustedFolders: "missing",
+    const setup = geminiFacts({
       globalInstructions: global,
-      globalMentions: {},
-      safety: { approvalMode: "default", sandbox: false, shellAutoApproved: false },
-      skills: [],
       mcpServers: serversOf(user),
-      projects: roots.map((root) => ({ normRoot: root, scanned: true, trusted: true, settingsStatus: "missing" as const, instructions: user.project ? guide(`${root}/GEMINI.md`) : emptyInstructionSet(), safety: { approvalMode: "default", sandbox: false, shellAutoApproved: false } })),
-      problems: [],
-      secrets: [],
-      unreadableDirs: [],
-      unreadableSkillPlaces: { user: false, projects: [], plugins: [] },
-    };
+      projects: roots.map((root) => geminiProject(root, { instructions: user.project ? guide(`${root}/GEMINI.md`) : emptyInstructionSet() })),
+    });
     return { tool: "gemini", summaries: sessions.map((session) => summary(session)), coverage: GEMINI_COVERAGE, shellTools: ["run_shell_command"], complete: { skills: false, mcp: true }, setup };
   }
   return claudeTool({

@@ -1051,6 +1051,15 @@ function globalInstructionPresence(set) {
   if ((unread5 ? surelyBytesOf(words2) : bytesOf(words2)) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
   return unread5 ? "unknown" : "absent";
 }
+var globalSetsOf = (setup) => [setup.globalInstructions, ...setup.tool === "gemini" ? setup.projects.flatMap((project) => project.globalInstructions ?? []) : []];
+function toolGlobalPresence({ tool, setup }, usage2) {
+  const outside2 = globalInstructionPresence(setup.globalInstructions);
+  if (setup.tool !== "gemini" || outside2 === "present") return outside2;
+  const worked = new Set(usage2.projects.filter((use) => tool in use.sessions).map((use) => use.project.normRoot));
+  const inside2 = setup.projects.filter((project) => project.scanned && worked.has(project.normRoot)).map((project) => globalInstructionPresence(project.globalInstructions ?? setup.globalInstructions));
+  if (inside2.length === 0 || inside2.includes("absent")) return outside2;
+  return inside2.includes("unknown") ? "unknown" : "present";
+}
 var PROJECT_BYPASS_IGNORED_FROM = [2, 1, 257];
 function highestMainVersion(summaries) {
   return maxVersion(summaries.filter((summary) => summary.kind === "main").map((summary) => summary.version));
@@ -1090,9 +1099,9 @@ function safeguardOf(tool) {
   const bypass = mode === "bypass" || old && setup.projects.some((project) => project.bypassInProject || project.bypassInLocal);
   return { tool: tool.tool, guardHook, permissionChecks: !bypass };
 }
-var globalsRead = (tools2) => !tools2.some((tool) => instructionsUnread(tool.setup.globalInstructions));
+var globalsRead = (tools2) => !tools2.some((tool) => globalSetsOf(tool.setup).some(instructionsUnread));
 function projectBytesOf(tools2) {
-  const global = new Set(tools2.flatMap((tool) => tool.setup.globalInstructions.files.flatMap((file) => wordRuns(wordsOf(file)))));
+  const global = new Set(tools2.flatMap((tool) => globalSetsOf(tool.setup).flatMap((set) => set.files.flatMap((file) => wordRuns(wordsOf(file))))));
   return (set) => {
     const words2 = set.loading === "unknown" ? [] : countedWords(set.files.filter((file) => !file.sameAsGlobal), global);
     return { bytes: bytesOf(words2), sure: surelyBytesOf(words2) };
@@ -1109,15 +1118,15 @@ function responseShare(tools2, states2) {
   }
   return covered / total;
 }
-function s1(tools2) {
-  const presence2 = tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions));
+function s1(tools2, usage2) {
+  const presence2 = tools2.map((tool) => toolGlobalPresence(tool, usage2));
   const known6 = presence2.filter((state) => state !== "unknown").length;
   const withInstructions = presence2.filter((state) => state === "present").length;
   const evidence = { tools: known6, withInstructions, unreadTools: tools2.length - known6 };
   if (known6 === 0 && tools2.length > 0) return unmeasured("unreadable", evidence);
   return countGate(true, known6, 1, evidence) ?? scored(responseShare(tools2, presence2.map((state) => state === "unknown" ? null : state === "present")), evidence);
 }
-var withoutGlobalInstructions = (tools2) => tools2.filter((tool) => globalInstructionPresence(tool.setup.globalInstructions) === "absent").map((tool) => tool.tool);
+var withoutGlobalInstructions = (tools2, usage2) => tools2.filter((tool) => toolGlobalPresence(tool, usage2) === "absent").map((tool) => tool.tool);
 function s2(tools2, safeguards) {
   const readable = safeguards.filter((safeguard) => safeguard.permissionChecks !== null);
   const unreadTools = safeguards.length - readable.length;
@@ -1158,11 +1167,11 @@ function s5(tool) {
   if (enabledServers === 0) return placesUnknown ? unmeasured("unreadable", { ...evidence, enabledServers: null }) : unmeasured("not_applicable", evidence);
   return countGate(true, totals2.mainSessions.length, 1, evidence) ?? scored(failedSessions / totals2.mainSessions.length, evidence);
 }
-function mergedSetupRules(tools2) {
+function mergedSetupRules(tools2, usage2 = { projects: [], unlinkedSessions: 0 }) {
   const safeguards = tools2.map(safeguardOf);
   const setupProblems = countedProblems(tools2);
   const S3 = tools2.length === 0 ? unmeasured("no_data", { danglingLinks: 0, noFrontmatter: 0, problems: 0, unparsable: 0 }) : s3(setupProblems);
-  return { S1: s1(tools2), S2: s2(tools2, safeguards), S3, missingGlobal: withoutGlobalInstructions(tools2), safeguards, setupProblems };
+  return { S1: s1(tools2, usage2), S2: s2(tools2, safeguards), S3, missingGlobal: withoutGlobalInstructions(tools2, usage2), safeguards, setupProblems };
 }
 function setupToolRules(tool) {
   return { S5: s5(tool) };
@@ -1172,7 +1181,14 @@ function setupToolRules(tool) {
 var byText5 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 var scanned = (project) => project.exists && !project.excluded;
 function toolProjects(tool) {
-  const projects = tool.tool === "codex" ? tool.setup.projects.filter((project) => project.scanned).map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.configStatus !== null && project.configStatus !== "missing" })) : tool.tool === "gemini" ? tool.setup.projects.filter((project) => project.scanned).map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.settingsStatus !== null && project.settingsStatus !== "missing" })) : tool.setup.projects.filter(scanned).map((project) => ({ normRoot: project.normRoot, name: project.name, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings }));
+  const global = tool.setup.globalInstructions;
+  const projects = tool.tool === "codex" ? tool.setup.projects.filter((project) => project.scanned).map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, global, treated: hasInstructionFiles(project.instructions) || project.configStatus !== null && project.configStatus !== "missing" })) : tool.tool === "gemini" ? tool.setup.projects.filter((project) => project.scanned).map((project) => ({
+    normRoot: project.normRoot,
+    name: null,
+    instructions: project.instructions,
+    global: project.globalInstructions ?? global,
+    treated: hasInstructionFiles(project.instructions) || project.settingsStatus !== null && project.settingsStatus !== "missing"
+  })) : tool.setup.projects.filter(scanned).map((project) => ({ normRoot: project.normRoot, name: project.name, instructions: project.instructions, global, treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings }));
   return projects.sort((a, b) => byText5(a.normRoot, b.normRoot));
 }
 var NAMED_PROJECT_DAYS = 3;
@@ -1230,13 +1246,13 @@ function f4(tools2, names2) {
   let comparedProjects = 0;
   let worst = null;
   for (const tool of [...tools2].sort((a, b) => byText5(a.tool, b.tool))) {
-    const global = tool.setup.globalInstructions;
+    const globals = globalSetsOf(tool.setup);
     const projects = toolProjects(tool);
-    if (instructionsUnread(global) || projects.some((project) => instructionsUnread(project.instructions))) unreadable = true;
-    const lines2 = new Set(global.lineHashes);
-    globalLines += lines2.size;
-    if (global.files.length === 0 || lines2.size === 0) continue;
+    if ([...globals, ...projects.map((project) => project.instructions)].some(instructionsUnread)) unreadable = true;
+    globalLines += new Set(globals.flatMap((set) => set.lineHashes)).size;
     for (const project of projects) {
+      const lines2 = new Set(project.global.lineHashes);
+      if (project.global.files.length === 0 || lines2.size === 0) continue;
       if (!project.instructions.files.some((file) => !file.sameAsGlobal)) continue;
       comparedProjects++;
       const overlapping = new Set(project.instructions.lineHashes.filter((hash) => lines2.has(hash))).size;
@@ -1509,6 +1525,7 @@ function customUse(tools2, windows, self, lookup = () => null) {
       const root = rootOf2(summary);
       const servers = tool.setup.mcpServers.filter((server) => serverInScope(server, root));
       const serverNames = tool.tool !== "gemini" ? [] : [...new Set(tool.setup.mcpServers.filter((server) => server.projectRoot === null || root === null || server.projectRoot === root).flatMap((server) => server.recordNames))];
+      const skillsOff = tool.tool !== "gemini" ? null : tool.setup.projects.find((project) => project.normRoot === root)?.skillsOff ?? tool.setup.skillsOff;
       for (const [date, cell] of Object.entries(summary.days)) {
         if (!score.has(date)) continue;
         if (tool.tool === "claude-code") {
@@ -1523,7 +1540,8 @@ function customUse(tools2, windows, self, lookup = () => null) {
         let clean2 = false;
         let mixed = false;
         for (const name of usedSkillNamesOf(tool, cell)) {
-          if (tool.tool === "gemini") {
+          if (skillsOff !== null) {
+            if (skillsOff.all || skillsOff.names.includes(name.toLowerCase())) continue;
             if (self.skillNames.includes(name)) mixed = true;
             else clean2 = true;
             continue;
@@ -1551,7 +1569,7 @@ var unread2 = (status) => status === "unparsable" || status === "unreadable";
 function switchesRead(tool) {
   if (tool.tool === "codex") return ![tool.setup.config, ...tool.setup.projects.map((project) => project.configStatus)].some(unread2);
   const managed = (tool.tool === "gemini" ? tool.setup : tool.setup.settings).managedParts.map((part) => part.status);
-  if (tool.tool === "gemini") return ![tool.setup.settings, tool.setup.folderTrust ? tool.setup.trustedFolders : null, ...managed, ...tool.setup.projects.map((project) => project.settingsStatus)].some(unread2);
+  if (tool.tool === "gemini") return ![tool.setup.settings, tool.setup.folderTrust ? tool.setup.trustedFolders : null, tool.setup.mcpEnablement, ...managed, ...tool.setup.projects.map((project) => project.settingsStatus)].some(unread2);
   return ![tool.setup.settings.user, tool.setup.claudeJson, ...managed, ...tool.setup.projects.flatMap((project) => [project.settingsStatus, project.localSettingsStatus])].some(unread2);
 }
 function useObservationComplete(tool, input) {
@@ -1588,16 +1606,20 @@ function s6(tools2, use, complete = true, sure = use) {
 }
 var mergePresence = (states2) => states2.includes("present") ? "present" : states2.includes("unknown") ? "unknown" : "absent";
 function instructionFacts(tools2, usage2) {
-  const global = mergePresence(tools2.map((tool) => globalInstructionPresence(tool.setup.globalInstructions)));
+  const global = mergePresence(tools2.map((tool) => toolGlobalPresence(tool, usage2)));
   const sets = [];
+  const globals = [];
   for (const tool of tools2) {
     const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
     for (const use of usage2.projects) {
       if (!(tool.tool in use.sessions)) continue;
       const project = projects.get(use.project.normRoot);
-      if (project !== void 0) sets.push(project.instructions);
+      if (project === void 0) continue;
+      sets.push(project.instructions);
+      globals.push(project.global);
     }
   }
+  const unreadGlobals = tools2.flatMap((tool) => globalSetsOf(tool.setup)).filter(instructionsUnread).length;
   const projectBytes = projectBytesOf(tools2);
   const projectAt = (floor) => mergePresence(
     sets.map((set) => {
@@ -1607,11 +1629,10 @@ function instructionFacts(tools2, usage2) {
       return bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || unread5 ? "unknown" : "absent";
     })
   );
-  const unreadGlobals = tools2.filter((tool) => instructionsUnread(tool.setup.globalInstructions)).length;
   return {
     global,
     project: projectAt(unreadGlobals > 0 ? Infinity : MIN_GLOBAL_INSTRUCTION_BYTES),
-    any: mergePresence([global, projectAt(MIN_GLOBAL_INSTRUCTION_BYTES * (unreadGlobals + 1))])
+    any: mergePresence([global, ...globals.map(globalInstructionPresence), projectAt(MIN_GLOBAL_INSTRUCTION_BYTES * (unreadGlobals + 1))])
   };
 }
 var atLeast = (id, current, need) => ({ id, met: current !== null && current >= need, unknown: current === null, current, need });
@@ -1848,7 +1869,7 @@ function evaluate(input) {
   });
   const web = scored2.filter((tool) => tool.input.setup === null).map(({ input: tool, totals: totals2 }) => ({ tool: tool.tool, responses: totals2.responses, rules: webToolRules({ tool: tool.tool, totals: totals2, coverage: tool.coverage }), candidates: [] }));
   const usages = scored2.map(({ input: tool, totals: totals2 }) => ({ tool: tool.tool, totals: totals2, coverage: tool.coverage }));
-  const { S1, S2, S3, missingGlobal, safeguards, setupProblems } = mergedSetupRules(setups);
+  const { S1, S2, S3, missingGlobal, safeguards, setupProblems } = mergedSetupRules(setups, usage2);
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage2, input.projects);
   const useSources = withSetup.map((tool, index) => ({ setup: setups[index], summaries: tool.input.summaries }));
   const use = customUse(useSources, windows, input.self, lookup);
@@ -3136,6 +3157,7 @@ var UNREADABLE_SETUP = {
   codex_config: { en: "config.toml", ko: "config.toml" },
   codex_project_config: { en: "project config.toml", ko: "\uD504\uB85C\uC81D\uD2B8\uC758 config.toml" },
   gemini_trusted_folders: { en: "trustedFolders.json", ko: "trustedFolders.json" },
+  gemini_mcp_enablement: { en: "mcp-server-enablement.json", ko: "mcp-server-enablement.json" },
   skill_dirs: { en: "skill folders", ko: "\uC2A4\uD0AC \uD3F4\uB354" },
   instructions: { en: "instruction files", ko: "\uC9C0\uCE68 \uD30C\uC77C" },
   hook_settings: { en: "settings with hooks", ko: "\uD6C5\uC744 \uC801\uC740 \uC124\uC815" },
@@ -3405,7 +3427,7 @@ function hintSetup(tool, input) {
   if (tool.tool === "claude-code") {
     const { setup: setup2 } = tool;
     return {
-      globalInstructions: setup2.globalInstructions,
+      globals: globalSetsOf(setup2),
       globalMentions: setup2.globalMentions,
       projects: setup2.projects.filter((item2) => item2.exists && !item2.excluded).map((project) => ({ root: project.root, instructions: project.instructions })),
       rootOf: new Map(setup2.projects.map((project) => [project.normRoot, project.root]))
@@ -3414,7 +3436,7 @@ function hintSetup(tool, input) {
   const rootOf2 = new Map(input.projects.map((project) => [project.normRoot, project.root]));
   const { setup } = tool;
   return {
-    globalInstructions: setup.globalInstructions,
+    globals: globalSetsOf(setup),
     globalMentions: setup.globalMentions,
     projects: setup.projects.filter((project) => project.scanned).map((project) => ({ root: rootOf2.get(project.normRoot) ?? project.normRoot, instructions: project.instructions })),
     rootOf: rootOf2
@@ -3424,7 +3446,7 @@ function toolHints(tool, setup) {
   const hints = [];
   const mentioned = Object.entries(setup.globalMentions).filter(([, count3]) => count3 >= MENTION_HINT_MIN).map(([normRoot, count3]) => ({ root: setup.rootOf.get(normRoot) ?? normRoot, mentions: count3 })).sort((a, b) => byText9(a.root, b.root));
   if (mentioned.length > 0) hints.push({ kind: "global_mentions_project", tool, projects: mentioned });
-  const global = new Set(setup.globalInstructions.lineHashes);
+  const global = new Set(setup.globals.flatMap((set) => set.lineHashes));
   const seen = /* @__PURE__ */ new Map();
   for (const project of setup.projects) {
     for (const hash of new Set(project.instructions.lineHashes)) {
@@ -3434,8 +3456,7 @@ function toolHints(tool, setup) {
   }
   const repeated = [...seen.values()].filter((roots) => roots.length >= 2);
   if (repeated.length >= REPEATED_LINES_HINT_MIN) hints.push({ kind: "repeated_project_lines", tool, lines: repeated.length, projects: [...new Set(repeated.flat())].sort(byText9) });
-  const { ascii, other } = setup.globalInstructions.chars;
-  const tokens2 = ascii / 4 + other;
+  const tokens2 = Math.max(...setup.globals.map(({ chars }) => chars.ascii / 4 + chars.other));
   if (tokens2 > LARGE_GLOBAL_TOKENS) hints.push({ kind: "large_global_instructions", tool, tokens: tokens2 });
   return hints;
 }
@@ -3451,7 +3472,7 @@ function toolsDiffer(claude, codex) {
 function deepHints(input) {
   const tools2 = setupTools(input.tools).sort((a, b) => byText9(a.tool, b.tool));
   const setups = tools2.map((tool) => hintSetup(tool, input));
-  const unread5 = setups.flatMap((setup) => [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)]).flatMap((set) => [...set.unreadable, ...set.unreadableDirs]);
+  const unread5 = setups.flatMap((setup) => [...setup.globals, ...setup.projects.map((project) => project.instructions)]).flatMap((set) => [...set.unreadable, ...set.unreadableDirs]);
   const hints = unread5.length > 0 ? [{ kind: "instructions_unread", paths: [...new Set(unread5)].sort(byText9) }] : [];
   hints.push(...tools2.flatMap((tool, index) => toolHints(tool.tool, setups[index])));
   const claude = tools2.find((tool) => tool.tool === "claude-code");
@@ -3471,7 +3492,7 @@ function deepFiles(input) {
   };
   for (const tool of setupTools(input.tools).sort((a, b) => byText9(a.tool, b.tool))) {
     const setup = hintSetup(tool, input);
-    for (const file of setup.globalInstructions.files) add(file, { tool: tool.tool, scope: "global", project: null, selected: true });
+    for (const file of setup.globals.flatMap((set) => set.files)) add(file, { tool: tool.tool, scope: "global", project: null, selected: true });
     for (const project of setup.projects) for (const file of project.instructions.files) if (!file.sameAsGlobal) add(file, { tool: tool.tool, scope: "project", project: project.root, selected: false });
   }
   return files;
@@ -3567,7 +3588,8 @@ function geminiSetupNotices(setup, projects) {
     ["managed_settings", false, setup.managedParts.filter((part) => unread3(part.status)).map((part) => part.path)],
     ["project_settings", false, setup.projects.filter((project) => project.trusted && unread3(project.settingsStatus)).map((project) => rootOf2.get(project.normRoot) ?? project.normRoot)],
     ["gemini_trusted_folders", setup.folderTrust && unread3(setup.trustedFolders), []],
-    ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])]
+    ["gemini_mcp_enablement", unread3(setup.mcpEnablement), []],
+    ["instructions", false, [...globalSetsOf(setup), ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])]
   ];
   for (const [what, whole, targets] of unreadable) {
     if (whole || targets.length > 0) notices2.push({ kind: "setup_unreadable", tool: "gemini", what, targets: sortedUnique(targets) });
@@ -14463,6 +14485,7 @@ async function reachesNetwork(path, ops = { lstat: lstat7, readlink }) {
 var insideOf = (path, folder) => normalizePath(path).startsWith(`${normalizePath(folder).replace(/\/$/, "")}/`);
 async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* @__PURE__ */ new Set(), imports = null) {
   const set = emptyInstructionSet();
+  let cut = false;
   const hashes = /* @__PURE__ */ new Set();
   const mentions = /* @__PURE__ */ Object.create(null);
   const queue = [...new Set(paths)].sort().map((path) => ({ path, hops: 0 }));
@@ -14475,7 +14498,10 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
       if (await reachesNetwork(path)) continue;
       const target = await entryInfo(path);
       if (!target.isFile) continue;
-      if (rootReal !== null && (target.realPath === null || !target.realPath.startsWith(`${rootReal}/`))) continue;
+      if (rootReal !== null && (target.realPath === null || !target.realPath.startsWith(`${rootReal}/`))) {
+        cut = true;
+        continue;
+      }
     }
     const read = await readText2(path);
     if (read.status === "missing") continue;
@@ -14512,7 +14538,7 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
   set.lineHashes = [...hashes].sort();
   set.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   set.unreadable.sort();
-  return { set, mentions };
+  return { set, mentions, cut };
 }
 async function globalInstructionPaths(claudeHome2) {
   const rules = await markdownFilesUnder(join28(claudeHome2, "rules"));
@@ -16022,33 +16048,32 @@ async function readGeminiSettings(path) {
 }
 var section = (settings, key) => isObject5(settings[key]) ? settings[key] : {};
 var strings4 = (value) => Array.isArray(value) ? value.filter((item2) => typeof item2 === "string") : [];
+function lastOf(layers, read) {
+  const at2 = layers.findLastIndex((layer) => read(layer.value) !== void 0);
+  return { value: at2 < 0 ? void 0 : read(layers[at2].value), sure: layers.slice(at2 + 1).every((layer) => layer.known) };
+}
 function contextFileNames(layers) {
-  let names2 = [];
-  for (const layer of layers) {
-    const value = section(layer, "context").fileName;
-    if (typeof value === "string" && value.trim() !== "") names2 = [value.trim()];
-    else if (Array.isArray(value)) {
-      const list = strings4(value).map((name) => name.trim()).filter((name) => name !== "");
-      if (list.length > 0) names2 = list;
-    }
-  }
-  return [.../* @__PURE__ */ new Set([...names2, "GEMINI.md"])];
+  const { value, sure } = lastOf(layers, (layer) => section(layer, "context").fileName);
+  const own = (typeof value === "string" ? [value] : strings4(value)).map((name) => name.trim()).filter((name) => name !== "");
+  return { names: [.../* @__PURE__ */ new Set([...sure ? own : [], "GEMINI.md"])], sure };
 }
 function boundaryMarkersOf(layers) {
-  let markers = [".git"];
-  for (const layer of layers) {
-    const value = section(layer, "context").memoryBoundaryMarkers;
-    if (Array.isArray(value)) markers = strings4(value);
-  }
-  return markers;
+  const { value, sure } = lastOf(layers, (layer) => {
+    const markers = section(layer, "context").memoryBoundaryMarkers;
+    return Array.isArray(markers) ? strings4(markers) : void 0;
+  });
+  return { markers: sure ? value ?? [".git"] : [], sure };
+}
+function definesGuides(layer) {
+  const context = section(layer, "context");
+  return context.fileName !== void 0 || Array.isArray(context.memoryBoundaryMarkers);
 }
 function folderTrustOn(layers) {
-  let on = true;
-  for (const layer of layers) {
-    const value = section(section(layer, "security"), "folderTrust").enabled;
-    if (typeof value === "boolean") on = value;
-  }
-  return on;
+  const { value, sure } = lastOf(layers, (layer) => {
+    const enabled = section(section(layer, "security"), "folderTrust").enabled;
+    return typeof enabled === "boolean" ? enabled : void 0;
+  });
+  return { on: value ?? true, sure };
 }
 var TRUST_LEVELS = /* @__PURE__ */ new Set(["TRUST_FOLDER", "TRUST_PARENT", "DO_NOT_TRUST"]);
 function trustRulesValid(rules) {
@@ -16123,15 +16148,26 @@ function geminiSafetyOf(layers, platform = process.platform) {
 function unknownGeminiSafety() {
   return { approvalMode: null, sandbox: null, shellAutoApproved: null };
 }
+var plainServerId = (name) => name.toLowerCase().trim();
 function mcpFilterOf(layers) {
-  let allowed = null;
-  let excluded = [];
-  for (const layer of layers) {
-    const mcp = section(layer, "mcp");
-    if (Array.isArray(mcp.allowed)) allowed = strings4(mcp.allowed);
-    if (Array.isArray(mcp.excluded)) excluded = strings4(mcp.excluded);
-  }
-  return { allowed, excluded };
+  const listed = (key) => [...layers.slice(-1), ...layers.slice(0, -1)].map((layer) => section(layer, "mcp")[key]).filter((list) => Array.isArray(list)).map(strings4);
+  const allowed = listed("allowed");
+  return {
+    allowed: allowed.length === 0 ? null : allowed.reduce((kept, list) => kept.filter((name) => list.some((other) => plainServerId(other) === plainServerId(name)))),
+    excluded: [...new Set(listed("excluded").flat())].sort()
+  };
+}
+async function readServerSwitches(path) {
+  const read = await readJson(path);
+  if (read.status !== "ok") return { status: read.status, isOff: () => false };
+  if (!isObject5(read.value)) return { status: "unparsable", isOff: () => false };
+  const off = new Set(Object.entries(read.value).flatMap(([name, state]) => isObject5(state) && !(state.enabled ?? true) ? [name] : []));
+  return { status: "ok", isOff: (name) => off.has(plainServerId(name)) };
+}
+function skillsOffOf(layers) {
+  const skills = layers.map((layer) => section(layer, "skills"));
+  const enabled = skills.map((item2) => item2.enabled).filter((value) => typeof value === "boolean");
+  return { all: enabled.at(-1) === false, names: [...new Set(skills.flatMap((item2) => strings4(item2.disabled).map((name) => name.toLowerCase())))].sort() };
 }
 function serversOfLayer(layer) {
   return section(layer, "mcpServers");
@@ -16142,6 +16178,9 @@ var slashed3 = (path) => path.replace(/\\/g, "/");
 var cmp5 = (a, b) => (a ?? "") < (b ?? "") ? -1 : (a ?? "") > (b ?? "") ? 1 : 0;
 var SCOPE_ORDER6 = { user: 0, local: 1, project: 2, plugin: 3, "claude-ai": 4 };
 var known = (status) => status === "ok" || status === "missing";
+var layerOf = (read) => ({ value: read.value, known: known(read.status) });
+var valuesOf = (layers) => layers.map((layer) => layer.value);
+var GUIDE_FILE = /\.(md|mdc|markdown|txt)$/i;
 function geminiServerRecordName(name) {
   return name.replace(/[^a-zA-Z0-9_\-.:]/g, "_");
 }
@@ -16183,7 +16222,6 @@ async function scanGeminiSetup(input) {
   const home = geminiHome(input.env, input.homedir);
   const userFile = join35(home, "settings.json");
   const userRead = await readGeminiSettings(userFile);
-  const user = userRead.value;
   const problems = [];
   const geminiPlace = (path) => `${input.env.GEMINI_CLI_HOME?.trim() ? "$GEMINI_CLI_HOME/.gemini" : "~/.gemini"}/${slashed3(relative7(home, path))}`;
   if (userRead.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: userFile, place: geminiPlace(userFile) });
@@ -16195,44 +16233,74 @@ async function scanGeminiSetup(input) {
     { path: systemPaths.settings, status: systemRead.status }
   ].filter((part) => part.status !== "missing");
   for (const part of managedParts) if (part.status === "unparsable") problems.push({ kind: "unparsable", owner: "managed", path: part.path, place: null });
-  const outerKnown = known(userRead.status) && known(defaultsRead.status) && known(systemRead.status);
-  const layersWith = (project) => [defaultsRead.value, user, ...project === null ? [] : [project], systemRead.value];
-  const folderTrust = folderTrustOn(layersWith(null));
+  const layersWith = (project) => [layerOf(defaultsRead), layerOf(userRead), ...project === null ? [] : [project], layerOf(systemRead)];
+  const outer = layersWith(null);
+  const folderTrust = folderTrustOn(outer);
   const defaultTrustFile = join35(home, "trustedFolders.json");
   const trustFile = input.env.GEMINI_CLI_TRUSTED_FOLDERS_PATH?.trim() || defaultTrustFile;
   const trustRead = await readGeminiSettings(trustFile);
   const trustStatus = trustRead.status === "ok" && !trustRulesValid(trustRead.value) ? "unparsable" : trustRead.status;
-  if (folderTrust && trustStatus === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: trustFile, place: trustFile === defaultTrustFile ? geminiPlace(trustFile) : "$GEMINI_CLI_TRUSTED_FOLDERS_PATH" });
+  if (folderTrust.on && trustStatus === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: trustFile, place: trustFile === defaultTrustFile ? geminiPlace(trustFile) : "$GEMINI_CLI_TRUSTED_FOLDERS_PATH" });
   const realBases = /* @__PURE__ */ new Map();
-  const trustOff = outerKnown && !folderTrust;
+  const trustOff = folderTrust.sure && !folderTrust.on;
   if (!trustOff && trustStatus === "ok") {
     for (const base of trustRuleBases(trustRead.value)) if (!realBases.has(base)) realBases.set(base, await realOrSelf(base));
   }
-  const trustedRoot = async (root) => {
-    if (trustOff || trustStatus === "ok" && geminiTrustOf(trustRead.value, await realOrSelf(root), input.platform, (base) => realBases.get(base) ?? base) === "trusted") return true;
-    return outerKnown && known(trustStatus) ? false : null;
+  const trustOf2 = async (root) => {
+    if (trustOff) return "trusted";
+    const rule2 = trustStatus === "ok" ? geminiTrustOf(trustRead.value, await realOrSelf(root), input.platform, (base) => realBases.get(base) ?? base) : null;
+    if (rule2 === "trusted") return "trusted";
+    if (!folderTrust.sure || !known(trustStatus)) return null;
+    return rule2 === "untrusted" ? "refused" : "unlisted";
   };
   const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
   const projectNames = projectNamesOf(refs);
   const projectPlace = (ref, path) => `${projectNames.get(ref.normRoot)}/${slashed3(relative7(ref.root, path))}`;
   const homeReal = (await entryInfo(home)).realPath ?? normalizePath(home);
-  const loading = (sure) => sure ? "known" : "more";
-  const markersOf = (sure, layers) => sure ? boundaryMarkersOf(layers) : [];
-  const globalRead = await readInstructionSet(
-    contextFileNames(layersWith(null)).map((name) => join35(home, name)),
-    active,
-    /* @__PURE__ */ new Set(),
-    { homedir: input.homedir, within: await importBoundary(home, markersOf(outerKnown, layersWith(null))), style: "gemini" }
-  );
-  globalRead.set.loading = loading(outerKnown);
+  const readGuides = async (dir, layers, sameAsGlobal, mentions = []) => {
+    const { names: names2, sure } = contextFileNames(layers);
+    const boundary = boundaryMarkersOf(layers);
+    const read = await readInstructionSet(
+      names2.map((name) => join35(dir, name)),
+      mentions,
+      sameAsGlobal,
+      { homedir: input.homedir, within: await importBoundary(dir, boundary.markers), style: "gemini" }
+    );
+    read.set.loading = sure && (boundary.sure || !read.cut) ? "known" : "more";
+    return { ...read, named: sure };
+  };
+  const globalRead = await readGuides(home, outer, /* @__PURE__ */ new Set(), active);
+  const globalPaths = new Set([...globalRead.set.files.map((found) => found.path), ...globalRead.set.unreadable].map((path) => normalizePath(path)));
+  const isNew = (path) => !globalPaths.has(normalizePath(path));
+  const homeNames = await listDir(home);
+  const globalGuides = (own, trusted) => {
+    const paths = [...own.set.files.map((found) => found.path), ...own.set.unreadable];
+    if (own.named && trusted) {
+      const same = paths.length === globalPaths.size && !paths.some(isNew) && (own.set.loading === "known" || globalRead.set.loading === "more");
+      return same ? null : own.set;
+    }
+    const open9 = own.named ? own.set.loading === "more" || paths.some(isNew) : homeNames.status === "unreadable" || homeNames.status === "ok" && homeNames.names.some((name) => GUIDE_FILE.test(name) && isNew(join35(home, name)));
+    return open9 ? { ...globalRead.set, loading: "more" } : null;
+  };
   const projects = [];
   const projectLayers = [];
+  const refused = [];
   for (const ref of refs) {
     const scanned2 = ref.exists && !ref.excluded;
-    const trusted = scanned2 && await trustedRoot(ref.root);
-    const untrusted = (loading2) => ({ normRoot: ref.normRoot, scanned: scanned2, trusted: false, settingsStatus: null, instructions: { ...emptyInstructionSet(), loading: loading2 }, safety: null });
-    if (trusted === false) {
+    const trust = await trustOf2(ref.root);
+    if (trust === "refused") refused.push(ref.normRoot);
+    const untrusted = (loading, globalInstructions2 = null) => ({
+      normRoot: ref.normRoot,
+      scanned: scanned2,
+      trusted: false,
+      settingsStatus: null,
+      instructions: { ...emptyInstructionSet(), loading },
+      globalInstructions: globalInstructions2,
+      skillsOff: null,
+      safety: null
+    });
+    if (!scanned2 || trust === "refused" || trust === "unlisted") {
       projects.push(untrusted("known"));
       continue;
     }
@@ -16240,27 +16308,41 @@ async function scanGeminiSetup(input) {
     const sameAsHome = normalizePath(dir) === normalizePath(home) || (await entryInfo(dir)).realPath === homeReal;
     const file = join35(dir, "settings.json");
     const read = sameAsHome ? { status: "missing", value: {} } : await readGeminiSettings(file);
-    const layers = layersWith(read.value);
-    const sure = outerKnown && known(read.status);
-    const within = await importBoundary(ref.root, markersOf(sure, layers));
-    const instructions = (await readInstructionSet(contextFileNames(layers).map((name) => join35(ref.root, name)), [], realPaths(globalRead.set), { homedir: input.homedir, within, style: "gemini" })).set;
-    if (trusted === null) {
-      const none = sure && instructions.unreadable.length === 0 && instructions.files.every((found) => found.sameAsGlobal || !found.hasContent);
-      projects.push(untrusted(none ? "known" : "unknown"));
+    const layers = layersWith(layerOf(read));
+    const ownGlobal = known(read.status) && !definesGuides(read.value) ? globalRead : await readGuides(home, layers, /* @__PURE__ */ new Set());
+    const globalInstructions = ownGlobal === globalRead ? null : globalGuides(ownGlobal, trust === "trusted");
+    const { set: instructions } = await readGuides(ref.root, layers, realPaths(ownGlobal.set));
+    if (trust === null) {
+      const none = instructions.loading === "known" && instructions.unreadable.length === 0 && instructions.files.every((found) => found.sameAsGlobal || !found.hasContent);
+      projects.push(untrusted(none ? "known" : "unknown", globalInstructions));
       continue;
     }
     if (read.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: file, place: projectPlace(ref, file) });
-    instructions.loading = loading(sure);
-    projects.push({ normRoot: ref.normRoot, scanned: true, trusted: true, settingsStatus: read.status, instructions, safety: sure ? geminiSafetyOf(layers, input.platform) : null });
-    if (read.status === "ok") projectLayers.push({ normRoot: ref.normRoot, layer: read.value });
+    projects.push({
+      normRoot: ref.normRoot,
+      scanned: true,
+      trusted: true,
+      settingsStatus: read.status,
+      instructions,
+      globalInstructions,
+      skillsOff: read.status === "ok" ? skillsOffOf(valuesOf(layers)) : null,
+      safety: layers.every((layer) => layer.known) ? geminiSafetyOf(valuesOf(layers), input.platform) : null
+    });
+    if (read.status === "ok") projectLayers.push({ normRoot: ref.normRoot, layer: layerOf(read) });
   }
   const mcpServers = [];
   const secrets = [];
-  const contexts = [{ projectRoot: null, layer: null }, ...projectLayers.map(({ normRoot, layer }) => ({ projectRoot: normRoot, layer }))].map(({ projectRoot: projectRoot2, layer }) => ({ projectRoot: projectRoot2, filter: mcpFilterOf(layersWith(layer)) }));
+  const switches = await readServerSwitches(join35(home, "mcp-server-enablement.json"));
+  const contexts = [
+    { projectRoot: null, filter: mcpFilterOf(valuesOf(outer)) },
+    ...projectLayers.map(({ normRoot, layer }) => ({ projectRoot: normRoot, filter: mcpFilterOf(valuesOf(layersWith(layer))) })),
+    ...refused.map((normRoot) => ({ projectRoot: normRoot, filter: null }))
+  ];
   const addServers = (scope, projectRoot2, layer) => {
     for (const [name, definition] of Object.entries(serversOfLayer(layer))) {
       const shaped2 = isObject5(definition) ? definition : null;
-      const enabledPlaces = enabledPlacesIn(contexts, (context) => shaped2 !== null && (scope === "user" || context.projectRoot === projectRoot2) && serverOn(context.filter, name));
+      const live = shaped2 !== null && !switches.isOff(name);
+      const enabledPlaces = enabledPlacesIn(contexts, ({ projectRoot: at2, filter }) => live && (scope === "user" || at2 === projectRoot2) && filter !== null && serverOn(filter, name));
       mcpServers.push({
         scope,
         name,
@@ -16277,8 +16359,8 @@ async function scanGeminiSetup(input) {
       for (const spot of secretSpots(shaped2)) secrets.push({ scope, server: name, projectRoot: projectRoot2, ...spot });
     }
   };
-  addServers("user", null, user);
-  for (const project of projectLayers) addServers("project", project.normRoot, project.layer);
+  addServers("user", null, userRead.value);
+  for (const project of projectLayers) addServers("project", project.normRoot, project.layer.value);
   mcpServers.sort((a, b) => cmp5(a.name, b.name) || SCOPE_ORDER6[a.scope] - SCOPE_ORDER6[b.scope] || cmp5(a.projectRoot, b.projectRoot));
   const uniqueProblems = [];
   for (const problem of new Map(problems.map((p) => [`${p.kind}|${p.owner}|${p.path}`, p])).values()) uniqueProblems.push({ ...problem, realPath: (await entryInfo(problem.path)).realPath });
@@ -16288,11 +16370,13 @@ async function scanGeminiSetup(input) {
     home,
     settings: userRead.status,
     managedParts,
-    folderTrust,
+    folderTrust: folderTrust.on,
     trustedFolders: trustStatus,
+    mcpEnablement: switches.status,
+    skillsOff: skillsOffOf(valuesOf(outer)),
     globalInstructions: globalRead.set,
     globalMentions: globalRead.mentions,
-    safety: outerKnown ? geminiSafetyOf(layersWith(null), input.platform) : unknownGeminiSafety(),
+    safety: outer.every((layer) => layer.known) ? geminiSafetyOf(valuesOf(outer), input.platform) : unknownGeminiSafety(),
     // 스킬 폴더는 이 버전에서 훑지 않는다. 사용자 스킬 자리를 읽지 못한 것으로 두어 스킬 규칙이 0으로 재지 않게 한다
     skills: [],
     mcpServers,

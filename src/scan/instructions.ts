@@ -289,14 +289,16 @@ const insideOf = (path: string, folder: string): boolean => normalizePath(path).
 /**
  * 파일 목록을 읽어 지침 묶음을 만든다. 없는 파일은 건너뛴다. 글은 메모리에서 세고 버린다.
  * mentionTargets가 있으면 그 횟수도 센다. 실제 경로가 sameAsGlobal에 든 파일은 목록과 크기에는 넣고 줄 지문에서만 뺀다.
+ * cut은 경계 밖이라 따르지 않은 가져오기가 있는지다. 경계를 정하는 설정을 읽지 못했을 때 놓친 글이 있을 수 있는지를 가른다(짝 16차)
  */
 export async function readInstructionSet(
   paths: readonly string[],
   mentionTargets: readonly MentionTarget[] = [],
   sameAsGlobal: ReadonlySet<string> = new Set(),
   imports: ImportOptions | null = null,
-): Promise<{ set: InstructionSet; mentions: Record<string, number> }> {
+): Promise<{ set: InstructionSet; mentions: Record<string, number>; cut: boolean }> {
   const set = emptyInstructionSet();
+  let cut = false;
   const hashes = new Set<string>();
   const mentions: Record<string, number> = Object.create(null) as Record<string, number>;
   // 처음 받은 파일은 0단계다. 가져온 파일은 가져온 파일의 단계에 하나를 더하고, 같은 파일(경로나 실제 경로)은 한 번만 읽는다
@@ -313,7 +315,10 @@ export async function readInstructionSet(
       // 가져오기의 대상이 파일이 아니면(없는 경로, 폴더, 경로가 아닌 낱말) 건너뛰고, 프로젝트 지침은 연결 폴더를 거쳐 밖으로 나가는 대상을 읽기 전에 거른다
       const target = await entryInfo(path);
       if (!target.isFile) continue;
-      if (rootReal !== null && (target.realPath === null || !target.realPath.startsWith(`${rootReal}/`))) continue;
+      if (rootReal !== null && (target.realPath === null || !target.realPath.startsWith(`${rootReal}/`))) {
+        cut = true;
+        continue;
+      }
     }
     const read = await readText(path);
     if (read.status === "missing") continue;
@@ -351,7 +356,7 @@ export async function readInstructionSet(
   set.lineHashes = [...hashes].sort();
   set.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   set.unreadable.sort();
-  return { set, mentions };
+  return { set, mentions, cut };
 }
 
 /** Claude Code의 전역 지침 파일: <홈>/CLAUDE.md와 <홈>/rules 아래의 .md(설계 10 「지침 파일의 범위」). */

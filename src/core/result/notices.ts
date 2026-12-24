@@ -4,6 +4,7 @@ import { compareVersions, parseVersion } from "../../adapters/common/version.ts"
 import type { ToolId } from "../../adapters/types.ts";
 import type { CodexSetupFacts, FileStatus, GeminiSetupFacts, ProjectFact, SetupProblem, SecretFact, SkillFact } from "../../scan/types.ts";
 import { setupTools, type Evaluation, type EvaluationInput } from "../evaluate.ts";
+import { globalSetsOf } from "../metrics/setup.ts";
 import type { Withheld } from "../scoreboard.ts";
 import type { WebExportState } from "../../collect/web.ts";
 import type { CollectedCodex, CollectedTool } from "./tools.ts";
@@ -22,7 +23,7 @@ export const WEAK_REQUEST_SHARE = 0.1;
 
 /**
  * 있는데 읽지 못한 셋팅이 무엇인지. 이 차례로 싣는다. codex_config와 codex_project_config는 Codex의 사용자 config.toml과 신뢰한 프로젝트의 .codex/config.toml이다.
- * gemini_trusted_folders는 제미나이의 작업 폴더 신뢰 규칙(trustedFolders.json)이다. 제미나이의 사용자·시스템·프로젝트 설정은 user_settings, managed_settings, project_settings로 싣는다
+ * gemini_trusted_folders는 제미나이의 작업 폴더 신뢰 규칙(trustedFolders.json), gemini_mcp_enablement는 명령으로 끈 MCP 서버의 목록(mcp-server-enablement.json)이다. 제미나이의 사용자·시스템·프로젝트 설정은 user_settings, managed_settings, project_settings로 싣는다
  */
 export type UnreadableSetup =
   | "claude_json"
@@ -35,6 +36,7 @@ export type UnreadableSetup =
   | "codex_config"
   | "codex_project_config"
   | "gemini_trusted_folders"
+  | "gemini_mcp_enablement"
   | "skill_dirs"
   | "instructions"
   | "hook_settings"
@@ -179,7 +181,8 @@ function geminiSetupNotices(setup: GeminiSetupFacts, projects: readonly ProjectF
     ["managed_settings", false, setup.managedParts.filter((part) => unread(part.status)).map((part) => part.path)],
     ["project_settings", false, setup.projects.filter((project) => project.trusted && unread(project.settingsStatus)).map((project) => rootOf.get(project.normRoot) ?? project.normRoot)],
     ["gemini_trusted_folders", setup.folderTrust && unread(setup.trustedFolders), []],
-    ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
+    ["gemini_mcp_enablement", unread(setup.mcpEnablement), []],
+    ["instructions", false, [...globalSetsOf(setup), ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
   ];
   for (const [what, whole, targets] of unreadable) {
     if (whole || targets.length > 0) notices.push({ kind: "setup_unreadable", tool: "gemini", what, targets: sortedUnique(targets) });

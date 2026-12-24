@@ -3,7 +3,7 @@ import type { EnabledPlaces } from "./types.ts";
 
 /**
  * 설정을 합쳐 볼 맥락마다 켜졌는지를 보아 낸다. 맥락의 projectRoot는 프로젝트 밖이면 null, 프로젝트면 그 정규화한 뿌리다.
- * contexts에 없는 프로젝트(신뢰하지 않거나 설정을 읽지 못함)는 프로젝트 밖과 같은 것으로 남는다
+ * contexts에 없는 프로젝트(프로젝트 설정을 쓰지 않거나 읽지 못함)는 프로젝트 밖과 같은 것으로 남는다
  */
 export function enabledPlacesIn<T extends { projectRoot: string | null }>(contexts: readonly T[], on: (context: T) => boolean): EnabledPlaces {
   const outside = contexts.some((context) => context.projectRoot === null && on(context));

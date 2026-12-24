@@ -85,19 +85,106 @@ describe("scanGeminiSetup", () => {
     expect(facts.problems).toEqual([]);
   });
 
-  it("사용자 서버도 신뢰한 프로젝트마다 켜짐을 본다. 프로젝트 설정의 거르개가 끄거나 켠다(짝 12차)", async () => {
-    await put(join(gemini, "settings.json"), json({ mcpServers: { ctx: { command: "x" }, off: { command: "y" } }, mcp: { excluded: ["off"] } }));
-    await put(join(gemini, "trustedFolders.json"), json({ [proj]: "TRUST_FOLDER" }));
+  describe("MCP 서버가 켜진 곳", () => {
     const places = async () => Object.fromEntries((await scanGeminiSetup(input)).mcpServers.map((server) => [server.name, [server.enabled, server.enabledPlaces]]));
-    expect(await places()).toEqual({ ctx: [true, { outside: true, except: [] }], off: [false, { outside: false, except: [] }] });
-    // 뒤의 층이 정한 목록이 이겨, 그 프로젝트에서는 ctx가 꺼지고 off가 켜진다
-    const swap = json({ mcp: { excluded: ["ctx"] }, mcpServers: { own: { command: "z" } } });
-    await put(join(proj, ".gemini", "settings.json"), swap);
-    const here = normalizePath(proj);
-    expect(await places()).toEqual({ ctx: [true, { outside: true, except: [here] }], off: [true, { outside: false, except: [here] }], own: [true, { outside: false, except: [here] }] });
-    // 신뢰하지 않은 프로젝트의 설정은 듣지 않는다
-    await put(join(gemini, "trustedFolders.json"), json({ [proj]: "DO_NOT_TRUST" }));
-    expect(await places()).toEqual({ ctx: [true, { outside: true, except: [] }], off: [false, { outside: false, except: [] }] });
+    const ON = [true, { outside: true, except: [] }];
+    const OFF = [false, { outside: false, except: [] }];
+    const notIn = (...paths: string[]) => [true, { outside: true, except: paths.map((path) => normalizePath(path)).sort() }];
+    const onlyIn = (path: string) => [true, { outside: false, except: [normalizePath(path)] }];
+    const servers = (...names: string[]) => ({ mcpServers: Object.fromEntries(names.map((name) => [name, { command: "x" }])) });
+    const trust = (rules: Record<string, string>) => put(join(gemini, "trustedFolders.json"), json(rules));
+
+    it("사용자 서버도 신뢰한 프로젝트마다 켜짐을 본다. 프로젝트 설정은 끄기만 하고, 다른 이름을 막아도 사용자 설정의 차단은 남는다(짝 12·16차)", async () => {
+      await put(join(gemini, "settings.json"), json({ ...servers("ctx", "off"), mcp: { excluded: ["off"] } }));
+      await trust({ [proj]: "TRUST_FOLDER" });
+      expect(await places()).toEqual({ ctx: ON, off: OFF });
+      await put(join(proj, ".gemini", "settings.json"), json({ ...servers("own"), mcp: { excluded: ["ctx"] } }));
+      expect(await places()).toEqual({ ctx: notIn(proj), off: OFF, own: onlyIn(proj) });
+      // 빈 목록으로도 되살리지 못한다
+      await put(join(proj, ".gemini", "settings.json"), json({ mcp: { excluded: [] } }));
+      expect(await places()).toEqual({ ctx: ON, off: OFF });
+      // 신뢰하지 않은 프로젝트의 설정은 듣지 않는다
+      await put(join(proj, ".gemini", "settings.json"), json({ ...servers("own"), mcp: { excluded: ["ctx"] } }));
+      await trust({ [other]: "TRUST_FOLDER" });
+      expect(await places()).toEqual({ ctx: ON, off: OFF });
+    });
+
+    it("허용 목록은 적은 층 모두에 든 서버만 켠다(짝 16차)", async () => {
+      await put(join(gemini, "settings.json"), json({ ...servers("foo", "bar", "docs"), mcp: { allowed: ["foo", "bar"] } }));
+      await trust({ [proj]: "TRUST_FOLDER" });
+      expect(await places()).toEqual({ foo: ON, bar: ON, docs: OFF });
+      await put(join(proj, ".gemini", "settings.json"), json({ mcp: { allowed: ["foo", "docs"] } }));
+      expect(await places()).toEqual({ foo: ON, bar: notIn(proj), docs: OFF });
+      await put(join(root, "system", "settings.json"), json({ mcp: { allowed: ["bar", "docs"] } }));
+      expect(await places()).toEqual({ foo: OFF, bar: notIn(proj), docs: OFF });
+    });
+
+    it("명령으로 끈 서버(mcp-server-enablement.json)는 어디서도 켜져 있지 않다. 이름은 소문자로 견주고 세션에서만 끈 것은 적히지 않는다(짝 16차)", async () => {
+      const switches = join(gemini, "mcp-server-enablement.json");
+      await put(join(gemini, "settings.json"), json(servers("Docs", "ctx")));
+      await put(join(proj, ".gemini", "settings.json"), json(servers("own")));
+      await trust({ [proj]: "TRUST_FOLDER" });
+      const status = async () => (await scanGeminiSetup(input)).mcpEnablement;
+      expect([await status(), await places()]).toEqual(["missing", { Docs: ON, ctx: ON, own: onlyIn(proj) }]);
+      await put(switches, json({ docs: { enabled: false }, own: { enabled: false }, ctx: { enabled: true }, other: { enabled: false } }));
+      expect([await status(), await places()]).toEqual(["ok", { Docs: OFF, ctx: ON, own: OFF }]);
+      // 열쇠는 소문자로 바꾼 이름이라 글자가 다른 열쇠는 맞지 않고, 꺼짐을 적지 않은 값은 켜진 것이다
+      await put(switches, json({ Docs: { enabled: false }, ctx: {}, own: "off" }));
+      expect(await places()).toEqual({ Docs: ON, ctx: ON, own: onlyIn(proj) });
+      // 풀리지 않으면(주석도 받지 않는다) 무엇을 껐는지 모른다. 도구가 쓰는 파일이라 고칠 셋팅의 문제로 세지 않는다
+      for (const broken of ["{ 깨진 파일", "[]", '{ // 주석\n "docs": { "enabled": false } }']) {
+        await put(switches, broken);
+        expect([await status(), await places()], broken).toEqual(["unparsable", { Docs: ON, ctx: ON, own: onlyIn(proj) }]);
+      }
+      expect((await scanGeminiSetup(input)).problems).toEqual([]);
+      await put(switches, json({ docs: { enabled: false } }));
+      const open = await seal(switches);
+      expect(await status()).toBe("unreadable");
+      await open();
+    });
+
+    it("신뢰하지 않는다고 정한 폴더에서는 사용자 서버도 연결하지 않는다. 규칙이 없는 폴더는 실행할 때 신뢰했을 수 있어 그대로 둔다(짝 16차)", async () => {
+      await put(join(gemini, "settings.json"), json(servers("docs")));
+      await trust({ [proj]: "DO_NOT_TRUST" });
+      expect(await places()).toEqual({ docs: notIn(proj) });
+      await trust({ [join(root, "work")]: "DO_NOT_TRUST", [other]: "TRUST_FOLDER" });
+      expect(await places()).toEqual({ docs: notIn(proj) });
+      await trust({ [join(root, "work")]: "DO_NOT_TRUST" });
+      expect(await places()).toEqual({ docs: notIn(proj, other) });
+      await trust({});
+      expect(await places()).toEqual({ docs: ON });
+      // 셋팅을 읽지 않는 폴더(홈, 지금 PC에 없는 폴더)도 신뢰하지 않으면 연결하지 않는다
+      const gone = join(root, "work", "gone");
+      await trust({ [input.homedir]: "DO_NOT_TRUST", [gone]: "DO_NOT_TRUST" });
+      const elsewhere = await scanGeminiSetup({ ...input, cwds: [proj, input.homedir, gone] });
+      expect(elsewhere.mcpServers[0]!.enabledPlaces).toEqual({ outside: true, except: [normalizePath(gone), normalizePath(input.homedir)].sort() });
+      expect(elsewhere.projects.filter((project) => !project.scanned).map((project) => project.trusted)).toEqual([false, false]);
+      // 신뢰 기능을 껐거나, 껐는지 모르면 규칙만으로 꺼졌다고 하지 않는다
+      await trust({ [proj]: "DO_NOT_TRUST" });
+      await put(join(gemini, "settings.json"), json({ ...servers("docs"), security: { folderTrust: { enabled: false } } }));
+      expect(await places()).toEqual({ docs: ON });
+      await put(join(gemini, "settings.json"), json(servers("docs")));
+      await put(join(root, "system", "settings.json"), "{ 깨진 설정");
+      expect(await places()).toEqual({ docs: ON });
+    });
+  });
+
+  it("꺼 둔 스킬을 프로젝트 밖과 신뢰한 프로젝트마다 낸다. 신뢰하지 않은 프로젝트의 설정은 듣지 않는다(짝 16차)", async () => {
+    const seen = async () => {
+      const facts = await scanGeminiSetup(input);
+      return [facts.skillsOff, projectOf(facts, proj).skillsOff, projectOf(facts, other).skillsOff];
+    };
+    const off = (names: string[], all = false) => ({ all, names });
+    expect(await seen()).toEqual([off([]), null, null]);
+    await put(join(gemini, "settings.json"), json({ skills: { disabled: ["Reply"] } }));
+    for (const dir of [proj, other]) await put(join(dir, ".gemini", "settings.json"), json({ skills: { disabled: ["own"] } }));
+    await put(join(gemini, "trustedFolders.json"), json({ [proj]: "TRUST_FOLDER" }));
+    expect(await seen()).toEqual([off(["reply"]), off(["own", "reply"]), null]);
+    await put(join(proj, ".gemini", "settings.json"), json({ skills: { enabled: false } }));
+    expect(await seen()).toEqual([off(["reply"]), off(["reply"], true), null]);
+    await put(join(root, "system", "settings.json"), json({ skills: { enabled: false } }));
+    await put(join(proj, ".gemini", "settings.json"), json({ skills: { enabled: true } }));
+    expect(await seen()).toEqual([off(["reply"], true), off(["reply"], true), null]);
   });
 
   it("신뢰 규칙은 규칙 폴더(TRUST_PARENT는 그 부모) 안의 가장 긴 규칙이 정하고, 신뢰 기능이 꺼져 있으면 모든 폴더를 신뢰한다", async () => {
@@ -136,6 +223,144 @@ describe("scanGeminiSetup", () => {
     await put(join(gemini, "GEMINI.md"), "전역 지침 둘은 고친 뒤에 다시 확인한다고 말한다.\n");
     const facts = await scanGeminiSetup(input);
     expect(facts.globalInstructions.files).toHaveLength(2);
+  });
+
+  it("이름을 정한 설정보다 우선하는 설정을 읽지 못했으면 그 이름의 지침은 확실하지 않다. 덮은 옛 이름이 살아나지 않는다(짝 16차)", async () => {
+    const named = (fileName: string) => json({ context: { fileName } });
+    const files = { defaults: join(root, "system", "system-defaults.json"), user: join(gemini, "settings.json"), project: join(proj, ".gemini", "settings.json"), system: join(root, "system", "settings.json") };
+    await put(join(gemini, "trustedFolders.json"), json({ [proj]: "TRUST_FOLDER" }));
+    for (const dir of [gemini, proj]) await put(join(dir, "ON.md"), "옛 이름의 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다.\n");
+    const seen = async () => {
+      const facts = await scanGeminiSetup(input);
+      return [facts.globalInstructions, projectOf(facts, proj).instructions].map((set) => `${set.loading} ${set.files.length}`);
+    };
+    // 아래 층이 정한 ON.md를 위의 층이 OFF.md로 덮는다. 위의 층만 읽지 못하면 ON.md가 실리는지 모른다
+    for (const [below, above, global] of [["defaults", "user", true], ["user", "system", true], ["defaults", "system", true], ["user", "project", false]] as const) {
+      await put(files[below], named("ON.md"));
+      expect(await seen(), `${below}만`).toEqual(["known 1", "known 1"]);
+      await put(files[above], named("OFF.md"));
+      expect(await seen(), `${below} < ${above}`).toEqual([global ? "known 0" : "known 1", "known 0"]);
+      const open = await seal(files[above]);
+      expect(await seen(), `${above}를 읽지 못함`).toEqual([global ? "more 0" : "known 1", "more 0"]);
+      await open();
+      // 아래 층을 읽지 못한 것은 상관없다. 가져오기의 경계도 가져오기가 없으면 바꾸지 않는다
+      const reopen = await seal(files[below]);
+      await put(files[above], named("ON.md"));
+      expect(await seen(), `${below}를 읽지 못함`).toEqual([global ? "known 1" : "more 0", "known 1"]);
+      await reopen();
+      for (const file of [files[below], files[above]]) await rm(file);
+    }
+  });
+
+  it("신뢰한 프로젝트의 설정이 더한 이름은 전역 지침의 이름이기도 하다. 그 프로젝트에서 함께 실리는 전역 지침을 따로 낸다(짝 16차)", async () => {
+    for (const name of ["GEMINI.md", "AGENTS.md"]) await put(join(gemini, name), `${name}의 전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다.\n`);
+    await linkDir(join(gemini), join(proj, "same"));
+    for (const dir of [proj, other]) await put(join(dir, ".gemini", "settings.json"), json({ context: { fileName: ["AGENTS.md", "same/AGENTS.md"] } }));
+    await put(join(gemini, "trustedFolders.json"), json({ [proj]: "TRUST_FOLDER" }));
+    const names = (set: { files: { path: string }[] } | null) => set && set.files.map((file) => file.path.replace(/\\/g, "/").split("/").pop());
+    let facts = await scanGeminiSetup(input);
+    expect(names(facts.globalInstructions)).toEqual(["GEMINI.md"]);
+    expect(names(projectOf(facts, proj).globalInstructions)).toEqual(["AGENTS.md", "GEMINI.md"]);
+    expect(projectOf(facts, proj).globalInstructions!.loading).toBe("known");
+    // 그 전역 지침과 같은 파일이면 프로젝트의 것이 아니다
+    expect(projectOf(facts, proj).instructions.files.map((file) => file.sameAsGlobal)).toEqual([true]);
+    // 신뢰하지 않은 폴더의 이름은 쓰지 않는다
+    expect(projectOf(facts, other).globalInstructions).toBeNull();
+    // 사용자 설정이 같은 이름을 적었거나 그 이름의 전역 파일이 없으면 프로젝트 밖과 같다
+    await put(join(gemini, "settings.json"), json({ context: { fileName: "AGENTS.md" } }));
+    facts = await scanGeminiSetup(input);
+    expect([names(facts.globalInstructions), projectOf(facts, proj).globalInstructions]).toEqual([["AGENTS.md", "GEMINI.md"], null]);
+    await rm(join(gemini, "settings.json"));
+    await rm(join(gemini, "AGENTS.md"));
+    expect(projectOf(await scanGeminiSetup(input), proj).globalInstructions).toBeNull();
+    // 프로젝트가 이름을 바꿔 사용자 설정이 더한 전역 지침을 싣지 않는 것도 다른 묶음이다
+    await put(join(gemini, "NOTES.md"), "사용자 설정이 더한 전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다.\n");
+    await put(join(gemini, "settings.json"), json({ context: { fileName: "NOTES.md" } }));
+    facts = await scanGeminiSetup(input);
+    expect([names(facts.globalInstructions), names(projectOf(facts, proj).globalInstructions)]).toEqual([["GEMINI.md", "NOTES.md"], ["GEMINI.md"]]);
+    // 파일의 수가 같아도 다른 파일이면 다른 묶음이다
+    await put(join(gemini, "AGENTS.md"), "프로젝트가 더한 전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다.\n");
+    facts = await scanGeminiSetup(input);
+    expect([names(facts.globalInstructions), names(projectOf(facts, proj).globalInstructions)]).toEqual([["GEMINI.md", "NOTES.md"], ["AGENTS.md", "GEMINI.md"]]);
+  });
+
+  it("신뢰한 프로젝트의 설정이 정한 가져오기 경계는 전역 지침에도 쓰인다. 이름만 확실하고 경계를 모르면 전역 지침이 더 실릴 수 있다(짝 16차)", async () => {
+    const [settings, trust] = [join(proj, ".gemini", "settings.json"), join(gemini, "trustedFolders.json")];
+    await put(join(gemini, "GEMINI.md"), "전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다. @../shared.md\n");
+    await put(join(root, "home", "shared.md"), "전역 지침의 폴더 밖에 둔 글\n");
+    await put(join(root, "home", "top.marker"), "");
+    await put(trust, json({ [proj]: "TRUST_FOLDER" }));
+    const seen = async () => {
+      const facts = await scanGeminiSetup(input);
+      return [facts.globalInstructions, projectOf(facts, proj).globalInstructions].map((set) => set && `${set.loading} ${set.files.length}`);
+    };
+    await put(settings, json({ context: { memoryBoundaryMarkers: ["top.marker"] } }));
+    expect(await seen()).toEqual(["known 1", "known 2"]);
+    // 이름은 시스템 설정이 정해 확실하고, 경계는 읽지 못한 프로젝트 설정이 정했을 수 있다
+    await put(join(root, "system", "settings.json"), json({ context: { fileName: "GEMINI.md" } }));
+    const open = await seal(settings);
+    expect(await seen()).toEqual(["known 1", "more 1"]);
+    const reopen = await seal(trust);
+    expect(await seen()).toEqual(["known 1", "more 1"]);
+    // 폴더 밖을 가져오는 글이 없으면 경계가 무엇이든 같다
+    await put(join(gemini, "GEMINI.md"), "전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다.\n");
+    expect(await seen()).toEqual(["known 1", null]);
+    await reopen();
+    expect(await seen()).toEqual(["known 1", null]);
+    await open();
+  });
+
+  it("프로젝트의 설정이나 신뢰를 읽지 못하면, 아직 읽지 않은 전역 지침이 있을 때만 그 프로젝트에 더 실릴 수 있다고 본다(짝 16차)", async () => {
+    const [settings, trust] = [join(proj, ".gemini", "settings.json"), join(gemini, "trustedFolders.json")];
+    await put(join(gemini, "GEMINI.md"), "기본 전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다.\n");
+    await put(join(gemini, "AGENTS.md"), "프로젝트가 더한 전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다.\n");
+    await put(settings, json({ context: { fileName: "AGENTS.md" } }));
+    await put(trust, json({ [proj]: "TRUST_FOLDER" }));
+    const seen = async () => {
+      const facts = await scanGeminiSetup(input);
+      const own = projectOf(facts, proj).globalInstructions;
+      return [facts.globalInstructions.loading, own && `${own.loading} ${own.files.length}`];
+    };
+    expect(await seen()).toEqual(["known", "known 2"]);
+    for (const file of [settings, trust]) {
+      const open = await seal(file);
+      expect(await seen(), file).toEqual(["known", "more 1"]);
+      await open();
+    }
+    // 상태 파일(JSON)은 지침이 아니다. 신뢰를 몰라도 설정을 읽었으면 그 이름의 파일만 본다
+    await rm(join(gemini, "AGENTS.md"));
+    await put(join(gemini, "projects.json"), json({ projects: {} }));
+    for (const file of [settings, trust]) {
+      const open = await seal(file);
+      expect(await seen(), file).toEqual(["known", null]);
+      await open();
+    }
+    await put(join(gemini, "OTHER.md"), "싣지 않는 글\n");
+    const open = await seal(trust);
+    expect(await seen()).toEqual(["known", null]);
+    await open();
+    const reopen = await seal(settings);
+    expect(await seen()).toEqual(["known", "more 1"]);
+    await reopen();
+    expect(await seen()).toEqual(["known", null]);
+  });
+
+  it("지침을 정하지 않는 프로젝트 설정은 전역 지침을 바꾸지 않아, 다른 설정을 읽지 못해도 프로젝트 밖과 같다. 이름이 확실하면 경계를 몰라도 그 이름의 전역 지침은 실린다(짝 16차)", async () => {
+    for (const name of ["GEMINI.md", "AGENTS.md"]) await put(join(gemini, name), `${name}의 전역 지침은 시험을 먼저 돌린 뒤에 끝났다고 말한다. @../shared.md\n`);
+    await put(join(root, "home", "shared.md"), "전역 지침의 폴더 밖에 둔 글\n");
+    await put(join(gemini, "trustedFolders.json"), json({ [proj]: "TRUST_FOLDER", [other]: "TRUST_FOLDER" }));
+    await put(join(gemini, "settings.json"), json({ context: { memoryBoundaryMarkers: [] } }));
+    await put(join(proj, ".gemini", "settings.json"), json({ context: { loadMemoryFromIncludeDirectories: true }, mcpServers: {} }));
+    await put(join(other, ".gemini", "settings.json"), json({ context: { fileName: "AGENTS.md" } }));
+    const seen = async () => {
+      const facts = await scanGeminiSetup(input);
+      return [facts.globalInstructions, projectOf(facts, proj).globalInstructions, projectOf(facts, other).globalInstructions].map((set) => set && `${set.loading} ${set.files.length}`);
+    };
+    expect(await seen()).toEqual(["known 1", null, "known 2"]);
+    const open = await seal(join(gemini, "settings.json"));
+    // 사용자 설정이 경계를 정했을 수 있어, 폴더 밖의 가져오기를 따르는지 모른다. 그래도 other에서 AGENTS.md가 실리는 것은 확실하다
+    expect(await seen()).toEqual(["more 1", null, "more 2"]);
+    await open();
   });
 
   it("전역 지침의 가져오기는 제미나이의 경계 안만 따른다. 경계는 위로 .git이 있는 폴더, 없으면 그 지침의 폴더다(짝 검토 2차 필수 6)", async () => {
@@ -226,11 +451,10 @@ describe("scanGeminiSetup", () => {
     for (const file of [settings, system]) {
       const before = file === settings ? named : json({});
       await put(file, "{ 깨진 설정");
-      const files = file === settings ? 1 : 2;
-      expect(await seen(), file).toEqual([`more ${files}`, `more ${files}`, "unknown 0"]);
+      expect(await seen(), file).toEqual(["more 1", "more 1", "unknown 0"]);
       await put(file, before);
       const open = await seal(file);
-      expect(await seen(), file).toEqual([`more ${files}`, `more ${files}`, "unknown 0"]);
+      expect(await seen(), file).toEqual(["more 1", "more 1", "unknown 0"]);
       await open();
     }
     expect(await seen()).toEqual(["known 2", "known 2", "known 0"]);

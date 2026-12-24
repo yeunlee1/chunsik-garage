@@ -151,7 +151,7 @@ export function evaluate(input: EvaluationInput): Evaluation {
   // 강도 규칙은 웹 채팅까지 합쳐 잰다. 프로젝트 수(I4)는 셋팅 사실이 있는 도구의 것이다
   const usages = scored.map(({ input: tool, totals }): ToolUsage => ({ tool: tool.tool, totals, coverage: tool.coverage }));
 
-  const { S1, S2, S3, missingGlobal, safeguards, setupProblems } = mergedSetupRules(setups);
+  const { S1, S2, S3, missingGlobal, safeguards, setupProblems } = mergedSetupRules(setups, usage);
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage, input.projects);
   // 사용자가 맞춘 도구를 실제로 쓴 날(S6과 셋팅 단계의 재료). 셋팅 사실이 있는 CLI 도구에서만 센다(규칙 2.0.0)
   const useSources = withSetup.map((tool, index) => ({ setup: setups[index]!, summaries: tool.input.summaries }));

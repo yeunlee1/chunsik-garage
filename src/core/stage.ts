@@ -7,7 +7,7 @@ import type { SelfIdentity } from "./installs/candidates.ts";
 import { fingerprint64 } from "./fingerprint.ts";
 import { scored, unmeasured, type Measurement } from "./measure.ts";
 import { toolProjects } from "./metrics/fit.ts";
-import { globalInstructionPresence, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
+import { globalInstructionPresence, globalSetsOf, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, toolGlobalPresence, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
 import type { ProjectLookup, ProjectUsage } from "./projects.ts";
 import type { ToolTotals } from "./totals.ts";
 import type { ToolCoverage } from "../adapters/types.ts";
@@ -222,6 +222,8 @@ export function customUse(
       const servers = tool.setup.mcpServers.filter((server) => serverInScope(server, root));
       // 이 세션에서 켤 수 있었던 서버의 이름. 어느 프로젝트의 세션인지 모르면 모두 본다
       const serverNames = tool.tool !== "gemini" ? [] : [...new Set(tool.setup.mcpServers.filter((server) => server.projectRoot === null || root === null || server.projectRoot === root).flatMap((server) => server.recordNames))];
+      // Gemini CLI에서 꺼 둔 스킬. 끄기 전에 쓴 날은 지금 셋팅의 날이 아니다(짝 16차)
+      const skillsOff = tool.tool !== "gemini" ? null : (tool.setup.projects.find((project) => project.normRoot === root)?.skillsOff ?? tool.setup.skillsOff);
       for (const [date, cell] of Object.entries(summary.days)) {
         if (!score.has(date)) continue;
         if (tool.tool === "claude-code") {
@@ -236,7 +238,8 @@ export function customUse(
         let clean = false;
         let mixed = false;
         for (const name of usedSkillNamesOf(tool, cell)) {
-          if (tool.tool === "gemini") {
+          if (skillsOff !== null) {
+            if (skillsOff.all || skillsOff.names.includes(name.toLowerCase())) continue;
             // 설치 목록이 없어 이 도구의 스킬 이름과 같으면 누구의 것인지 가를 수 없다
             if (self.skillNames.includes(name)) mixed = true;
             else clean = true;
@@ -271,8 +274,8 @@ const unread = (status: FileStatus | null): boolean => status === "unparsable" |
 export function switchesRead(tool: ToolSetup): boolean {
   if (tool.tool === "codex") return ![tool.setup.config, ...tool.setup.projects.map((project) => project.configStatus)].some(unread);
   const managed = (tool.tool === "gemini" ? tool.setup : tool.setup.settings).managedParts.map((part) => part.status);
-  // Gemini CLI는 작업 폴더 신뢰가 켜져 있으면 신뢰 규칙 파일로 프로젝트 설정을 읽을지 정한다(짝 7차). 시스템 설정은 서버를 거르고(mcp) 작업 폴더 신뢰를 켜고 끈다(짝 13차)
-  if (tool.tool === "gemini") return ![tool.setup.settings, tool.setup.folderTrust ? tool.setup.trustedFolders : null, ...managed, ...tool.setup.projects.map((project) => project.settingsStatus)].some(unread);
+  // Gemini CLI는 작업 폴더 신뢰가 켜져 있으면 신뢰 규칙 파일로 프로젝트 설정을 읽을지 정한다(짝 7차). 시스템 설정은 서버를 거르고(mcp) 작업 폴더 신뢰를 켜고 끈다(짝 13차). 명령으로 끈 서버는 따로 적힌다(짝 16차)
+  if (tool.tool === "gemini") return ![tool.setup.settings, tool.setup.folderTrust ? tool.setup.trustedFolders : null, tool.setup.mcpEnablement, ...managed, ...tool.setup.projects.map((project) => project.settingsStatus)].some(unread);
   return ![tool.setup.settings.user, tool.setup.claudeJson, ...managed, ...tool.setup.projects.flatMap((project) => [project.settingsStatus, project.localSettingsStatus])].some(unread);
 }
 
@@ -334,6 +337,7 @@ export function s6(tools: number, use: CustomUse, complete = true, sure: CustomU
 const mergePresence = (states: readonly InstructionPresence[]): InstructionPresence => (states.includes("present") ? "present" : states.includes("unknown") ? "unknown" : "absent");
 
 export interface InstructionFacts {
+  /** 쓰는 도구 가운데 하나라도 전역 지침이 있으면 있음(toolGlobalPresence) */
   global: InstructionPresence;
   /** 점수 구간에 CLI 주 세션이 있었던 프로젝트 가운데 하나라도 그 프로젝트에서 일한 도구의 프로젝트 지침이 있으면 있음. 전역 지침을 다 읽지 못했으면 그 글이 전역 지침을 옮겨 적은 것인지 몰라 모름이다(짝 14차) */
   project: InstructionPresence;
@@ -345,16 +349,23 @@ export interface InstructionFacts {
 }
 
 export function instructionFacts(tools: readonly ToolSetup[], usage: ProjectUsage): InstructionFacts {
-  const global = mergePresence(tools.map((tool) => globalInstructionPresence(tool.setup.globalInstructions)));
+  const global = mergePresence(tools.map((tool) => toolGlobalPresence(tool, usage)));
   const sets: InstructionSet[] = [];
+  /** 일한 프로젝트마다 거기서 함께 실리는 전역 지침 */
+  const globals: InstructionSet[] = [];
   for (const tool of tools) {
     const projects = new Map(toolProjects(tool).map((project) => [project.normRoot, project]));
     for (const use of usage.projects) {
       if (!(tool.tool in use.sessions)) continue;
       const project = projects.get(use.project.normRoot);
-      if (project !== undefined) sets.push(project.instructions);
+      if (project === undefined) continue;
+      sets.push(project.instructions);
+      globals.push(project.global);
     }
   }
+  // 전역 지침을 다 읽지 못한 도구가 있으면 프로젝트의 글 가운데 얼마가 그것을 옮겨 적은 것인지 모른다. 전용 지침이 있는지는 늘 모르고,
+  // 어느 쪽이든 지침이 있다는 것은 글을 읽지 못한 전역 지침들과 전용 글로 어떻게 나눠도 하나는 기준을 넘을 만큼 많을 때만 안다(짝 15차)
+  const unreadGlobals = tools.flatMap((tool) => globalSetsOf(tool.setup)).filter(instructionsUnread).length;
   const projectBytes = projectBytesOf(tools);
   /** 프로젝트 지침이 있다고 볼 바이트를 floor로 둔 판정. 기준은 넘지만 floor에 못 미치면 모른다 */
   const projectAt = (floor: number): InstructionPresence =>
@@ -366,13 +377,10 @@ export function instructionFacts(tools: readonly ToolSetup[], usage: ProjectUsag
         return bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || unread ? "unknown" : "absent";
       }),
     );
-  // 전역 지침을 다 읽지 못한 도구가 있으면 프로젝트의 글 가운데 얼마가 그것을 옮겨 적은 것인지 모른다. 전용 지침이 있는지는 늘 모르고,
-  // 어느 쪽이든 지침이 있다는 것은 글을 그 도구들의 전역 지침과 전용 글로 어떻게 나눠도 하나는 기준을 넘을 만큼 많을 때만 안다(짝 15차)
-  const unreadGlobals = tools.filter((tool) => instructionsUnread(tool.setup.globalInstructions)).length;
   return {
     global,
     project: projectAt(unreadGlobals > 0 ? Infinity : MIN_GLOBAL_INSTRUCTION_BYTES),
-    any: mergePresence([global, projectAt(MIN_GLOBAL_INSTRUCTION_BYTES * (unreadGlobals + 1))]),
+    any: mergePresence([global, ...globals.map(globalInstructionPresence), projectAt(MIN_GLOBAL_INSTRUCTION_BYTES * (unreadGlobals + 1))]),
   };
 }
 

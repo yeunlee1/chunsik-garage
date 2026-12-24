@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { evaluate, type ToolInput } from "../../src/core/evaluate.ts";
 import { NOTICE_KINDS, setupNotices } from "../../src/core/result/notices.ts";
-import { codexPlugin, codexProject, facts, HOME, instructions, plugin, project, skill } from "../helpers/facts.ts";
+import { codexPlugin, codexProject, facts, geminiProject, HOME, instructions, plugin, project, skill } from "../helpers/facts.ts";
 import { claudeTool, codexTool, evaluationInput, type ClaudeToolInput } from "../helpers/evaluation.ts";
 import { cliTool } from "../helpers/ladder.ts";
 
@@ -89,6 +89,29 @@ describe("셋팅 쪽 알림의 Codex 몫(설계 「5단계 4부 계획 전 결�
   });
 });
 
+describe("셋팅 쪽 알림의 제미나이 CLI 몫", () => {
+  it("읽지 못한 설정, 신뢰 규칙, 명령으로 끈 서버의 목록, 지침을 차례로 알린다. 프로젝트에서만 실리는 전역 지침도 든다(짝 16차)", () => {
+    const base = cliTool({ tool: "gemini", days: 14 }, ["/work/a"]);
+    const setup = {
+      settings: "unparsable",
+      folderTrust: true,
+      trustedFolders: "unreadable",
+      mcpEnablement: "unparsable",
+      globalInstructions: instructions({ unreadable: ["/h/.gemini/GEMINI.md"] }),
+      projects: [geminiProject("/work/a", { settingsStatus: "unreadable", safety: null, instructions: instructions({ unreadable: ["/work/a/GEMINI.md"] }), globalInstructions: instructions({ unreadable: ["/h/.gemini/AGENTS.md", "/h/.gemini/GEMINI.md"] }) })],
+    };
+    const input = evaluationInput([{ ...base, setup: { ...base.setup, ...setup } } as ToolInput], { projects: [project("/work/a")] });
+    const notices = setupNotices(input, evaluate(input), { stateBroken: false }).filter((notice) => notice.kind === "setup_unreadable");
+    expect(notices.map((notice) => [notice.what, notice.targets])).toEqual([
+      ["user_settings", []],
+      ["project_settings", ["/work/a"]],
+      ["gemini_trusted_folders", []],
+      ["gemini_mcp_enablement", []],
+      ["instructions", ["/h/.gemini/AGENTS.md", "/h/.gemini/GEMINI.md", "/work/a/GEMINI.md"]],
+    ]);
+  });
+});
+
 describe("셋팅을 다 읽지 못했을 때 알림과 S6이 같은 자리를 본다(13차)", () => {
   const bad = "unparsable" as const;
   const places = (input: { user?: boolean; projects?: string[]; plugins?: string[] }) => ({ unreadableDirs: ["/somewhere"], unreadableSkillPlaces: { user: false, projects: [], plugins: [], ...input } });
@@ -128,8 +151,10 @@ describe("셋팅을 다 읽지 못했을 때 알림과 S6이 같은 자리를 �
     ["gemini", "멀쩡함", {}, "seen"],
     ["gemini", "사용자 설정", { settings: bad }, "switch"],
     ["gemini", "시스템 설정", { managedParts: [{ path: "/etc/x.json", status: bad }] }, "switch"],
-    ["gemini", "프로젝트 설정", { projects: [{ normRoot: "/work/a", scanned: true, trusted: true, settingsStatus: bad, instructions: instructions({}), safety: null }] }, "switch"],
+    ["gemini", "프로젝트 설정", { projects: [geminiProject("/work/a", { settingsStatus: bad, safety: null })] }, "switch"],
     ["gemini", "신뢰 규칙", { folderTrust: true, trustedFolders: bad }, "switch"],
+    ["gemini", "명령으로 끈 서버", { mcpEnablement: bad }, "switch"],
+    ["gemini", "프로젝트에서 실리는 전역 지침", { projects: [geminiProject("/work/a", { globalInstructions: instructions({ unreadable: ["/x"] }) })] }, "seen"],
   ];
   const s6Of = (tools: ToolInput[]) => {
     const input = evaluationInput(tools);

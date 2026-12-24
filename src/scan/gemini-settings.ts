@@ -1,11 +1,17 @@
 // 제미나이 CLI 설정(settings.json)을 읽고 안전 설정, 지침 파일 이름, MCP 서버 거르개를 꺼낸다. 설정은 주석을 허용하는 JSON이다(공개 소스 v0.68.0의 cli/src/config/settings.ts·settingsSchema.ts, 설계 「0.4.0에서 정한 것」)
 import { dirname, posix, win32 } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
-import { readText } from "./fs.ts";
+import { readJson, readText } from "./fs.ts";
 import { isObject } from "./json.ts";
-import type { FileStatus, GeminiSafetyFact } from "./types.ts";
+import type { FileStatus, GeminiSafetyFact, GeminiSkillsOff } from "./types.ts";
 
 type Json = Record<string, unknown>;
+
+/** 설정 층 하나. 있는데 읽지 못했거나 풀리지 않은 층은 value가 비고 known이 거짓이다. 층의 차례는 시스템 기본값, 사용자, 신뢰한 프로젝트, 시스템 설정이다 */
+export interface GeminiLayer {
+  value: Json;
+  known: boolean;
+}
 
 const QUOTE = 34;
 const BACKSLASH = 92;
@@ -69,42 +75,47 @@ const section = (settings: Json, key: string): Json => (isObject(settings[key]) 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
 /**
- * 지침 파일 이름(context.fileName, 문자열이나 목록). 뒤의 층이 정한 이름을 기본 GEMINI.md 앞에 더한다. 이름을 정해도 GEMINI.md는 그대로 읽는다
- * (공개 소스 tools/memoryTool.ts의 setGeminiMdFilename, cli/src/config/config.ts)
+ * 뒤의 층이 이기는 칸 하나의 값(적은 층이 없으면 undefined). 그 값을 적은 층보다 뒤의 층 가운데 읽지 못한 것이 있으면
+ * 거기서 다른 값으로 덮었을 수 있어 확실하지 않다(sure가 거짓). 앞의 층을 읽지 못한 것은 상관없다(짝 16차)
  */
-export function contextFileNames(layers: readonly Json[]): string[] {
-  let names: string[] = [];
-  for (const layer of layers) {
-    const value = section(layer, "context").fileName;
-    if (typeof value === "string" && value.trim() !== "") names = [value.trim()];
-    else if (Array.isArray(value)) {
-      const list = strings(value)
-        .map((name) => name.trim())
-        .filter((name) => name !== "");
-      if (list.length > 0) names = list;
-    }
-  }
-  return [...new Set([...names, "GEMINI.md"])];
+function lastOf<T>(layers: readonly GeminiLayer[], read: (layer: Json) => T | undefined): { value: T | undefined; sure: boolean } {
+  const at = layers.findLastIndex((layer) => read(layer.value) !== undefined);
+  return { value: at < 0 ? undefined : read(layers[at]!.value), sure: layers.slice(at + 1).every((layer) => layer.known) };
 }
 
-/** 지침의 가져오기 경계를 찾는 표지(context.memoryBoundaryMarkers). 목록을 적은 마지막 층의 것이고 기본은 .git이다. 빈 목록이면 위로 찾지 않는다 */
-export function boundaryMarkersOf(layers: readonly Json[]): string[] {
-  let markers = [".git"];
-  for (const layer of layers) {
-    const value = section(layer, "context").memoryBoundaryMarkers;
-    if (Array.isArray(value)) markers = strings(value);
-  }
-  return markers;
+/**
+ * 지침 파일 이름(context.fileName, 문자열이나 목록). 적은 마지막 층의 이름을 기본 GEMINI.md 앞에 더한다. 이름을 정해도 GEMINI.md는 그대로 읽는다
+ * (공개 소스 tools/memoryTool.ts의 setGeminiMdFilename, cli/src/config/config.ts). 전역 지침과 프로젝트 지침이 같은 이름을 쓴다.
+ * 그 이름이 덮였을 수 있으면(sure가 거짓) GEMINI.md만 확실하다(짝 16차)
+ */
+export function contextFileNames(layers: readonly GeminiLayer[]): { names: string[]; sure: boolean } {
+  const { value, sure } = lastOf(layers, (layer) => section(layer, "context").fileName);
+  const own = (typeof value === "string" ? [value] : strings(value)).map((name) => name.trim()).filter((name) => name !== "");
+  return { names: [...new Set([...(sure ? own : []), "GEMINI.md"])], sure };
 }
 
-/** 작업 폴더 신뢰 기능(security.folderTrust.enabled)이 켜져 있는지. 기본은 켜짐이고 뒤의 층이 이긴다. 꺼져 있으면 모든 작업 폴더를 신뢰한다(공개 소스 cli/src/config/trustedFolders.ts) */
-export function folderTrustOn(layers: readonly Json[]): boolean {
-  let on = true;
-  for (const layer of layers) {
-    const value = section(section(layer, "security"), "folderTrust").enabled;
-    if (typeof value === "boolean") on = value;
-  }
-  return on;
+/** 지침의 가져오기 경계를 찾는 표지(context.memoryBoundaryMarkers). 목록을 적은 마지막 층의 것이고 기본은 .git이다. 빈 목록이면 위로 찾지 않는다. 덮였을 수 있으면 가장 좁게(빈 목록) 잡는다 */
+export function boundaryMarkersOf(layers: readonly GeminiLayer[]): { markers: string[]; sure: boolean } {
+  const { value, sure } = lastOf(layers, (layer) => {
+    const markers = section(layer, "context").memoryBoundaryMarkers;
+    return Array.isArray(markers) ? strings(markers) : undefined;
+  });
+  return { markers: sure ? (value ?? [".git"]) : [], sure };
+}
+
+/** 이 층이 지침의 이름이나 가져오기 경계를 정하는지. 정하지 않는 프로젝트 층은 어느 전역 지침을 싣는지 바꾸지 않는다 */
+export function definesGuides(layer: Json): boolean {
+  const context = section(layer, "context");
+  return context.fileName !== undefined || Array.isArray(context.memoryBoundaryMarkers);
+}
+
+/** 작업 폴더 신뢰 기능(security.folderTrust.enabled)이 켜져 있는지. 기본은 켜짐이고 뒤의 층이 이긴다. 꺼져 있으면 모든 작업 폴더를 신뢰한다(공개 소스 cli/src/config/trustedFolders.ts). on은 읽은 층만으로 본 값이다 */
+export function folderTrustOn(layers: readonly GeminiLayer[]): { on: boolean; sure: boolean } {
+  const { value, sure } = lastOf(layers, (layer) => {
+    const enabled = section(section(layer, "security"), "folderTrust").enabled;
+    return typeof enabled === "boolean" ? enabled : undefined;
+  });
+  return { on: value ?? true, sure };
 }
 
 const TRUST_LEVELS: ReadonlySet<string> = new Set(["TRUST_FOLDER", "TRUST_PARENT", "DO_NOT_TRUST"]);
@@ -221,16 +232,43 @@ export function unknownGeminiSafety(): GeminiSafetyFact {
   return { approvalMode: null, sandbox: null, shellAutoApproved: null };
 }
 
-/** MCP 서버 거르개(mcp.allowed, mcp.excluded). allowed가 있으면 그 이름만 켜지고, excluded의 이름은 꺼진다. 뒤의 층이 정한 목록이 이긴다 */
+/** 제미나이가 서버 이름을 견줄 때 쓰는 꼴(공개 소스 cli/src/config/mcp/mcpServerEnablement.ts의 normalizeServerId) */
+const plainServerId = (name: string): string => name.toLowerCase().trim();
+
+/**
+ * MCP 서버 거르개(mcp.allowed, mcp.excluded). allowed가 있으면 그 이름만 켜지고, excluded의 이름은 꺼진다. 차단은 모든 층의 목록을 합치고, 허용은 목록을 적은 층 모두에 든 이름만 남긴다.
+ * 뒤의 층이 앞 층의 차단을 풀거나 허용을 넓히지 못한다(공개 소스 v0.46.0부터 cli/src/config/settings.ts의 getConsolidatedExcludedMcpServers, getConsolidatedAllowedMcpServers).
+ * 남은 이름의 글자는 시스템 설정(마지막 층), 그 밖에는 앞의 층이 적은 대로다. 연결할 때는 글자 그대로 견준다(짝 16차)
+ */
 export function mcpFilterOf(layers: readonly Json[]): { allowed: string[] | null; excluded: string[] } {
-  let allowed: string[] | null = null;
-  let excluded: string[] = [];
-  for (const layer of layers) {
-    const mcp = section(layer, "mcp");
-    if (Array.isArray(mcp.allowed)) allowed = strings(mcp.allowed);
-    if (Array.isArray(mcp.excluded)) excluded = strings(mcp.excluded);
-  }
-  return { allowed, excluded };
+  const listed = (key: "allowed" | "excluded"): string[][] => [...layers.slice(-1), ...layers.slice(0, -1)].map((layer) => section(layer, "mcp")[key]).filter((list) => Array.isArray(list)).map(strings);
+  const allowed = listed("allowed");
+  return {
+    allowed: allowed.length === 0 ? null : allowed.reduce((kept, list) => kept.filter((name) => list.some((other) => plainServerId(other) === plainServerId(name)))),
+    excluded: [...new Set(listed("excluded").flat())].sort(),
+  };
+}
+
+/**
+ * 사용자가 명령(gemini mcp disable, /mcp disable)으로 끈 서버. 열쇠는 plainServerId로 바꾼 이름이고, 다시 켜면 그 열쇠가 지워진다. 세션에서만 끈 것(--session)은 적히지 않는다.
+ * 설정 파일과 달리 주석을 받지 않는다(공개 소스 cli/src/config/mcp/mcpServerEnablement.ts, 짝 16차)
+ */
+export async function readServerSwitches(path: string): Promise<{ status: FileStatus; isOff: (name: string) => boolean }> {
+  const read = await readJson(path);
+  if (read.status !== "ok") return { status: read.status, isOff: () => false };
+  if (!isObject(read.value)) return { status: "unparsable", isOff: () => false };
+  const off = new Set(Object.entries(read.value).flatMap(([name, state]) => (isObject(state) && !(state.enabled ?? true) ? [name] : [])));
+  return { status: "ok", isOff: (name) => off.has(plainServerId(name)) };
+}
+
+/**
+ * 꺼 둔 스킬(/skills disable이 적는 skills.disabled, 스킬을 통째로 끄는 skills.enabled). 이름의 목록은 모든 층의 것을 합치고 대소문자를 가리지 않으며, 통째로 끈 것은 적은 마지막 층이 정한다
+ * (공개 소스 cli/src/config/settingsSchema.ts, core/src/skills/skillManager.ts의 setDisabledSkills, 짝 16차)
+ */
+export function skillsOffOf(layers: readonly Json[]): GeminiSkillsOff {
+  const skills = layers.map((layer) => section(layer, "skills"));
+  const enabled = skills.map((item) => item.enabled).filter((value) => typeof value === "boolean");
+  return { all: enabled.at(-1) === false, names: [...new Set(skills.flatMap((item) => strings(item.disabled).map((name) => name.toLowerCase())))].sort() };
 }
 
 /** 층의 MCP 서버 정의(mcpServers) */

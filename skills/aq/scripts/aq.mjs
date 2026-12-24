@@ -13965,6 +13965,11 @@ var ExportError = class extends Error {
   }
   problem;
 };
+var noTotals = () => ({ requests: 0, responses: 0, firstMs: null, lastMs: null });
+function addTotals(a, b) {
+  const pick = (choose, x, y) => x === null ? y : y === null ? x : choose(x, y);
+  return { requests: a.requests + b.requests, responses: a.responses + b.responses, firstMs: pick(Math.min, a.firstMs, b.firstMs), lastMs: pick(Math.max, a.lastMs, b.lastMs) };
+}
 function consume(collector, text, timeZone, keepFrom) {
   let value;
   try {
@@ -13983,16 +13988,10 @@ function consume(collector, text, timeZone, keepFrom) {
     return;
   }
   const key = conversationKey(collector.tool, conversation.id);
-  if (collector.seen.has(key)) return;
-  collector.seen.add(key);
-  for (const event of conversation.events) {
-    if (event.kind === "request") collector.totals.requests++;
-    else collector.totals.responses++;
-    if (event.atMs === null) continue;
-    if (collector.totals.firstMs === null || event.atMs < collector.totals.firstMs) collector.totals.firstMs = event.atMs;
-    if (collector.totals.lastMs === null || event.atMs > collector.totals.lastMs) collector.totals.lastMs = event.atMs;
-  }
-  collector.summaries.push(webSummary(collector.tool, conversation, timeZone, keepFrom));
+  const totals2 = conversation.events.reduce((sum2, { kind, atMs }) => addTotals(sum2, { requests: kind === "request" ? 1 : 0, responses: kind === "request" ? 0 : 1, firstMs: atMs, lastMs: atMs }), noTotals());
+  const before = collector.counted.get(key);
+  if (before !== void 0 && (totals2.lastMs ?? -Infinity) <= (before.totals.lastMs ?? -Infinity)) return;
+  collector.counted.set(key, { summary: webSummary(collector.tool, conversation, timeZone, keepFrom), totals: totals2 });
 }
 async function readArray(name, chunks, collector, timeZone, keepFrom) {
   const splitter = new JsonArraySplitter({ element: (text) => consume(collector, text, timeZone, keepFrom), tooLong: () => collector.skipped.tooLong++ }, MAX_CONVERSATION_BYTES);
@@ -14078,13 +14077,13 @@ var isZip = async (path) => {
 async function readExport(path, timeZone, keepFrom, folderLimit = FOLDER_ENTRY_LIMIT) {
   const info = await stat8(path);
   if (!info.isFile() && !info.isDirectory()) throw new ExportError("not-file");
-  const collector = { tool: null, summaries: [], seen: /* @__PURE__ */ new Set(), skipped: { tooLong: 0, broken: 0, unrecognized: 0 }, totals: { requests: 0, responses: 0, firstMs: null, lastMs: null }, files: [], bytesRead: 0, complete: true };
+  const collector = { tool: null, counted: /* @__PURE__ */ new Map(), skipped: { tooLong: 0, broken: 0, unrecognized: 0 }, files: [], bytesRead: 0, complete: true };
   try {
     if (info.isDirectory()) {
-      const { files, limited } = await exportFolderFiles(path, folderLimit);
-      if (files.length === 0) throw new ExportError(limited ? "folder-too-large" : "no-conversations");
+      const { files: files2, limited } = await exportFolderFiles(path, folderLimit);
+      if (files2.length === 0) throw new ExportError(limited ? "folder-too-large" : "no-conversations");
       if (limited) collector.complete = false;
-      for (const file of files) {
+      for (const file of files2) {
         if (file.zip) await readZip(await wholeFile(file.path), `${file.rel}/`, collector, timeZone, keepFrom);
         else await readArray(file.rel, createReadStream3(file.path), collector, timeZone, keepFrom);
       }
@@ -14096,7 +14095,9 @@ async function readExport(path, timeZone, keepFrom, folderLimit = FOLDER_ENTRY_L
     throw error;
   }
   if (collector.tool === null) throw new ExportError("unknown-service");
-  return { tool: collector.tool, summaries: collector.summaries, skipped: collector.skipped, files: collector.files, bytesRead: collector.bytesRead, totals: collector.totals, complete: collector.complete };
+  const { tool, skipped, files, bytesRead, complete } = collector;
+  const counted = [...collector.counted.values()];
+  return { tool, summaries: counted.map(({ summary }) => summary), skipped, files, bytesRead, totals: counted.reduce((sum2, { totals: totals2 }) => addTotals(sum2, totals2), noTotals()), complete };
 }
 
 // src/collect/web.ts

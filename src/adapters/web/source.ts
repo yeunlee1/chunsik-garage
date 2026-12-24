@@ -46,14 +46,20 @@ export interface ExportRead {
 
 interface Collector {
   tool: WebToolId | null;
-  summaries: SessionSummary[];
-  /** 이미 센 대화의 지문. 같은 대화가 zip과 푼 파일로 함께 있으면 처음 것만 센다(짝 검토 5 필수 3) */
-  seen: Set<string>;
+  /** 대화의 지문마다 센 것. 같은 대화가 두 번 나오면(zip과 푼 파일, 때가 다른 두 내보내기) 더 늦게까지 이어진 것 하나만 두고, 같으면 처음 것을 둔다(짝 검토 5 필수 3) */
+  counted: Map<string, { summary: SessionSummary; totals: ExportRead["totals"] }>;
   skipped: { tooLong: number; broken: number; unrecognized: number };
-  totals: ExportRead["totals"];
   files: string[];
   bytesRead: number;
   complete: boolean;
+}
+
+const noTotals = (): ExportRead["totals"] => ({ requests: 0, responses: 0, firstMs: null, lastMs: null });
+
+/** 둘을 더한다. 모르는 시각(null)은 빼고 본다 */
+function addTotals(a: ExportRead["totals"], b: ExportRead["totals"]): ExportRead["totals"] {
+  const pick = (choose: (x: number, y: number) => number, x: number | null, y: number | null): number | null => (x === null ? y : y === null ? x : choose(x, y));
+  return { requests: a.requests + b.requests, responses: a.responses + b.responses, firstMs: pick(Math.min, a.firstMs, b.firstMs), lastMs: pick(Math.max, a.lastMs, b.lastMs) };
 }
 
 function consume(collector: Collector, text: string, timeZone: string, keepFrom: LocalDate | null): void {
@@ -75,16 +81,10 @@ function consume(collector: Collector, text: string, timeZone: string, keepFrom:
     return;
   }
   const key = conversationKey(collector.tool, conversation.id);
-  if (collector.seen.has(key)) return;
-  collector.seen.add(key);
-  for (const event of conversation.events) {
-    if (event.kind === "request") collector.totals.requests++;
-    else collector.totals.responses++;
-    if (event.atMs === null) continue;
-    if (collector.totals.firstMs === null || event.atMs < collector.totals.firstMs) collector.totals.firstMs = event.atMs;
-    if (collector.totals.lastMs === null || event.atMs > collector.totals.lastMs) collector.totals.lastMs = event.atMs;
-  }
-  collector.summaries.push(webSummary(collector.tool, conversation, timeZone, keepFrom));
+  const totals = conversation.events.reduce((sum, { kind, atMs }) => addTotals(sum, { requests: kind === "request" ? 1 : 0, responses: kind === "request" ? 0 : 1, firstMs: atMs, lastMs: atMs }), noTotals());
+  const before = collector.counted.get(key);
+  if (before !== undefined && (totals.lastMs ?? -Infinity) <= (before.totals.lastMs ?? -Infinity)) return;
+  collector.counted.set(key, { summary: webSummary(collector.tool, conversation, timeZone, keepFrom), totals });
 }
 
 /** 조각들을 대화 배열 하나로 읽는다. 맨 바깥이 배열이 아니면 ExportError다 */
@@ -199,7 +199,7 @@ const isZip = async (path: string): Promise<boolean> => {
 export async function readExport(path: string, timeZone: string, keepFrom: LocalDate | null, folderLimit: number = FOLDER_ENTRY_LIMIT): Promise<ExportRead> {
   const info = await stat(path);
   if (!info.isFile() && !info.isDirectory()) throw new ExportError("not-file");
-  const collector: Collector = { tool: null, summaries: [], seen: new Set(), skipped: { tooLong: 0, broken: 0, unrecognized: 0 }, totals: { requests: 0, responses: 0, firstMs: null, lastMs: null }, files: [], bytesRead: 0, complete: true };
+  const collector: Collector = { tool: null, counted: new Map(), skipped: { tooLong: 0, broken: 0, unrecognized: 0 }, files: [], bytesRead: 0, complete: true };
   try {
     if (info.isDirectory()) {
       const { files, limited } = await exportFolderFiles(path, folderLimit);
@@ -218,5 +218,7 @@ export async function readExport(path: string, timeZone: string, keepFrom: Local
     throw error;
   }
   if (collector.tool === null) throw new ExportError("unknown-service");
-  return { tool: collector.tool, summaries: collector.summaries, skipped: collector.skipped, files: collector.files, bytesRead: collector.bytesRead, totals: collector.totals, complete: collector.complete };
+  const { tool, skipped, files, bytesRead, complete } = collector;
+  const counted = [...collector.counted.values()];
+  return { tool, summaries: counted.map(({ summary }) => summary), skipped, files, bytesRead, totals: counted.reduce((sum, { totals }) => addTotals(sum, totals), noTotals()), complete };
 }

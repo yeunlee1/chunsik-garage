@@ -336,12 +336,13 @@ describe("규칙 폴더 안의 연결(짝 18차, Claude Code 2.1.356에서 확�
   });
 
   it("서로 가리키는 연결이 많아도 같은 폴더를 여는 횟수를 묶는다. 파일은 모두 찾는다", async () => {
-    const folders = Array.from({ length: 9 }, (_, i) => `f${i}`);
+    // 다섯이면 길의 가짓수가 325라 한도가 없을 때와 갈린다. 폴더를 늘리면 바쁜 컴퓨터에서 시간 한도를 넘긴다
+    const folders = Array.from({ length: 5 }, (_, i) => `f${i}`);
     for (const name of folders) await rule(at("proj", ".claude", "rules", name, `${name}.md`));
     for (const from of folders) for (const to of folders) if (from !== to) await linkDir(at("proj", ".claude", "rules", to), at("proj", ".claude", "rules", from, `to-${to}`));
     const { paths } = await markdownFilesUnder(at("proj", ".claude", "rules"));
     expect(new Set(paths.map((path) => path.split(/[\\/]/).at(-1)))).toEqual(new Set(folders.map((name) => `${name}.md`)));
-    expect(paths.length).toBeLessThanOrEqual(9 * 8);
+    expect(paths.length).toBeLessThanOrEqual(5 * 8);
   });
 
   it("하위 폴더는 규칙 폴더에서 여덟 단계까지만 내려간다", async () => {

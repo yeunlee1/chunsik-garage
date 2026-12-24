@@ -40,13 +40,13 @@ function wordRuns(words: readonly InstructionWord[]): string[] {
 }
 
 /**
- * 파일들의 공백을 뺀 내용 바이트의 합. known에 있는 글과 앞 파일에 이미 나온 글을 옮겨 적은 곳은 뺀다.
+ * 파일들에서 세는 낱말. known에 있는 글과 앞 파일에 이미 나온 글을 옮겨 적은 곳은 뺀다.
  * 같은 파일을 연결 폴더나 하드 링크로 두 자리에서 읽어도, 복사하거나 조금 고쳐 두어도 되풀이한 곳은 한 번이다(짝 5차, 규칙 3.0.0).
  * 도구가 실제로 두 번 싣는 크기(지침의 무게, E 규칙)는 따로 보며 여기서 바꾸지 않는다
  */
-export function uniqueContentBytes(files: readonly InstructionFile[], known: ReadonlySet<string> = new Set()): number {
+function countedWords(files: readonly InstructionFile[], known: ReadonlySet<string> = new Set()): InstructionWord[] {
   const before = new Set<string>();
-  let sum = 0;
+  const counted: InstructionWord[] = [];
   for (const file of files) {
     const words = wordsOf(file);
     const runs = wordRuns(words);
@@ -54,11 +54,19 @@ export function uniqueContentBytes(files: readonly InstructionFile[], known: Rea
     for (const [start, run] of runs.entries()) {
       if (known.has(run) || before.has(run)) for (let at = start; at < start + COPIED_WORDS; at++) copied.add(at);
     }
-    for (const [at, word] of words.entries()) if (!copied.has(at)) sum += word.bytes;
+    for (const [at, word] of words.entries()) if (!copied.has(at)) counted.push(word);
     for (const run of runs) before.add(run);
   }
-  return sum;
+  return counted;
 }
+
+const bytesOf = (words: Iterable<InstructionWord>): number => [...words].reduce((sum, word) => sum + word.bytes, 0);
+
+/**
+ * 읽지 못한 지침이 무엇이든 성립하는 아래쪽 경계. 서로 다른 낱말을 한 번씩만 더한다.
+ * 한 파일 안에 되풀이한 글은 읽지 못한 짧은 지침을 되풀이해 옮겨 적은 것일 수 있지만, 옮겨 적은 낱말은 적어도 한 번 그 지침에 있다(짝 16차)
+ */
+const surelyBytesOf = (words: readonly InstructionWord[]): number => bytesOf(new Map(words.map((word) => [word.hash, word])).values());
 
 /** 지침 파일이나 규칙 폴더의 목록, 어느 지침을 싣는지 정하는 설정 가운데 읽지 못한 것이 있다 */
 export const instructionsUnread = (set: InstructionSet): boolean => set.unreadable.length > 0 || set.unreadableDirs.length > 0 || set.loading !== "known";
@@ -68,8 +76,10 @@ export const instructionsUnread = (set: InstructionSet): boolean => set.unreadab
  * 그 파일들이 실리는지 모르면 모름이다
  */
 export function globalInstructionPresence(set: InstructionSet): InstructionPresence {
-  if (set.loading !== "unknown" && uniqueContentBytes(set.files) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
-  return instructionsUnread(set) ? "unknown" : "absent";
+  const unread = instructionsUnread(set);
+  const words = set.loading === "unknown" ? [] : countedWords(set.files);
+  if ((unread ? surelyBytesOf(words) : bytesOf(words)) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  return unread ? "unknown" : "absent";
 }
 
 /** 프로젝트 설정과 로컬 설정에 적은 권한 우회는 이 버전부터 듣지 않는다(설계 11.3 「㉡을 보는 곳」) */
@@ -150,10 +160,16 @@ function safeguardOf(tool: ToolSetup): ToolSafeguard {
 /** 도구마다 전역 지침을 다 읽었는가. 읽지 못한 것이 있으면 프로젝트의 글이 그것을 옮겨 적은 것인지 가릴 수 없다(짝 14차) */
 export const globalsRead = (tools: readonly ToolSetup[]): boolean => !tools.some((tool) => instructionsUnread(tool.setup.globalInstructions));
 
-/** 프로젝트에만 쓴 지침의 바이트. 어느 도구의 것이든 전역 지침을 옮겨 적은 곳은 뺀다. 전역 지침을 다 읽지 못했으면(globalsRead) 옮겨 적은 글이 섞였을 수 있는 위쪽 경계다. 실리는지 모르는 지침은 세지 않는다(짝 15차) */
-export function projectBytesOf(tools: readonly ToolSetup[]): (set: InstructionSet) => number {
+/**
+ * 프로젝트에만 쓴 지침의 바이트. 어느 도구의 것이든 전역 지침을 옮겨 적은 곳은 뺀다. 실리는지 모르는 지침은 세지 않는다(짝 15차).
+ * bytes는 읽은 그대로의 셈이다. 전역 지침이나 그 프로젝트의 지침을 다 읽지 못했으면 옮겨 적은 글이 섞였을 수 있는 위쪽 경계이고, 그때 확실한 것은 sure까지다(짝 16차)
+ */
+export function projectBytesOf(tools: readonly ToolSetup[]): (set: InstructionSet) => { bytes: number; sure: number } {
   const global = new Set(tools.flatMap((tool) => tool.setup.globalInstructions.files.flatMap((file) => wordRuns(wordsOf(file)))));
-  return (set) => (set.loading === "unknown" ? 0 : uniqueContentBytes(set.files.filter((file) => !file.sameAsGlobal), global));
+  return (set) => {
+    const words = set.loading === "unknown" ? [] : countedWords(set.files.filter((file) => !file.sameAsGlobal), global);
+    return { bytes: bytesOf(words), sure: surelyBytesOf(words) };
+  };
 }
 
 /** 점검할 수 있는 도구의 응답 수로 가중한다. 설정만 따로 재는 경우 도구별 한 표다. */

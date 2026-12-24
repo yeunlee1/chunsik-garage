@@ -8,7 +8,7 @@ import type { ToolSetup } from "../../src/core/metrics/setup.ts";
 import { projectLookup, projectUsage } from "../../src/core/projects.ts";
 import { toolTotals } from "../../src/core/totals.ts";
 import type { ClaudeSetupFacts, CodexProjectFact, CodexSetupFacts, ProjectFact } from "../../src/scan/types.ts";
-import { codexFacts, codexProject, facts, instructionFile, instructions, instructionText, project, skill } from "../helpers/facts.ts";
+import { codexFacts, codexProject, facts, instructionFile, instructions, instructionText, project, SHORT_GUIDE, skill } from "../helpers/facts.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
 const windows = makeWindows(Date.UTC(2026, 10, 13, 3, 0), "Asia/Seoul");
@@ -168,6 +168,14 @@ describe("F3 일한 프로젝트에 지침이 있다", () => {
     const folder = [project("/work/a", { kind: "folder" }), project("/work/b")];
     expect(measure("unknown", 0, folder)).toMatchObject({ evidence: { targets: 1, unreadTargets: 0 } });
     expect(measure("unknown", 500, folder)).toMatchObject({ evidence: { targets: 1, unreadTargets: 1 } });
+  });
+  it("프로젝트 지침 가운데 읽지 못한 것이 있으면 한 파일 안에 되풀이한 글도 한 번만 센다(짝 16차)", () => {
+    const measure = (input: Parameters<typeof instructions>[0]) => merged(tool({ projects: [project("/work/a", { instructions: instructions(input) })] }, at("/work/a", 3))).F3;
+    const main = instructionText("/work/a/CLAUDE.md", SHORT_GUIDE);
+    const rule = instructionText("/work/a/.claude/rules/b.md", [SHORT_GUIDE, SHORT_GUIDE, SHORT_GUIDE].join("\n"));
+    expect(measure({ files: [main, rule] })).toMatchObject({ status: "scored", value: 133 / 200 });
+    expect(measure({ files: [rule], unreadable: [main.path] })).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    expect(measure({ files: [rule] })).toMatchObject({ status: "scored", value: 1 });
   });
   it("짧은 지침은 분량만큼 센다. 빈 파일은 세지 않고, 읽지 못한 파일뿐인 프로젝트는 모름이라 대상에서 뺀다", () => {
     const empty = instructions({ files: [instructionFile("/work/a/CLAUDE.md", { bytes: 3, hasContent: false })] });

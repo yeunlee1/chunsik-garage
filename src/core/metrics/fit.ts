@@ -127,8 +127,9 @@ function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Me
   const shares = uses.flatMap(({ project, days }) =>
     (Object.entries(days) as [ToolId, readonly LocalDate[]][]).map(([tool, dates]): WorkShare => {
       const set = byId.get(tool)?.get(project.normRoot)?.instructions;
-      const share = set ? Math.min(1, projectBytes(set) / MIN_GLOBAL_INSTRUCTION_BYTES) : 0;
-      return { project, tool, dates, share: share < 1 && set && instructionsUnread(set) ? null : share };
+      if (!set) return { project, tool, dates, share: 0 };
+      const { bytes, sure } = projectBytes(set);
+      return { project, tool, dates, share: instructionsUnread(set) && sure < MIN_GLOBAL_INSTRUCTION_BYTES ? null : Math.min(1, bytes / MIN_GLOBAL_INSTRUCTION_BYTES) };
     }),
   );
   const judged = judgedShares(shares, globalsRead(tools));

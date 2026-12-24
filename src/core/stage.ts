@@ -338,8 +338,8 @@ export interface InstructionFacts {
   /** 점수 구간에 CLI 주 세션이 있었던 프로젝트 가운데 하나라도 그 프로젝트에서 일한 도구의 프로젝트 지침이 있으면 있음. 전역 지침을 다 읽지 못했으면 그 글이 전역 지침을 옮겨 적은 것인지 몰라 모름이다(짝 14차) */
   project: InstructionPresence;
   /**
-   * 전역이든 프로젝트든 지침이 있는지. 읽지 못한 전역 지침을 옮겨 적은 글이라도 넉넉하면 전역 지침이 있는 것이라 있음이다.
-   * 둘을 더해야 기준을 넘는 글이면 어느 쪽도 지침이 아닐 수 있어 모름이다(짝 15차)
+   * 전역이든 프로젝트든 일한 곳에서 실리는 지침이 있는지. 읽지 못한 전역 지침을 옮겨 적은 글이라도 넉넉하면 전역 지침이 있는 것이라 있음이다.
+   * 둘을 더하거나 한 파일 안에 되풀이해야 기준을 넘는 글이면 어느 쪽도 지침이 아닐 수 있어 모름이다(짝 15·16차)
    */
   any: InstructionPresence;
 }
@@ -360,8 +360,10 @@ export function instructionFacts(tools: readonly ToolSetup[], usage: ProjectUsag
   const projectAt = (floor: number): InstructionPresence =>
     mergePresence(
       sets.map((set) => {
-        const bytes = projectBytes(set);
-        return bytes >= floor ? "present" : bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || instructionsUnread(set) ? "unknown" : "absent";
+        const { bytes, sure } = projectBytes(set);
+        const unread = instructionsUnread(set);
+        if ((unread || unreadGlobals > 0 ? sure : bytes) >= floor) return "present";
+        return bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || unread ? "unknown" : "absent";
       }),
     );
   // 전역 지침을 다 읽지 못한 도구가 있으면 프로젝트의 글 가운데 얼마가 그것을 옮겨 적은 것인지 모른다. 전용 지침이 있는지는 늘 모르고,

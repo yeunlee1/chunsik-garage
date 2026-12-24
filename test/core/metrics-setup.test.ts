@@ -8,7 +8,7 @@ import { highestMainVersion, mergedSetupRules, setupToolRules, type ToolSetup } 
 import { toolTotals } from "../../src/core/totals.ts";
 import type { HookSource, ShellGuard } from "../../src/scan/hooks.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, SetupProblem } from "../../src/scan/types.ts";
-import { codexFacts, codexProject, codexSafety, facts, instructionFile, instructions, mcpServer, plugin, project } from "../helpers/facts.ts";
+import { codexFacts, codexProject, codexSafety, facts, instructionFile, instructions, instructionText, mcpServer, plugin, project, SHORT_GUIDE } from "../helpers/facts.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
 const windows = makeWindows(Date.UTC(2026, 10, 13, 3, 0), "Asia/Seoul");
@@ -137,6 +137,20 @@ describe("S2 안전장치가 있다", () => {
     expect(s2({ settings: mode("bypass", "other") }).S2).toMatchObject({ status: "scored", value: 1 });
   });
 
+  it("읽지 못한 지침이 있으면 한 파일 안에 되풀이한 글도 한 번만 센다. 읽지 못한 지침을 되풀이해 옮겨 적은 것일 수 있다(짝 16차)", () => {
+    const s1 = (input: Parameters<typeof instructions>[0]) => mergedSetupRules([tool({ globalInstructions: instructions(input) })]).S1;
+    const main = instructionText("/home/u/.claude/CLAUDE.md", SHORT_GUIDE);
+    const rule = instructionText("/home/u/.claude/rules/b.md", [SHORT_GUIDE, SHORT_GUIDE, SHORT_GUIDE].join("\n"));
+    expect([main.contentBytes, rule.contentBytes]).toEqual([133, 399]);
+    // 다 읽으면 규칙 파일의 글은 모두 CLAUDE.md를 옮겨 적은 것이다
+    expect(s1({ files: [main, rule] })).toMatchObject({ status: "scored", value: 0 });
+    expect(s1({ files: [rule], unreadable: [main.path] })).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    expect(s1({ files: [rule], loading: "more" })).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    // 다 읽었을 때의 셈은 그대로이고, 서로 다른 낱말만으로 기준을 넘으면 무엇을 옮겨 적었든 지침은 있다
+    expect(s1({ files: [rule] })).toMatchObject({ status: "scored", value: 1 });
+    const long = instructionText("/home/u/.claude/rules/c.md", Array.from({ length: 40 }, (_, index) => `word${index}`).join(" "));
+    expect(s1({ files: [long], unreadable: [main.path] })).toMatchObject({ status: "scored", value: 1 });
+  });
   describe("프로젝트 설정과 로컬 설정에 적은 권한 우회는 버전으로 갈라 본다", () => {
     const inProject = { settings: mode(null), projects: [project("/work/a"), project("/work/b", { hasSettings: true, settingsStatus: "ok" as const, bypassInProject: true })] };
     const inLocal = { settings: mode(null), projects: [project("/work/b", { hasLocalSettings: true, localSettingsStatus: "ok" as const, bypassInLocal: true })] };

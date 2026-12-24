@@ -1027,9 +1027,9 @@ function wordRuns(words2) {
   const places = Math.max(1, words2.length - COPIED_WORDS + 1);
   return Array.from({ length: places }, (_, start) => words2.slice(start, start + COPIED_WORDS).map((word) => word.hash).join(" "));
 }
-function uniqueContentBytes(files, known6 = /* @__PURE__ */ new Set()) {
+function countedWords(files, known6 = /* @__PURE__ */ new Set()) {
   const before = /* @__PURE__ */ new Set();
-  let sum2 = 0;
+  const counted = [];
   for (const file of files) {
     const words2 = wordsOf(file);
     const runs = wordRuns(words2);
@@ -1037,15 +1037,19 @@ function uniqueContentBytes(files, known6 = /* @__PURE__ */ new Set()) {
     for (const [start, run2] of runs.entries()) {
       if (known6.has(run2) || before.has(run2)) for (let at2 = start; at2 < start + COPIED_WORDS; at2++) copied.add(at2);
     }
-    for (const [at2, word] of words2.entries()) if (!copied.has(at2)) sum2 += word.bytes;
+    for (const [at2, word] of words2.entries()) if (!copied.has(at2)) counted.push(word);
     for (const run2 of runs) before.add(run2);
   }
-  return sum2;
+  return counted;
 }
+var bytesOf = (words2) => [...words2].reduce((sum2, word) => sum2 + word.bytes, 0);
+var surelyBytesOf = (words2) => bytesOf(new Map(words2.map((word) => [word.hash, word])).values());
 var instructionsUnread = (set) => set.unreadable.length > 0 || set.unreadableDirs.length > 0 || set.loading !== "known";
 function globalInstructionPresence(set) {
-  if (set.loading !== "unknown" && uniqueContentBytes(set.files) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
-  return instructionsUnread(set) ? "unknown" : "absent";
+  const unread5 = instructionsUnread(set);
+  const words2 = set.loading === "unknown" ? [] : countedWords(set.files);
+  if ((unread5 ? surelyBytesOf(words2) : bytesOf(words2)) >= MIN_GLOBAL_INSTRUCTION_BYTES) return "present";
+  return unread5 ? "unknown" : "absent";
 }
 var PROJECT_BYPASS_IGNORED_FROM = [2, 1, 257];
 function highestMainVersion(summaries) {
@@ -1089,7 +1093,10 @@ function safeguardOf(tool) {
 var globalsRead = (tools2) => !tools2.some((tool) => instructionsUnread(tool.setup.globalInstructions));
 function projectBytesOf(tools2) {
   const global = new Set(tools2.flatMap((tool) => tool.setup.globalInstructions.files.flatMap((file) => wordRuns(wordsOf(file)))));
-  return (set) => set.loading === "unknown" ? 0 : uniqueContentBytes(set.files.filter((file) => !file.sameAsGlobal), global);
+  return (set) => {
+    const words2 = set.loading === "unknown" ? [] : countedWords(set.files.filter((file) => !file.sameAsGlobal), global);
+    return { bytes: bytesOf(words2), sure: surelyBytesOf(words2) };
+  };
 }
 function responseShare(tools2, states2) {
   let total = 0;
@@ -1201,8 +1208,9 @@ function f3(tools2, usage2) {
   const shares = uses.flatMap(
     ({ project, days }) => Object.entries(days).map(([tool, dates]) => {
       const set = byId.get(tool)?.get(project.normRoot)?.instructions;
-      const share2 = set ? Math.min(1, projectBytes(set) / MIN_GLOBAL_INSTRUCTION_BYTES) : 0;
-      return { project, tool, dates, share: share2 < 1 && set && instructionsUnread(set) ? null : share2 };
+      if (!set) return { project, tool, dates, share: 0 };
+      const { bytes, sure } = projectBytes(set);
+      return { project, tool, dates, share: instructionsUnread(set) && sure < MIN_GLOBAL_INSTRUCTION_BYTES ? null : Math.min(1, bytes / MIN_GLOBAL_INSTRUCTION_BYTES) };
     })
   );
   const judged = judgedShares(shares, globalsRead(tools2));
@@ -1593,8 +1601,10 @@ function instructionFacts(tools2, usage2) {
   const projectBytes = projectBytesOf(tools2);
   const projectAt = (floor) => mergePresence(
     sets.map((set) => {
-      const bytes = projectBytes(set);
-      return bytes >= floor ? "present" : bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || instructionsUnread(set) ? "unknown" : "absent";
+      const { bytes, sure } = projectBytes(set);
+      const unread5 = instructionsUnread(set);
+      if ((unread5 || unreadGlobals > 0 ? sure : bytes) >= floor) return "present";
+      return bytes >= MIN_GLOBAL_INSTRUCTION_BYTES || unread5 ? "unknown" : "absent";
     })
   );
   const unreadGlobals = tools2.filter((tool) => instructionsUnread(tool.setup.globalInstructions)).length;

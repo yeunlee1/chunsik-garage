@@ -22,6 +22,9 @@ export function instructionText(path: string, text: string): InstructionFile {
   return instructionFile(path, { bytes: Buffer.byteLength(text), contentBytes: words.reduce((sum, word) => sum + word.bytes, 0), words, hasContent: words.length > 0 });
 }
 
+/** 공백을 빼고 133바이트인 지침 한 줄. 한 번으로는 기준(200바이트)에 못 미치고 되풀이하면 넘는다 */
+export const SHORT_GUIDE = "수정한 뒤에는 관련 단위 테스트와 통합 테스트를 모두 실행하고 변경한 파일과 검증 결과를 함께 보고하세요.";
+
 /** 지침 묶음. bytes를 적지 않으면 파일 크기의 합이다 */
 export function instructions(input: Partial<InstructionSet> = {}): InstructionSet {
   const files = input.files ?? [];

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { fnv1a64 } from "../../../src/adapters/common/hash.ts";
 import { CodexSessionParser, commandTextOf, outputTextOf, skillFiles, skillHeaders, skillReadTexts } from "../../../src/adapters/codex/parser.ts";
+import { emptyToolCounts } from "../../../src/adapters/types.ts";
 import { codexSkillPlace } from "../../../src/core/stage.ts";
 
 const TZ = "Asia/Seoul";
@@ -414,6 +415,36 @@ describe("도구", () => {
     expect(tools.image_view).toMatchObject({ calls: 1, results: 0, errors: 0 });
     expect(tools.web_search).toMatchObject({ calls: 1, results: 0 });
     expect(tools.extension).toMatchObject({ calls: 1, results: 0 });
+  });
+
+  it("거절되거나 취소돼 돌지 않은 실행은 결과에도 오류에도 넣지 않는다. 불렀는데 실패한 것은 오류다", () => {
+    const mcp = (id: string, extra: Record<string, unknown>) => item({ type: "McpToolCall", id, server: "db", status: "failed", ...extra });
+    const none = { secs: 0, nanos: 0 };
+    const refused = day([
+      meta(),
+      item({ type: "FileChange", id: "1", status: "declined" }),
+      item({ type: "CommandExecution", id: "2", status: "declined", exit_code: -1 }),
+      mcp("3", { duration: none, error: { message: "user rejected MCP tool call" } }),
+      mcp("4", { duration: none, error: { message: "user cancelled MCP tool call" } }),
+      mcp("5", { duration: none, error: { message: "자동 검토가 막음" } }),
+    ]);
+    expect(refused.tools.file_change).toEqual({ ...emptyToolCounts(), calls: 1, unknownDenial: 1 });
+    expect(refused.tools.shell).toEqual({ ...emptyToolCounts(), calls: 1, unknownDenial: 1 });
+    expect(refused.tools.mcp__db).toEqual({ ...emptyToolCounts(), calls: 3, unknownDenial: 3 });
+    // 서버에 닿지 않았으므로 그 서버를 부른 것도 아니다
+    expect(refused.mcpCalls).toEqual({});
+    const failed = day([
+      meta(),
+      mcp("1", { duration: { secs: 0, nanos: 412_300 }, error: { message: "tool call error: tool call failed" } }),
+      mcp("2", { duration: { secs: 3, nanos: 0 }, error: { message: "tool call error: timed out" } }),
+      mcp("3", { duration: none, result: { content: [], isError: true } }),
+      mcp("4", { duration: none, error: { message: "MCP tool `db/none` is not available to the model" } }),
+      mcp("5", { duration: none, error: { message: "This app tool requires a non-empty string link_id argument" } }),
+      mcp("6", { error: { message: "옛 기록처럼 걸린 시간이 없음" } }),
+    ]);
+    expect(failed.tools.mcp__db).toEqual({ ...emptyToolCounts(), calls: 6, results: 6, errors: 6 });
+    expect(failed.mcpCalls).toEqual({ db: 6 });
+    expect(failed.mcpSuccesses).toEqual({});
   });
 
   it("턴마다 호출 층이 실행 층보다 많으면 그 차이를 이름 모름(?)의 호출로 더한다. 실행 층이 많거나 같으면 실행 층만이다", () => {

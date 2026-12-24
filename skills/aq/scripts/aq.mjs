@@ -7769,6 +7769,13 @@ var SUB_THREAD_SOURCES = /* @__PURE__ */ new Set(["subagent", "guardian_review",
 var obj2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
 var num2 = (value) => typeof value === "number" && Number.isFinite(value) ? value : 0;
 var str2 = (value) => typeof value === "string" && value !== "" ? value : null;
+var CALL_MISTAKE = /is not available to the model$|^This app tool requires /;
+function neverRan(type, item2) {
+  if (type !== "McpToolCall") return item2.status === "declined";
+  const spent = obj2(item2.duration);
+  const why = str2(obj2(item2.error)?.message);
+  return spent !== null && spent.secs === 0 && spent.nanos === 0 && why !== null && !CALL_MISTAKE.test(why);
+}
 function parseObject2(text) {
   try {
     return obj2(JSON.parse(text));
@@ -8059,11 +8066,16 @@ var CodexSessionParser = class {
     const name = type === "McpToolCall" ? `mcp__${server ?? UNKNOWN_TOOL}` : kind.name;
     const counts = this.tool(cell, name);
     counts.calls++;
-    if (server !== null) {
+    const refused = neverRan(type, item2);
+    if (server !== null && !refused) {
       cell.mcpCalls[server] = (cell.mcpCalls[server] ?? 0) + 1;
       if (item2.status === "completed") cell.mcpSuccesses[server] = (cell.mcpSuccesses[server] ?? 0) + 1;
     }
     if (!kind.status) return;
+    if (refused) {
+      counts.unknownDenial++;
+      return;
+    }
     counts.results++;
     const failed = type === "CommandExecution" ? typeof item2.exit_code === "number" && item2.exit_code !== 0 : item2.status === "failed";
     if (failed) counts.errors++;

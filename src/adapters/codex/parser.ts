@@ -284,6 +284,20 @@ const obj = (value: unknown): Json | null => (value !== null && typeof value ===
 const num = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 const str = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
+/** 서버를 부르기 전에 끝났지만 거절은 아닌 MCP 호출의 글. 모델이 없는 도구를 불렀거나 인자를 빠뜨려 다시 불러야 하는 오류다 */
+const CALL_MISTAKE = /is not available to the model$|^This app tool requires /;
+
+/**
+ * 거절되거나 취소돼 돌지 않은 실행인가. 셸 명령과 파일 고치기는 상태가 declined다. MCP 호출은 거절해도 상태가 failed라,
+ * 서버를 부르지 않아 걸린 시간이 0이고 까닭만 적힌 것으로 가른다(공개 소스 0.147.0과 0.166.0의 notify_mcp_tool_call_skip)
+ */
+function neverRan(type: string, item: Json): boolean {
+  if (type !== "McpToolCall") return item.status === "declined";
+  const spent = obj(item.duration);
+  const why = str(obj(item.error)?.message);
+  return spent !== null && spent.secs === 0 && spent.nanos === 0 && why !== null && !CALL_MISTAKE.test(why);
+}
+
 function parseObject(text: string): Json | null {
   try {
     return obj(JSON.parse(text));
@@ -599,11 +613,18 @@ export class CodexSessionParser {
     const name = type === "McpToolCall" ? `mcp__${server ?? UNKNOWN_TOOL}` : kind.name;
     const counts = this.tool(cell, name);
     counts.calls++;
-    if (server !== null) {
+    const refused = neverRan(type, item);
+    // 거절되거나 취소된 호출은 서버에 닿지 않았으므로 부른 것으로 세지 않는다(다른 도구의 해석기와 같다)
+    if (server !== null && !refused) {
       cell.mcpCalls[server] = (cell.mcpCalls[server] ?? 0) + 1;
       if (item.status === "completed") cell.mcpSuccesses[server] = (cell.mcpSuccesses[server] ?? 0) + 1;
     }
     if (!kind.status) return;
+    if (refused) {
+      // 사람이 거절했는지, 취소했는지, 정책이 막았는지는 기록에서 늘 갈리지는 않는다(제미나이의 취소와 같다)
+      counts.unknownDenial++;
+      return;
+    }
     counts.results++;
     const failed = type === "CommandExecution" ? typeof item.exit_code === "number" && item.exit_code !== 0 : item.status === "failed";
     if (failed) counts.errors++;

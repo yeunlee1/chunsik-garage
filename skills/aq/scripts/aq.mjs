@@ -11323,7 +11323,7 @@ function impactOf(candidate, context) {
         else if (server.scope === "project") sameName.project++;
         else if (server.scope === "claude-ai") sameName.claudeAi++;
       }
-      const standIns = [...new Set(context.servers.flatMap(({ server }) => server.name === target && server.enabled ? server.standIns ?? [] : []))].sort();
+      const standIns = [...new Set(context.servers.flatMap(({ server }) => server.name === target ? server.standIns ?? [] : []))].sort();
       return { unit: "A3", sameName, ...standIns.length > 0 ? { standIns } : {} };
     }
     case "A4":
@@ -15743,13 +15743,16 @@ async function scanClaudeSetup(input) {
       plugins: lockedPlugins.filter(({ on }) => on(context)).map(({ plugin }) => plugin)
     };
     const directLoaded = directServersIn(context, direct, unseen);
-    return [context, { unseen, direct: directLoaded, plugins: pluginServersIn(context, directLoaded, pluginServers, unseen) }];
+    return [context, { direct: directLoaded, linked: [...directLoaded.may].filter((server) => linksIn(context, server)), plugins: pluginServersIn(context, directLoaded, pluginServers, unseen) }];
   }));
-  const standInsOf = ({ name, scope, definition }) => {
-    const endpoint = mcpEndpoint(definition);
-    if (scope !== "user" || endpoint === null || !pluginServers.some((server) => mcpEndpoint(server.definition)?.key === endpoint.key)) return [];
-    const others = direct.filter((server) => server.name !== name);
-    const names2 = [...loadedIn].flatMap(([context, { unseen, plugins: plugins2 }]) => [...pluginServersIn(context, directServersIn(context, others, unseen), pluginServers, unseen).may].filter((server) => !plugins2.may.has(server)).map((server) => server.name));
+  const endpoints = new Map([...direct, ...pluginServers].map((server) => [server, mcpEndpoint(server.definition)?.key]));
+  const standInsOf = ({ name, scope }) => {
+    if (scope !== "user") return [];
+    const names2 = [...loadedIn].flatMap(([context, { linked }]) => {
+      const same = endpoints.get(linked.find((server) => server.name === name));
+      if (same === void 0 || linked.some((server) => server.name !== name && endpoints.get(server) === same)) return [];
+      return pluginServers.filter((server) => endpoints.get(server) === same && server.contexts.includes(context) && linksIn(context, server)).map((server) => server.name);
+    });
     return [...new Set(names2)].sort();
   };
   const mcpServers = [
@@ -23896,7 +23899,7 @@ var TUNE_COPY = {
       A4: "It applies to all of Codex. {projects} trusted {projects:project|projects} that {projects:redefines|redefine} this server {projects:is|are} turned off too unless {projects:it sets|they set} enabled."
     },
     noSkillOff: "Turning it off in your user settings turns nothing off.",
-    standIns: "A plugin also includes this same server, so once this is blocked, the plugin's one connects instead ({names}). To stop that too, add {count:that name|those names} to the same list.",
+    standIns: "A plugin also includes this same server, so with only this one blocked, it still connects through the plugin ({names}). To stop that too, add {count:that name|those names} to the same list.",
     undo: "After applying, you can undo this with aq tune undo.",
     blocked: {
       "on-elsewhere": "Another setting turns this on, so it stays on even when your user settings turn it off, and it is not changed automatically.",
@@ -23951,7 +23954,7 @@ var TUNE_COPY = {
       A4: "Codex \uC804\uCCB4\uC5D0 \uB4E3\uC2B5\uB2C8\uB2E4. \uC774 \uC11C\uBC84\uB97C \uB2E4\uC2DC \uC801\uC740 \uC2E0\uB8B0\uD55C \uD504\uB85C\uC81D\uD2B8 {projects}\uACF3\uB3C4 \uADF8 \uD504\uB85C\uC81D\uD2B8\uAC00 enabled\uB97C \uC801\uC9C0 \uC54A\uC558\uC73C\uBA74 \uD568\uAED8 \uAEBC\uC9D1\uB2C8\uB2E4."
     },
     noSkillOff: "\uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0\uC11C \uAEBC\uB3C4 \uAEBC\uC9C0\uB294 \uACF3\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.",
-    standIns: "\uD50C\uB7EC\uADF8\uC778\uC5D0\uB3C4 \uAC19\uC740 \uC11C\uBC84\uAC00 \uB4E4\uC5B4 \uC788\uC5B4, \uB9C9\uC73C\uBA74 \uD50C\uB7EC\uADF8\uC778\uC758 \uC11C\uBC84({names})\uAC00 \uB300\uC2E0 \uC774\uC5B4\uC9D1\uB2C8\uB2E4. \uADF8\uAC83\uAE4C\uC9C0 \uB9C9\uC73C\uB824\uBA74 \uADF8 \uC774\uB984\uB3C4 \uAC19\uC740 \uBAA9\uB85D\uC5D0 \uB354\uD558\uC138\uC694.",
+    standIns: "\uD50C\uB7EC\uADF8\uC778\uC5D0\uB3C4 \uAC19\uC740 \uC11C\uBC84\uAC00 \uB4E4\uC5B4 \uC788\uC5B4, \uC774\uAC83\uB9CC \uB9C9\uC73C\uBA74 \uD50C\uB7EC\uADF8\uC778\uC758 \uC11C\uBC84({names})\uB85C \uACC4\uC18D \uC774\uC5B4\uC9D1\uB2C8\uB2E4. \uADF8\uAC83\uAE4C\uC9C0 \uB9C9\uC73C\uB824\uBA74 \uADF8 \uC774\uB984\uB3C4 \uAC19\uC740 \uBAA9\uB85D\uC5D0 \uB354\uD558\uC138\uC694.",
     undo: "\uC801\uC6A9\uD55C \uB4A4 aq tune undo\uB85C \uB418\uB3CC\uB9B4 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
     blocked: {
       "on-elsewhere": "\uB2E4\uB978 \uC124\uC815\uC774 \uCF1C\uACE0 \uC788\uC5B4\uC11C \uC0AC\uC6A9\uC790 \uC124\uC815\uC5D0\uC11C \uAEBC\uB3C4 \uADF8\uB300\uB85C \uCF1C\uC838 \uC788\uC73C\uBBC0\uB85C \uC790\uB3D9\uC73C\uB85C \uACE0\uCE58\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",

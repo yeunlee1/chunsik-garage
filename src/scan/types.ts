@@ -97,7 +97,7 @@ export interface McpFact {
   enabledPlaces: EnabledPlaces;
   /** 연결하거나, 열지 못한 파일에 따라 연결할 수 있는 곳(지난 연결 실패를 셀 때 본다). enabledPlaces와 다를 때만 있다(짝 17·19차) */
   connectPlaces?: EnabledPlaces;
-  /** 이 이름을 막으면 대신 이어지는 플러그인 서버의 이름(registeredName). 플러그인도 같은 서버를 넣어 둔 사용자 범위의 서버에만 있다(짝 19차) */
+  /** 이 이름을 막으면 대신 이어지는 플러그인 서버의 이름(registeredName). 여럿이면 앞의 것까지 막았을 때 이어질 것도 든다. 플러그인도 같은 서버를 넣어 둔 사용자 범위의 서버에만 있다(짝 19차) */
   standIns?: string[];
   /** 관리 정책이 막거나 허용 목록으로 정한다(바꿀 수 없음) */
   managedFixed: boolean;

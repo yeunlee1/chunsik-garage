@@ -50,7 +50,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       A4: "It applies to all of Codex. {projects} trusted {projects:project|projects} that {projects:redefines|redefine} this server {projects:is|are} turned off too unless {projects:it sets|they set} enabled.",
     },
     noSkillOff: "Turning it off in your user settings turns nothing off.",
-    standIns: "A plugin also includes this same server, so once this is blocked, the plugin's one connects instead ({names}). To stop that too, add {count:that name|those names} to the same list.",
+    standIns: "A plugin also includes this same server, so with only this one blocked, it still connects through the plugin ({names}). To stop that too, add {count:that name|those names} to the same list.",
     undo: "After applying, you can undo this with aq tune undo.",
     blocked: {
       "on-elsewhere": "Another setting turns this on, so it stays on even when your user settings turn it off, and it is not changed automatically.",
@@ -105,7 +105,7 @@ export const TUNE_COPY: Texts<TuneCopy> = {
       A4: "Codex 전체에 듣습니다. 이 서버를 다시 적은 신뢰한 프로젝트 {projects}곳도 그 프로젝트가 enabled를 적지 않았으면 함께 꺼집니다.",
     },
     noSkillOff: "사용자 설정에서 꺼도 꺼지는 곳이 없습니다.",
-    standIns: "플러그인에도 같은 서버가 들어 있어, 막으면 플러그인의 서버({names})가 대신 이어집니다. 그것까지 막으려면 그 이름도 같은 목록에 더하세요.",
+    standIns: "플러그인에도 같은 서버가 들어 있어, 이것만 막으면 플러그인의 서버({names})로 계속 이어집니다. 그것까지 막으려면 그 이름도 같은 목록에 더하세요.",
     undo: "적용한 뒤 aq tune undo로 되돌릴 수 있습니다.",
     blocked: {
       "on-elsewhere": "다른 설정이 켜고 있어서 사용자 설정에서 꺼도 그대로 켜져 있으므로 자동으로 고치지 않습니다.",

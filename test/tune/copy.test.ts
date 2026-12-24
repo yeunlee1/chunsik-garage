@@ -44,8 +44,8 @@ describe("항목의 문장", () => {
     expect([a3.title, a3.change, a3.impact]).toEqual(["안 쓰는 MCP 서버 막기: db", `${FILE}의 deniedMcpServers 목록에 { "serverName": "db" } 항목을 더합니다.`, "같은 이름의 로컬 범위 서버 1개, 프로젝트 범위 서버 0개, claude.ai 연결 2개도 함께 막힙니다. 이 PC에서 이 이름으로 정의된 서버 모두에 듣습니다."]);
     // 막아도 플러그인의 같은 서버가 이어지면 그것을 말한다(짝 19차)
     const again = item({ unit: "A3", target: "db", key: { kind: "json-list-add", parent: "deniedMcpServers", entry: { serverName: "db" } }, next: { serverName: "db" }, impact: { unit: "A3", sameName: { local: 1, project: 0, claudeAi: 2 }, standIns: ["plugin:p:db"] } });
-    expect(tuneItemText(again, "ko").impact).toBe(`${a3.impact} 플러그인에도 같은 서버가 들어 있어, 막으면 플러그인의 서버(plugin:p:db)가 대신 이어집니다. 그것까지 막으려면 그 이름도 같은 목록에 더하세요.`);
-    expect(tuneItemText(again, "en").impact).toMatch(/ A plugin also includes this same server, so once this is blocked, the plugin's one connects instead \(plugin:p:db\)\. To stop that too, add that name to the same list\.$/);
+    expect(tuneItemText(again, "ko").impact).toBe(`${a3.impact} 플러그인에도 같은 서버가 들어 있어, 이것만 막으면 플러그인의 서버(plugin:p:db)로 계속 이어집니다. 그것까지 막으려면 그 이름도 같은 목록에 더하세요.`);
+    expect(tuneItemText(again, "en").impact).toMatch(/ A plugin also includes this same server, so with only this one blocked, it still connects through the plugin \(plugin:p:db\)\. To stop that too, add that name to the same list\.$/);
     const codexFile = "/home/u/.codex/config.toml";
     const a4 = tuneItemText(item({ unit: "A4", tool: "codex", target: "db", file: codexFile, key: { kind: "toml-table-key", table: "db", key: "enabled" }, next: false, impact: { unit: "A4", projects: 1 } }), "en");
     expect([a4.title, a4.change, a4.impact]).toEqual(["Turn off an unused Codex MCP server: db", `In ${codexFile}, set enabled = false where mcp_servers.db is already written (now not set).`, "It applies to all of Codex. 1 trusted project that redefines this server is turned off too unless it sets enabled."]);

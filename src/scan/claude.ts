@@ -648,14 +648,20 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       plugins: lockedPlugins.filter(({ on }) => on(context)).map(({ plugin }) => plugin),
     };
     const directLoaded = directServersIn(context, direct, unseen);
-    return [context, { unseen, direct: directLoaded, plugins: pluginServersIn(context, directLoaded, pluginServers, unseen) }] as const;
+    return [context, { direct: directLoaded, linked: [...directLoaded.may].filter((server) => linksIn(context, server)), plugins: pluginServersIn(context, directLoaded, pluginServers, unseen) }] as const;
   }));
-  /** 이 서버를 이름으로 막으면 대신 이어지는 플러그인 서버의 이름. 직접 적은 것이 막히면 같은 곳을 가리키는 플러그인의 것이 이어진다(Claude Code 2.1.356에서 확인, 짝 19차) */
-  const standInsOf = ({ name, scope, definition }: DirectServer): string[] => {
-    const endpoint = mcpEndpoint(definition);
-    if (scope !== "user" || endpoint === null || !pluginServers.some((server) => mcpEndpoint(server.definition)?.key === endpoint.key)) return [];
-    const others = direct.filter((server) => server.name !== name);
-    const names = [...loadedIn].flatMap(([context, { unseen, plugins }]) => [...pluginServersIn(context, directServersIn(context, others, unseen), pluginServers, unseen).may].filter((server) => !plugins.may.has(server)).map((server) => server.name));
+  const endpoints = new Map<ServerAt | undefined, string | undefined>([...direct, ...pluginServers].map((server) => [server, mcpEndpoint(server.definition)?.key]));
+  /**
+   * 사용자 범위의 서버를 이름으로 막으면 대신 이어지는 플러그인 서버의 이름. 직접 적은 것이 막히면 같은 곳을 가리키는 플러그인의 것이 이어진다(Claude Code 2.1.356에서 확인, 짝 19차).
+   * 같은 곳을 가리키는 것이 여럿이면 앞의 것까지 막았을 때 이어질 것도 함께 낸다. 이름을 막으면 이름이 같은 로컬·프로젝트 서버도 함께 막힌다
+   */
+  const standInsOf = ({ name, scope }: DirectServer): string[] => {
+    if (scope !== "user") return [];
+    const names = [...loadedIn].flatMap(([context, { linked }]) => {
+      const same = endpoints.get(linked.find((server) => server.name === name));
+      if (same === undefined || linked.some((server) => server.name !== name && endpoints.get(server) === same)) return [];
+      return pluginServers.filter((server) => endpoints.get(server) === same && server.contexts.includes(context) && linksIn(context, server)).map((server) => server.name);
+    });
     return [...new Set(names)].sort();
   };
   const mcpServers: Omit<McpFact, "installKey">[] = [

@@ -298,7 +298,7 @@ export function impactOf(candidate: Pick<Candidate, "unit" | "target">, context:
         else if (server.scope === "project") sameName.project++;
         else if (server.scope === "claude-ai") sameName.claudeAi++;
       }
-      const standIns = [...new Set(context.servers.flatMap(({ server }) => (server.name === target && server.enabled ? (server.standIns ?? []) : [])))].sort();
+      const standIns = [...new Set(context.servers.flatMap(({ server }) => (server.name === target ? (server.standIns ?? []) : [])))].sort();
       return { unit: "A3", sameName, ...(standIns.length > 0 ? { standIns } : {}) };
     }
     case "A4":

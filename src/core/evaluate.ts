@@ -12,7 +12,7 @@ import { judgeSkills, type SkillBundle } from "./installs/skills.ts";
 import { recordMap } from "./installs/verdict.ts";
 import { fitToolRules, mergedFitRules, type MissingInstructions, type WorstOverlap } from "./metrics/fit.ts";
 import { intensityRules } from "./metrics/intensity.ts";
-import { highestMainVersion, mergedSetupRules, setupToolRules, type CountedProblem, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
+import { failedConnections, highestMainVersion, mergedSetupRules, setupToolRules, type CountedProblem, type FailedConnections, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
 import { usageRules } from "./metrics/usage.ts";
 import { projectLookup, projectUsage, type NormalizedCwds, type ProjectUsage } from "./projects.ts";
 import { blank, unmeasured } from "./measure.ts";
@@ -67,6 +67,8 @@ export interface ToolEvaluation {
   /** 판정한 스킬 묶음과 서버. 점수에 넣지 않는 도구의 설치는 판정하지 않아 비어 있다 */
   skills: SkillBundle[];
   servers: JudgedServer[];
+  /** 지금 켜 둔 서버 가운데 점수 구간의 주 세션에서 연결에 실패한 것(S5가 센 것) */
+  failedServers: FailedConnections["servers"];
 }
 
 export interface Evaluation {
@@ -105,7 +107,7 @@ function webToolRules(tool: ToolUsage): ToolMeasured["rules"] {
   const install = unmeasured("unsupported", blank(BLANK_INSTALL_EVIDENCE));
   return {
     ...usageRules(tool.totals, tool.coverage, tool.tool),
-    S5: unmeasured("unsupported", { enabledServers: null, failedSessions: null, mainSessions: null }),
+    S5: unmeasured("unsupported", { enabledServers: null, failedSessions: null, leftOutSessions: null, mainSessions: null }),
     F5: unmeasured("unsupported", { differingCopies: null, identicalCopies: null, skillKinds: null }),
     E5: install,
     E6: install,
@@ -139,13 +141,14 @@ export function evaluate(input: EvaluationInput): Evaluation {
     const skills = judgeSkills(setup, { ...base, used: usedSkillNames(summaries, windows), listings: sessionListings(summaries, "skill", input.normalizedCwds, lookup), complete: tool.input.complete.skills });
     const servers = judgeServers(setup, { ...base, used: calledMcpNames(summaries, windows), listings: sessionListings(summaries, "mcp", input.normalizedCwds, lookup), complete: tool.input.complete.mcp });
     const candidates = candidatesOf(setup, skills, servers, day, input.self);
+    const failures = failedConnections(setup, lookup);
     const measured: ToolMeasured = {
       tool: setup.tool,
       responses: setup.totals.responses,
-      rules: { ...usageRules(setup.totals, setup.coverage, setup.tool), ...setupToolRules(setup), ...fitToolRules(setup), E5: skills.measurement, E6: servers.measurement },
+      rules: { ...usageRules(setup.totals, setup.coverage, setup.tool), ...setupToolRules(setup, failures), ...fitToolRules(setup), E5: skills.measurement, E6: servers.measurement },
       candidates,
     };
-    return { tool: setup.tool, skills: skills.bundles, servers: servers.servers, candidates, measured };
+    return { tool: setup.tool, skills: skills.bundles, servers: servers.servers, failedServers: failures.servers, candidates, measured };
   });
 
   const web = scored.filter((tool) => tool.input.setup === null).map(({ input: tool, totals }): ToolMeasured => ({ tool: tool.tool, responses: totals.responses, rules: webToolRules({ tool: tool.tool, totals, coverage: tool.coverage }), candidates: [] }));
@@ -158,7 +161,7 @@ export function evaluate(input: EvaluationInput): Evaluation {
   const useSources = withSetup.map((tool, index) => ({ setup: setups[index]!, summaries: tool.input.summaries }));
   // 기록이나 주인을 잇는 설정을 다 읽지 못했으면 쓴 날은 찾은 만큼이다. 만점 아래의 S6과 단계 조건은 모름으로 둔다(짝 5차)
   const useComplete = withSetup.every((tool, index) => useObservationComplete(setups[index]!, tool.input));
-  // 켜고 끄는 파일을 지금 열지 못한 곳의 날은 꺼 둔 것의 날일 수 있어 찾은 날로 세지 않는다(짝 16차). S6의 만점은 그 파일을 다 읽고 푼 곳의 날만으로 확인한다(짝 13차)
+  // 켜고 끄는 파일을 지금 열지 못한 곳의 날은 꺼 둔 것의 날일 수 있어, 그 파일이 정하는 종류를 찾은 날로 세지 않는다(짝 16·17차). S6의 만점은 그 파일을 다 읽고 푼 곳의 날만으로 확인한다(짝 13차)
   const useWithout = (lost: typeof unread) => customUse(useSources, windows, input.self, lookup, useComplete ? null : lost);
   const use = useWithout(locked);
   const S6 = s6(setups.length, use, useComplete, useWithout(unread));
@@ -191,7 +194,7 @@ export function evaluate(input: EvaluationInput): Evaluation {
     windows: { today: windows.today, score: span(windows.scoreDates), collect: span(windows.collectDates) },
     tools: all.map((tool): ToolEvaluation => {
       const own = judgedByTool.get(tool.input.tool);
-      return { tool: tool.input.tool, scored: tool.totals.responses > 0, inCalendar: tool.totals.collectResponses > 0, totals: tool.totals, skills: own?.skills ?? [], servers: own?.servers ?? [] };
+      return { tool: tool.input.tool, scored: tool.totals.responses > 0, inCalendar: tool.totals.collectResponses > 0, totals: tool.totals, skills: own?.skills ?? [], servers: own?.servers ?? [], failedServers: own?.failedServers ?? [] };
     }),
     score: overall(board.axes, humanRequests, activeDays, scored.length > 0 && withSetup.length === 0, stage),
     axes: board.axes,

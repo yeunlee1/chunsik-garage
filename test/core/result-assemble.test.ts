@@ -79,15 +79,16 @@ describe("그대로 두기로 한 규칙(0.3.0, 다른 PC 피드백 5번)", () =
 });
 
 describe("연결에 실패한 MCP 서버(0.3.0, 다른 PC 피드백 2번)", () => {
-  it("점수 구간에 응답이 있는 주 세션마다 실패한 서버를 세어, 세션 수가 많은 차례로 싣는다. 점수 구간 밖의 실패와 하위 세션은 세지 않는다", () => {
+  it("점수 구간에 응답이 있는 주 세션마다 실패한 서버를 세어, 세션 수가 많은 차례로 싣는다. 점수 구간 밖의 실패와 하위 세션, 지금 켜 두지 않은 서버는 세지 않는다", () => {
     const sessions: SummaryInput[] = [
       ...enough,
       { days: { "2026-11-12": { responses: 1, mcpConnectionFailure: true, mcpFailedServers: { gone: 3, auth: 1 } } } },
-      { days: { "2026-11-13": { responses: 2, mcpConnectionFailure: true, mcpFailedServers: { gone: 1 } } } },
+      { days: { "2026-11-13": { responses: 2, mcpConnectionFailure: true, mcpFailedServers: { gone: 1, removed: 1 } } } },
       { days: { "2026-09-01": { responses: 2, mcpConnectionFailure: true, mcpFailedServers: { old: 9 } } } },
       { kind: "sub", days: { "2026-11-13": { responses: 2, mcpConnectionFailure: true, mcpFailedServers: { sub: 1 } } } },
     ];
-    const result = checkupResult(resultInput({ sessions }));
+    const mcpServers = ["auth", "gone", "old", "sub"].map((name) => mcpServer(name));
+    const result = checkupResult(resultInput({ sessions, setup: { mcpServers } }));
     expect(result.details.failedMcpServers).toEqual([
       { tool: "claude-code", name: "gone", sessions: 2 },
       { tool: "claude-code", name: "auth", sessions: 1 },

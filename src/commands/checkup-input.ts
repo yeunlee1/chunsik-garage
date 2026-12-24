@@ -143,11 +143,11 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
   const agents = [claude, codex, gemini];
   const folders = [...new Set(agents.flatMap((agent) => agent.folders))].sort();
   const unplaced = agents.flatMap(({ tool, unplaced: paths }): ToolPath[] => [...paths].sort().map((path) => ({ tool, path })));
-  // 정의가 PC에 없는 claude.ai 연결은 Claude Code 기록에 남은 이름으로만 알 수 있다
+  // 정의가 PC에 없는 claude.ai 연결은 Claude Code 기록에 남은 이름으로만 알 수 있다. 한 번도 이어지지 않고 실패만 한 것도 켜 둔 연결이다(짝 17차)
   const claudeAiNames = new Set<string>();
   for (const summary of claude.summaries) {
     for (const day of Object.values(summary.days)) {
-      for (const name of [...day.loadedMcpServers, ...Object.keys(day.mcpAttributions)]) if (name.startsWith(CLAUDE_AI_PREFIX)) claudeAiNames.add(name);
+      for (const name of [...day.loadedMcpServers, ...Object.keys(day.mcpAttributions), ...Object.keys(day.mcpFailedServers)]) if (name.startsWith(CLAUDE_AI_PREFIX)) claudeAiNames.add(name);
     }
   }
 

@@ -18,7 +18,7 @@ const EVIDENCE_KEYS: Record<RuleId, string[]> = {
   S3: ["danglingLinks", "noFrontmatter", "problems", "unparsable"],
   S4: ["failures", "runs", "unclassifiedBlocks"],
   S6: ["ambiguousHookRuns", "hookDays", "mcpDays", "setupDays", "skillDays", "steadyKinds", "unknownHookRuns"],
-  S5: ["enabledServers", "failedSessions", "mainSessions"],
+  S5: ["enabledServers", "failedSessions", "leftOutSessions", "mainSessions"],
   E1: ["cacheRead", "cacheWrite", "input"],
   E2: ["errors", "results"],
   E3: ["autoCompactions", "mainSessions"],

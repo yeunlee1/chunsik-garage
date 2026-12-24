@@ -495,6 +495,41 @@ describe("scanClaudeSetup", () => {
     expect(await enabled({ deniedMcpServers: ["ctx", "blocked", "loc", "pj", "plugin:pa:db", "claude.ai Gmail"].map((serverName) => ({ serverName })) })).toMatchObject({ ctx: false, blocked: false, loc: false, pj: false, db: false, "claude.ai Gmail": false });
   });
 
+  it("권한 규칙이 도구를 막아 쓸 수 있는 곳과 연결하는 곳이 다른 서버만 연결하는 곳을 따로 적는다(S5가 본다, 짝 17차)", async () => {
+    const here = normalizePath(join(root, "work", "proj"));
+    const connects = async (user: object, project: object) => {
+      await put(join(input.homedir, ".claude", "settings.json"), json({ enabledPlugins: { "pa@m": true }, ...user }));
+      await put(join(root, "work", "proj", ".claude", "settings.json"), json(project));
+      return Object.fromEntries((await scanClaudeSetup(input)).mcpServers.flatMap(({ name, connectPlaces }) => (connectPlaces === undefined ? [] : [[name, connectPlaces]])));
+    };
+    const deny = (...rules: string[]) => ({ permissions: { deny: rules } });
+    expect(await connects({}, {})).toEqual({});
+    // blocked는 관리 정책이 막아 연결도 하지 않는다. ctx는 .claude.json이 이 프로젝트에서만 껐다
+    expect(await connects({ ...deny("mcp__ctx", "mcp__loc", "mcp__pj__read"), deniedMcpServers: [{ serverName: "blocked" }] }, {})).toEqual({ ctx: { outside: true, except: [here] }, loc: onlyAt(here) });
+    expect(await connects({}, deny("mcp__plugin_pa_db", "mcp__claude_ai_Gmail"))).toEqual({ db: EVERYWHERE, "claude.ai Gmail": EVERYWHERE });
+  });
+
+  it("claude.ai 연결도 /mcp에서 한 프로젝트만 끌 수 있고, disableClaudeAiConnectors가 참인 층이 하나라도 있으면 거기서는 모두 꺼진다(짝 17차)", async () => {
+    const proj = join(root, "work", "proj");
+    const gmail = async (settings: { user?: object; project?: object; managed?: object }, projectEntry: object = {}) => {
+      await put(join(input.homedir, ".claude", "settings.json"), json(settings.user ?? {}));
+      await put(join(proj, ".claude", "settings.json"), json(settings.project ?? {}));
+      await put(join(root, "managed", "managed-settings.json"), json(settings.managed ?? {}));
+      await put(join(input.homedir, ".claude.json"), json({ claudeAiMcpEverConnected: ["claude.ai Gmail"], projects: { [proj.replace(/\\/g, "/")]: projectEntry } }));
+      const { enabled, enabledPlaces, managedFixed } = find((await scanClaudeSetup(input)).mcpServers, "claude.ai Gmail");
+      return { enabled, enabledPlaces, managedFixed };
+    };
+    const off = { disableClaudeAiConnectors: true };
+    const butHere = { outside: true, except: [normalizePath(proj)] };
+    const nowhere = { outside: false, except: [] };
+    expect(await gmail({})).toEqual({ enabled: true, enabledPlaces: EVERYWHERE, managedFixed: false });
+    expect(await gmail({}, { disabledMcpServers: ["claude.ai Gmail"] })).toEqual({ enabled: true, enabledPlaces: butHere, managedFixed: false });
+    expect(await gmail({ project: off })).toEqual({ enabled: true, enabledPlaces: butHere, managedFixed: false });
+    // 뒤 층의 거짓이 앞 층의 참을 되돌리지 못한다
+    expect(await gmail({ user: off, project: { disableClaudeAiConnectors: false } })).toEqual({ enabled: false, enabledPlaces: nowhere, managedFixed: false });
+    expect(await gmail({ managed: off })).toEqual({ enabled: false, enabledPlaces: nowhere, managedFixed: true });
+  });
+
   describe("설정이 서버를 가리키는 법(짝 17차)", () => {
     const [everywhere, nowhere] = [{ outside: true, except: [] }, { outside: false, except: [] }];
     /** 사용자 범위의 서버를 servers로 바꾸고 설정을 둔 뒤 훑어, 서버마다 켜짐과 쓸 수 있는 곳을 낸다 */

@@ -5,12 +5,12 @@ import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
 import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
 import { makeWindows } from "../../src/adapters/common/dates.ts";
 import type { ToolCoverage } from "../../src/adapters/types.ts";
-import { highestMainVersion, mergedSetupRules, setupToolRules, type ToolSetup } from "../../src/core/metrics/setup.ts";
+import { failedConnections, highestMainVersion, mergedSetupRules, setupToolRules, type ToolSetup } from "../../src/core/metrics/setup.ts";
 import type { ProjectUsage } from "../../src/core/projects.ts";
 import { toolTotals } from "../../src/core/totals.ts";
 import type { HookSource, ShellGuard } from "../../src/scan/hooks.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, GeminiSetupFacts, SetupProblem } from "../../src/scan/types.ts";
-import { codexFacts, codexProject, codexSafety, facts, geminiFacts, geminiProject, instructionFile, instructions, instructionText, mcpServer, plugin, project, SHORT_GUIDE } from "../helpers/facts.ts";
+import { codexFacts, codexProject, codexSafety, EVERYWHERE, facts, geminiFacts, geminiProject, instructionFile, instructions, instructionText, mcpServer, plugin, project, SHORT_GUIDE } from "../helpers/facts.ts";
 import { summary, type SummaryInput } from "../helpers/summaries.ts";
 
 const windows = makeWindows(Date.UTC(2026, 10, 13, 3, 0), "Asia/Seoul");
@@ -341,14 +341,17 @@ describe("S3 설정이 깨지지 않았다", () => {
 describe("S5 MCP 연결이 안정적이다", () => {
   const session = (mcpConnectionFailure: boolean, input: SummaryInput = {}): SummaryInput => ({ days: { [D]: { responses: 1, mcpConnectionFailure } }, ...input });
   const SESSIONS = [session(true), session(false), session(false), session(false), session(true, { kind: "sub" })];
-  const s5 = (setup: Partial<ClaudeSetupFacts>, options: ToolOptions = {}) => setupToolRules(tool(setup, { sessions: SESSIONS, ...options })).S5;
+  /** 세션의 작업 폴더를 그 셋팅의 프로젝트에 이어, 지금 켜 둔 서버의 실패를 센다 */
+  const failures = (subject: ToolSetup) => failedConnections(subject, (cwd) => (subject.tool === "claude-code" ? (subject.setup.projects.find((item) => item.normRoot === cwd) ?? null) : null));
+  const ruleOf = (subject: ToolSetup) => setupToolRules(subject, failures(subject)).S5;
+  const s5 = (setup: Partial<ClaudeSetupFacts>, options: ToolOptions = {}) => ruleOf(tool(setup, { sessions: SESSIONS, ...options }));
   const SERVER = { mcpServers: [mcpServer("db")] };
 
   it("점수 구간에 응답이 있는 주 세션 가운데 연결 실패가 있었던 세션의 몫이다", () => {
-    expect(s5(SERVER)).toEqual({ status: "scored", value: 0.25, evidence: { enabledServers: 1, failedSessions: 1, mainSessions: 4 } });
+    expect(s5(SERVER)).toEqual({ status: "scored", value: 0.25, evidence: { enabledServers: 1, failedSessions: 1, leftOutSessions: 0, mainSessions: 4 } });
   });
   it("켜져 있는 서버가 하나도 없으면 지난 연결 실패가 있어도 not_applicable이다", () => {
-    expect(s5({})).toEqual({ status: "unmeasured", reason: "not_applicable", evidence: { enabledServers: 0, failedSessions: 1, mainSessions: 4 } });
+    expect(s5({})).toEqual({ status: "unmeasured", reason: "not_applicable", evidence: { enabledServers: 0, failedSessions: 1, leftOutSessions: 0, mainSessions: 4 } });
     expect(s5({ mcpServers: [mcpServer("db", { enabled: false })] })).toMatchObject({ status: "unmeasured", reason: "not_applicable" });
   });
   it("정체가 같은 서버 사실 둘은 켜진 서버 하나로 센다", () => {
@@ -377,7 +380,7 @@ describe("S5 MCP 연결이 안정적이다", () => {
     ["프로젝트 스킬 폴더의 목록을 읽지 못한다", { unreadableSkillPlaces: { user: false, projects: ["/work/a"], plugins: [] } }],
   ] as [string, Partial<ClaudeSetupFacts>][])("서버를 찾는 곳을 읽지 못했다: %s", (_name, setup) => {
     // 보이는 켜진 서버가 없으면 없다고 할 수 없다. 보이는 켜진 서버가 하나라도 있으면 잰다
-    expect(s5(setup)).toEqual({ status: "unmeasured", reason: "unreadable", evidence: { enabledServers: null, failedSessions: 1, mainSessions: 4 } });
+    expect(s5(setup)).toEqual({ status: "unmeasured", reason: "unreadable", evidence: { enabledServers: null, failedSessions: 1, leftOutSessions: 0, mainSessions: 4 } });
     expect(s5({ ...setup, ...SERVER })).toMatchObject({ status: "scored", value: 0.25 });
   });
   it("없는 파일과 꺼 둔 플러그인은 읽지 못한 곳이 아니다", () => {
@@ -399,24 +402,79 @@ describe("S5 MCP 연결이 안정적이다", () => {
     ["프로젝트 설정", { projects: [project("/work/a", { hasSettings: true, settingsStatus: "unreadable" })] }],
     ["로컬 설정", { projects: [project("/work/a", { hasLocalSettings: true, localSettingsStatus: "unparsable" })] }],
   ] as [string, Partial<ClaudeSetupFacts>][])("켜짐을 정하는 설정 파일을 읽지 못했으면 켜진 서버가 보여도 unreadable이다: %s", (_name, setup) => {
-    expect(s5({ ...setup, ...SERVER })).toEqual({ status: "unmeasured", reason: "unreadable", evidence: { enabledServers: null, failedSessions: 1, mainSessions: 4 } });
+    expect(s5({ ...setup, ...SERVER })).toEqual({ status: "unmeasured", reason: "unreadable", evidence: { enabledServers: null, failedSessions: 1, leftOutSessions: 0, mainSessions: 4 } });
   });
   it("켜져 있는 서버는 있는데 점수 구간에 응답이 있는 주 세션이 없으면 no_data다", () => {
-    expect(s5(SERVER, { sessions: [session(true, { kind: "sub" })] })).toEqual({ status: "unmeasured", reason: "no_data", evidence: { enabledServers: 1, failedSessions: 0, mainSessions: 0 } });
+    expect(s5(SERVER, { sessions: [session(true, { kind: "sub" })] })).toEqual({ status: "unmeasured", reason: "no_data", evidence: { enabledServers: 1, failedSessions: 0, leftOutSessions: 0, mainSessions: 0 } });
   });
   it("Codex는 연결 실패를 기록하지 않아 unsupported다(관측 범위)", () => {
-    expect(setupToolRules(codexTool({ mcpServers: [mcpServer("db")] }, { sessions: [session(true)] })).S5).toMatchObject({ status: "unmeasured", reason: "unsupported" });
+    expect(ruleOf(codexTool({ mcpServers: [mcpServer("db")] }, { sessions: [session(true)] }))).toMatchObject({ status: "unmeasured", reason: "unsupported" });
   });
   it("관측 범위가 있다면 Codex의 켜짐과 서버를 정하는 곳은 사용자 config.toml과 신뢰한 프로젝트의 .codex/config.toml이다", () => {
     const measured: ToolCoverage = { ...CODEX_COVERAGE, mcpFailuresAndHooks: "measured" };
     const db = [mcpServer("db")];
-    expect(setupToolRules(codexTool({ config: "unparsable", mcpServers: db }, { coverage: measured, sessions: [session(true)] })).S5).toMatchObject({ status: "unmeasured", reason: "unreadable" });
-    expect(setupToolRules(codexTool({ projects: [codexProject("/work/a", { configStatus: "unreadable", safety: null })] }, { coverage: measured, sessions: [session(true)] })).S5).toMatchObject({ status: "unmeasured", reason: "unreadable" });
-    expect(setupToolRules(codexTool({ mcpServers: db }, { coverage: measured, sessions: [session(true)] })).S5).toMatchObject({ status: "scored", value: 1 });
-    expect(setupToolRules(codexTool({}, { coverage: measured, sessions: [session(true)] })).S5).toMatchObject({ status: "unmeasured", reason: "not_applicable" });
+    expect(ruleOf(codexTool({ config: "unparsable", mcpServers: db }, { coverage: measured, sessions: [session(true)] }))).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    expect(ruleOf(codexTool({ projects: [codexProject("/work/a", { configStatus: "unreadable", safety: null })] }, { coverage: measured, sessions: [session(true)] }))).toMatchObject({ status: "unmeasured", reason: "unreadable" });
+    expect(ruleOf(codexTool({ mcpServers: db }, { coverage: measured, sessions: [session(true)] }))).toMatchObject({ status: "scored", value: 1 });
+    expect(ruleOf(codexTool({}, { coverage: measured, sessions: [session(true)] }))).toMatchObject({ status: "unmeasured", reason: "not_applicable" });
   });
   it("연결 실패를 못 보는 도구는 unsupported이고, 그것이 다른 까닭보다 앞선다", () => {
     const blind: ToolCoverage = { ...CLAUDE_COVERAGE, mcpFailuresAndHooks: "unsupported" };
-    expect(s5({ settings: mode(null, null, "unparsable") }, { coverage: blind })).toEqual({ status: "unmeasured", reason: "unsupported", evidence: { enabledServers: null, failedSessions: null, mainSessions: null } });
+    expect(s5({ settings: mode(null, null, "unparsable") }, { coverage: blind })).toEqual({ status: "unmeasured", reason: "unsupported", evidence: { enabledServers: null, failedSessions: null, leftOutSessions: null, mainSessions: null } });
+  });
+
+  describe("지난 연결 실패는 지금 켜 둔 서버의 것만 센다(짝 17차)", () => {
+    const [A, B, NOWHERE] = ["/work/a", "/work/b", { outside: false, except: [] }];
+    const failed = (cwd: string | null, ...names: string[]): SummaryInput => session(true, { cwd, days: { [D]: { responses: 1, mcpConnectionFailure: true, mcpFailedServers: Object.fromEntries(names.map((name) => [name, 1])) } } });
+    /** 센 세션의 수, 뺀 세션의 수, 센 서버와 그 세션의 수 */
+    const counted = (setup: Partial<ClaudeSetupFacts>, sessions: SummaryInput[]) => {
+      const found = failures(tool({ projects: [project(A), project(B)], ...setup }, { sessions }));
+      return [found.sessions, found.leftOut, found.servers.map((server) => `${server.name} ${server.sessions}`)];
+    };
+
+    it("지웠거나 꺼 둔 서버만 실패한 세션은 빼고 그 수를 근거에 남긴다. 어느 서버인지 남지 않은 실패는 센다", () => {
+      const db = mcpServer("db");
+      const sessions = [failed(A, "db"), failed(A, "old"), failed(A, "db", "old"), failed(A)];
+      expect(counted({ mcpServers: [db, mcpServer("old")] }, sessions)).toEqual([4, 0, ["db 2", "old 2"]]);
+      expect(counted({ mcpServers: [db] }, sessions)).toEqual([3, 1, ["db 2"]]);
+      expect(counted({ mcpServers: [db, mcpServer("old", { enabled: false })] }, sessions)).toEqual([3, 1, ["db 2"]]);
+      expect(s5({ mcpServers: [db] }, { sessions: [failed(A, "old"), failed(A, "old"), failed(A, "db"), session(false)] })).toEqual({ status: "scored", value: 0.25, evidence: { enabledServers: 1, failedSessions: 1, leftOutSessions: 2, mainSessions: 4 } });
+    });
+
+    it("그 세션의 프로젝트에서 켜져 있는지로 본다. 권한 규칙이 도구를 막은 곳도 연결은 하므로 센다", () => {
+      const sessions = [failed(A, "db"), failed(B, "db"), failed(null, "db")];
+      // /mcp에서 끄면 그 프로젝트에서만 꺼진다
+      expect(counted({ mcpServers: [mcpServer("db", { enabledPlaces: { outside: true, except: [A] } })] }, sessions)).toEqual([2, 1, ["db 2"]]);
+      expect(counted({ mcpServers: [mcpServer("db", { scope: "local", projectRoot: A })] }, sessions)).toEqual([1, 2, ["db 1"]]);
+      expect(counted({ mcpServers: [mcpServer("db", { enabledPlaces: NOWHERE, connectPlaces: EVERYWHERE })] }, sessions)).toEqual([3, 0, ["db 3"]]);
+      expect(counted({ mcpServers: [mcpServer("db", { enabledPlaces: NOWHERE, connectPlaces: { outside: true, except: [A] } })] }, sessions)).toEqual([2, 1, ["db 2"]]);
+      // 같은 이름의 서버를 두 곳에 두었으면 하나라도 켜진 곳에서 센다
+      expect(counted({ mcpServers: [mcpServer("db", { enabled: false }), mcpServer("db", { scope: "project", projectRoot: B })] }, sessions)).toEqual([1, 2, ["db 1"]]);
+    });
+
+    it("설정에 등록된 이름으로 견준다. 도구 이름에 적히는 꼴이나 플러그인 안의 이름과는 맞추지 않는다", () => {
+      const inPlugin = mcpServer("db", { scope: "plugin", pluginId: "pa@m", recordNames: ["plugin:old-pa:db", "plugin:pa:db", "plugin_old-pa_db", "plugin_pa_db"] });
+      expect(counted({ mcpServers: [inPlugin] }, [failed(A, "plugin:pa:db"), failed(A, "plugin:old-pa:db"), failed(A, "db"), failed(A, "plugin_pa_db")])).toEqual([2, 2, ["plugin:old-pa:db 1", "plugin:pa:db 1"]]);
+      expect(counted({ mcpServers: [mcpServer("my.server", { recordNames: ["my.server", "my_server"] })] }, [failed(A, "my.server"), failed(A, "my_server")])).toEqual([1, 1, ["my.server 1"]]);
+    });
+
+    it.each([
+      ["~/.claude.json", { claudeJson: "unreadable" }, ["old A", "old B"]],
+      ["풀리지 않는 ~/.claude.json", { claudeJson: "unparsable" }, ["old A", "old B"]],
+      ["a의 .mcp.json", { projects: [project(A, { mcpJsonStatus: "unreadable" }), project(B)] }, ["old A"]],
+      ["플러그인의 설치 기록", { pluginsFile: "unreadable" }, ["plugin:pa:db A", "plugin:pa:db B"]],
+      ["켜 둔 플러그인의 구성", { plugins: [plugin("pa@m", { compositionKnown: false })] }, ["plugin:pa:db A", "plugin:pa:db B"]],
+      ["켜 둔 플러그인의 서버 정의", { plugins: [plugin("pa@m", { mcpUnreadable: true })] }, ["plugin:pa:db A", "plugin:pa:db B"]],
+      ["꺼 둔 플러그인의 서버 정의", { plugins: [plugin("pa@m", { enabled: false, mcpUnreadable: true })] }, []],
+      ["설치 기록에 없는 플러그인", { pluginsWithoutInstall: ["pa@m"] }, ["plugin:pa:db A", "plugin:pa:db B"]],
+      ["사용자 스킬 폴더", { unreadableSkillPlaces: { user: true, projects: [], plugins: [] } }, ["plugin:pa:db A", "plugin:pa:db B"]],
+      ["a의 스킬 폴더", { unreadableSkillPlaces: { user: false, projects: [A], plugins: [] } }, ["plugin:pa:db A"]],
+      ["플러그인 안의 스킬 폴더", { unreadableSkillPlaces: { user: false, projects: [], plugins: ["pa@m"] } }, []],
+      ["a가 묶일 본 저장소", { projects: [project(A, { rootUnread: "/work/a/.git" }), project(B)] }, ["old A", "plugin:pa:db A"]],
+      ["사용자 설정", { settings: mode(null, null, "unreadable") }, ["old A", "old B", "plugin:pa:db A", "plugin:pa:db B"]],
+    ] as [string, Partial<ClaudeSetupFacts>, string[]][])("서버를 찾거나 켜는 곳을 읽지 못했으면 지웠는지 가릴 수 없어 센다. 그 곳이 정하는 서버와 프로젝트에서만이다: %s", (_name, setup, expected) => {
+      const found = ["old", "plugin:pa:db"].flatMap((name) => [A, B].filter((root) => counted({ mcpServers: [mcpServer("db")], ...setup }, [failed(root, name)])[0] === 1).map((root) => `${name} ${root === A ? "A" : "B"}`));
+      expect(found).toEqual(expected);
+    });
   });
 });

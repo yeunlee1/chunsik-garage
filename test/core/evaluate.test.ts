@@ -68,7 +68,7 @@ describe("evaluate", () => {
   it("도구마다 재는 규칙은 도구별 값에 그 도구의 값과 근거 숫자를 싣는다", () => {
     const result = evaluate(INPUT());
     expect(toolValue(result, "S4")).toMatchObject({ tool: "claude-code", status: "scored", value: 0.01, evidence: { failures: 1, runs: 100 } });
-    expect(toolValue(result, "S5")).toMatchObject({ value: 1 / 3, score: 0, evidence: { enabledServers: 1, failedSessions: 1, mainSessions: 3 } });
+    expect(toolValue(result, "S5")).toMatchObject({ value: 1 / 3, score: 0, evidence: { enabledServers: 1, failedSessions: 1, leftOutSessions: 0, mainSessions: 3 } });
     expect(toolValue(result, "E1")).toMatchObject({ value: 0.8 });
     expect(toolValue(result, "E2")).toMatchObject({ value: 0.06, evidence: { errors: 3, results: 50 } });
     expect(toolValue(result, "E3")).toMatchObject({ value: 1 / 3 });

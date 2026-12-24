@@ -10,7 +10,7 @@ import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
 import { gatherCheckupInput, type CheckupInputOptions } from "../../src/commands/checkup-input.ts";
 import { evaluate } from "../../src/core/evaluate.ts";
 import { NO_SELF } from "../../src/core/installs/candidates.ts";
-import { assistant, user } from "../helpers/claude-lines.ts";
+import { assistant, attachment, user } from "../helpers/claude-lines.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 const NOW = Date.parse("2026-11-12T03:00:00Z");
@@ -137,6 +137,11 @@ describe("gatherCheckupInput", () => {
   it("기록에 남은 claude.ai 연결의 이름을 스캐너에 넘긴다. 그 서버는 정의가 없는 서버로 든다", async () => {
     const { facts } = await gatherCheckupInput(options());
     expect(facts.claude.mcpServers.map((server) => [server.name, server.scope, server.installKey === null])).toEqual([["claude.ai Mail", "claude-ai", true], ["db", "user", false]]);
+  });
+  it("연결에 늘 실패한 claude.ai 연결의 이름도 넘긴다. 설정에 정의가 있어야 하는 서버의 이름은 넘기지 않는다(짝 17차)", async () => {
+    await session("p-proj", "s4", [...turn("c-1", proj), attachment("2026-11-11T01:00:06Z", { type: "deferred_tools_delta", failedMcpServers: [{ name: "claude.ai Drive", error: "x" }, { name: "gone", error: "x" }] })]);
+    const { facts } = await gatherCheckupInput(options());
+    expect(facts.claude.mcpServers.map((server) => server.name)).toEqual(["claude.ai Drive", "claude.ai Mail", "db"]);
   });
   it("읽지 못한 파일이 있으면 스킬 사용과 MCP 호출의 관측이 빠짐없지 않다", async () => {
     await session("p-proj", "broken", ["{깨진 줄", "{또 깨진 줄", user({ at: "2026-11-11T03:00:00Z", content: "x", origin: "human" })]);

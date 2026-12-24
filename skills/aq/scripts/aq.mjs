@@ -845,8 +845,14 @@ function projectSettingsUnread(facts) {
 function enablementUnread(facts) {
   return globalSettingsUnread(facts) || projectSettingsUnread(facts);
 }
+var pluginServersUnread = (facts) => unread(facts.pluginsFile) || facts.plugins.some((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.mcpUnreadable)) || facts.pluginsWithoutInstall.length > 0 || facts.unreadableSkillPlaces.user;
 function mcpPlacesUnread(facts) {
-  return unread(facts.claudeJson) || unread(facts.pluginsFile) || facts.projects.some((project) => unread(project.mcpJsonStatus)) || facts.plugins.some((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.mcpUnreadable)) || facts.pluginsWithoutInstall.length > 0 || facts.unreadableSkillPlaces.user || facts.unreadableSkillPlaces.projects.length > 0;
+  return unread(facts.claudeJson) || pluginServersUnread(facts) || facts.projects.some((project) => unread(project.mcpJsonStatus)) || facts.unreadableSkillPlaces.projects.length > 0;
+}
+function serverUnread(facts, name, project) {
+  if (enablementUnread(facts) || project !== null && project.rootUnread !== null) return true;
+  if (name.startsWith("plugin:")) return pluginServersUnread(facts) || project !== null && facts.unreadableSkillPlaces.projects.includes(project.normRoot);
+  return unread(facts.claudeJson) || project !== null && unread(project.mcpJsonStatus);
 }
 
 // src/core/installs/same.ts
@@ -1020,6 +1026,54 @@ function maxVersion(values) {
   return best === null ? null : formatVersion(best);
 }
 
+// src/core/projects.ts
+function projectLookup(projects, normalizedCwds) {
+  const byNormCwd = /* @__PURE__ */ new Map();
+  for (const project of projects) for (const cwd of project.cwds) byNormCwd.set(cwd, project);
+  const byRawCwd = /* @__PURE__ */ new Map();
+  for (const [raw, normalized2] of Object.entries(normalizedCwds)) {
+    const project = byNormCwd.get(normalized2);
+    if (project !== void 0) byRawCwd.set(raw, project);
+  }
+  return (cwd) => cwd === null ? null : byRawCwd.get(cwd) ?? null;
+}
+var isOnIn = ({ outside: outside2, except }, root) => outside2 !== (root !== null && except.includes(root));
+var byText5 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+function projectUsage(tools2, lookup) {
+  const counts = /* @__PURE__ */ new Map();
+  let unlinkedSessions = 0;
+  for (const { tool, totals: totals2 } of tools2) {
+    for (const session of totals2.mainSessions) {
+      const project = lookup(session.cwd);
+      if (project === null) {
+        unlinkedSessions++;
+        continue;
+      }
+      let entry = counts.get(project.normRoot);
+      if (entry === void 0) counts.set(project.normRoot, entry = { project, byTool: /* @__PURE__ */ new Map(), datesByTool: /* @__PURE__ */ new Map() });
+      entry.byTool.set(tool, (entry.byTool.get(tool) ?? 0) + 1);
+      let dates = entry.datesByTool.get(tool);
+      if (dates === void 0) entry.datesByTool.set(tool, dates = /* @__PURE__ */ new Set());
+      for (const date of session.activeDates) dates.add(date);
+    }
+  }
+  const projects = [...counts.keys()].sort(byText5).map((normRoot) => {
+    const { project, byTool, datesByTool } = counts.get(normRoot);
+    const sessions = {};
+    const days = {};
+    const allDates = /* @__PURE__ */ new Set();
+    let total = 0;
+    for (const tool of [...byTool.keys()].sort(byText5)) {
+      sessions[tool] = byTool.get(tool);
+      total += byTool.get(tool);
+      days[tool] = [...datesByTool.get(tool)].sort(byText5);
+      for (const date of days[tool]) allDates.add(date);
+    }
+    return { project, sessions, total, days, dayCount: allDates.size };
+  });
+  return { projects, unlinkedSessions };
+}
+
 // src/core/metrics/setup.ts
 var MIN_GLOBAL_INSTRUCTION_BYTES = 200;
 var COPIED_WORDS = 4;
@@ -1156,17 +1210,35 @@ function s3(problems) {
   for (const problem of problems) counts[PROBLEM_COUNTERS[problem.kind]]++;
   return scored(problems.length, { danglingLinks: counts.danglingLinks, noFrontmatter: counts.noFrontmatter, problems: problems.length, unparsable: counts.unparsable });
 }
-function s5(tool) {
+var registeredNames = (server) => server.recordNames.includes(server.name) ? [server.name] : server.recordNames.filter((name) => name.includes(":"));
+function failedConnections(tool, lookup) {
+  const { setup } = tool;
+  const servers = /* @__PURE__ */ new Map();
+  let [sessions, leftOut] = [0, 0];
+  for (const session of tool.totals.mainSessions) {
+    if (!session.mcpConnectionFailure) continue;
+    const project = lookup(session.cwd);
+    const connects = (name) => setup.mcpServers.some((server) => registeredNames(server).includes(name) && isOnIn(server.connectPlaces ?? server.enabledPlaces, project?.normRoot ?? null));
+    const counted = session.mcpFailedServers.filter((name) => connects(name) || tool.tool === "claude-code" && serverUnread(tool.setup, name, project));
+    if (counted.length === 0 && session.mcpFailedServers.length > 0) {
+      leftOut++;
+      continue;
+    }
+    sessions++;
+    for (const name of counted) servers.set(name, (servers.get(name) ?? 0) + 1);
+  }
+  return { sessions, leftOut, servers: [...servers].map(([name, count3]) => ({ name, sessions: count3 })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0) };
+}
+function s5(tool, failures) {
   const { totals: totals2 } = tool;
   const enabledServers = sameInstall(tool.setup.mcpServers.filter((server) => server.enabled), (server) => server.installKey).length;
-  const failedSessions = totals2.mainSessions.filter((session) => session.mcpConnectionFailure).length;
-  const evidence = { enabledServers, failedSessions, mainSessions: totals2.mainSessions.length };
+  const evidence = { enabledServers, failedSessions: failures.sessions, leftOutSessions: failures.leftOut, mainSessions: totals2.mainSessions.length };
   if (tool.coverage.mcpFailuresAndHooks === "unsupported") return unmeasured("unsupported", blank(evidence));
   const enablementUnknown = tool.tool === "codex" ? codexSettingsUnread(tool.setup) : tool.tool === "gemini" ? geminiSettingsUnread(tool.setup) : enablementUnread(tool.setup);
   const placesUnknown = tool.tool === "codex" ? codexSettingsUnread(tool.setup) : tool.tool === "gemini" ? geminiSettingsUnread(tool.setup) : mcpPlacesUnread(tool.setup);
   if (enablementUnknown) return unmeasured("unreadable", { ...evidence, enabledServers: null });
   if (enabledServers === 0) return placesUnknown ? unmeasured("unreadable", { ...evidence, enabledServers: null }) : unmeasured("not_applicable", evidence);
-  return countGate(true, totals2.mainSessions.length, 1, evidence) ?? scored(failedSessions / totals2.mainSessions.length, evidence);
+  return countGate(true, totals2.mainSessions.length, 1, evidence) ?? scored(failures.sessions / totals2.mainSessions.length, evidence);
 }
 function mergedSetupRules(tools2, usage2 = { projects: [], unlinkedSessions: 0 }) {
   const safeguards = tools2.map(safeguardOf);
@@ -1174,12 +1246,12 @@ function mergedSetupRules(tools2, usage2 = { projects: [], unlinkedSessions: 0 }
   const S3 = tools2.length === 0 ? unmeasured("no_data", { danglingLinks: 0, noFrontmatter: 0, problems: 0, unparsable: 0 }) : s3(setupProblems);
   return { S1: s1(tools2, usage2), S2: s2(tools2, safeguards), S3, missingGlobal: withoutGlobalInstructions(tools2, usage2), safeguards, setupProblems };
 }
-function setupToolRules(tool) {
-  return { S5: s5(tool) };
+function setupToolRules(tool, failures) {
+  return { S5: s5(tool, failures) };
 }
 
 // src/core/metrics/fit.ts
-var byText5 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+var byText6 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 var scanned = (project) => project.exists && !project.excluded;
 function toolProjects(tool) {
   const global = tool.setup.globalInstructions;
@@ -1190,7 +1262,7 @@ function toolProjects(tool) {
     global: project.globalInstructions ?? global,
     treated: hasInstructionFiles(project.instructions) || project.settingsStatus !== null && project.settingsStatus !== "missing"
   })) : tool.setup.projects.filter(scanned).map((project) => ({ normRoot: project.normRoot, name: project.name, instructions: project.instructions, global, treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings }));
-  return projects.sort((a, b) => byText5(a.normRoot, b.normRoot));
+  return projects.sort((a, b) => byText6(a.normRoot, b.normRoot));
 }
 var NAMED_PROJECT_DAYS = 3;
 var SHORT_PROJECT_LIMIT = 3;
@@ -1236,7 +1308,7 @@ function f3(tools2, usage2) {
     const without = judged.filter((work) => work.project === project && work.share < 1);
     return without.length === 0 ? [] : [{ normRoot: project.normRoot, name: project.name, tools: without.map(({ tool }) => tool), days: new Set(without.flatMap(({ dates }) => dates)).size }];
   });
-  missing.sort((a, b) => b.days - a.days || byText5(a.normRoot, b.normRoot));
+  missing.sort((a, b) => b.days - a.days || byText6(a.normRoot, b.normRoot));
   const evidence = { targets, withInstructions: targets - missing.length, unreadTargets: uses.length - targets };
   if (targets === 0) return { measurement: unmeasured(uses.length > 0 ? "unreadable" : "not_applicable", evidence), missing };
   return { measurement: scored(coverageOf(judged), evidence), missing };
@@ -1246,7 +1318,7 @@ function f4(tools2, names2) {
   let globalLines = 0;
   let comparedProjects = 0;
   let worst = null;
-  for (const tool of [...tools2].sort((a, b) => byText5(a.tool, b.tool))) {
+  for (const tool of [...tools2].sort((a, b) => byText6(a.tool, b.tool))) {
     const globals = globalSetsOf(tool.setup);
     const projects = toolProjects(tool);
     if ([...globals, ...projects.map((project) => project.instructions)].some(instructionsUnread)) unreadable = true;
@@ -1349,53 +1421,6 @@ function intensityRules(tools2, usage2) {
   return { I1: i1(tools2), I2: i2(tools2), I3: i3(tools2), I4: i4(usage2) };
 }
 
-// src/core/projects.ts
-function projectLookup(projects, normalizedCwds) {
-  const byNormCwd = /* @__PURE__ */ new Map();
-  for (const project of projects) for (const cwd of project.cwds) byNormCwd.set(cwd, project);
-  const byRawCwd = /* @__PURE__ */ new Map();
-  for (const [raw, normalized2] of Object.entries(normalizedCwds)) {
-    const project = byNormCwd.get(normalized2);
-    if (project !== void 0) byRawCwd.set(raw, project);
-  }
-  return (cwd) => cwd === null ? null : byRawCwd.get(cwd) ?? null;
-}
-var byText6 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-function projectUsage(tools2, lookup) {
-  const counts = /* @__PURE__ */ new Map();
-  let unlinkedSessions = 0;
-  for (const { tool, totals: totals2 } of tools2) {
-    for (const session of totals2.mainSessions) {
-      const project = lookup(session.cwd);
-      if (project === null) {
-        unlinkedSessions++;
-        continue;
-      }
-      let entry = counts.get(project.normRoot);
-      if (entry === void 0) counts.set(project.normRoot, entry = { project, byTool: /* @__PURE__ */ new Map(), datesByTool: /* @__PURE__ */ new Map() });
-      entry.byTool.set(tool, (entry.byTool.get(tool) ?? 0) + 1);
-      let dates = entry.datesByTool.get(tool);
-      if (dates === void 0) entry.datesByTool.set(tool, dates = /* @__PURE__ */ new Set());
-      for (const date of session.activeDates) dates.add(date);
-    }
-  }
-  const projects = [...counts.keys()].sort(byText6).map((normRoot) => {
-    const { project, byTool, datesByTool } = counts.get(normRoot);
-    const sessions = {};
-    const days = {};
-    const allDates = /* @__PURE__ */ new Set();
-    let total = 0;
-    for (const tool of [...byTool.keys()].sort(byText6)) {
-      sessions[tool] = byTool.get(tool);
-      total += byTool.get(tool);
-      days[tool] = [...datesByTool.get(tool)].sort(byText6);
-      for (const date of days[tool]) allDates.add(date);
-    }
-    return { project, sessions, total, days, dayCount: allDates.size };
-  });
-  return { projects, unlinkedSessions };
-}
-
 // src/core/fingerprint.ts
 var OFFSET = 0xcbf29ce484222325n;
 var PRIME = 0x100000001b3n;
@@ -1484,7 +1509,6 @@ function hookVerdict(fingerprint, owners, ids, self, root) {
   if (otherOwned) return "other";
   return selfOwned ? "self" : "unknown";
 }
-var isOnIn = ({ outside: outside2, except }, root) => outside2 !== (root !== null && except.includes(root));
 var serverInScope = (server, root) => server.scope !== "claude-ai" && isOnIn(server.enabledPlaces, root);
 var skillInScope = (tool, skill, root) => isOnIn(skill.enabledPlaces, root) || tool === "claude-code" && skill.scope !== "user" && !skill.enabledPlaces.outside;
 var nameUnknown = (skill) => !skill.readable || skill.nameUnreadable;
@@ -1849,7 +1873,7 @@ function webToolRules(tool) {
   const install = unmeasured("unsupported", blank(BLANK_INSTALL_EVIDENCE));
   return {
     ...usageRules(tool.totals, tool.coverage, tool.tool),
-    S5: unmeasured("unsupported", { enabledServers: null, failedSessions: null, mainSessions: null }),
+    S5: unmeasured("unsupported", { enabledServers: null, failedSessions: null, leftOutSessions: null, mainSessions: null }),
     F5: unmeasured("unsupported", { differingCopies: null, identicalCopies: null, skillKinds: null }),
     E5: install,
     E6: install
@@ -1878,13 +1902,14 @@ function evaluate(input) {
     const skills = judgeSkills(setup, { ...base, used: usedSkillNames(summaries, windows), listings: sessionListings(summaries, "skill", input.normalizedCwds, lookup), complete: tool.input.complete.skills });
     const servers = judgeServers(setup, { ...base, used: calledMcpNames(summaries, windows), listings: sessionListings(summaries, "mcp", input.normalizedCwds, lookup), complete: tool.input.complete.mcp });
     const candidates = candidatesOf(setup, skills, servers, day3, input.self);
+    const failures = failedConnections(setup, lookup);
     const measured2 = {
       tool: setup.tool,
       responses: setup.totals.responses,
-      rules: { ...usageRules(setup.totals, setup.coverage, setup.tool), ...setupToolRules(setup), ...fitToolRules(setup), E5: skills.measurement, E6: servers.measurement },
+      rules: { ...usageRules(setup.totals, setup.coverage, setup.tool), ...setupToolRules(setup, failures), ...fitToolRules(setup), E5: skills.measurement, E6: servers.measurement },
       candidates
     };
-    return { tool: setup.tool, skills: skills.bundles, servers: servers.servers, candidates, measured: measured2 };
+    return { tool: setup.tool, skills: skills.bundles, servers: servers.servers, failedServers: failures.servers, candidates, measured: measured2 };
   });
   const web = scored2.filter((tool) => tool.input.setup === null).map(({ input: tool, totals: totals2 }) => ({ tool: tool.tool, responses: totals2.responses, rules: webToolRules({ tool: tool.tool, totals: totals2, coverage: tool.coverage }), candidates: [] }));
   const usages = scored2.map(({ input: tool, totals: totals2 }) => ({ tool: tool.tool, totals: totals2, coverage: tool.coverage }));
@@ -1921,7 +1946,7 @@ function evaluate(input) {
     windows: { today: windows.today, score: span(windows.scoreDates), collect: span(windows.collectDates) },
     tools: all.map((tool) => {
       const own = judgedByTool.get(tool.input.tool);
-      return { tool: tool.input.tool, scored: tool.totals.responses > 0, inCalendar: tool.totals.collectResponses > 0, totals: tool.totals, skills: own?.skills ?? [], servers: own?.servers ?? [] };
+      return { tool: tool.input.tool, scored: tool.totals.responses > 0, inCalendar: tool.totals.collectResponses > 0, totals: tool.totals, skills: own?.skills ?? [], servers: own?.servers ?? [], failedServers: own?.failedServers ?? [] };
     }),
     score: overall(board.axes, humanRequests, activeDays2, scored2.length > 0 && withSetup.length === 0, stage),
     axes: board.axes,
@@ -2798,7 +2823,7 @@ var SETUP_COPY = {
       fix: "Fix failing hooks",
       problem: "{value} of hook runs failed.",
       prescription: "Open /hooks to see the registered hooks, run the command of a failing hook in a terminal to find why it fails, and remove hooks you no longer use.",
-      method: "Share of hook runs in the scoring window that failed. Blocks that could be on purpose or a failure are counted as neither a run nor a failure.",
+      method: "Share of hook runs in the scoring window that failed. Blocks that could be on purpose or a failure are counted as neither a run nor a failure. Past failures of a hook you fixed or removed count until they pass out of the scoring window.",
       evidence: "Failures {failures} \xB7 runs {runs} \xB7 blocks not classified {unclassifiedBlocks}",
       unit: "%",
       reasons: {
@@ -2813,7 +2838,7 @@ var SETUP_COPY = {
       fix: "\uC2E4\uD328\uD558\uB294 \uD6C5 \uACE0\uCE58\uAE30",
       problem: "\uD6C5 \uC2E4\uD589 \uAC00\uC6B4\uB370 {value}\uAC00 \uC2E4\uD328\uD588\uC2B5\uB2C8\uB2E4.",
       prescription: "/hooks\uC5D0\uC11C \uB4F1\uB85D\uB41C \uD6C5\uC744 \uBCF4\uACE0, \uC2E4\uD328\uD558\uB294 \uD6C5\uC758 \uBA85\uB839\uC744 \uD130\uBBF8\uB110\uC5D0\uC11C \uC9C1\uC811 \uB3CC\uB824 \uAE4C\uB2ED\uC744 \uCC3E\uC73C\uC138\uC694. \uB354 \uC4F0\uC9C0 \uC54A\uB294 \uD6C5\uC740 \uC9C0\uC6B0\uC138\uC694.",
-      method: "\uC810\uC218 \uAD6C\uAC04\uC758 \uD6C5 \uC2E4\uD589 \uAC00\uC6B4\uB370 \uC2E4\uD328\uD55C \uBAAB\uC785\uB2C8\uB2E4. \uC77C\uBD80\uB7EC \uB9C9\uC740 \uAC83\uC778\uC9C0 \uC2E4\uD328\uD574\uC11C \uB9C9\uD78C \uAC83\uC778\uC9C0 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uB9C9\uC74C\uC740 \uC2E4\uD589\uC5D0\uB3C4 \uC2E4\uD328\uC5D0\uB3C4 \uB123\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      method: "\uC810\uC218 \uAD6C\uAC04\uC758 \uD6C5 \uC2E4\uD589 \uAC00\uC6B4\uB370 \uC2E4\uD328\uD55C \uBAAB\uC785\uB2C8\uB2E4. \uC77C\uBD80\uB7EC \uB9C9\uC740 \uAC83\uC778\uC9C0 \uC2E4\uD328\uD574\uC11C \uB9C9\uD78C \uAC83\uC778\uC9C0 \uAC00\uB9B4 \uC218 \uC5C6\uB294 \uB9C9\uC74C\uC740 \uC2E4\uD589\uC5D0\uB3C4 \uC2E4\uD328\uC5D0\uB3C4 \uB123\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uACE0\uCE58\uAC70\uB098 \uC9C0\uC6B4 \uD6C5\uC758 \uC9C0\uB09C \uC2E4\uD328\uB3C4 \uC810\uC218 \uAD6C\uAC04\uC744 \uC9C0\uB0A0 \uB54C\uAE4C\uC9C0 \uC149\uB2C8\uB2E4.",
       evidence: "\uC2E4\uD328 {failures} \xB7 \uC2E4\uD589 {runs} \xB7 \uAC00\uB9AC\uC9C0 \uBABB\uD55C \uB9C9\uC74C {unclassifiedBlocks}",
       unit: "%",
       reasons: {
@@ -2828,10 +2853,10 @@ var SETUP_COPY = {
       good: "MCP connection failures are uncommon",
       why: "When a server connection fails, calls to its tools may fail until a connection succeeds.",
       fix: "Fix MCP servers that fail to connect",
-      problem: "{value} of sessions had an MCP connection failure.",
-      prescription: "Open /mcp to find the servers that fail to connect, then fix their settings or turn off the ones you do not use.",
-      method: "Share of main sessions with responses in the scoring window that had a connection failure. Servers waiting for sign-in or still connecting are not failures.",
-      evidence: "Sessions with a failure {failedSessions} \xB7 main sessions with responses {mainSessions} \xB7 servers turned on {enabledServers}",
+      problem: "{value} of sessions had a connection failure from an MCP server that is still on.",
+      prescription: "Open /mcp to find the servers that fail to connect. Fix their settings, or remove or turn off the ones you do not use. Turning one off in /mcp applies only to the project you have open.",
+      method: "Share of main sessions with responses in the scoring window that had a connection failure from a server that is still on in that project. Failures from servers that are now off or no longer in the settings are left out. Past failures of a server you fixed count until they pass out of the scoring window. Servers waiting for sign-in or still connecting are not failures.",
+      evidence: "Sessions with a failure {failedSessions} \xB7 main sessions with responses {mainSessions} \xB7 servers turned on {enabledServers} \xB7 sessions left out because only servers that are now off or not in the settings failed {leftOutSessions}",
       unit: "%",
       reasons: {
         not_applicable: { text: "No MCP server is turned on." },
@@ -2844,10 +2869,10 @@ var SETUP_COPY = {
       good: "MCP \uC5F0\uACB0 \uC2E4\uD328\uAC00 \uB4DC\uBB3E",
       why: "\uC11C\uBC84 \uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD558\uBA74 \uB2E4\uC2DC \uC5F0\uACB0\uB420 \uB54C\uAE4C\uC9C0 \uADF8 \uC11C\uBC84\uC758 \uB3C4\uAD6C \uD638\uCD9C\uB3C4 \uC2E4\uD328\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
       fix: "\uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD558\uB294 MCP \uC11C\uBC84 \uACE0\uCE58\uAE30",
-      problem: "\uC751\uB2F5\uC774 \uC788\uB294 \uC138\uC158 \uAC00\uC6B4\uB370 {value}\uC5D0\uC11C MCP \uC5F0\uACB0 \uC2E4\uD328\uAC00 \uC788\uC5C8\uC2B5\uB2C8\uB2E4.",
-      prescription: "/mcp\uC5D0\uC11C \uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD558\uB294 \uC11C\uBC84\uB97C \uCC3E\uC544 \uC124\uC815\uC744 \uACE0\uCE58\uAC70\uB098, \uC4F0\uC9C0 \uC54A\uB294 \uC11C\uBC84\uB294 \uAEBC \uB450\uC138\uC694.",
-      method: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC751\uB2F5\uC774 \uC788\uB294 \uC8FC \uC138\uC158 \uAC00\uC6B4\uB370 \uC5F0\uACB0 \uC2E4\uD328\uAC00 \uC788\uC5C8\uB358 \uC138\uC158\uC758 \uBAAB\uC785\uB2C8\uB2E4. \uC778\uC99D\uC744 \uAE30\uB2E4\uB9AC\uAC70\uB098 \uC5F0\uACB0\uD558\uB294 \uC911\uC778 \uC11C\uBC84\uB294 \uC2E4\uD328\uB85C \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
-      evidence: "\uC2E4\uD328\uAC00 \uC788\uC5C8\uB358 \uC138\uC158 {failedSessions} \xB7 \uC751\uB2F5\uC774 \uC788\uB294 \uC8FC \uC138\uC158 {mainSessions} \xB7 \uCF1C\uC838 \uC788\uB294 \uC11C\uBC84 {enabledServers}",
+      problem: "\uC751\uB2F5\uC774 \uC788\uB294 \uC138\uC158 \uAC00\uC6B4\uB370 {value}\uC5D0\uC11C \uC9C0\uAE08 \uCF1C \uB454 MCP \uC11C\uBC84\uC758 \uC5F0\uACB0 \uC2E4\uD328\uAC00 \uC788\uC5C8\uC2B5\uB2C8\uB2E4.",
+      prescription: "/mcp\uC5D0\uC11C \uC5F0\uACB0\uC5D0 \uC2E4\uD328\uD558\uB294 \uC11C\uBC84\uB97C \uCC3E\uC544 \uC124\uC815\uC744 \uACE0\uCE58\uAC70\uB098, \uC4F0\uC9C0 \uC54A\uB294 \uC11C\uBC84\uB294 \uC9C0\uC6B0\uAC70\uB098 \uAEBC \uB450\uC138\uC694. /mcp\uC5D0\uC11C \uB044\uBA74 \uC9C0\uAE08 \uC5F0 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C\uB9CC \uAEBC\uC9D1\uB2C8\uB2E4.",
+      method: "\uC810\uC218 \uAD6C\uAC04\uC5D0 \uC751\uB2F5\uC774 \uC788\uB294 \uC8FC \uC138\uC158 \uAC00\uC6B4\uB370 \uADF8 \uD504\uB85C\uC81D\uD2B8\uC5D0\uC11C \uC9C0\uAE08\uB3C4 \uCF1C \uB454 \uC11C\uBC84\uC758 \uC5F0\uACB0 \uC2E4\uD328\uAC00 \uC788\uC5C8\uB358 \uC138\uC158\uC758 \uBAAB\uC785\uB2C8\uB2E4. \uC9C0\uAE08 \uAEBC \uB450\uC5C8\uAC70\uB098 \uC124\uC815\uC5D0 \uC5C6\uB294 \uC11C\uBC84\uC758 \uC2E4\uD328\uB294 \uB123\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uACE0\uCE5C \uC11C\uBC84\uC758 \uC9C0\uB09C \uC2E4\uD328\uB294 \uC810\uC218 \uAD6C\uAC04\uC744 \uC9C0\uB0A0 \uB54C\uAE4C\uC9C0 \uC149\uB2C8\uB2E4. \uC778\uC99D\uC744 \uAE30\uB2E4\uB9AC\uAC70\uB098 \uC5F0\uACB0\uD558\uB294 \uC911\uC778 \uC11C\uBC84\uB294 \uC2E4\uD328\uB85C \uC138\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
+      evidence: "\uC2E4\uD328\uAC00 \uC788\uC5C8\uB358 \uC138\uC158 {failedSessions} \xB7 \uC751\uB2F5\uC774 \uC788\uB294 \uC8FC \uC138\uC158 {mainSessions} \xB7 \uCF1C\uC838 \uC788\uB294 \uC11C\uBC84 {enabledServers} \xB7 \uC9C0\uAE08 \uAEBC \uB450\uC5C8\uAC70\uB098 \uC124\uC815\uC5D0 \uC5C6\uB294 \uC11C\uBC84\uB9CC \uC2E4\uD328\uD574 \uBE80 \uC138\uC158 {leftOutSessions}",
       unit: "%",
       reasons: {
         not_applicable: { text: "\uCF1C\uC838 \uC788\uB294 MCP \uC11C\uBC84\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4." },
@@ -3893,11 +3918,7 @@ function unjudgedServers(input, evaluation) {
   return servers.sort((a, b) => byText11(a.name, b.name) || SCOPE_ORDER3.indexOf(a.scope) - SCOPE_ORDER3.indexOf(b.scope) || byText11(a.projectRoot ?? "", b.projectRoot ?? "") || byText11(a.pluginId ?? "", b.pluginId ?? "") || byText11(a.tool, b.tool));
 }
 function failedMcpServers(evaluation) {
-  return evaluation.tools.filter((tool) => tool.scored).flatMap((tool) => {
-    const sessions = /* @__PURE__ */ new Map();
-    for (const session of tool.totals.mainSessions) for (const name of session.mcpFailedServers) sessions.set(name, (sessions.get(name) ?? 0) + 1);
-    return [...sessions].map(([name, count3]) => ({ tool: tool.tool, name, sessions: count3 }));
-  }).sort((a, b) => b.sessions - a.sessions || byText11(a.tool, b.tool) || byText11(a.name, b.name));
+  return evaluation.tools.flatMap((tool) => tool.failedServers.map((server) => ({ tool: tool.tool, ...server }))).sort((a, b) => b.sessions - a.sessions || byText11(a.tool, b.tool) || byText11(a.name, b.name));
 }
 function credentialPlaces(input) {
   const names2 = new Map(input.projects.map((project) => [project.normRoot, project.name]));
@@ -10411,7 +10432,7 @@ function failClosedBoolean(value, restrictive) {
 var SKILL_OVERRIDE_MODES = /* @__PURE__ */ new Set(["on", "name-only", "user-invocable-only", "off"]);
 var PERMISSION_LISTS = /* @__PURE__ */ new Set(["allow", "deny", "ask"]);
 var PERMISSION_GRANTS = ["allow", "additionalDirectories"];
-var STRICT_WHEN_TRUE = /* @__PURE__ */ new Set(["allowManagedHooksOnly", "allowManagedMcpServersOnly"]);
+var STRICT_WHEN_TRUE = /* @__PURE__ */ new Set(["allowManagedHooksOnly", "allowManagedMcpServersOnly", "disableClaudeAiConnectors"]);
 var MANAGED_LISTS = /* @__PURE__ */ new Set(["deniedMcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers"]);
 function sanitizeManagedPart(value) {
   const out = /* @__PURE__ */ Object.create(null);
@@ -10504,6 +10525,7 @@ function viewOf(value) {
     deniedMcpServers: matchers(v.deniedMcpServers),
     allowedMcpServers: Array.isArray(v.allowedMcpServers) ? matchers(v.allowedMcpServers) : null,
     allowManagedMcpServersOnly: v.allowManagedMcpServersOnly === true,
+    disableClaudeAiConnectors: v.disableClaudeAiConnectors === true,
     enabledMcpjsonServers: strings3(v.enabledMcpjsonServers),
     disabledMcpjsonServers: strings3(v.disabledMcpjsonServers),
     enableAllProjectMcpServers: typeof v.enableAllProjectMcpServers === "boolean" ? v.enableAllProjectMcpServers : null,
@@ -14944,7 +14966,11 @@ var managedHits = (managed, name, definition) => managed.allowedMcpServers !== n
 function serverStateIn(contexts, { name, form, definition }, offered = () => true) {
   const connects = mcpConnects(definition);
   const on = (context) => connects && offered(context) && mcpAllowed(context.mcp, name, definition);
-  return { enabled: contexts.some(on), enabledPlaces: enabledPlacesIn(contexts, (context) => on(context) && !mcpToolsDenied(context.mcp.layers, form)) };
+  const denied = (context) => mcpToolsDenied(context.mcp.layers, form);
+  const connect = enabledPlacesIn(contexts, on);
+  const enabled = contexts.some(on);
+  if (!contexts.some((context) => on(context) && denied(context))) return { enabled, enabledPlaces: connect };
+  return { enabled, enabledPlaces: enabledPlacesIn(contexts, (context) => on(context) && !denied(context)), connectPlaces: connect };
 }
 var normalizedCommand = (text) => text.replace(/\\/g, "/").toLowerCase();
 function usageOf2(times) {
@@ -15261,8 +15287,8 @@ async function scanClaudeSetup(input) {
   }
   const claudeAiNames = [.../* @__PURE__ */ new Set([...claudeJson.claudeAiEverConnected, ...input.claudeAiNames.filter((n) => n.startsWith("claude.ai "))])].sort();
   for (const name of claudeAiNames) {
-    const state = serverStateIn([global], { name, form: mcpToolForm(name, null), definition: null });
-    mcpServers.push({ scope: "claude-ai", name, recordNames: mcpRecordNames(name, null), projectRoot: null, pluginId: null, definitionHash: null, ...state, managedFixed: managedHits(managedView, name, null) });
+    const state = serverStateIn(everyContext, { name, form: mcpToolForm(name, null), definition: null }, (context) => !context.mcp.layers.some((layer) => layer.disableClaudeAiConnectors));
+    mcpServers.push({ scope: "claude-ai", name, recordNames: mcpRecordNames(name, null), projectRoot: null, pluginId: null, definitionHash: null, ...state, managedFixed: managedView.disableClaudeAiConnectors || managedHits(managedView, name, null) });
   }
   const projects = [];
   for (const ref of refs) {
@@ -16502,7 +16528,7 @@ async function gatherCheckupInput(options) {
   const claudeAiNames = /* @__PURE__ */ new Set();
   for (const summary of claude.summaries) {
     for (const day3 of Object.values(summary.days)) {
-      for (const name of [...day3.loadedMcpServers, ...Object.keys(day3.mcpAttributions)]) if (name.startsWith(CLAUDE_AI_PREFIX)) claudeAiNames.add(name);
+      for (const name of [...day3.loadedMcpServers, ...Object.keys(day3.mcpAttributions), ...Object.keys(day3.mcpFailedServers)]) if (name.startsWith(CLAUDE_AI_PREFIX)) claudeAiNames.add(name);
     }
   }
   const places = options.knownFolders === void 0 ? [...cwds].sort() : [.../* @__PURE__ */ new Set([...folders, ...options.knownFolders])].sort();

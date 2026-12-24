@@ -2,13 +2,13 @@
 import type { LocalDate, Windows } from "../adapters/common/dates.ts";
 import type { DayCell, SessionSummary } from "../adapters/types.ts";
 import type { InstructionSet } from "../scan/instructions.ts";
-import type { EnabledPlaces, FileStatus, HookCommandOwner, McpFact, SkillFact } from "../scan/types.ts";
+import type { FileStatus, HookCommandOwner, McpFact, SkillFact } from "../scan/types.ts";
 import type { SelfIdentity } from "./installs/candidates.ts";
 import { fingerprint64 } from "./fingerprint.ts";
 import { scored, unmeasured, type Measurement } from "./measure.ts";
 import { toolProjects } from "./metrics/fit.ts";
 import { globalInstructionPresence, globalSetsOf, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, toolGlobalPresence, type InstructionPresence, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
-import type { ProjectLookup, ProjectUsage } from "./projects.ts";
+import { isOnIn, type ProjectLookup, type ProjectUsage } from "./projects.ts";
 import { unread } from "./readability.ts";
 import type { ToolTotals } from "./totals.ts";
 import type { ToolCoverage } from "../adapters/types.ts";
@@ -143,12 +143,6 @@ function hookVerdict(fingerprint: string, owners: ReadonlyMap<string, HookComman
   if (otherOwned) return "other";
   return selfOwned ? "self" : "unknown";
 }
-
-/**
- * 세션의 프로젝트에서 지금 켜져 있는가. 프로젝트의 설정은 사용자 설정이 켠 것을 끄거나 끈 것을 켤 수 있다. 프로젝트를 모르는 세션은 프로젝트 밖의 켜짐으로 본다(짝 12차).
- * 꺼 둔 것은 지금 셋팅이 아니다. 훅을 지금 설정으로 보는 것과 같고, 꺼진 이름이 다른 서버의 호출과 맞는 일도 막는다(짝 6차)
- */
-const isOnIn = ({ outside, except }: EnabledPlaces, root: string | null): boolean => outside !== (root !== null && except.includes(root));
 
 /** 그 세션에서 쓸 수 있는 MCP 서버인가. 프로젝트·로컬 범위는 그 프로젝트의 세션에서만이다. claude.ai 연결은 스캐너가 기록의 이름에서 만들어 내는 것이라 보지 않는다(짝 4·5차) */
 const serverInScope = (server: McpFact, root: string | null): boolean => server.scope !== "claude-ai" && isOnIn(server.enabledPlaces, root);

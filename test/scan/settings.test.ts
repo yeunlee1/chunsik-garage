@@ -108,6 +108,9 @@ describe("관리 정책", () => {
     for (const [written, read] of [["x", true], [3, true], ["true", true], ["false", false], [null, false], [true, true], [false, false]] as const) {
       await put(join(root, "managed-settings.json"), JSON.stringify({ allowManagedMcpServersOnly: written }));
       expect([written, viewOf((await readManagedLayer(root)).value).allowManagedMcpServersOnly]).toEqual([written, read]);
+      // claude.ai 연결을 모두 끄는 열쇠도 같다
+      await put(join(root, "managed-settings.json"), JSON.stringify({ disableClaudeAiConnectors: written }));
+      expect([written, viewOf((await readManagedLayer(root)).value).disableClaudeAiConnectors]).toEqual([written, read]);
     }
   });
 
@@ -199,6 +202,7 @@ describe("viewOf", () => {
     expect(viewOf(null)).toMatchObject({ bypass: false, allowedMcpServers: null, skillOverrides: {}, enableAllProjectMcpServers: null });
     expect(viewOf({ enableAllProjectMcpServers: false }).enableAllProjectMcpServers).toBe(false);
     expect(viewOf({ enableAllProjectMcpServers: "true" }).enableAllProjectMcpServers).toBeNull();
+    expect([true, false, "true", undefined].map((value) => viewOf({ disableClaudeAiConnectors: value }).disableClaudeAiConnectors)).toEqual([true, false, false, false]);
   });
 
   it("권한 우회가 아닌 기본 모드는 모두 권한 우회가 아니다", () => {

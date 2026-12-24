@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gatherCheckupInput, type CheckupInputOptions } from "../../src/commands/checkup-input.ts";
 import { evaluate } from "../../src/core/evaluate.ts";
 import { NO_SELF } from "../../src/core/installs/candidates.ts";
-import { assistant, toolResult, toolUse, user } from "../helpers/claude-lines.ts";
+import { assistant, attachment, toolResult, toolUse, user } from "../helpers/claude-lines.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 /** 지금 다른 프로그램이 쥐고 있어 읽지 못하는 파일과 폴더 */
@@ -221,6 +221,50 @@ describe("Claude Code의 권한 규칙이 도구를 모두 막은 서버", () =>
       expect([file, ...(await seen())]).toEqual([file, 2, 2, candidates]);
       await inA(file, {});
     }
+  });
+});
+
+describe("Claude Code의 지난 MCP 연결 실패(짝 17차)", () => {
+  /** 날마다 한 세션에서 old 서버의 연결이 실패했다. 앞의 나흘은 a, 나머지는 b에서 일했다 */
+  async function use(): Promise<void> {
+    for (const [index, date] of DATES.entries()) {
+      const cwd = index < 4 ? a : b;
+      const lines = [
+        user({ at: `${date}T01:00:00.000Z`, content: "고쳐 줘", origin: "human", extra: { cwd } }),
+        attachment(`${date}T01:00:01.000Z`, { type: "deferred_tools_delta", failedMcpServers: [{ name: "old", error: "spawn ENOENT" }] }),
+        assistant({ id: `m${index}`, at: `${date}T01:00:02.000Z`, cwd, stop: "end_turn", usage: { input: 100, cacheRead: 40, output: 5 } }),
+      ];
+      await record(join(home, ".claude", "projects", index < 4 ? "a" : "b", `00000000-0000-4000-8000-00000000000${index}.jsonl`), lines, date);
+    }
+  }
+  const claudeJson = (names: readonly string[], projects: Record<string, object> = {}) => put(join(home, ".claude.json"), json({ mcpServers: Object.fromEntries(names.map((name) => [name, { command: name }])), projects }));
+  /** S5의 값(재지 못했으면 까닭), 센 세션, 뺀 세션, 고칠 서버 */
+  const seen = async () => {
+    const { result } = await checkup();
+    const { value, reason, tools } = result.findings.find((finding) => finding.ruleId === "S5")!;
+    const { failedSessions, leftOutSessions } = tools.find((item) => item.tool === "claude-code")!.evidence;
+    return [value ?? reason, failedSessions, leftOutSessions, result.tools.find((item) => item.tool === "claude-code")!.failedServers];
+  };
+
+  it("지우거나 끈 서버의 지난 실패로 깎지 않고 고칠 것으로 들지도 않는다. 서버를 찾는 파일을 읽지 못하는 동안에는 그대로 센다", async () => {
+    await use();
+    const all = [1, 6, 0, [{ name: "old", sessions: 6 }]];
+    await claudeJson(["docs", "old"]);
+    expect(await seen()).toEqual(all);
+    await claudeJson(["docs"]);
+    expect(await seen()).toEqual([0, 0, 6, []]);
+    // /mcp에서 끄면 그 프로젝트에서만 꺼진다
+    await claudeJson(["docs", "old"], { [a.replace(/\\/g, "/")]: { disabledMcpServers: ["old"] } });
+    expect(await seen()).toEqual([2 / 6, 2, 4, [{ name: "old", sessions: 2 }]]);
+    // 다른 켜진 서버(b의 .mcp.json)가 보여 재는 동안에 ~/.claude.json이나 b의 .mcp.json을 읽지 못한다
+    await claudeJson(["docs"]);
+    await put(join(b, ".mcp.json"), json({ mcpServers: { pj: { command: "pj" } } }));
+    await put(join(home, ".claude", "settings.json"), json({ enableAllProjectMcpServers: true }));
+    expect(await seen()).toEqual([0, 0, 6, []]);
+    busy.paths = [join(home, ".claude.json")];
+    expect(await seen()).toEqual(all);
+    busy.paths = [join(b, ".mcp.json")];
+    expect(await seen()).toEqual([2 / 6, 2, 4, [{ name: "old", sessions: 2 }]]);
   });
 });
 

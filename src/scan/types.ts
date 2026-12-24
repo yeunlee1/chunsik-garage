@@ -87,6 +87,8 @@ export interface McpFact {
   enabled: boolean;
   /** 켜져 있고 그 도구를 쓸 수 있는 곳(서버를 쓴 날을 셀 때 본다). Claude Code의 권한 규칙이 도구를 모두 막은 곳은 빠진다. 연결은 그대로라 enabled는 바뀌지 않는다 */
   enabledPlaces: EnabledPlaces;
+  /** 연결하는 곳(지난 연결 실패를 셀 때 본다). 권한 규칙 때문에 enabledPlaces와 다를 때만 있다(짝 17차) */
+  connectPlaces?: EnabledPlaces;
   /** 관리 정책이 막거나 허용 목록으로 정한다(바꿀 수 없음) */
   managedFixed: boolean;
   /** 설치의 정체 열쇠(identity.ts의 mcpInstallKey). 정의의 지문이 없어 정체를 만들 수 없으면 null이다 */

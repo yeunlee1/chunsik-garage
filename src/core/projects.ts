@@ -1,6 +1,6 @@
 // 세션을 프로젝트에 잇고, 프로젝트마다 점수 구간의 주 세션을 도구별로 센다(순수 함수, 설계 10 「프로젝트 목록」, 「프로젝트의 정체」)
 import type { ToolId } from "../adapters/types.ts";
-import type { ProjectFact } from "../scan/types.ts";
+import type { EnabledPlaces, ProjectFact } from "../scan/types.ts";
 import type { ToolTotals } from "./totals.ts";
 
 /**
@@ -22,6 +22,12 @@ export function projectLookup(projects: readonly ProjectFact[], normalizedCwds: 
   }
   return (cwd) => (cwd === null ? null : (byRawCwd.get(cwd) ?? null));
 }
+
+/**
+ * 세션의 프로젝트(root는 그 뿌리)에서 지금 켜져 있는가. 프로젝트의 설정은 사용자 설정이 켠 것을 끄거나 끈 것을 켤 수 있다. 프로젝트를 모르는 세션(null)은 프로젝트 밖의 켜짐으로 본다(짝 12차).
+ * 꺼 둔 것은 지금 셋팅이 아니다. 훅을 지금 설정으로 보는 것과 같고, 꺼진 이름이 다른 서버의 호출과 맞는 일도 막는다(짝 6차)
+ */
+export const isOnIn = ({ outside, except }: EnabledPlaces, root: string | null): boolean => outside !== (root !== null && except.includes(root));
 
 export interface ProjectUse {
   project: ProjectFact;

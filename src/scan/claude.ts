@@ -93,13 +93,17 @@ interface ServerAt {
 }
 
 /**
- * 맥락마다 켜졌는지를 보아 서버의 켜짐과 도구를 쓸 수 있는 곳을 낸다. offered는 그 맥락에서 싣는 서버인지(플러그인이 켜졌는지, .mcp.json의 것이 승인됐는지)다. 도구가 잇지 않는 정의는 어디서도 켜져 있지 않다(짝 17차).
+ * 맥락마다 켜졌는지를 보아 서버의 켜짐과, 도구를 쓸 수 있는 곳과 연결하는 곳을 낸다. offered는 그 맥락에서 싣는 서버인지(플러그인이 켜졌는지, .mcp.json의 것이 승인됐는지)다. 도구가 잇지 않는 정의는 어디서도 켜져 있지 않다(짝 17차).
  * 권한 규칙이 그 서버의 도구를 모두 막은 맥락은 켜져 있어도(연결은 그대로 한다) 쓸 수 있는 곳이 아니다
  */
-function serverStateIn(contexts: readonly Context[], { name, form, definition }: ServerAt, offered: (context: Context) => boolean = () => true): Pick<McpFact, "enabled" | "enabledPlaces"> {
+function serverStateIn(contexts: readonly Context[], { name, form, definition }: ServerAt, offered: (context: Context) => boolean = () => true): Pick<McpFact, "enabled" | "enabledPlaces" | "connectPlaces"> {
   const connects = mcpConnects(definition);
   const on = (context: Context): boolean => connects && offered(context) && mcpAllowed(context.mcp, name, definition);
-  return { enabled: contexts.some(on), enabledPlaces: enabledPlacesIn(contexts, (context) => on(context) && !mcpToolsDenied(context.mcp.layers, form)) };
+  const denied = (context: Context): boolean => mcpToolsDenied(context.mcp.layers, form);
+  const connect = enabledPlacesIn(contexts, on);
+  const enabled = contexts.some(on);
+  if (!contexts.some((context) => on(context) && denied(context))) return { enabled, enabledPlaces: connect };
+  return { enabled, enabledPlaces: enabledPlacesIn(contexts, (context) => on(context) && !denied(context)), connectPlaces: connect };
 }
 
 const normalizedCommand = (text: string): string => text.replace(/\\/g, "/").toLowerCase();
@@ -492,8 +496,9 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   }
   const claudeAiNames = [...new Set([...claudeJson.claudeAiEverConnected, ...input.claudeAiNames.filter((n) => n.startsWith("claude.ai "))])].sort();
   for (const name of claudeAiNames) {
-    const state = serverStateIn([global], { name, form: mcpToolForm(name, null), definition: null });
-    mcpServers.push({ scope: "claude-ai", name, recordNames: mcpRecordNames(name, null), projectRoot: null, pluginId: null, definitionHash: null, ...state, managedFixed: managedHits(managedView, name, null) });
+    // /mcp에서 끄면 그 프로젝트에서만 꺼지고, disableClaudeAiConnectors는 참인 층이 듣는 곳에서 모두 끈다(공식 문서 mcp 「Disable claude.ai connectors」, 짝 17차)
+    const state = serverStateIn(everyContext, { name, form: mcpToolForm(name, null), definition: null }, (context) => !context.mcp.layers.some((layer) => layer.disableClaudeAiConnectors));
+    mcpServers.push({ scope: "claude-ai", name, recordNames: mcpRecordNames(name, null), projectRoot: null, pluginId: null, definitionHash: null, ...state, managedFixed: managedView.disableClaudeAiConnectors || managedHits(managedView, name, null) });
   }
 
   // 프로젝트

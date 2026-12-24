@@ -1,5 +1,5 @@
 // 셋팅 사실에서 "있는데 읽지 못한 것"을 가른다. 없는 파일과 폴더는 읽지 못한 것이 아니다(순수 함수, 설계 11.3, 11.4, 20.1)
-import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, GeminiSetupFacts } from "../scan/types.ts";
+import type { ClaudeSetupFacts, CodexSetupFacts, FileStatus, GeminiSetupFacts, ProjectFact } from "../scan/types.ts";
 
 /** 있는데 열지 못했거나, 열었는데 풀리지 않았다. 읽지 않은 곳(null)과 없는 파일은 아니다 */
 export const unread = (status: FileStatus | null): boolean => status === "unparsable" || status === "unreadable";
@@ -47,6 +47,13 @@ export function enablementUnread(facts: ClaudeSetupFacts): boolean {
 }
 
 /**
+ * 플러그인의 MCP 서버를 찾는 곳 가운데 프로젝트와 상관없는 곳을 읽지 못했다. 설치 기록 파일, 켜져 있는 플러그인의 구성과 MCP 정의, 사용자 스킬 폴더(거기에 둔 플러그인)의 목록이고,
+ * 켜 둔 플러그인이 설치 기록에 없는 것도 든다
+ */
+const pluginServersUnread = (facts: ClaudeSetupFacts): boolean =>
+  unread(facts.pluginsFile) || facts.plugins.some((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.mcpUnreadable)) || facts.pluginsWithoutInstall.length > 0 || facts.unreadableSkillPlaces.user;
+
+/**
  * MCP 서버를 찾는 곳 가운데 읽지 못한 곳이 있다. ~/.claude.json, 프로젝트의 .mcp.json, 플러그인의 설치 기록 파일,
  * 켜져 있는 플러그인의 구성과 MCP 정의다. 켜 둔 플러그인이 설치 기록에 없는 것도 구성을 모르는 플러그인이다(설계 10, 11.3 S5).
  * 사용자 스킬 폴더와 프로젝트의 스킬 폴더도 서버를 찾는 곳이다. 거기에 둔 플러그인은 설정에 열쇠가 없어도 켜지고 서버를 넣을 수 있어서,
@@ -55,11 +62,18 @@ export function enablementUnread(facts: ClaudeSetupFacts): boolean {
 export function mcpPlacesUnread(facts: ClaudeSetupFacts): boolean {
   return (
     unread(facts.claudeJson) ||
-    unread(facts.pluginsFile) ||
+    pluginServersUnread(facts) ||
     facts.projects.some((project) => unread(project.mcpJsonStatus)) ||
-    facts.plugins.some((plugin) => plugin.enabled && (!plugin.compositionKnown || plugin.mcpUnreadable)) ||
-    facts.pluginsWithoutInstall.length > 0 ||
-    facts.unreadableSkillPlaces.user ||
     facts.unreadableSkillPlaces.projects.length > 0
   );
+}
+
+/**
+ * 이 등록 이름의 서버가 그 프로젝트(모르면 null)에서 지금 켜져 있는지를 정하는 곳 가운데 읽지 못한 곳이 있다. 설정에서 보이지 않아도 지웠다고 할 수 없다(S5, 짝 17차).
+ * 플러그인의 서버(plugin:<플러그인>:<서버>)와 나머지 서버는 찾는 곳이 다르다. 프로젝트의 것(.mcp.json, 스킬 폴더, 본 저장소를 가리키는 파일)은 그 프로젝트에만 걸린다
+ */
+export function serverUnread(facts: ClaudeSetupFacts, name: string, project: ProjectFact | null): boolean {
+  if (enablementUnread(facts) || (project !== null && project.rootUnread !== null)) return true;
+  if (name.startsWith("plugin:")) return pluginServersUnread(facts) || (project !== null && facts.unreadableSkillPlaces.projects.includes(project.normRoot));
+  return unread(facts.claudeJson) || (project !== null && unread(project.mcpJsonStatus));
 }

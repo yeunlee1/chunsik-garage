@@ -3,11 +3,11 @@ import { compareVersions, maxVersion, parseVersion, type Version } from "../../a
 import type { SessionSummary, ToolId } from "../../adapters/types.ts";
 import type { ShellGuard } from "../../scan/hooks.ts";
 import type { InstructionFile, InstructionSet, InstructionWord } from "../../scan/instructions.ts";
-import type { ClaudeHooksFacts, ClaudeSetupFacts, CodexSetupFacts, GeminiSetupFacts, SetupProblem } from "../../scan/types.ts";
+import type { ClaudeHooksFacts, ClaudeSetupFacts, CodexSetupFacts, GeminiSetupFacts, McpFact, SetupProblem } from "../../scan/types.ts";
 import { blank, countGate, scored, unmeasured, type Measurement } from "../measure.ts";
 import { sameInstall } from "../installs/same.ts";
-import type { ProjectUsage } from "../projects.ts";
-import { codexSettingsUnread, enablementUnread, geminiSettingsUnread, globalSettingsUnread, mcpPlacesUnread, projectSettingsUnread } from "../readability.ts";
+import { isOnIn, type ProjectLookup, type ProjectUsage } from "../projects.ts";
+import { codexSettingsUnread, enablementUnread, geminiSettingsUnread, globalSettingsUnread, mcpPlacesUnread, projectSettingsUnread, serverUnread } from "../readability.ts";
 import type { ToolUsage } from "../totals.ts";
 
 interface ToolSetupCommon extends Omit<ToolUsage, "tool"> {
@@ -260,12 +260,47 @@ function s3(problems: readonly CountedProblem[]): Measurement {
   return scored(problems.length, { danglingLinks: counts.danglingLinks, noFrontmatter: counts.noFrontmatter, problems: problems.length, unparsable: counts.unparsable });
 }
 
-function s5(tool: ToolSetup): Measurement {
+/** 도구가 서버를 등록한 이름. 연결 실패의 기록에 이 이름이 남는다. 플러그인 서버는 plugin:<플러그인>:<서버>이고, 플러그인의 두 이름(마켓 항목, 매니페스트)마다 하나다 */
+const registeredNames = (server: McpFact): string[] => (server.recordNames.includes(server.name) ? [server.name] : server.recordNames.filter((name) => name.includes(":")));
+
+/** 점수 구간의 주 세션에 남은 MCP 연결 실패(failedConnections) */
+export interface FailedConnections {
+  /** 지금 켜 둔 서버의 연결 실패가 있었던 주 세션의 수 */
+  sessions: number;
+  /** 연결 실패가 있었지만 모두 그 프로젝트에서 지금 꺼 두었거나 설정에 없는 서버의 것이라 세지 않은 주 세션의 수 */
+  leftOut: number;
+  /** 센 서버와 그 서버의 실패가 있었던 주 세션의 수(이름 차례) */
+  servers: { name: string; sessions: number }[];
+}
+
+/**
+ * 지난 연결 실패 가운데 지금 켜 둔 서버의 것만 센다. 실패하던 서버를 지우거나 끄면 더 고칠 것이 없는데, 지난 기록이 점수 구간을 지날 때까지 값을 깎고 그 서버를 고치라고 하게 되기 때문이다(짝 17차).
+ * 어느 서버인지 남지 않은 실패와, 서버를 찾거나 켜는 곳을 읽지 못해 지웠는지 가릴 수 없는 실패는 센다. lookup은 세션의 작업 폴더를 프로젝트에 잇는다
+ */
+export function failedConnections(tool: ToolSetup, lookup: ProjectLookup): FailedConnections {
+  const { setup } = tool;
+  const servers = new Map<string, number>();
+  let [sessions, leftOut] = [0, 0];
+  for (const session of tool.totals.mainSessions) {
+    if (!session.mcpConnectionFailure) continue;
+    const project = lookup(session.cwd);
+    const connects = (name: string): boolean => setup.mcpServers.some((server) => registeredNames(server).includes(name) && isOnIn(server.connectPlaces ?? server.enabledPlaces, project?.normRoot ?? null));
+    const counted = session.mcpFailedServers.filter((name) => connects(name) || (tool.tool === "claude-code" && serverUnread(tool.setup, name, project)));
+    if (counted.length === 0 && session.mcpFailedServers.length > 0) {
+      leftOut++;
+      continue;
+    }
+    sessions++;
+    for (const name of counted) servers.set(name, (servers.get(name) ?? 0) + 1);
+  }
+  return { sessions, leftOut, servers: [...servers].map(([name, count]) => ({ name, sessions: count })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) };
+}
+
+function s5(tool: ToolSetup, failures: FailedConnections): Measurement {
   const { totals } = tool;
   // 정체가 같은 서버 사실은 설치 하나로 센다(E6과 같다)
   const enabledServers = sameInstall(tool.setup.mcpServers.filter((server) => server.enabled), (server) => server.installKey).length;
-  const failedSessions = totals.mainSessions.filter((session) => session.mcpConnectionFailure).length;
-  const evidence = { enabledServers, failedSessions, mainSessions: totals.mainSessions.length };
+  const evidence = { enabledServers, failedSessions: failures.sessions, leftOutSessions: failures.leftOut, mainSessions: totals.mainSessions.length };
   if (tool.coverage.mcpFailuresAndHooks === "unsupported") return unmeasured("unsupported", blank(evidence));
   // Codex는 켜짐과 서버를 정하는 설정이 같은 파일들이다(설계 「5단계 2부 계획 전 결정」 7번)
   const enablementUnknown = tool.tool === "codex" ? codexSettingsUnread(tool.setup) : tool.tool === "gemini" ? geminiSettingsUnread(tool.setup) : enablementUnread(tool.setup);
@@ -274,7 +309,7 @@ function s5(tool: ToolSetup): Measurement {
   if (enablementUnknown) return unmeasured("unreadable", { ...evidence, enabledServers: null });
   // 재는지는 지금의 셋팅으로 정한다. 켜져 있는 서버가 없으면 지난 연결 실패가 있어도 재지 않는다. 없다는 것은 다 읽었을 때만 말한다
   if (enabledServers === 0) return placesUnknown ? unmeasured("unreadable", { ...evidence, enabledServers: null }) : unmeasured("not_applicable", evidence);
-  return countGate(true, totals.mainSessions.length, 1, evidence) ?? scored(failedSessions / totals.mainSessions.length, evidence);
+  return countGate(true, totals.mainSessions.length, 1, evidence) ?? scored(failures.sessions / totals.mainSessions.length, evidence);
 }
 
 /** 도구를 합쳐서 재는 셋팅 규칙. tools는 점수에 넣는 도구이고 usage는 같은 도구들로 만든 것이다. missingGlobal은 S1에서 전역 지침이 없는 도구, safeguards는 S2의 근거이고 도구의 차례 그대로다. setupProblems는 S3가 센 문제다 */
@@ -289,7 +324,7 @@ export function mergedSetupRules(
   return { S1: s1(tools, usage), S2: s2(tools, safeguards), S3, missingGlobal: withoutGlobalInstructions(tools, usage), safeguards, setupProblems };
 }
 
-/** 도구 하나에서 재는 셋팅 규칙 */
-export function setupToolRules(tool: ToolSetup): Record<"S5", Measurement> {
-  return { S5: s5(tool) };
+/** 도구 하나에서 재는 셋팅 규칙. failures는 같은 도구의 failedConnections다 */
+export function setupToolRules(tool: ToolSetup, failures: FailedConnections): Record<"S5", Measurement> {
+  return { S5: s5(tool, failures) };
 }

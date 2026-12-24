@@ -2,22 +2,33 @@
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readCodexProjectInstructions } from "../../src/scan/codex-instructions.ts";
-import { readGlobalInstructions, readInstructionSet, readProjectInstructions, type InstructionSet } from "../../src/scan/instructions.ts";
+import { markdownFilesUnder, readGlobalInstructions, readInstructionSet, readProjectInstructions, type InstructionSet } from "../../src/scan/instructions.ts";
 import { readManagedLayer } from "../../src/scan/settings.ts";
-import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
+import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
-/** 지금 다른 프로그램이 쥐고 있어 읽지 못하는 파일과 폴더. code는 운영체제가 내는 까닭이다 */
-const busy = vi.hoisted(() => ({ paths: [] as string[], code: "EBUSY" }));
+/** 지금 다른 프로그램이 쥐고 있어 읽지 못하는 파일과 폴더. code는 운영체제가 내는 까닭이다. links는 네트워크를 가리킨다고 꾸민 연결이고, followed는 연결을 따라가 조회한 경로다 */
+const busy = vi.hoisted(() => ({ paths: [] as string[], code: "EBUSY", links: new Map<string, string>(), followed: [] as string[], unresolved: [] as string[] }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
   const unlessBusy = <T extends (path: never, ...rest: never[]) => unknown>(call: T) =>
     ((path: string, ...rest: never[]) => (busy.paths.includes(path) ? Promise.reject(Object.assign(new Error(busy.code), { code: busy.code })) : call(path as never, ...rest))) as unknown as T;
-  return { ...real, readFile: unlessBusy(real.readFile), readdir: unlessBusy(real.readdir) };
+  const stat = unlessBusy(real.stat);
+  return {
+    ...real,
+    readFile: unlessBusy(real.readFile),
+    readdir: unlessBusy(real.readdir),
+    realpath: (path: string) => (busy.unresolved.includes(path) ? Promise.reject(Object.assign(new Error("EPERM"), { code: "EPERM" })) : real.realpath(path)),
+    readlink: (path: string) => Promise.resolve(busy.links.get(path) ?? real.readlink(path)),
+    stat: (path: string) => {
+      busy.followed.push(path);
+      return stat(path);
+    },
+  };
 });
 
 let root: string;
 beforeEach(async () => {
-  Object.assign(busy, { paths: [], code: "EBUSY" });
+  Object.assign(busy, { paths: [], code: "EBUSY", links: new Map(), followed: [], unresolved: [] });
   root = await makeTemp();
 });
 afterEach(async () => removeTemp(root));
@@ -74,6 +85,85 @@ describe("읽는 차례와 읽지 못한 것보다 앞선 파일의 수", () => 
     expect(shown(join(root, "g"), (await readInstructionSet(["Z.md", "none.md", "A.md"].map((name) => join(root, "g", name)))).set)).toEqual([["Z.md", "A.md"], 2, []]);
     busy.paths = [join(root, "g", "A.md")];
     expect(shown(join(root, "g"), (await readInstructionSet(["Z.md", "none.md", "A.md"].map((name) => join(root, "g", name)))).set)).toEqual([["Z.md"], 1, ["A.md"]]);
+  });
+
+  it("규칙 폴더 안의 연결이 가리키는 곳을 열지 못하면 읽지 못한 것이다. 승인하지 않은 바깥의 것이면 어차피 싣지 않는다(짝 18차)", async () => {
+    const proj = join(root, "proj");
+    const [inside, outside] = [join(proj, ".claude", "rules", "in"), join(proj, ".claude", "rules", "out")];
+    await put(join(proj, ".claude", "rules", "a.md"), "규칙\n");
+    await put(join(proj, "docs", "b.md"), "안의 규칙\n");
+    await put(join(proj, "docs", "deep", "d.md"), "안의 깊은 규칙\n");
+    await put(join(root, "shared", "c.md"), "밖의 규칙\n");
+    await put(join(root, "shared", "deep", "d.md"), "밖의 깊은 규칙\n");
+    await linkDir(join(proj, "docs"), inside);
+    await linkDir(join(root, "shared"), outside);
+    const none = (await readGlobalInstructions(join(root, "no-home"), [])).set;
+    const read = async (approved: boolean | null, ...locked: string[]) => {
+      busy.paths = locked;
+      const set = await readProjectInstructions(proj, none, { homedir: join(root, "home"), outside: approved });
+      return [...shown(proj, set), set.loading];
+    };
+    const at = (...parts: string[]) => [".claude/rules", ...parts].join("/");
+    const own = [at("a.md"), at("in", "b.md"), at("in", "deep", "d.md")];
+    expect(await read(false)).toEqual([own, 3, [], "known"]);
+    expect(await read(true)).toEqual([[...own, at("out", "c.md"), at("out", "deep", "d.md")], 5, [], "known"]);
+    // 무엇을 가리키는지 살피지 못한 연결
+    expect(await read(false, inside)).toEqual([[at("a.md")], 1, [at("in")], "known"]);
+    expect(await read(false, outside)).toEqual([own, 3, [], "known"]);
+    expect(await read(null, outside)).toEqual([own, 3, [], "more"]);
+    expect(await read(true, outside)).toEqual([own, 3, [at("out")], "known"]);
+    // 연결은 열었는데 그 안의 폴더 목록을 읽지 못했다
+    expect(await read(false, join(inside, "deep"))).toEqual([own.slice(0, 2), 2, [at("in", "deep")], "known"]);
+    expect(await read(false, join(outside, "deep"))).toEqual([own, 3, [], "known"]);
+    expect(await read(true, join(outside, "deep"))).toEqual([[...own, at("out", "c.md")], 4, [at("out", "deep")], "known"]);
+    // 이름이 .md인 연결은 지침 파일일 수 있어 파일로 적는다
+    await linkDir(join(proj, "docs"), join(proj, ".claude", "rules", "n.md"));
+    const named = await (async () => {
+      busy.paths = [join(proj, ".claude", "rules", "n.md")];
+      return readProjectInstructions(proj, none, { homedir: join(root, "home") });
+    })();
+    expect([names(proj, named.unreadable), named.unreadableDirs]).toEqual([[at("n.md")], []]);
+  });
+
+  it("네트워크를 가리키는 연결은 따라가는 조회 없이 뺀다. 규칙 폴더가 스스로 네트워크에 있으면 그대로 따라간다(짝 18차)", async () => {
+    const home = join(root, ".claude");
+    await put(join(home, "rules", "a.md"), "규칙\n");
+    await put(join(root, "elsewhere", "b.md"), "규칙\n");
+    await linkDir(join(root, "elsewhere"), join(home, "rules", "net"));
+    const read = async () => shown(home, (await readGlobalInstructions(home, [])).set)[0];
+    expect(await read()).toEqual(["rules/a.md", "rules/net/b.md"]);
+    busy.followed.length = 0;
+    busy.links.set(join(home, "rules", "net"), "\\\\review.invalid\\share");
+    expect(await read()).toEqual(["rules/a.md"]);
+    expect(busy.followed).not.toContain(join(home, "rules", "net"));
+    // 이 PC의 폴더를 네트워크 꼴의 경로로 적는다. 연결을 따라가면 네트워크에 닿는다고 볼 까닭이 없다
+    busy.links.clear();
+    const far = `${process.platform === "win32" ? "\\\\?\\" : "/"}${join(home, "rules")}`;
+    expect((await markdownFilesUnder(far)).paths.map((path) => path.slice(path.indexOf("rules")).replace(/\\/g, "/"))).toEqual(["rules/a.md", "rules/net/b.md"]);
+  });
+
+  it("실제 경로를 풀지 못한 규칙 파일은 프로젝트 밖의 것이라고 하지 않는다(짝 18차)", async () => {
+    const proj = join(root, "proj");
+    const file = join(proj, ".claude", "rules", "a.md");
+    await put(file, "규칙\n");
+    const none = (await readGlobalInstructions(join(root, "no-home"), [])).set;
+    const read = async (outside: boolean | null) => {
+      const set = await readProjectInstructions(proj, none, { homedir: join(root, "home"), outside });
+      return [...shown(proj, set), set.loading];
+    };
+    busy.unresolved = [file];
+    for (const outside of [false, null, true]) expect([outside, await read(outside)]).toEqual([outside, [[".claude/rules/a.md"], 1, [], "known"]]);
+  });
+
+  it("무늬가 폴더 자체를 가리켜도 그 안의 지침은 실린다. 목록을 읽지 못한 폴더는 무늬에 맞아도 읽지 못한 것이다(짝 18차)", async () => {
+    const home = join(root, ".claude");
+    await put(join(home, "rules", "m", "a.md"), "규칙\n");
+    const read = async (...locked: string[]) => {
+      busy.paths = locked;
+      return shown(home, (await readGlobalInstructions(home, [], { homedir: root, excludes: ["**/rules/m"] })).set);
+    };
+    expect(await read()).toEqual([["rules/m/a.md"], 1, []]);
+    expect(await read(join(home, "rules", "m"))).toEqual([[], 0, ["rules/m"]]);
   });
 
   it("Codex의 프로젝트 지침은 파일 하나라, 읽지 못하면 앞선 것이 없다", async () => {

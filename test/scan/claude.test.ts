@@ -805,6 +805,33 @@ describe("scanClaudeSetup", () => {
     });
   });
 
+  it("프로젝트 밖을 가리키는 가져오기는 그 프로젝트에서 승인했을 때만 싣는다. 승인을 적는 파일(.claude.json)을 읽지 못하면 더 실렸는지 모른다(짝 18차)", async () => {
+    const [proj, file] = [join(root, "work", "proj"), join(input.homedir, ".claude.json")];
+    const key = proj.replace(/\\/g, "/");
+    await put(join(root, "shared", "team.md"), "팀이 함께 쓰는 규칙이다.\n");
+    await put(join(proj, "CLAUDE.md"), "프로젝트의 규칙이다.\n@../../shared/team.md\n");
+    const seen = async () => {
+      const set = (await scanClaudeSetup(input)).projects.find((item) => item.root === proj)!.instructions;
+      return [set.loading, ...set.files.map((one) => relative(root, one.path).replace(/\\/g, "/"))];
+    };
+    const [own, shared] = ["work/proj/CLAUDE.md", "shared/team.md"];
+    const approve = (...values: unknown[]) => put(file, json({ projects: Object.fromEntries(values.map((value, index) => [`${key}${"/.".repeat(index)}`, { hasClaudeMdExternalIncludesApproved: value }])) }));
+    await rm(file);
+    expect(await seen()).toEqual(["known", own]);
+    for (const [values, approved] of [[[], false], [[false], false], [["true"], false], [[true], true], [[false, true], true]] as const) {
+      await approve(...values);
+      expect([values, await seen()]).toEqual([values, approved ? ["known", own, shared] : ["known", own]]);
+    }
+    await put(file, "{");
+    expect(await seen()).toEqual(["more", own]);
+    await rm(file);
+    await mkdir(file);
+    expect(await seen()).toEqual(["more", own]);
+    // 밖을 가리키는 것이 없으면 승인을 몰라도 확실하다
+    await put(join(proj, "CLAUDE.md"), "프로젝트의 규칙이다.\n");
+    expect(await seen()).toEqual(["known", own]);
+  });
+
   it("프로젝트 설정·로컬 설정·.mcp.json을 읽지 못하면 그 상태를 적는다. 깨진 것으로 세지 않는다", async () => {
     const proj = join(root, "work", "proj");
     for (const file of [join(proj, ".claude", "settings.json"), join(proj, ".claude", "settings.local.json"), join(proj, ".mcp.json")]) {

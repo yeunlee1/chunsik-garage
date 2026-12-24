@@ -7,7 +7,7 @@ import { evaluate } from "../../src/core/evaluate.ts";
 import { NO_SELF } from "../../src/core/installs/candidates.ts";
 import { assistant, attachment, toolResult, toolUse, user } from "../helpers/claude-lines.ts";
 import { NEAR_GUIDE } from "../helpers/facts.ts";
-import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
+import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 /** 지금 다른 프로그램이 쥐고 있어 읽지 못하는 파일과 폴더 */
 const busy = vi.hoisted(() => ({ paths: [] as string[] }));
@@ -331,6 +331,34 @@ describe("Claude Code의 지침", () => {
       busy.paths = [path];
       expect(await seen()).toEqual([1, 0, ["present", "absent", "present"]]);
     }
+  });
+
+  it("규칙 폴더 안에 연결한 폴더의 지침도 실린다. 프로젝트 밖을 가리키면 승인했을 때만이고, 승인했는지 읽지 못하는 동안에는 있는지 모른다(짝 18차)", async () => {
+    await use();
+    const approvals = (approved: boolean) => put(join(home, ".claude.json"), json({ projects: { [a.replace(/\\/g, "/")]: { hasClaudeMdExternalIncludesApproved: approved } } }));
+    const project = [0, 1, ["absent", "present", "present"]];
+    const none = [0, 0, ["absent", "absent", "absent"]];
+    const link = join(a, ".claude", "rules", "team");
+    for (const inside of [join(a, "doc", "rules"), join(root, "shared", "rules")]) await put(join(inside, "base.md"), NEAR_GUIDE);
+    await linkDir(join(a, "doc", "rules"), link);
+    expect(await seen()).toEqual(project);
+    await rm(link, { recursive: true });
+    await linkDir(join(root, "shared", "rules"), link);
+    expect(await seen()).toEqual(none);
+    await approvals(false);
+    expect(await seen()).toEqual(none);
+    await approvals(true);
+    expect(await seen()).toEqual(project);
+    for (const approved of [true, false]) {
+      await approvals(approved);
+      busy.paths = [join(home, ".claude.json")];
+      expect([approved, await seen()]).toEqual([approved, [0, "unreadable", ["absent", "unknown", "unknown"]]]);
+      busy.paths = [];
+    }
+    await rm(link, { recursive: true });
+    // 전역 규칙 폴더의 연결은 어디를 가리켜도 승인을 묻지 않는다
+    await linkDir(join(root, "shared", "rules"), join(home, ".claude", "rules", "team"));
+    expect(await seen()).toEqual([1, 0, ["present", "absent", "present"]]);
   });
 
   it("설정이 뺀(claudeMdExcludes) 지침은 실리지 않는다. 그 설정을 읽지 못하는 동안에도 채워지지 않는다(짝 17차)", async () => {

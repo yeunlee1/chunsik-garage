@@ -227,7 +227,7 @@ describe("막음과 승인", () => {
     expect(mcpAllowed(context([{ deniedMcpServers: [{ serverName: "a" }] }]), "a", null)).toBe(false);
     expect(mcpAllowed(context([{}], { allowedMcpServers: [{ serverName: "b" }] }), "a", null)).toBe(false);
     expect(mcpAllowed(context([{}], { allowedMcpServers: [{ serverName: "a" }] }), "a", null)).toBe(true);
-    const project = { key: "k", normKey: "k", mcpServers: [], enabledMcpjsonServers: [], disabledMcpjsonServers: [], disabledMcpServers: ["a", "my_server"] };
+    const project = { key: "k", normKey: "k", mcpServers: [], enabledMcpjsonServers: [], disabledMcpjsonServers: [], disabledMcpServers: ["a", "my_server"], outsideGuidesApproved: false };
     expect(mcpAllowed(context([{}], null, project), "a", null)).toBe(false);
     // 끈 이름도 붙인 이름 그대로 적힌다
     expect(mcpAllowed(context([{}], null, project), "my.server", null)).toBe(true);
@@ -272,7 +272,7 @@ describe("막음과 승인", () => {
     expect(projectServerApproved(context([{ enabledMcpjsonServers: ["s"] }]), "s")).toBe(true);
     expect(projectServerApproved(context([{ enableAllProjectMcpServers: true, disabledMcpjsonServers: ["s"] }]), "s")).toBe(false);
     expect(projectServerApproved(context([{}]), "s")).toBe(false);
-    const project = { key: "k", normKey: "k", mcpServers: [], enabledMcpjsonServers: ["s"], disabledMcpjsonServers: [], disabledMcpServers: [] };
+    const project = { key: "k", normKey: "k", mcpServers: [], enabledMcpjsonServers: ["s"], disabledMcpjsonServers: [], disabledMcpServers: [], outsideGuidesApproved: false };
     expect(projectServerApproved(context([{}], null, project), "s")).toBe(true);
   });
 

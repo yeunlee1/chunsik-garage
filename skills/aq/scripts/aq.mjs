@@ -9304,7 +9304,8 @@ async function readClaudeJson(path) {
         mcpServers: isObject6(entry.mcpServers) ? mcpMapOf({ mcpServers: entry.mcpServers }) ?? [] : [],
         enabledMcpjsonServers: strings2(entry.enabledMcpjsonServers),
         disabledMcpjsonServers: strings2(entry.disabledMcpjsonServers),
-        disabledMcpServers: strings2(entry.disabledMcpServers)
+        disabledMcpServers: strings2(entry.disabledMcpServers),
+        outsideGuidesApproved: entry.hasClaudeMdExternalIncludesApproved === true
       });
     }
     facts.projects.sort((a, b) => a.normKey !== b.normKey ? a.normKey < b.normKey ? -1 : 1 : a.key < b.key ? -1 : 1);
@@ -14413,7 +14414,7 @@ var enabledAnywhere = ({ outside: outside2, except }) => outside2 || except.leng
 
 // src/scan/instructions.ts
 import { createHash as createHash12 } from "node:crypto";
-import { lstat as lstat7, readlink, realpath as realpath7 } from "node:fs/promises";
+import { lstat as lstat7, readlink, realpath as realpath7, stat as stat10 } from "node:fs/promises";
 import { basename as basename7, dirname as dirname5, isAbsolute, join as join28, parse as parse2, resolve as resolve5 } from "node:path";
 
 // src/scan/glob.ts
@@ -14562,29 +14563,43 @@ function linesForOverlap(text) {
 }
 var WORD = /[^\s\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]*|[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+/gu;
 var instructionWords = (text) => (text.match(WORD) ?? []).map((word) => ({ hash: fnv1a64(word), bytes: Buffer.byteLength(word, "utf8") }));
+var SAME_FOLDER_VISITS = 8;
+async function entryKind(path, networked) {
+  try {
+    let info = await lstat7(path);
+    if (info.isSymbolicLink()) {
+      if (!networked && await reachesNetwork(path)) return null;
+      info = await stat10(path);
+    }
+    return info.isDirectory() ? "dir" : info.isFile() ? "file" : null;
+  } catch (error) {
+    return ["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code ?? "") ? null : "lost";
+  }
+}
 async function markdownFilesUnder(dir) {
   const paths = [];
   const unreadableDirs = [];
-  const walk = async (current, depth) => {
+  const networked = NETWORK_PATH.test(dir);
+  const visits = /* @__PURE__ */ new Map();
+  const walk = async (current, trail) => {
+    const real = normalizePath(await realpath7(current).catch(() => current));
+    const visited = visits.get(real) ?? 0;
+    if (trail.includes(real) || visited >= SAME_FOLDER_VISITS) return;
+    visits.set(real, visited + 1);
     const listing = await listDir(current);
     if (listing.status === "unreadable") unreadableDirs.push(current);
     if (listing.status !== "ok") return;
     for (const name of listing.names) {
       const path = join28(current, name);
-      let info;
-      try {
-        info = await lstat7(path);
-      } catch {
-        continue;
-      }
-      if (info.isDirectory()) {
-        if (depth < RULES_MAX_DEPTH) await walk(path, depth + 1);
-        continue;
-      }
-      if (name.toLowerCase().endsWith(".md") && (info.isFile() || info.isSymbolicLink())) paths.push(path);
+      const kind = await entryKind(path, networked);
+      const markdown = name.toLowerCase().endsWith(".md");
+      if (kind === "dir") {
+        if (trail.length < RULES_MAX_DEPTH) await walk(path, [...trail, real]);
+      } else if (kind !== null && markdown) paths.push(path);
+      else if (kind === "lost") unreadableDirs.push(path);
     }
   };
-  await walk(dir, 0);
+  await walk(dir, []);
   return { paths: paths.sort(), unreadableDirs: unreadableDirs.sort() };
 }
 var escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -14693,7 +14708,10 @@ async function reachesNetwork(path, ops = { lstat: lstat7, readlink }) {
   return true;
 }
 var excludedBy = (excludes, path) => excludes.some((pattern) => globHits(pattern, path));
-var insideOf = (path, folder) => normalizePath(path).startsWith(`${normalizePath(folder).replace(/\/$/, "")}/`);
+async function insideOf(folder) {
+  const root = ((await entryInfo(folder)).realPath ?? normalizePath(folder)).replace(/\/$/, "");
+  return (realPath) => realPath !== null && realPath.startsWith(`${root}/`);
+}
 async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* @__PURE__ */ new Set(), imports = null, unreadableDirs = []) {
   const set = emptyInstructionSet();
   let cut = false;
@@ -14703,7 +14721,7 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
   const queue = [...new Set(paths)].map((path) => ({ path, hops: 0 }));
   const seen = new Set(queue.map((item2) => normalizePath(item2.path)));
   const readReal = /* @__PURE__ */ new Set();
-  const rootReal = imports?.within ? ((await entryInfo(imports.within)).realPath ?? normalizePath(imports.within)).replace(/\/$/, "") : null;
+  const inside2 = imports?.within ? await insideOf(imports.within) : null;
   for (let index = 0; index < queue.length; index++) {
     const { path, hops } = queue[index];
     if (unreadableDirs.includes(path)) {
@@ -14715,7 +14733,7 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
       if (await reachesNetwork(path)) continue;
       const target = await entryInfo(path);
       if (!target.isFile) continue;
-      if (rootReal !== null && (target.realPath === null || !target.realPath.startsWith(`${rootReal}/`))) {
+      if (inside2 !== null && !inside2(target.realPath)) {
         cut = true;
         continue;
       }
@@ -14728,14 +14746,13 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
       continue;
     }
     const info = await entryInfo(path);
-    if (hops > 0 && info.realPath !== null && readReal.has(info.realPath)) continue;
+    if (info.realPath !== null && readReal.has(info.realPath)) continue;
     if (info.realPath !== null) readReal.add(info.realPath);
     if (imports !== null && hops < (imports.style === "gemini" ? GEMINI_IMPORT_HOPS : MAX_IMPORT_HOPS)) {
       const gemini = imports.style === "gemini";
       for (const token of importsOf(read.text, gemini ? "gemini" : "claude")) {
         const target = gemini ? geminiImportTarget(token, path) : importTarget(token, path, imports.homedir);
         if (target === null || excludedBy(imports.excludes ?? [], target)) continue;
-        if (imports.within !== null && !gemini && !insideOf(target, imports.within)) continue;
         const key = normalizePath(target);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -14759,32 +14776,42 @@ async function readInstructionSet(paths, mentionTargets = [], sameAsGlobal = /* 
   return { set, mentions, cut };
 }
 var inReadingOrder = (main2, rules) => ({ paths: [...main2, ...[...rules.paths, ...rules.unreadableDirs].sort()], unreadableDirs: rules.unreadableDirs });
-async function ruleFilesUnder(dir, excludes) {
+async function ruleFilesUnder(dir, excludes, within) {
   const found = await markdownFilesUnder(dir);
-  if (excludes.length === 0) return found;
-  const paths = [];
-  for (const path of found.paths) {
-    const real = await realpath7(path).catch(() => path);
-    if (!excludedBy(excludes, path) && !(normalizePath(real) !== normalizePath(path) && excludedBy(excludes, real))) paths.push(path);
-  }
-  return { ...found, paths };
+  const inside2 = within === null ? null : await insideOf(within);
+  let cut = false;
+  const kept = async (paths, excluding) => {
+    const out = [];
+    for (const path of paths) {
+      const real = await realpath7(path).catch(() => null);
+      if (excluding && (excludedBy(excludes, path) || real !== null && normalizePath(real) !== normalizePath(path) && excludedBy(excludes, real))) continue;
+      if (inside2 === null || real === null || inside2(normalizePath(real))) out.push(path);
+      else cut = true;
+    }
+    return out;
+  };
+  return { paths: await kept(found.paths, true), unreadableDirs: await kept(found.unreadableDirs, false), cut };
 }
 async function globalInstructionPaths(claudeHome2, excludes = []) {
-  return inReadingOrder([join28(claudeHome2, "CLAUDE.md")].filter((path) => !excludedBy(excludes, path)), await ruleFilesUnder(join28(claudeHome2, "rules"), excludes));
+  return inReadingOrder([join28(claudeHome2, "CLAUDE.md")].filter((path) => !excludedBy(excludes, path)), await ruleFilesUnder(join28(claudeHome2, "rules"), excludes, null));
 }
-async function projectInstructionPaths(root, excludes = []) {
+async function projectInstructionPaths(root, excludes = [], outside2 = false) {
   const kept = (...paths) => paths.filter((path) => !excludedBy(excludes, path));
   const present2 = [];
   for (const path of kept(join28(root, "CLAUDE.md"), join28(root, ".claude", "CLAUDE.md"), join28(root, "CLAUDE.local.md"))) if ((await entryInfo(path)).isFile) present2.push(path);
-  return inReadingOrder(present2.length > 0 ? present2 : kept(join28(root, "AGENTS.md"), join28(root, ".claude", "AGENTS.md")), await ruleFilesUnder(join28(root, ".claude", "rules"), excludes));
+  const rules = await ruleFilesUnder(join28(root, ".claude", "rules"), excludes, outside2 ? null : root);
+  return { ...inReadingOrder(present2.length > 0 ? present2 : kept(join28(root, "AGENTS.md"), join28(root, ".claude", "AGENTS.md")), rules), cut: rules.cut };
 }
 async function readGlobalInstructions(claudeHome2, mentionTargets, options = null) {
   const found = await globalInstructionPaths(claudeHome2, options?.excludes);
   return readInstructionSet(found.paths, mentionTargets, /* @__PURE__ */ new Set(), options === null ? null : { ...options, within: null }, found.unreadableDirs);
 }
 async function readProjectInstructions(root, global, options = null) {
-  const found = await projectInstructionPaths(root, options?.excludes);
-  return (await readInstructionSet(found.paths, [], realPaths(global), options === null ? null : { ...options, within: root }, found.unreadableDirs)).set;
+  const approved = options?.outside === true;
+  const found = await projectInstructionPaths(root, options?.excludes, approved);
+  const { set, cut } = await readInstructionSet(found.paths, [], realPaths(global), options === null ? null : { ...options, within: approved ? null : root }, found.unreadableDirs);
+  if (options?.outside === null && (cut || found.cut)) set.loading = "more";
+  return set;
 }
 function realPaths(set) {
   return new Set(set.files.map((file) => file.realPath ?? normalizePath(file.path)));
@@ -15113,7 +15140,8 @@ function mergeClaudeJsonEntries(entries) {
     mcpServers: entries.flatMap((e) => e.mcpServers),
     enabledMcpjsonServers: union((e) => e.enabledMcpjsonServers),
     disabledMcpjsonServers: union((e) => e.disabledMcpjsonServers),
-    disabledMcpServers: union((e) => e.disabledMcpServers)
+    disabledMcpServers: union((e) => e.disabledMcpServers),
+    outsideGuidesApproved: entries.some((e) => e.outsideGuidesApproved)
   };
 }
 function pluginEnabledIn(context, id, defaultEnabled) {
@@ -15230,10 +15258,12 @@ async function scanClaudeSetup(input) {
   const hasText = (set) => set.files.some((file) => file.hasContent);
   const maybeExcluded = (set, unread4) => unread4 && hasText(set) ? { ...set, loading: "unknown" } : set;
   const outerUnread = layerStatus(userLayer) === "unreadable" || managedLayer.parts.some((part) => part.status !== "ok" && !part.denied);
-  const guidesIn = async (root, inner, innerUnread) => {
+  const approvalsUnread = claudeJson.status === "unreadable" || claudeJson.status === "unparsable";
+  const guidesIn = async (ref, inner, innerUnread) => {
     const options = { homedir: input.homedir, excludes: [...outerExcludes, ...inner] };
     const own2 = inner.length === 0 ? globalRead.set : (await readGlobalInstructions(home, [], options)).set;
-    const instructions = maybeExcluded(await readProjectInstructions(root, own2, options), outerUnread || innerUnread);
+    const outside2 = approvalsUnread ? null : contexts.get(ref.normRoot).mcp.project?.outsideGuidesApproved ?? false;
+    const instructions = maybeExcluded(await readProjectInstructions(ref.root, own2, { ...options, outside: outside2 }), outerUnread || innerUnread);
     if (innerUnread && hasText(own2)) return { instructions, globalInstructions: { ...emptyInstructionSet(), loading: "some" } };
     const filesOf2 = (set) => set.files.length + set.unreadable.length;
     return { instructions, globalInstructions: filesOf2(own2) === filesOf2(globalRead.set) ? null : maybeExcluded(own2, outerUnread) };
@@ -15492,7 +15522,7 @@ async function scanClaudeSetup(input) {
       mcpJsonStatus: mcpJsonStatus.get(ref.normRoot) ?? null,
       hasSettings,
       hasLocalSettings,
-      ...layers === void 0 ? { instructions: emptyInstructionSet(), globalInstructions: null } : await guidesIn(ref.root, excludesOf(projectView, localView), [settingsStatus, localSettingsStatus].includes("unreadable")),
+      ...layers === void 0 ? { instructions: emptyInstructionSet(), globalInstructions: null } : await guidesIn(ref, excludesOf(projectView, localView), [settingsStatus, localSettingsStatus].includes("unreadable")),
       bypassInProject: projectView.bypass,
       bypassInLocal: localView.bypass,
       permissionConflicts: layers === void 0 ? 0 : conflictPairs(userView, settingsStatus === "ok" ? projectView : null, localSettingsStatus === "ok" ? localView : null)
@@ -22323,7 +22353,7 @@ async function superviseLaunched(ctx, examId, token) {
   const group = plan.conditions.groupId;
   const view = { ...ctx, lang: plan.conditions.lang };
   const refreshReport = async () => {
-    if (group === void 0 && !await lstat10(join45(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat13) => stat13.isFile(), () => false)) return;
+    if (group === void 0 && !await lstat10(join45(practiceDir(ctx.stateDir), "views", examId + ".html")).then((stat14) => stat14.isFile(), () => false)) return;
     await writeGroupReport(view, group ?? examId, false);
   };
   const outcome = await superviseExam({
@@ -23353,7 +23383,7 @@ async function runIgnore(action, rule2, options) {
 }
 
 // src/commands/import.ts
-import { stat as stat10 } from "node:fs/promises";
+import { stat as stat11 } from "node:fs/promises";
 import { join as join48, resolve as resolve12 } from "node:path";
 var COPY5 = {
   en: {
@@ -23394,7 +23424,7 @@ async function runImportAdd(path, options) {
   const copy2 = COPY5[options.lang];
   const absolute = resolve12(path);
   try {
-    await stat10(absolute);
+    await stat11(absolute);
   } catch {
     throw failure4("not-found", `no file at ${absolute}`);
   }
@@ -24026,7 +24056,7 @@ import { dirname as dirname17, join as join53 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
 // src/tune/engine.ts
-import { stat as stat11 } from "node:fs/promises";
+import { stat as stat12 } from "node:fs/promises";
 
 // src/tune/json-edit.ts
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
@@ -24314,7 +24344,7 @@ function tomlMeaningOk(original, candidate, ops) {
 
 // src/tune/engine.ts
 async function replaceSetting(path, data) {
-  const mode = await stat11(path).then(
+  const mode = await stat12(path).then(
     (info) => info.mode & 4095,
     () => void 0
   );
@@ -24753,7 +24783,7 @@ async function clean(dir, level, options) {
 }
 
 // src/commands/doctor.ts
-import { mkdir as mkdir12, rm as rm5, stat as stat12, writeFile as writeFile5 } from "node:fs/promises";
+import { mkdir as mkdir12, rm as rm5, stat as stat13, writeFile as writeFile5 } from "node:fs/promises";
 import { join as join55 } from "node:path";
 import * as zlib3 from "node:zlib";
 function hasZstd() {
@@ -24782,7 +24812,7 @@ async function doctor(input) {
   const exports = await Promise.all(
     web.entries.map(async (entry) => {
       try {
-        const info = await stat12(entry.path);
+        const info = await stat13(entry.path);
         return { tool: entry.tool, path: entry.path, exists: info.isFile() || info.isDirectory(), bytes: info.isFile() ? info.size : null };
       } catch {
         return { tool: entry.tool, path: entry.path, exists: false, bytes: null };

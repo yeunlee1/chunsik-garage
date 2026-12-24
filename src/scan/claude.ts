@@ -61,6 +61,7 @@ function mergeClaudeJsonEntries(entries: readonly ClaudeJsonProject[]): ClaudeJs
     enabledMcpjsonServers: union((e) => e.enabledMcpjsonServers),
     disabledMcpjsonServers: union((e) => e.disabledMcpjsonServers),
     disabledMcpServers: union((e) => e.disabledMcpServers),
+    outsideGuidesApproved: entries.some((e) => e.outsideGuidesApproved),
   };
 }
 
@@ -234,11 +235,14 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
   /** 설정을 열지 못해 무엇을 뺐는지 모르면 실리는지 모르는 묶음으로 둔다. 글이 없는 지침은 뺐든 아니든 없는 것이 확실하다 */
   const maybeExcluded = (set: InstructionSet, unread: boolean): InstructionSet => (unread && hasText(set) ? { ...set, loading: "unknown" } : set);
   const outerUnread = layerStatus(userLayer) === "unreadable" || managedLayer.parts.some((part) => part.status !== "ok" && !part.denied);
+  /** 프로젝트 밖의 지침을 승인했는지 적는 파일을 읽지 못했다. 없으면 승인한 적이 없는 것이다 */
+  const approvalsUnread = claudeJson.status === "unreadable" || claudeJson.status === "unparsable";
   /** 프로젝트 하나에서 실리는 지침(ProjectFact의 두 칸). inner는 프로젝트 설정·로컬 설정의 무늬, innerUnread는 그 설정 가운데 열지 못한 것이 있는지다 */
-  const guidesIn = async (root: string, inner: readonly string[], innerUnread: boolean): Promise<Pick<ProjectFact, "instructions" | "globalInstructions">> => {
+  const guidesIn = async (ref: { root: string; normRoot: string }, inner: readonly string[], innerUnread: boolean): Promise<Pick<ProjectFact, "instructions" | "globalInstructions">> => {
     const options = { homedir: input.homedir, excludes: [...outerExcludes, ...inner] };
     const own = inner.length === 0 ? globalRead.set : (await readGlobalInstructions(home, [], options)).set;
-    const instructions = maybeExcluded(await readProjectInstructions(root, own, options), outerUnread || innerUnread);
+    const outside = approvalsUnread ? null : (contexts.get(ref.normRoot)!.mcp.project?.outsideGuidesApproved ?? false);
+    const instructions = maybeExcluded(await readProjectInstructions(ref.root, own, { ...options, outside }), outerUnread || innerUnread);
     if (innerUnread && hasText(own)) return { instructions, globalInstructions: { ...emptyInstructionSet(), loading: "some" } };
     // 무늬는 빼기만 하므로 수가 같으면 프로젝트 밖과 같은 묶음이다
     const filesOf = (set: InstructionSet): number => set.files.length + set.unreadable.length;
@@ -543,7 +547,7 @@ export async function scanClaudeSetup(input: ScanInput): Promise<ClaudeSetupFact
       mcpJsonStatus: mcpJsonStatus.get(ref.normRoot) ?? null,
       hasSettings,
       hasLocalSettings,
-      ...(layers === undefined ? { instructions: emptyInstructionSet(), globalInstructions: null } : await guidesIn(ref.root, excludesOf(projectView, localView), [settingsStatus, localSettingsStatus].includes("unreadable"))),
+      ...(layers === undefined ? { instructions: emptyInstructionSet(), globalInstructions: null } : await guidesIn(ref, excludesOf(projectView, localView), [settingsStatus, localSettingsStatus].includes("unreadable"))),
       bypassInProject: projectView.bypass,
       bypassInLocal: localView.bypass,
       permissionConflicts: layers === undefined ? 0 : conflictPairs(userView, settingsStatus === "ok" ? projectView : null, localSettingsStatus === "ok" ? localView : null),

@@ -1,5 +1,5 @@
 // 지침 파일 읽기를 시험한다. 글자 종류별 수, 겹침 비교의 줄, 전역과 같은 파일, 규칙 폴더와 AGENTS.md, 읽지 못한 폴더, 프로젝트가 나온 횟수(설계 10, 11.3, 17)
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { fnv1a64 } from "../../src/adapters/common/hash.ts";
@@ -104,14 +104,14 @@ describe("readInstructionSet", () => {
 });
 
 describe("지침 파일의 위치", () => {
-  it("전역 지침은 CLAUDE.md와 rules 아래의 .md다. 폴더 링크는 따라가지 않는다", async () => {
+  it("전역 지침은 CLAUDE.md와 rules 아래의 .md다. 다른 폴더를 가리키는 연결도 따라 내려간다(짝 18차)", async () => {
     const home = join(root, ".claude");
     await put(join(home, "rules", "a.md"), "x");
     await put(join(home, "rules", "deep", "b.md"), "x");
     await put(join(home, "rules", "notes.txt"), "x");
-    await put(join(root, "elsewhere", "c.md"), "x");
+    await put(join(root, "elsewhere", "sub", "c.md"), "x");
     await linkDir(join(root, "elsewhere"), join(home, "rules", "linked"));
-    expect(await globalInstructionPaths(home)).toEqual({ paths: [join(home, "CLAUDE.md"), join(home, "rules", "a.md"), join(home, "rules", "deep", "b.md")], unreadableDirs: [] });
+    expect(await globalInstructionPaths(home)).toEqual({ paths: [join(home, "CLAUDE.md"), join(home, "rules", "a.md"), join(home, "rules", "deep", "b.md"), join(home, "rules", "linked", "sub", "c.md")], unreadableDirs: [] });
   });
 
   it("CLAUDE 파일이 있으면 AGENTS.md를 넣지 않고, 없으면 넣는다. 규칙 파일만 있어도 지침이다", async () => {
@@ -226,15 +226,110 @@ describe("가져오기(@경로, 0.3.0)", () => {
     expect((await readGlobalInstructions(profile, [])).set.files.map((f) => f.path)).toEqual([join(profile, "CLAUDE.md")]);
   });
 
-  it("프로젝트 지침은 프로젝트 폴더 안의 가져오기만 따른다(바깥 가져오기는 승인을 받아야 실려 실렸는지 알 수 없다)", async () => {
+  it("프로젝트 밖의 가져오기는 그 프로젝트에서 승인했을 때만 따른다. 승인했는지 모르면 지침이 더 있을 수 있다(짝 18차)", async () => {
     const homedir = join(root, "home");
     const project = join(root, "proj");
     await put(join(project, "CLAUDE.md"), "@AGENTS.md\n@~/outside.md\n");
     await put(join(project, "AGENTS.md"), "Project agents rules that are long enough\n");
-    await put(join(homedir, "outside.md"), "outside\n");
+    await put(join(homedir, "outside.md"), "@deeper.md\n");
+    await put(join(homedir, "deeper.md"), "outside\n");
     const global = await readGlobalInstructions(join(root, "no-home"), [], { homedir });
-    const set = await readProjectInstructions(project, global.set, { homedir });
-    expect(set.files.map((f) => f.path)).toEqual([join(project, "CLAUDE.md"), join(project, "AGENTS.md")]);
+    const read = async (outside?: boolean | null) => {
+      const set = await readProjectInstructions(project, global.set, { homedir, ...(outside === undefined ? {} : { outside }) });
+      return [set.files.map((f) => relative(root, f.path).replace(/\\/g, "/")), set.loading];
+    };
+    const inside = ["proj/CLAUDE.md", "proj/AGENTS.md"];
+    expect(await read()).toEqual([inside, "known"]);
+    expect(await read(false)).toEqual([inside, "known"]);
+    expect(await read(true)).toEqual([[...inside, "home/outside.md", "home/deeper.md"], "known"]);
+    expect(await read(null)).toEqual([inside, "more"]);
+    // 밖의 것이 없으면 승인했는지 몰라도 다 아는 것이다
+    await put(join(project, "CLAUDE.md"), "@AGENTS.md\n");
+    expect(await read(null)).toEqual([inside, "known"]);
+  });
+});
+
+describe("규칙 폴더 안의 연결(짝 18차, Claude Code 2.1.356에서 확인)", () => {
+  /** 프로젝트 proj와 그 밖의 폴더 shared. 읽은 규칙 파일을 놓인 차례로 낸다 */
+  const at = (...parts: string[]) => join(root, ...parts);
+  const rule = (path: string) => put(path, `${relative(root, path)}의 규칙\n`);
+  const shown = (paths: readonly string[]) => paths.map((path) => relative(root, path).replace(/\\/g, "/"));
+  const none = () => readGlobalInstructions(at("no-home"), []).then(({ set }) => set);
+  const read = async (options: { outside?: boolean | null; excludes?: string[] } = {}) => {
+    const set = await readProjectInstructions(at("proj"), await none(), { homedir: at("home"), ...options });
+    return [shown(set.files.map((file) => file.path)), set.loading, shown([...set.unreadable, ...set.unreadableDirs])];
+  };
+
+  it("프로젝트 안을 가리키는 연결은 그대로 따라 내려간다. 연결 안의 연결도 같다", async () => {
+    await rule(at("proj", "docs", "rules", "base.md"));
+    await rule(at("proj", "docs", "more", "deep", "x.md"));
+    await linkDir(at("proj", "docs", "rules"), at("proj", ".claude", "rules", "team"));
+    await linkDir(at("proj", "docs", "more"), at("proj", "docs", "rules", "more"));
+    for (const outside of [false, true, null]) expect(await read({ outside })).toEqual([["proj/.claude/rules/team/base.md", "proj/.claude/rules/team/more/deep/x.md"], "known", []]);
+  });
+
+  it("프로젝트 밖을 가리키는 연결의 규칙은 승인했을 때만 싣는다. 안의 규칙은 그대로다", async () => {
+    await rule(at("proj", ".claude", "rules", "own.md"));
+    await rule(at("shared", "base.md"));
+    await linkDir(at("shared"), at("proj", ".claude", "rules", "team"));
+    const own = "proj/.claude/rules/own.md";
+    expect(await read()).toEqual([[own], "known", []]);
+    expect(await read({ outside: false })).toEqual([[own], "known", []]);
+    expect(await read({ outside: true })).toEqual([[own, "proj/.claude/rules/team/base.md"], "known", []]);
+    expect(await read({ outside: null })).toEqual([[own], "more", []]);
+    // 무늬로 뺀 것은 승인과 상관없이 싣지 않으므로 더 있을 것도 없다
+    expect(await read({ outside: null, excludes: ["**/team/**"] })).toEqual([[own], "known", []]);
+  });
+
+  it("규칙 폴더나 .claude 자체가 밖을 가리켜도 규칙은 승인을 보고, .claude 안의 CLAUDE.md는 그대로 싣는다", async () => {
+    await rule(at("shared", "CLAUDE.md"));
+    await rule(at("shared", "rules", "base.md"));
+    await linkDir(at("shared"), at("proj", ".claude"));
+    expect((await read())[0]).toEqual(["proj/.claude/CLAUDE.md"]);
+    expect((await read({ outside: true }))[0]).toEqual(["proj/.claude/CLAUDE.md", "proj/.claude/rules/base.md"]);
+  });
+
+  it("사용자 범위의 규칙은 어디를 가리키든 승인 없이 싣는다", async () => {
+    await rule(at("shared", "base.md"));
+    await linkDir(at("shared"), at("home", ".claude", "rules", "team"));
+    expect(shown((await readGlobalInstructions(at("home", ".claude"), [], { homedir: at("home") })).set.files.map((file) => file.path))).toEqual(["home/.claude/rules/team/base.md"]);
+  });
+
+  it("같은 파일은 연결이 몇이든 한 번만 싣는다. 한 연결의 경로만 뺐으면 다른 연결로 싣고, 실제 경로를 뺐으면 어느 것으로도 싣지 않는다", async () => {
+    await rule(at("proj", "docs", "base.md"));
+    await linkDir(at("proj", "docs"), at("proj", ".claude", "rules", "one"));
+    await linkDir(at("proj", "docs"), at("proj", ".claude", "rules", "two"));
+    const [one, two] = ["proj/.claude/rules/one/base.md", "proj/.claude/rules/two/base.md"];
+    expect(shown((await markdownFilesUnder(at("proj", ".claude", "rules"))).paths)).toEqual([one, two]);
+    expect((await read())[0]).toEqual([one]);
+    expect((await read({ excludes: ["**/one/**"] }))[0]).toEqual([two]);
+    expect((await read({ excludes: ["**/docs/**"] }))[0]).toEqual([]);
+  });
+
+  it("내려온 길에 있는 폴더를 다시 가리키는 연결에서 멈추고, 끊긴 연결은 없는 것이다", async () => {
+    await rule(at("proj", ".claude", "rules", "a", "own.md"));
+    await linkDir(at("proj", ".claude", "rules"), at("proj", ".claude", "rules", "a", "up"));
+    await linkDir(at("proj", ".claude", "rules", "a"), at("proj", ".claude", "rules", "a", "self"));
+    await linkDir(at("gone"), at("proj", ".claude", "rules", "lost"));
+    await linkDir(at("gone"), at("proj", ".claude", "rules", "lost.md"));
+    expect(await read()).toEqual([["proj/.claude/rules/a/own.md"], "known", []]);
+    expect(shown((await markdownFilesUnder(at("proj", ".claude", "rules"))).paths)).toEqual(["proj/.claude/rules/a/own.md"]);
+  });
+
+  it("서로 가리키는 연결이 많아도 같은 폴더를 여는 횟수를 묶는다. 파일은 모두 찾는다", async () => {
+    const folders = Array.from({ length: 9 }, (_, i) => `f${i}`);
+    for (const name of folders) await rule(at("proj", ".claude", "rules", name, `${name}.md`));
+    for (const from of folders) for (const to of folders) if (from !== to) await linkDir(at("proj", ".claude", "rules", to), at("proj", ".claude", "rules", from, `to-${to}`));
+    const { paths } = await markdownFilesUnder(at("proj", ".claude", "rules"));
+    expect(new Set(paths.map((path) => path.split(/[\\/]/).at(-1)))).toEqual(new Set(folders.map((name) => `${name}.md`)));
+    expect(paths.length).toBeLessThanOrEqual(9 * 8);
+  });
+
+  it("하위 폴더는 규칙 폴더에서 여덟 단계까지만 내려간다", async () => {
+    const deep = (depth: number) => at("proj", ".claude", "rules", ...Array.from({ length: depth }, () => "d"));
+    for (let depth = 0; depth <= 10; depth++) await rule(join(deep(depth), `${depth}.md`));
+    const { paths, unreadableDirs } = await markdownFilesUnder(at("proj", ".claude", "rules"));
+    expect([paths.map((path) => basename(path)).sort(), unreadableDirs]).toEqual([Array.from({ length: 9 }, (_, depth) => `${depth}.md`), []]);
   });
 });
 

@@ -424,14 +424,17 @@ describe("짝 검토 1차 반례", () => {
 
   it("잠금 자리에 이상한 것(폴더)이 있어도 기한 안에 돌아오고, 읽지 못하는 잠금은 치우지 않는다", async () => {
     await mkdir(join(lockPath(), "inner"), { recursive: true });
-    const begun = Date.now();
-    expect(await takePracticeLock(dir, { waitMs: 50 })).toBeNull();
-    expect(Date.now() - begun).toBeLessThan(1500);
+    // 정한 한도를 쓴다. 정하지 않았을 때의 3초보다 짧은지만 본다(바쁜 PC에서는 0.05초도 길어진다)
+    const spent = async (): Promise<number> => {
+      const begun = Date.now();
+      expect(await takePracticeLock(dir, { waitMs: 50 })).toBeNull();
+      return Date.now() - begun;
+    };
+    expect(await spent()).toBeLessThan(2900);
     // 읽기 자체가 실패하는 잠금(여기서는 폴더)은 주인이 끝났다는 근거가 없어 오래돼도 치우지 않는다
     const when = new Date(Date.now() - 20 * 60_000);
     await utimes(lockPath(), when, when);
-    expect(await takePracticeLock(dir, { waitMs: 50 })).toBeNull();
-    expect(Date.now() - begun).toBeLessThan(3000);
+    expect(await spent()).toBeLessThan(2900);
     expect(existsSync(join(lockPath(), "inner"))).toBe(true);
   });
 

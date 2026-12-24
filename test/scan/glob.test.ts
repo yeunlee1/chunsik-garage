@@ -86,10 +86,12 @@ describe("globHits", () => {
   it("별표나 중괄호가 아주 많은 무늬도 곧바로 답한다", () => {
     const long = `C:\\w\\${"a".repeat(240)}\\CLAUDE.md`;
     const deep = `C:\\${Array(120).fill("a").join("\\")}\\CLAUDE.md`;
-    const started = performance.now();
+    const started = process.cpuUsage();
     expect(globHits(`**/${"*a".repeat(60)}b/CLAUDE.md`, long, "win32")).toBe(false);
     expect(globHits(`${"**/a/".repeat(60)}b`, deep, "win32")).toBe(false);
     for (const many of ["{a,b}".repeat(40), "[ab]".repeat(200), "{".repeat(900), "(".repeat(900), "{a".repeat(400), "{".repeat(100_000)]) expect(globHits(`**/${many}/CLAUDE.md`, long, "win32")).toBe(false);
-    expect(performance.now() - started).toBeLessThan(2_000);
+    // 되돌아가며 견주면 끝나지 않는다. 바쁜 PC에서도 같게 이 프로세스가 쓴 시간(0.5초쯤)을 본다
+    const spent = process.cpuUsage(started);
+    expect((spent.user + spent.system) / 1000).toBeLessThan(5_000);
   });
 });

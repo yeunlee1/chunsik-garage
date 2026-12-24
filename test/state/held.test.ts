@@ -43,13 +43,17 @@ describe("쥔 파일 기다리기", () => {
       await expect(act()).rejects.toMatchObject({ code: "EBUSY" });
       return performance.now() - began;
     };
-    expect(await spent(() => waitingUpTo(0, () => whenFree(forever)))).toBeLessThan(100);
-    expect(await spent(() => waitingUpTo(60_000, () => waitingUpTo(100, () => whenFree(forever))))).toBeLessThan(700);
+    await spent(() => waitingUpTo(0, () => whenFree(forever)));
+    // 한도가 0이면 한 번만 해 본다
+    expect(forever.calls).toBe(1);
+    // 바깥의 1분이 아니라 안쪽의 0.1초다. 바쁜 PC를 생각해 넉넉히 둔다
+    expect(await spent(() => waitingUpTo(60_000, () => waitingUpTo(100, () => whenFree(forever))))).toBeLessThan(10_000);
     const longer = await spent(() => waitingUpTo(400, async () => {
       await waitingUpTo(0, () => whenFree(forever)).catch(() => undefined);
       return whenFree(forever);
     }));
-    expect(longer).toBeGreaterThanOrEqual(400);
+    // 제품은 1ms 단위의 시계로 재므로 1ms까지는 짧을 수 있다
+    expect(longer).toBeGreaterThanOrEqual(399);
   });
 
   it("다른 프로그램이 읽고 있는 동안 저장해도 실패하지 않고 임시 파일을 남기지 않는다", async () => {

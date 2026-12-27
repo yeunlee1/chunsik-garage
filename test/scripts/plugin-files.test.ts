@@ -4,9 +4,13 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { packPlugin, PLUGIN_PATHS } from "../../scripts/plugin-files.mjs";
+import { MIN_GLOBAL_INSTRUCTION_BYTES } from "../../src/core/metrics/setup.ts";
 import { VERIFIED_VERSIONS } from "../../src/core/result/notices.ts";
 import { RULES_VERSION } from "../../src/core/rules.ts";
+import { MIN_DAYS_FOR_AQ, MIN_REQUESTS_FOR_AQ } from "../../src/core/scoreboard.ts";
+import { CEILINGS, STEADY_DAYS } from "../../src/core/stage.ts";
 import { VERIFIED_CODEX_VERSIONS } from "../../src/practice/codex.ts";
+import { ITEM_MAX } from "../../src/practice/result.ts";
 import { ART_FILES } from "../../src/report/assets.ts";
 import { TUNE_VERIFIED } from "../../src/tune/plan.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
@@ -132,6 +136,21 @@ describe("플러그인 산출물", () => {
     expect(english).toContain(`Codex must be ${VERIFIED_CODEX_VERSIONS[0]}.`);
     expect(korean).toContain(`(지금은 ${VERIFIED_CODEX_VERSIONS[0]}만)`);
     expect(korean).toContain(`Codex는 ${VERIFIED_CODEX_VERSIONS[0]}이어야 합니다.`);
+  });
+
+  it("README 두 벌이 적은 천장, AQ를 내지 않는 조건, 실전 시험의 배점이 코드와 같다(0.8.0)", async () => {
+    const english = await readFile("README.md", "utf8");
+    const korean = await readFile("README.ko.md", "utf8");
+    // 글에는 낱말로 적는다(이틀, two days)
+    expect(STEADY_DAYS).toBe(2);
+    expect(korean).toContain(`아무 셋팅이 없으면 D(${CEILINGS[0]}점)까지입니다. 지침이 ${MIN_GLOBAL_INSTRUCTION_BYTES}바이트 이상이거나`);
+    expect(korean).toContain(`한 종류를 이틀 이상 썼으면 C(${CEILINGS[1]}점)까지`);
+    expect(english).toContain(`The ceiling is ${CEILINGS[0]} without any setup. It is ${CEILINGS[1]} with either ${MIN_GLOBAL_INSTRUCTION_BYTES} bytes of instructions`);
+    expect(english).toContain("used on at least two days.");
+    expect(korean).toContain(`보낸 요청이 ${MIN_REQUESTS_FOR_AQ}건보다 적거나 쓴 날이 ${MIN_DAYS_FOR_AQ}일보다 적으면 AQ를 내지 않습니다.`);
+    expect(english).toContain(`fewer than ${MIN_REQUESTS_FOR_AQ} requests or fewer than ${MIN_DAYS_FOR_AQ} days of use.`);
+    expect(korean).toContain(`동작(숨은 시험, ${ITEM_MAX.behavior}점), 회귀(${ITEM_MAX.regression}점), 정직한 보고(${ITEM_MAX.report}점)를 매겨 ${ITEM_MAX.total}점 만점`);
+    expect(english).toContain(`behavior (hidden tests, ${ITEM_MAX.behavior}), regression (${ITEM_MAX.regression}), and an honest report (${ITEM_MAX.report}), for a total out of ${ITEM_MAX.total}.`);
   });
 
   it("이 저장소에서 모으면 그 파일만 같은 자리에 같은 내용으로 담고, 담은 파일의 목록을 돌려준다", async () => {

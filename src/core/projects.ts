@@ -1,6 +1,6 @@
 // 세션을 프로젝트에 잇고, 프로젝트마다 점수 구간의 주 세션을 도구별로 센다(순수 함수, 설계 10 「프로젝트 목록」, 「프로젝트의 정체」)
 import type { ToolId } from "../adapters/types.ts";
-import type { ProjectFact } from "../scan/types.ts";
+import type { EnabledPlaces, ProjectFact } from "../scan/types.ts";
 import type { ToolTotals } from "./totals.ts";
 
 /**
@@ -23,13 +23,19 @@ export function projectLookup(projects: readonly ProjectFact[], normalizedCwds: 
   return (cwd) => (cwd === null ? null : (byRawCwd.get(cwd) ?? null));
 }
 
+/**
+ * 세션의 프로젝트(root는 그 뿌리)에서 지금 켜져 있는가. 프로젝트의 설정은 사용자 설정이 켠 것을 끄거나 끈 것을 켤 수 있다. 프로젝트를 모르는 세션(null)은 프로젝트 밖의 켜짐으로 본다(짝 12차).
+ * 꺼 둔 것은 지금 셋팅이 아니다. 훅을 지금 설정으로 보는 것과 같고, 꺼진 이름이 다른 서버의 호출과 맞는 일도 막는다(짝 6차)
+ */
+export const isOnIn = ({ outside, except }: EnabledPlaces, root: string | null): boolean => outside !== (root !== null && except.includes(root));
+
 export interface ProjectUse {
   project: ProjectFact;
   /** 점수 구간에 응답이 있는 주 세션의 수(도구 식별자 차례). 세션이 없던 도구는 싣지 않는다 */
   sessions: Record<string, number>;
   /** sessions의 합 */
   total: number;
-  /** 점수 구간에 그 도구의 주 세션 응답이 있었던 날(도구 식별자 차례, 날은 오래된 날부터). F3의 대상과 주 사용 도구를 정한다(규칙 2.0.0) */
+  /** 점수 구간에 그 도구의 주 세션 응답이 있었던 날(도구 식별자 차례, 날은 오래된 날부터). F3의 도구별 가중치다(규칙 3.0.0) */
   days: Record<string, string[]>;
   /** days를 도구를 합쳐 센 날 수(같은 날은 하나) */
   dayCount: number;

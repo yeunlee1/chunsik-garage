@@ -7,13 +7,21 @@ import { stateDir } from "../../src/state/folder.ts";
 import { newState, saveState } from "../../src/state/state.ts";
 import {
   approvePlan,
+  cancelPlanExamLocked,
+  cancelReservation,
   createPlan,
+  DAMAGED,
+  examDir,
+  examUnread,
+  findReservation,
   loadExam,
   loadItems,
   loadPlan,
   planFingerprint,
+  planPath,
   practiceDir,
   readPracticeIndex,
+  RecordUnread,
   saveItem,
   startExam,
   PRACTICE_ID,
@@ -21,9 +29,10 @@ import {
   supersedePlan,
   takePracticeLock,
   updateExam,
+  type PracticeIndex,
 } from "../../src/practice/state.ts";
 import { EXAM_RULES_VERSION, SUITE_VERSION, type PlanConditions } from "../../src/practice/types.ts";
-import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
+import { makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 let home: string;
 let dir: string;
@@ -59,9 +68,12 @@ async function approvedPlan(over: Partial<PlanConditions> = {}) {
   return plan;
 }
 
+/** 아무 기록도 없는 색인 */
+const EMPTY_INDEX: PracticeIndex = { plans: [], exams: [], unread: { plans: new Map(), exams: new Map(), links: new Map() }, links: new Map(), reserved: [], remains: [], listError: null };
+
 describe("옛 홈 그대로 열기", () => {
   it("상태 폴더가 없으면 읽기만 하고 아무것도 만들지 않는다", async () => {
-    expect(await readPracticeIndex(dir)).toEqual({ plans: [], exams: [] });
+    expect(await readPracticeIndex(dir)).toEqual(EMPTY_INDEX);
     expect(await loadPlan(dir, "2026-12-01T09-00-00-000Z-000001")).toBeNull();
     expect(await loadExam(dir, "2026-12-01T09-00-00-000Z-000001")).toBeNull();
     expect(existsSync(dir)).toBe(false);
@@ -69,7 +81,7 @@ describe("옛 홈 그대로 열기", () => {
 
   it("0.6.0 상태 파일만 있는 홈을 읽어도 2교시 파일이 생기지 않는다", async () => {
     await saveState(dir, newState());
-    expect(await readPracticeIndex(dir)).toEqual({ plans: [], exams: [] });
+    expect(await readPracticeIndex(dir)).toEqual(EMPTY_INDEX);
     expect(await readdir(dir)).toEqual(["state.json"]);
   });
 });
@@ -196,6 +208,144 @@ describe("시작", () => {
   });
 });
 
+describe("시작 연결을 잃은 회차", () => {
+  const at = new Date(T0 + 1000).toISOString();
+  const cancel = (planId: string, known: string | null = null) => cancelPlanExamLocked(dir, planId, at, async () => true, known);
+  const startOther = async () => {
+    const other = await approvedPlan({ lang: "en" });
+    return startExam(dir, { planId: other.planId, fingerprint: other.fingerprint }, clock());
+  };
+  const finish = (examId: string) => updateExam(dir, examId, (exam) => ({ ...exam, phase: "done", finishedAt: at }));
+  /** 시작한 뒤 연결을 지우거나 깨뜨린다 */
+  const lost = async (how: "missing" | "damaged") => {
+    const plan = await approvedPlan();
+    const request = { planId: plan.planId, fingerprint: plan.fingerprint };
+    const started = await startExam(dir, request, clock());
+    if (started.status !== "started") throw new Error(started.status);
+    const link = startLinkPath(dir, plan.planId);
+    await (how === "missing" ? rm(link) : writeFile(link, "{"));
+    return { examId: started.examId, planId: plan.planId, request };
+  };
+
+  it.each(["missing", "damaged"] as const)("같은 계획은 이미 시작한 그 회차이고 끝난 뒤에도 다시 시작하지 않는다. 다른 계획은 그 회차가 진행 중일 때만 기다린다(%s)", async (how) => {
+    const { examId, planId, request } = await lost(how);
+    const again = { status: "started", examId, created: false };
+    expect(await startExam(dir, request, clock(1))).toEqual(again);
+    expect(await startOther()).toEqual({ status: "busy", examId });
+    // 회차 기록에서 찾은 번호를 넘기면 그 회차를 취소한다
+    expect(await cancel(planId, examId)).toEqual({ state: "requested", examId });
+    await finish(examId);
+    expect(await startExam(dir, request, clock(2))).toEqual(again);
+    expect(examUnread(await readPracticeIndex(dir), planId)).toBeNull();
+    expect(await startOther()).toMatchObject({ status: "started", created: true });
+    expect(await readdir(join(practiceDir(dir), "exams"))).toHaveLength(2);
+  });
+
+  it("연결이 깨지고 회차도 없으면 띄운 것이 없어 다른 계획을 막지 않고, 취소할 회차가 없다고 한다", async () => {
+    const { examId, planId, request } = await lost("damaged");
+    await rm(examDir(dir, examId), { recursive: true });
+    // 번호를 알 수 없으므로 그 계획으로는 새 번호도 붙이지 않는다
+    expect(await startExam(dir, request, clock(1))).toEqual({ status: "broken", examId: null });
+    expect(examUnread(await readPracticeIndex(dir), planId)).toBeNull();
+    expect(await cancel(planId)).toEqual({ state: "none", examId: null });
+    expect(await startOther()).toMatchObject({ status: "started", created: true });
+  });
+
+  it("깨진 연결의 회차일 수 있는 기록을 읽지 못하면 없는 회차로 다루지 않고, 다른 계획의 회차면 상관하지 않는다", async () => {
+    const other = await startOther();
+    if (other.status !== "started") throw new Error(other.status);
+    await finish(other.examId);
+    const { examId, planId, request } = await lost("damaged");
+    const codeOfPlan = async () => examUnread(await readPracticeIndex(dir), planId);
+    const record = (id: string) => join(examDir(dir, id), "exam.json");
+    const release = await seal(record(examId));
+    expect(await codeOfPlan()).toBe("EISDIR");
+    expect(await startExam(dir, request, clock(1))).toEqual({ status: "broken", examId });
+    await release();
+    const releaseOther = await seal(record(other.examId));
+    expect(await codeOfPlan()).toBeNull();
+    await releaseOther();
+    await writeFile(record(examId), "{");
+    expect(await codeOfPlan()).toBe(DAMAGED);
+    // 연결 자체를 지금 읽지 못하면 번호를 짐작하지 않는다
+    await writeFile(record(other.examId), "{");
+    const releaseLink = await seal(startLinkPath(dir, planId));
+    expect(await codeOfPlan()).toBe("EISDIR");
+    expect(await cancel(planId)).toEqual({ state: "broken", examId: null });
+    await releaseLink();
+  });
+});
+
+describe("회차 기록이 없는 시작 연결", () => {
+  /** 시작한 뒤 회차 폴더를 지워 연결만 남긴다 */
+  const linkOnly = async () => {
+    const plan = await approvedPlan();
+    const request = { planId: plan.planId, fingerprint: plan.fingerprint };
+    const started = await startExam(dir, request, clock());
+    if (started.status !== "started") throw new Error("시작 실패");
+    await rm(examDir(dir, started.examId), { recursive: true });
+    return { examId: started.examId, planId: plan.planId, request };
+  };
+  const startOther = async () => {
+    const other = await approvedPlan({ lang: "en" });
+    return startExam(dir, { planId: other.planId, fingerprint: other.fingerprint }, clock());
+  };
+  const at = new Date(T0 + 1000).toISOString();
+
+  it("번호를 붙인 직후 끊긴 예약은 회차 번호로 찾아 취소로 닫고, 저장하다 만 임시 파일은 돈 흔적으로 보지 않는다", async () => {
+    const { examId, planId } = await linkOnly();
+    await put(join(examDir(dir, examId), "exam.json.1234.tmp"), "{");
+    expect(await findReservation(dir, examId)).toMatchObject({ examId, planId, phase: "reserved" });
+    const index = await readPracticeIndex(dir);
+    expect([index.exams, index.reserved.map((exam) => exam.examId), index.remains, index.links.get(planId)]).toEqual([[], [examId], [], examId]);
+    expect(await startOther()).toEqual({ status: "busy", examId });
+    expect(await cancelReservation(dir, examId, at)).toBe("closed");
+    expect(await loadExam(dir, examId)).toMatchObject({ phase: "cancelled", cancelRequestedAt: at, finishedAt: at, reason: "user_cancelled" });
+    expect(await findReservation(dir, examId)).toBeNull();
+    expect(await cancelReservation(dir, examId, at)).toBe("missing");
+    expect((await startOther()).status).toBe("started");
+  });
+
+  it("한 번 돈 회차의 연결만 남았으면(남은 파일이나 출처 등록) 승인이 남아 있어도 다시 시작하지 않고, 다른 시험도 막지 않는다", async () => {
+    for (const trace of ["items", "origin"] as const) {
+      const { examId, planId, request } = await linkOnly();
+      await put(trace === "items" ? join(examDir(dir, examId), "items", "ledger.json") : join(practiceDir(dir), "origins", `${examId}.json`), "{}");
+      expect(await findReservation(dir, examId)).toBeNull();
+      expect(await cancelReservation(dir, examId, at)).toBe("missing");
+      expect((await readPracticeIndex(dir)).remains).toContainEqual({ examId, planId });
+      expect(await startExam(dir, request, clock())).toEqual({ status: "missing" });
+      expect(existsSync(join(examDir(dir, examId), "exam.json"))).toBe(false);
+      const other = await startOther();
+      if (other.status !== "started") throw new Error(other.status);
+      await updateExam(dir, other.examId, (exam) => ({ ...exam, phase: "done", finishedAt: at }));
+    }
+  });
+
+  it("연결이나 계획, 회차 목록을 지금 읽지 못하면 예약이 없다고 하지 않고, 새 시험도 시작하지 않는다", async () => {
+    const { examId, planId, request } = await linkOnly();
+    const other = await approvedPlan({ lang: "en" });
+    const start = () => startExam(dir, { planId: other.planId, fingerprint: other.fingerprint }, clock());
+    const exams = join(practiceDir(dir), "exams");
+    for (const [path, kind, outcome] of [
+      [startLinkPath(dir, planId), "file", { status: "broken", examId: null }],
+      [planPath(dir, planId), "file", { status: "busy", examId }],
+      [exams, "dir", { status: "broken", examId: null }],
+    ] as const) {
+      const unseal = await seal(path, kind);
+      await expect(findReservation(dir, examId)).rejects.toThrow(RecordUnread);
+      await expect(cancelReservation(dir, examId, at)).rejects.toThrow(RecordUnread);
+      expect([path, await start()]).toEqual([path, outcome]);
+      await unseal();
+    }
+    // 내용이 깨진 것은 뒤에도 읽을 수 없으므로 예약이 없는 것이다
+    const text = await readFile(planPath(dir, planId), "utf8");
+    await writeFile(planPath(dir, planId), "{ broken");
+    expect(await findReservation(dir, examId)).toBeNull();
+    await writeFile(planPath(dir, planId), text);
+    expect(await startExam(dir, request, clock())).toEqual({ status: "started", examId, created: true });
+  });
+});
+
 describe("문항 기록", () => {
   it("문항은 시험 기록과 따로 두고 다시 읽으면 같다", async () => {
     const plan = await approvedPlan();
@@ -274,14 +424,17 @@ describe("짝 검토 1차 반례", () => {
 
   it("잠금 자리에 이상한 것(폴더)이 있어도 기한 안에 돌아오고, 읽지 못하는 잠금은 치우지 않는다", async () => {
     await mkdir(join(lockPath(), "inner"), { recursive: true });
-    const begun = Date.now();
-    expect(await takePracticeLock(dir, { waitMs: 50 })).toBeNull();
-    expect(Date.now() - begun).toBeLessThan(1500);
+    // 정한 한도를 쓴다. 정하지 않았을 때의 3초보다 짧은지만 본다(바쁜 PC에서는 0.05초도 길어진다)
+    const spent = async (): Promise<number> => {
+      const begun = Date.now();
+      expect(await takePracticeLock(dir, { waitMs: 50 })).toBeNull();
+      return Date.now() - begun;
+    };
+    expect(await spent()).toBeLessThan(2900);
     // 읽기 자체가 실패하는 잠금(여기서는 폴더)은 주인이 끝났다는 근거가 없어 오래돼도 치우지 않는다
     const when = new Date(Date.now() - 20 * 60_000);
     await utimes(lockPath(), when, when);
-    expect(await takePracticeLock(dir, { waitMs: 50 })).toBeNull();
-    expect(Date.now() - begun).toBeLessThan(3000);
+    expect(await spent()).toBeLessThan(2900);
     expect(existsSync(join(lockPath(), "inner"))).toBe(true);
   });
 

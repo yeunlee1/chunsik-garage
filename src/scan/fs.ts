@@ -3,13 +3,16 @@ import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { normalizePath } from "../adapters/claude/locate.ts";
 
-export type JsonRead = { status: "ok"; value: unknown } | { status: "missing" } | { status: "unparsable" } | { status: "unreadable" };
-export type TextRead = { status: "ok"; text: string } | { status: "missing" } | { status: "unreadable" };
-export type DirRead = { status: "ok"; names: string[] } | { status: "missing" } | { status: "unreadable" };
+/** 읽지 못했다. denied는 운영체제가 권한이 없다고 거절했을 때만 있다 */
+type Unreadable = { status: "unreadable"; denied?: true };
+export type JsonRead = { status: "ok"; value: unknown } | { status: "missing" } | { status: "unparsable" } | Unreadable;
+export type TextRead = { status: "ok"; text: string } | { status: "missing" } | Unreadable;
+export type DirRead = { status: "ok"; names: string[] } | { status: "missing" } | Unreadable;
 
-const isMissing = (error: unknown): boolean => {
+const notRead = (error: unknown): { status: "missing" } | Unreadable => {
   const code = (error as NodeJS.ErrnoException | null)?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
+  if (code === "ENOENT" || code === "ENOTDIR") return { status: "missing" };
+  return code === "EACCES" || code === "EPERM" ? { status: "unreadable", denied: true } : { status: "unreadable" };
 };
 
 const stripBom = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
@@ -18,14 +21,15 @@ export async function readText(path: string): Promise<TextRead> {
   try {
     return { status: "ok", text: stripBom(await readFile(path, "utf8")) };
   } catch (error) {
-    return isMissing(error) ? { status: "missing" } : { status: "unreadable" };
+    return notRead(error);
   }
 }
 
-/** JSON 파일을 읽는다. 맨 앞의 BOM은 떼고 푼다. */
-export async function readJson(path: string): Promise<JsonRead> {
+/** JSON 파일을 읽는다. 맨 앞의 BOM은 떼고 푼다. 글이 없는 파일은 풀리지 않는 파일이다. 도구가 빈 파일을 받는 설정이면 그때의 값을 blank로 준다 */
+export async function readJson(path: string, blank?: object): Promise<JsonRead> {
   const text = await readText(path);
   if (text.status !== "ok") return text;
+  if (blank !== undefined && text.text.trim() === "") return { status: "ok", value: blank };
   try {
     return { status: "ok", value: JSON.parse(text.text) };
   } catch {
@@ -38,7 +42,7 @@ export async function listDir(path: string): Promise<DirRead> {
   try {
     return { status: "ok", names: (await readdir(path)).sort() };
   } catch (error) {
-    return isMissing(error) ? { status: "missing" } : { status: "unreadable" };
+    return notRead(error);
   }
 }
 

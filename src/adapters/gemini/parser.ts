@@ -6,7 +6,7 @@ import { outerTypeOf } from "../common/outer-type.ts";
 import { canonicalDay, emptyDay, emptySkillSignalCounts, emptyToolCounts, type DayCell, type SessionKind, type SessionSummary, type SkillSignalCounts, type ToolCounts } from "../types.ts";
 
 /** 해석 버전. 캐시 열쇠에 들어가, 읽기나 해석이 바뀌어 예전 버전이 넣은 캐시가 틀릴 수 있으면 올린다(설계 9.4) */
-export const GEMINI_PARSER_VERSION = 4;
+export const GEMINI_PARSER_VERSION = 5;
 
 /** 셸 명령 도구(run_shell_command). 도구 오류(E2)에서 뺀다 */
 export const GEMINI_SHELL_TOOLS: readonly string[] = ["run_shell_command"];
@@ -56,7 +56,7 @@ export function geminiMcpServerKey(toolName: string): string | null {
 
 /**
  * MCP 도구 이름이 가리킬 수 있는 서버 이름 모두. 도구 이름은 mcp_<서버>_<도구>인데 서버 이름에도 밑줄이 있을 수 있어, 밑줄로 자른 앞부분(도구 마디를 남긴 것)을 다 낸다.
- * mcp_team_local_lookup은 team과 team_local이다. 셋팅의 서버 이름을 통째로 맞추면 team_local 서버와 team_host 서버를 가른다(짝 5차). 서버 이름이 다른 서버 이름의 앞부분이면 여전히 가르지 못한다
+ * mcp_team_local_lookup은 team과 team_local이다. 셋팅의 서버 이름을 통째로 맞추면 team_local 서버와 team_host 서버를 가른다(짝 5차). 서버 이름이 다른 서버 이름의 앞부분이면(team과 team_local) 평가가 설정에 있는 더 긴 이름의 것으로 본다(core/stage.ts의 ownSuccesses)
  */
 export function geminiMcpServerCandidates(toolName: string): string[] {
   if (!toolName.startsWith(MCP_PREFIX)) return [];
@@ -403,7 +403,10 @@ export class GeminiSessionParser {
       }
       // 서버 이름이 될 수 있는 앞부분마다 센다. 셋팅의 서버 이름을 통째로 맞춘다(짝 5차).
       // 정책이 막았거나 취소된 호출은 서버에 닿지 않았으므로 부른 것으로 세지 않는다. 실패한 호출은 닿은 것이다(짝 6차)
-      if (ran) for (const candidate of geminiMcpServerCandidates(name)) bump(day.mcpCalls, candidate);
+      if (ran) for (const candidate of geminiMcpServerCandidates(name)) {
+        bump(day.mcpCalls, candidate);
+        if (status === "success") bump(day.mcpSuccesses, candidate);
+      }
       // 스킬은 켜는 데 성공한 것만 쓴 것이다. 없는 이름이나 거절·실패는 설치된 스킬을 쓴 근거가 아니다(짝 5차)
       if (name === SKILL_TOOL && status === "success") {
         const skill = str(obj(call.args)?.name);

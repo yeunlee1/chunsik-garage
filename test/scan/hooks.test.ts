@@ -2,6 +2,103 @@
 import { describe, expect, it } from "vitest";
 import { coversShell, hookCommandTexts, hookFileEvents, ifTool, inlineHookEvents, matcherMatches, preToolUseGuards, hookCommandStrings } from "../../src/scan/hooks.ts";
 
+it("성공만 반환하는 명령은 실제 작업이나 셸 실행 방지로 세지 않는다", () => {
+  for (const command of ["true", "  : ", "exit 0", "cmd /c exit /b 0", "EXIT 0;"]) {
+    const events = { PreToolUse: [{ hooks: [{ type: "command", command }] }] };
+    expect(hookCommandStrings(events)).toEqual([]);
+    expect(preToolUseGuards(events, "user", null)[0]!.canBlock).toBe(false);
+  }
+  expect(hookCommandStrings({ Stop: [{ hooks: [{ type: "command", command: "lint || true" }] }] })).toEqual(["lint || true"]);
+});
+
+it("필수 값이 공백뿐이거나 명령이 주석과 성공만 돌려주는 문장뿐인 처리기는 형식은 맞지만 셸 실행을 막는 훅이나 돌린 명령으로 세지 않는다", () => {
+  const blank = [
+    { type: "command", command: " " },
+    { type: "command", command: "\t\n " },
+    { type: "command", command: "# 나중에 채움\n  # node guard.mjs; exit 2" },
+    { type: "command", command: "#!/bin/sh\nexit 0" },
+    { type: "command", command: "exit 0; # 잠시 끔" },
+    { type: "command", command: "true ; :\nexit" },
+    { type: "http", url: "  " },
+    { type: "mcp_tool", server: "guard", tool: " " },
+    { type: "prompt", prompt: "\n" },
+    { type: "agent", prompt: " " },
+  ];
+  for (const handler of blank) {
+    const events = { PreToolUse: [{ matcher: "Bash", hooks: [handler] }] };
+    expect(hookFileEvents({ hooks: events }), JSON.stringify(handler)).toEqual(events);
+    expect(preToolUseGuards(events, "user", null), JSON.stringify(handler)).toEqual([{ source: "user", pluginId: null, coversShell: true, canBlock: false }]);
+    expect(hookCommandStrings(events), JSON.stringify(handler)).toEqual([]);
+  }
+  // 다른 문장이 하나라도 있거나 다른 종류의 값이 차 있으면 막을 수 있는 훅이다
+  const commands = ["# 확인\nnode guard.mjs", "#!/bin/sh\nexit 2", "exit 2 # 막음", "true; node guard.mjs", "true && node guard.mjs", "node guard.mjs #1", "echo '# 1; true'", "exit 01x"];
+  for (const handler of [...commands.map((command) => ({ type: "command", command })), { type: "http", url: "https://example.com/guard" }]) {
+    expect(preToolUseGuards({ PreToolUse: [{ matcher: "Bash", hooks: [handler] }] }, "user", null)[0]!.canBlock, JSON.stringify(handler)).toBe(true);
+  }
+});
+
+/** 셸 도구에 건 확인 훅 하나가 막을 수 있는 훅인지와, 돌린 명령으로 세는지 */
+const guardOf = (command: string): { canBlock: boolean; counted: boolean } => {
+  const events = { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command }] }] };
+  return { canBlock: preToolUseGuards(events, "user", null)[0]!.canBlock, counted: hookCommandStrings(events).length > 0 };
+};
+
+it("줄바꿈 꼴(LF·CRLF)과 문장을 가르는 기호 바로 뒤의 주석도 주석이고, 조건 없이 도는 exit 뒤의 문장은 돌지 않는다", () => {
+  const idle = [
+    "exit 0 # disabled\r\n",
+    "exit 0\r\n# disabled\r\n",
+    "# 끔\r\n# node guard.mjs\r\nexit 0",
+    "true;# disabled",
+    "true &# disabled",
+    "(exit 0) # 끔",
+    "true && exit 0",
+    "exit 0\nnode guard.mjs",
+    "# 잠시 끔\r\nexit 0\r\nnode guard.mjs\r\n",
+    "true; exit; node guard.mjs",
+    "exit 0 && node guard.mjs",
+    "true ||\nexit 0",
+    "(true)\nexit 0\nnode guard.mjs",
+    "true &\nexit 0\nnode guard.mjs",
+    "exit 0 && true; node log.mjs & node guard.mjs",
+    "true && exit 0\nnode guard.mjs",
+  ];
+  for (const command of idle) expect(guardOf(command), JSON.stringify(command)).toEqual({ canBlock: false, counted: false });
+});
+
+it("따옴표 안이나 역슬래시 뒤, 낱말 가운데의 #과 기호는 글자이고, 건너뛰거나 따로 도는 exit 뒤의 문장은 돈다", () => {
+  const working = [
+    "node guard.mjs # exit 0\r\n",
+    "exit 2\r\n",
+    "node guard#1.mjs",
+    'node "C:\\hooks\\#guard.mjs"',
+    "node 'a;# b.mjs'",
+    'node "say \\"hi\\" # not a comment"',
+    "echo \\# ; exit 2",
+    "'exit 0'; node guard.mjs",
+    '"true;# x"',
+    "true || exit 0; node guard.mjs",
+    "(exit 0); node guard.mjs",
+    "(true; exit 0); node guard.mjs",
+    "true | exit 0; node guard.mjs",
+    // 줄 끝의 ||와 |는 다음 줄로 이어진다. 빈 줄이나 주석이 끼어도 같다
+    "true ||\nexit 0\nnode guard.mjs",
+    "true || # 끔\r\n\r\nexit 0\r\nnode guard.mjs",
+    "true |\nexit 0\nnode guard.mjs",
+    "true |& exit 0\nnode guard.mjs",
+    // &&와 ||로 이은 목록이 &로 끝나면 목록째 따로 돌아 exit가 바깥 셸을 끝내지 않는다
+    "exit 0 && true & node guard.mjs",
+    "exit 0 || (true; true) & node guard.mjs",
+    "true#guard",
+    "exit 0 & node guard.mjs",
+    "exit 0 | node guard.mjs",
+    "cmd /c exit 0; node guard.mjs",
+    "test -f off && exit 0; node guard.mjs",
+    "if [ -f off ]; then exit 0; fi; node guard.mjs",
+    "'exit 0",
+  ];
+  for (const command of working) expect(guardOf(command), JSON.stringify(command)).toEqual({ canBlock: true, counted: true });
+});
+
 describe("매처", () => {
   it("Bash|PowerShell, ^(Bash|PowerShell)$, 매처 없음은 셋 다 셸 명령 도구에 맞는다", () => {
     for (const matcher of ["Bash|PowerShell", "^(Bash|PowerShell)$", undefined, "", "*"]) {

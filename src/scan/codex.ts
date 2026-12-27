@@ -7,8 +7,9 @@ import { codexConfigShapeOk, isTable, mergeCodexLayers, parseCodexConfig, readCo
 import { readCodexGlobalInstructions, readCodexProjectInstructions } from "./codex-instructions.ts";
 import { codexMcpFacts, codexMcpSecrets, type CodexMcpContext } from "./codex-mcp.ts";
 import { readCodexPlugin, type CodexPluginRead } from "./codex-plugins.ts";
-import { fallbackNames, pluginsFeatureOn, projectDocDisabled, safetyOf, trustOf, type CodexSafetyFact } from "./codex-settings.ts";
+import { fallbackNames, pluginsFeatureOn, projectDocDisabled, safetyOf, trustedPaths, trustOf, type CodexSafetyFact } from "./codex-settings.ts";
 import { scanCodexSkillRoot, type CodexSkillRootScan } from "./codex-skills.ts";
+import { enabledPlacesIn, NOWHERE, onlyIn } from "./enabled-places.ts";
 import { entryInfo, readText } from "./fs.ts";
 import { codexMcpInstallKey, codexSkillInstallKey } from "./identity.ts";
 import { emptyInstructionSet } from "./instructions.ts";
@@ -22,6 +23,8 @@ export interface CodexScanInput {
   platform: NodeJS.Platform;
   /** 수집 구간에 응답이 있는 주 세션의 작업 폴더(두 도구를 합친 것, 설계 10 「프로젝트 목록」) */
   cwds: readonly string[];
+  /** 사용자 설정에 신뢰한다고 적힌 프로젝트도 모두 본다(정비의 확인, 설계 16.7) */
+  everyProject?: boolean;
   /** 상태 파일의 무작위 값(16진 64자) */
   salt: string;
 }
@@ -101,7 +104,7 @@ export async function scanCodexSetup(input: CodexScanInput): Promise<CodexSetupF
   if (userRead.status === "unparsable") problems.push({ kind: "unparsable", owner: "user", path: userFile, place: codexPlace(userFile) });
 
   // 프로젝트와 맥락. 신뢰한 프로젝트의 층만 사용자 층 위에 얹는다(「5단계 2부 계획 전 결정」 1·2번)
-  const refs = await groupProjects(input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
+  const refs = await groupProjects(input.everyProject === true ? [...input.cwds, ...trustedPaths(user)] : input.cwds, { homedir: input.homedir, tmpdir: input.tmpdir, platform: input.platform });
   const active = refs.filter((ref) => ref.exists && !ref.excluded);
   const projectNames = projectNamesOf(refs);
   const projectPlace = (ref: ProjectRef, path: string): string => `${projectNames.get(ref.normRoot)!}/${slashed(relative(ref.root, path))}`;
@@ -161,6 +164,8 @@ export async function scanCodexSetup(input: CodexScanInput): Promise<CodexSetupF
       else if (owner.scope === "project") unreadableSkillPlaces.projects.push(owner.projectRoot);
       else unreadableSkillPlaces.plugins.push(owner.pluginId);
     }
+    // 저장소의 스킬은 그 프로젝트에서만(신뢰와 상관없다), 플러그인의 스킬은 그 플러그인을 켠 맥락에서만 실린다
+    const places = owner.scope === "project" ? onlyIn(owner.projectRoot, true) : enabledPlacesIn(contexts, (context) => owner.scope === "user" || context.plugins.includes(owner.pluginId));
     const problem = (kind: "noFrontmatter" | "danglingLink", path: string): void => {
       problems.push(place === null ? { kind, owner: "plugin", path, place: null } : { kind, owner: "user", path, place: place(path) });
     };
@@ -181,9 +186,11 @@ export async function scanCodexSetup(input: CodexScanInput): Promise<CodexSetupF
         projectRoot: owner.scope === "project" ? owner.projectRoot : null,
         pluginId: owner.scope === "plugin" ? owner.pluginId : null,
         enabled,
+        enabledPlaces: enabled ? places : NOWHERE,
         listed: enabled,
         readable: found.folder.readable,
         nameUnreadable: found.folder.nameUnreadable,
+        headerMarks: found.folder.headerMarks,
         managedFixed: false,
         hookProvided: false,
         usageLastUsedMs: null,
@@ -236,6 +243,8 @@ export async function scanCodexSetup(input: CodexScanInput): Promise<CodexSetupF
     }
     const skip = trust === "untrusted" || projectDocDisabled(known.merged);
     const instructions = skip ? emptyInstructionSet() : await readCodexProjectInstructions(ref.root, fallbackNames(known.merged, input.platform));
+    // 신뢰와 한도와 대신 읽을 이름은 사용자 설정과 그 프로젝트의 설정이 정한다. 하나라도 읽지 못했으면 이 지침이 실리는지 모른다(짝 15차)
+    if ([userRead.status, known.status].some((status) => status === "unparsable" || status === "unreadable")) instructions.loading = "unknown";
     projects.push({ normRoot: ref.normRoot, scanned: true, trust, configStatus: known.status, instructions, safety: known.safety });
   }
 

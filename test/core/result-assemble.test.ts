@@ -7,9 +7,11 @@ import { noticeText } from "../../src/core/copy/notices.ts";
 import { evaluate } from "../../src/core/evaluate.ts";
 import { nextGrade } from "../../src/core/next-grade.ts";
 import { checkupResult, RESULT_SCHEMA, type ResultInput } from "../../src/core/result/assemble.ts";
+import { checkupSummary } from "../../src/core/result/summary.ts";
 import type { CollectedTool } from "../../src/core/result/tools.ts";
+import { reportView } from "../../src/report/view.ts";
 import type { SetupProblem } from "../../src/scan/types.ts";
-import { mcpServer, project } from "../helpers/facts.ts";
+import { codexProject, instructions, instructionText, mcpServer, project } from "../helpers/facts.ts";
 import { claudeTool, codexTool, evaluationInput, type ClaudeToolInput } from "../helpers/evaluation.ts";
 import type { SummaryInput } from "../helpers/summaries.ts";
 
@@ -28,6 +30,40 @@ const resultInput = (tool: ClaudeToolInput, extra: Partial<ResultInput> = {}): R
   return { input, evaluation: evaluate(input), collected: [collected()], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false }, ...extra };
 };
 
+describe("Claude Code와 Codex를 함께 쓰는 사람의 지침 처방", () => {
+  const guide = (path: string) => instructions({ files: [instructionText(path, "Run the type check before every commit and write down what you could not check. ".repeat(4))] });
+  const root = "/work/app";
+  const sessions = ["2026-11-10", "2026-11-11", "2026-11-12"].map((date) => ({ cwd: root, days: { [date]: { responses: 5, humanRequests: 10 } } }));
+  const both = (codexGuides: boolean) => {
+    const claude = claudeTool({ sessions, setup: { globalInstructions: guide("/home/u/.claude/CLAUDE.md"), projects: [project(root, { instructions: instructions({ files: [instructionText(`${root}/CLAUDE.md`, "This project ships a command line tool. Build it with npm run build and read the output. ".repeat(4))] }) })] } });
+    const codex = codexTool({ sessions, setup: { ...(codexGuides ? { globalInstructions: guide("/home/u/.codex/AGENTS.md") } : {}), projects: [codexProject(root)] } });
+    const input = evaluationInput([claude, codex]);
+    return checkupResult({ input, evaluation: evaluate(input), collected: [collected(), collected({ tool: "codex" })], appVersion: "0.8.0", lang: "ko", run: { stateBroken: false } });
+  };
+  const text = (result: ReturnType<typeof both>, ruleId: "S1" | "F3") => result.findings.find((finding) => finding.ruleId === ruleId)!.text;
+
+  it("지침이 모자란 도구가 Codex뿐이면 처방과 이름이 Codex를 가리키고 Claude Code의 파일을 고치라고 하지 않는다", () => {
+    const result = both(false);
+    expect(result.details.missingGlobal).toEqual(["codex"]);
+    expect(result.details.missingInstructions).toEqual([{ normRoot: root, name: "app", tools: ["codex"], days: 3 }]);
+    for (const ruleId of ["S1", "F3"] as const) {
+      for (const lang of ["en", "ko"] as const) {
+        expect(text(result, ruleId)[lang].prescription, `${ruleId} ${lang}`).toContain("AGENTS.md");
+        expect(text(result, ruleId)[lang].prescription, `${ruleId} ${lang}`).not.toContain("CLAUDE.md");
+      }
+    }
+    const targets = Object.fromEntries(["S1", "F3"].map((ruleId) => [ruleId, checkupSummary({ ...result, findings: result.findings.filter((finding) => finding.ruleId === ruleId) }, null).fixFirst[0]!.targets]));
+    expect(targets).toEqual({ S1: ["Codex"], F3: ["app (Codex)"] });
+    expect(reportView(result, { saved: false, round: null }).missingInstructions).toEqual({ named: [{ name: "app", days: 3, tools: ["codex"] }], rest: 0 });
+  });
+
+  it("두 도구 모두 전역 지침이 있으면 S1은 가리키는 도구가 없고 잘하는 것이다", () => {
+    const result = both(true);
+    expect(result.details.missingGlobal).toEqual([]);
+    expect(text(result, "S1").ko.prescription).toBeNull();
+  });
+});
+
 describe("그대로 두기로 한 규칙(0.3.0, 다른 PC 피드백 5번)", () => {
   it("결과에 목록을 싣고, 다음 등급의 차례에서 빼되 점수는 그대로 둔다", () => {
     const plain = checkupResult(resultInput({}));
@@ -43,15 +79,16 @@ describe("그대로 두기로 한 규칙(0.3.0, 다른 PC 피드백 5번)", () =
 });
 
 describe("연결에 실패한 MCP 서버(0.3.0, 다른 PC 피드백 2번)", () => {
-  it("점수 구간에 응답이 있는 주 세션마다 실패한 서버를 세어, 세션 수가 많은 차례로 싣는다. 점수 구간 밖의 실패와 하위 세션은 세지 않는다", () => {
+  it("점수 구간에 응답이 있는 주 세션마다 실패한 서버를 세어, 세션 수가 많은 차례로 싣는다. 점수 구간 밖의 실패와 하위 세션, 지금 켜 두지 않은 서버는 세지 않는다", () => {
     const sessions: SummaryInput[] = [
       ...enough,
       { days: { "2026-11-12": { responses: 1, mcpConnectionFailure: true, mcpFailedServers: { gone: 3, auth: 1 } } } },
-      { days: { "2026-11-13": { responses: 2, mcpConnectionFailure: true, mcpFailedServers: { gone: 1 } } } },
+      { days: { "2026-11-13": { responses: 2, mcpConnectionFailure: true, mcpFailedServers: { gone: 1, removed: 1 } } } },
       { days: { "2026-09-01": { responses: 2, mcpConnectionFailure: true, mcpFailedServers: { old: 9 } } } },
       { kind: "sub", days: { "2026-11-13": { responses: 2, mcpConnectionFailure: true, mcpFailedServers: { sub: 1 } } } },
     ];
-    const result = checkupResult(resultInput({ sessions }));
+    const mcpServers = ["auth", "gone", "old", "sub"].map((name) => mcpServer(name));
+    const result = checkupResult(resultInput({ sessions, setup: { mcpServers } }));
     expect(result.details.failedMcpServers).toEqual([
       { tool: "claude-code", name: "gone", sessions: 2 },
       { tool: "claude-code", name: "auth", sessions: 1 },
@@ -113,7 +150,7 @@ describe("합침 규칙의 어떻게 쟀나(설계 9.7, 「5단계 4부 계획 �
     const result = checkupResult({ input: both, evaluation: evaluate(both), collected: [collected(), collected({ tool: "codex" })], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false } });
     const method = (ruleId: string) => result.findings.find((finding) => finding.ruleId === ruleId)!.text.ko.method;
     const proxy = "Codex: 기록이 그대로 남기지 않는 값이라 가까운 값으로 쟀습니다.";
-    const grain = "도구 호출을 세는 굵기가 도구마다 다릅니다. Claude Code는 모델이 낸 호출 하나가, Codex는 실제로 실행된 작업 하나가 하나입니다.";
+    const grain = "도구 호출을 세는 굵기가 도구마다 다릅니다. Claude Code는 모델이 낸 호출 하나가, Codex는 명령 실행이나 파일 고치기, 서버 호출 같은 작업 하나가 하나입니다.";
     expect(result.findings.find((finding) => finding.ruleId === "I3")).toMatchObject({ status: "scored", tools: [] });
     expect(method("I3").slice(-2)).toEqual([proxy, grain]);
     expect(method("I2").at(-1)).toBe(proxy);
@@ -131,7 +168,7 @@ describe("평가 결과의 조립", () => {
     const result = checkupResult(input);
     expect(Object.keys(result)).toEqual(["schema", "rulesVersion", "appVersion", "evaluatedAt", "timezone", "lang", "window", "tools", "coverage", "score", "text", "axes", "findings", "candidates", "usage", "deepHints", "notices", "details", "nextGrade", "ignored"]);
     expect(RESULT_SCHEMA).toBe(1);
-    expect(result).toMatchObject({ schema: 1, rulesVersion: "2.0.0", appVersion: "0.1.0", evaluatedAt: "2026-11-13T03:00:00.000Z", timezone: "Asia/Seoul", lang: "ko", window: input.evaluation.windows });
+    expect(result).toMatchObject({ schema: 1, rulesVersion: "3.0.0", appVersion: "0.1.0", evaluatedAt: "2026-11-13T03:00:00.000Z", timezone: "Asia/Seoul", lang: "ko", window: input.evaluation.windows });
     expect(result.score).toEqual(input.evaluation.score);
     expect(result.axes).toEqual(input.evaluation.axes);
     expect(result.candidates).toEqual(input.evaluation.candidates);
@@ -161,7 +198,7 @@ describe("평가 결과의 조립", () => {
     const sessions = [...enough, { days: { "2026-11-12": { responses: 1, mcpCalls: { called: 2 } } } }];
     const input = resultInput({ sessions, setup: { mcpServers: servers } });
     const result = checkupResult(input);
-    expect(Object.keys(result.details)).toEqual(["safeguards", "missingInstructions", "worstOverlap", "unjudgedServers", "setupProblems", "credentialPlaces", "failedMcpServers"]);
+    expect(Object.keys(result.details)).toEqual(["missingGlobal", "safeguards", "missingInstructions", "worstOverlap", "unjudgedServers", "setupProblems", "credentialPlaces", "failedMcpServers"]);
     expect(result.details.safeguards).toEqual(input.evaluation.safeguards);
     expect(result.details.unjudgedServers).toEqual([
       { tool: "claude-code", name: "alpha", scope: "user", projectRoot: null, projectName: null, pluginId: null, why: "not_established", judgeFrom: "2026-11-28" },
@@ -214,7 +251,8 @@ describe("평가 결과의 조립", () => {
   it("규칙, 알림, 결과에 두 언어의 문장을 싣는다. 문장은 문구 표에서 만든 그대로이고 이름과 경로가 없다", () => {
     const servers = [mcpServer("secret-server", { scope: "claude-ai", definitionHash: null })];
     const result = checkupResult(resultInput({ setup: { mcpServers: servers, pluginsWithoutInstall: ["secret-plugin@m"] } }, { collected: [collected({ read: { ...collected().read, unreadableFiles: ["/secret/s.jsonl"] } })] }));
-    const details = { safeguards: result.details.safeguards, unjudgedServers: result.details.unjudgedServers };
+    const { missingGlobal, missingInstructions, safeguards, unjudgedServers } = result.details;
+    const details = { missingGlobal, missingInstructions, safeguards, unjudgedServers };
     for (const finding of result.findings) {
       const { text, ...rest } = finding;
       expect(text).toEqual({ en: findingText(rest, details, "en"), ko: findingText(rest, details, "ko") });

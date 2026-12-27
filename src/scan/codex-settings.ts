@@ -1,5 +1,5 @@
 // Codex 설정 층에서 스캐너가 쓰는 값을 꺼낸다. 프로젝트의 신뢰, 승인과 샌드박스의 값, 플러그인 기능, 지침의 fallback 이름과 한도다. 값은 정해진 꼴로만 내고 원문은 내지 않는다(설계 「5단계 2부 계획 전 결정」 2·4·5·8번)
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { isTable, mergeCodexLayers, type TomlTable } from "./codex-config.ts";
 
 /** trusted는 신뢰한 프로젝트, untrusted는 신뢰하지 않는다고 적힌 프로젝트, null은 신뢰 기록이 없는 프로젝트다 */
@@ -28,6 +28,12 @@ export function trustOf(user: TomlTable, root: string, platform: NodeJS.Platform
   }
   found.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return found[0]?.trust ?? null;
+}
+
+/** 신뢰한다고 적힌 프로젝트의 경로 모두. Codex는 신뢰한 프로젝트의 .codex/config.toml만 쓰므로, 사용자 층 위에 얹힐 수 있는 프로젝트 층은 이것이 전부다 */
+export function trustedPaths(user: TomlTable): string[] {
+  const projects = isTable(user.projects) ? Object.entries(user.projects) : [];
+  return projects.filter(([path, entry]) => isAbsolute(path) && isTable(entry) && entry.trust_level === "trusted").map(([path]) => path);
 }
 
 export type ApprovalFact = "never" | "on-request" | "granular" | "other" | null;

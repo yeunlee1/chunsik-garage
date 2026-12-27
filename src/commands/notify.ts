@@ -1,8 +1,7 @@
 // aq notify on|off|status. 세션 시작 알림을 켜고 끄고 지금 상태를 알린다. 켤 때 알림용 이름 목록을 지어 둔다(설계 7.4, 18.1, 18.2)
 import type { Lang } from "../core/copy/lang.ts";
 import { nextNames, notifyNames } from "../hook/notify.ts";
-import { openState } from "../state/next-state.ts";
-import { saveState } from "../state/state.ts";
+import { openReadable, updateState } from "../state/next-state.ts";
 
 export interface NotifyOptions {
   env: Record<string, string | undefined>;
@@ -35,17 +34,17 @@ const COPY = {
 const failure = (code: string, message: string): Error => Object.assign(new Error(message), { code });
 
 export async function runNotify(action: "on" | "off" | "status", options: NotifyOptions): Promise<NotifyOutcome> {
-  const opened = await openState(options.stateDir);
-  // 깨진 상태 파일을 새 상태로 덮으면 관측 기록이 사라진다. 점검이 맞춘 뒤에 다시 하게 한다
-  if (opened.broken && action !== "status") throw failure("state-broken", "the state file could not be read; run a checkup first");
-  const { state } = opened;
-  if (action === "on") {
-    state.notify = { on: true, lang: options.lang, names: nextNames(state.notify?.names ?? null, notifyNames(options.env, options.homedir)) };
-    await saveState(options.stateDir, state);
-  } else if (action === "off" && state.notify !== null && !opened.fresh) {
-    state.notify = { ...state.notify, on: false };
-    await saveState(options.stateDir, state);
-  }
+  const names = action === "on" ? notifyNames(options.env, options.homedir) : null;
+  const state =
+    action === "status"
+      ? (await openReadable(options.stateDir)).state
+      : await updateState(options.stateDir, (opened) => {
+          // 깨진 상태 파일을 새 상태로 덮으면 관측 기록이 사라진다. 점검이 맞춘 뒤에 다시 하게 한다
+          if (opened.broken) throw failure("state-broken", "the state file could not be read; run a checkup first");
+          const { notify } = opened.state;
+          if (names !== null) return { ...opened.state, notify: { on: true, lang: options.lang, ...nextNames(notify, names) } };
+          return notify === null ? null : { ...opened.state, notify: { ...notify, on: false } };
+        });
   const on = state.notify?.on === true;
   const text = action === "on" ? COPY[options.lang].on : action === "off" ? COPY[options.lang].off : on ? COPY[options.lang].statusOn : COPY[options.lang].statusOff;
   return { notify: { on, lang: state.notify?.lang ?? options.lang }, lastCheckupAt: state.lastCheckupAt, run: { text } };

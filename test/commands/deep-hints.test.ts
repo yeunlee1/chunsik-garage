@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runDeepHints } from "../../src/commands/deep-hints.ts";
 import { assistant, user } from "../helpers/claude-lines.ts";
-import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
+import { makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 const NOW = Date.parse("2026-11-12T03:00:00Z");
 let root: string;
@@ -30,10 +30,12 @@ beforeEach(async () => {
 });
 afterEach(async () => removeTemp(root));
 
+const deepHints = () => runDeepHints({ env: {}, homedir: home, tmpdir: join(root, "os-tmp"), platform: process.platform, clock: { nowMs: NOW, timeZone: "Asia/Seoul" }, lang: "ko", stateDir: join(home, ".chunsik-garage"), save: false, rescan: false, entryFile: join(root, "repo", "src", "entry.ts"), managedDir: join(root, "managed") });
+
 describe("aq deep-hints", () => {
   it("전역 지침은 골라 두고 프로젝트 지침은 고르지 않은 목록을 낸다. 저장하지 않으면 상태 폴더를 만들지 않는다", async () => {
     const stateDir = join(home, ".chunsik-garage");
-    const outcome = await runDeepHints({ env: {}, homedir: home, tmpdir: join(root, "os-tmp"), platform: process.platform, clock: { nowMs: NOW, timeZone: "Asia/Seoul" }, lang: "ko", stateDir, save: false, rescan: false, entryFile: join(root, "repo", "src", "entry.ts"), managedDir: join(root, "managed") });
+    const outcome = await deepHints();
     const picked = outcome.files.map((file) => [file.tool, file.scope, file.path.replace(/\\/g, "/").endsWith(file.scope === "global" ? ".claude/CLAUDE.md" : "proj/CLAUDE.md"), file.selected]);
     expect(picked).toEqual([
       ["claude-code", "global", true, true],
@@ -41,5 +43,14 @@ describe("aq deep-hints", () => {
     ]);
     expect(outcome.run.text.hints).toHaveLength(outcome.hints.length);
     expect(existsSync(stateDir)).toBe(false);
+  });
+
+  it("읽지 못한 지침 파일은 목록에서 말없이 빠지지 않는다. 그 경로를 단서로 알린다", async () => {
+    const path = join(home, ".claude", "CLAUDE.md");
+    await seal(path);
+    const outcome = await deepHints();
+    expect(outcome.files.map((file) => file.scope)).toEqual(["project"]);
+    expect(outcome.hints).toEqual([{ kind: "instructions_unread", paths: [path] }]);
+    expect(outcome.run.text.hints).toEqual([`읽지 못한 지침 파일이나 폴더가 있어 아래 목록과 단서에서 빠졌습니다(${path}).`]);
   });
 });

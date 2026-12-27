@@ -1,7 +1,8 @@
 // 2교시 공식 공개 시험 요청: 응시자 쪽 요청(문항 폴더의 요청함·응답함)과 감독자 쪽 접수·실행·풀이 폴더 밖 영수증 장부와 그 검증
 import { createHash, randomBytes } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { dirname, join, parse } from "node:path";
+import { appendFile, isHeldError, mkdir, readdir, readFile, realpath, rename, writeFile } from "../state/held.ts";
 import { isItemKey, type PracticeItemKey } from "./item-keys.ts";
 import { implementationFiles, runCases, type CaseStatus, type RunnerCase } from "./runner.ts";
 import { snapshotAllowed } from "./submission.ts";
@@ -227,7 +228,9 @@ export async function readLedger(path: string, expect?: { examId: string; item: 
   let text: string;
   try {
     text = await readFile(path, "utf8");
-  } catch {
+  } catch (error) {
+    // 지금 읽지 못한 장부를 없는 것으로 채점하지 않는다
+    if (isHeldError(error)) throw error;
     return empty;
   }
   const state = { ...empty, receipts: [] as ReceiptLine[] };
@@ -386,12 +389,13 @@ export class PublicDesk {
     const marker = this.options.marker;
     const state = await readLedger(this.options.ledgerPath, { examId: marker.examId, item: marker.item });
     if (!state.opened && !state.damaged) {
-      let exists = true;
-      try {
-        await readFile(this.options.ledgerPath);
-      } catch {
-        exists = false;
-      }
+      const exists = await readFile(this.options.ledgerPath).then(
+        () => true,
+        (error: unknown) => {
+          if (isHeldError(error)) throw error;
+          return false;
+        },
+      );
       if (!exists) {
         const open: LedgerLine = { kind: "open", examId: marker.examId, item: marker.item, suiteVersion: SUITE_VERSION, at: new Date().toISOString() };
         await appendFile(this.options.ledgerPath, `${JSON.stringify(open)}\n`);

@@ -7,7 +7,7 @@ import { CODEX_SHELL_TOOLS } from "../adapters/codex/parser.ts";
 import { GEMINI_COVERAGE, geminiMcpObservation } from "../adapters/gemini/observation.ts";
 import { GEMINI_SHELL_TOOLS } from "../adapters/gemini/parser.ts";
 import { makeWindows } from "../adapters/common/dates.ts";
-import type { ToolCoverage } from "../adapters/types.ts";
+import type { SessionSummary, ToolCoverage } from "../adapters/types.ts";
 import { collectClaude, unreadableCount, type ClaudeCollectResult, type ClaudeReadStats, type EvalClock } from "../collect/claude.ts";
 import { codexUnreadableCount, collectCodex, type CodexCollectResult, type CodexReadStats } from "../collect/codex.ts";
 import { codexExclusion, readOrigins, type OriginIndex } from "../practice/origin.ts";
@@ -21,12 +21,14 @@ import type { EvaluationInput } from "../core/evaluate.ts";
 import { usedSkillNames } from "../core/installs/signals.ts";
 import type { SelfIdentity } from "../core/installs/candidates.ts";
 import type { CollectedTool } from "../core/result/tools.ts";
+import { sessionFolders } from "../core/stage.ts";
 import { scanClaudeSetup } from "../scan/claude.ts";
 import { scanCodexSetup } from "../scan/codex.ts";
 import { scanGeminiSetup } from "../scan/gemini.ts";
 import type { UsageTimes } from "../scan/claude-json.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts, GeminiSetupFacts } from "../scan/types.ts";
 import type { StateFile } from "../state/state.ts";
+import type { ToolPath } from "../tune/still-on.ts";
 
 export interface CheckupInputOptions {
   env: Record<string, string | undefined>;
@@ -49,6 +51,8 @@ export interface CheckupInputOptions {
   webExports?: readonly WebExportEntry[];
   /** 상태 폴더. 주면 2교시 출처 등록부를 읽어 시험 기록을 세기 전에 가른다(읽기만 한다) */
   stateDir?: string;
+  /** 정비의 확인만 준다. 기록 밖에서 아는 작업 폴더다. 주면 셋팅을 프로젝트 목록(설계 10)이 아니라 지금 알 수 있는 프로젝트 모두에서 읽는다. 이것과 기록에서 안 작업 폴더, Codex는 신뢰한 프로젝트까지다(설계 16.7) */
+  knownFolders?: readonly string[];
 }
 
 export interface CheckupInput {
@@ -59,6 +63,10 @@ export interface CheckupInput {
   facts: { claude: ClaudeSetupFacts; codex: CodexSetupFacts; gemini: GeminiSetupFacts };
   /** 평가 결과에 싣는 수집 결과(도구마다). 캐시를 쓴 파일 수처럼 실행마다 다른 것은 뺐다 */
   tools: CollectedTool[];
+  /** 세 도구의 기록에서 안 작업 폴더 모두(차례대로 겹침 없이) */
+  folders: string[];
+  /** 읽지 못해 어느 작업 폴더의 것인지 모르는 기록 파일이나 폴더 */
+  unplaced: ToolPath[];
   /**
    * 2교시 시험 기록 가르기. unknown이면 시험과 일반 사용이 섞였거나(문항이 끝난 뒤 바뀐 시험 기록) 출처 등록부를 읽지 못했거나
    * 수집하는 동안 새 문항이 등록돼 관측·AQ에 시험이 섞였을 수 있으므로 저장하지 않는다.
@@ -112,6 +120,23 @@ function registeredDuring(before: OriginIndex | null, after: OriginIndex | null)
   return [...tools].sort();
 }
 
+/** 작업 폴더마다 Claude Code 기록에 나온 MCP 서버의 이름(ScanInput의 seenServers). 실렸거나, 불렸거나, 연결에 실패한 것이다. 하위 세션이 본 것은 띄운 세션의 폴더로 모은다 */
+export function serversSeen(summaries: readonly SessionSummary[]): { cwd: string; names: string[] }[] {
+  const folderOf = sessionFolders(summaries);
+  const seen = new Map<string, Set<string>>();
+  for (const summary of summaries) {
+    const cwd = folderOf(summary);
+    if (cwd === null) continue;
+    const names = Object.values(summary.days).flatMap((day) => [...day.loadedMcpServers, ...Object.keys(day.mcpCalls), ...Object.keys(day.mcpAttributions), ...Object.keys(day.mcpFailedServers)]);
+    seen.set(cwd, new Set([...(seen.get(cwd) ?? []), ...names]));
+  }
+  return [...seen].map(([cwd, names]) => ({ cwd, names: [...names].sort() }));
+}
+
+/** 프로젝트 목록에 드는 세션. 주 세션 가운데 수집 구간에 응답이 있는 것이고, 작업 폴더가 없는 세션은 넣지 않는다 */
+const showsProject = (summary: SessionSummary, dates: ReadonlySet<string>): boolean =>
+  summary.kind === "main" && summary.cwd !== null && Object.entries(summary.days).some(([date, day]) => dates.has(date) && day.responses > 0);
+
 export async function gatherCheckupInput(options: CheckupInputOptions): Promise<CheckupInput> {
   const collectOptions = { env: options.env, homedir: options.homedir, clock: options.clock, cacheDir: options.cacheDir, rescan: options.rescan };
   const origins = options.stateDir === undefined ? null : await readOrigins(options.stateDir);
@@ -121,23 +146,26 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
   const gemini = await collectGemini(collectOptions);
   const web = await collectWeb(options.webExports ?? [], collectOptions);
 
-  // 프로젝트 목록은 세 도구의 주 세션 가운데 수집 구간에 응답이 있는 것의 작업 폴더(세션마다 처음 적힌 것 하나)로 만든다. 하위 세션과 작업 폴더가 없는 세션은 넣지 않는다
+  // 프로젝트 목록은 세 도구의 주 세션이 처음 적은 작업 폴더(세션마다 하나)로 만든다
   const collectDates = new Set(makeWindows(options.clock.nowMs, options.clock.timeZone).collectDates);
   const cwds = new Set<string>();
   const normalizedCwds: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const summary of [...claude.summaries, ...codex.summaries, ...gemini.summaries]) {
     if (summary.cwd !== null) normalizedCwds[summary.cwd] = normalizePath(summary.cwd, options.platform);
-    if (summary.kind === "main" && summary.cwd !== null && Object.entries(summary.days).some(([date, day]) => collectDates.has(date) && day.responses > 0)) cwds.add(summary.cwd);
+    if (showsProject(summary, collectDates)) cwds.add(summary.cwd!);
   }
-  // 정의가 PC에 없는 claude.ai 연결은 Claude Code 기록에 남은 이름으로만 알 수 있다
+  const agents = [claude, codex, gemini];
+  const folders = [...new Set(agents.flatMap((agent) => agent.folders))].sort();
+  const unplaced = agents.flatMap(({ tool, unplaced: paths }): ToolPath[] => [...paths].sort().map((path) => ({ tool, path })));
+  // 정의가 PC에 없는 claude.ai 연결은 Claude Code 기록에 남은 이름으로만 알 수 있다. 한 번도 이어지지 않고 실패만 한 것도 켜 둔 연결이다(짝 17차)
   const claudeAiNames = new Set<string>();
   for (const summary of claude.summaries) {
     for (const day of Object.values(summary.days)) {
-      for (const name of [...day.loadedMcpServers, ...Object.keys(day.mcpAttributions)]) if (name.startsWith(CLAUDE_AI_PREFIX)) claudeAiNames.add(name);
+      for (const name of [...day.loadedMcpServers, ...Object.keys(day.mcpAttributions), ...Object.keys(day.mcpFailedServers)]) if (name.startsWith(CLAUDE_AI_PREFIX)) claudeAiNames.add(name);
     }
   }
 
-  const sortedCwds = [...cwds].sort();
+  const places = options.knownFolders === undefined ? [...cwds].sort() : [...new Set([...folders, ...options.knownFolders])].sort();
   // Claude 시험이 전역 집계의 스킬·플러그인 마지막 사용 시각을 바꿨을 수 있다. 문항을 띄우기 전 모습과 시험·일반 기록으로 시험 몫을 띄우기 전 값으로 돌려 판정하고,
   // 가르지 못한 열쇠가 판정에 쓰이는 설치에 닿으면 그 점검의 판정·E5·정비 후보와 AQ를 확정하지 않는다(설계 「Claude 지원 전에 해결할 것」). 집계 파일은 고치지 않는다
   const spans = claudeExamSpans(origins, options.clock.nowMs);
@@ -154,14 +182,15 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
     homedir: options.homedir,
     tmpdir: options.tmpdir,
     platform: options.platform,
-    cwds: sortedCwds,
+    cwds: places,
     claudeAiNames: [...claudeAiNames].sort(),
+    seenServers: serversSeen(claude.summaries),
     salt: options.state.salt,
     ...(options.managedDir === undefined ? {} : { managedDir: options.managedDir }),
     ...(spans.length === 0 ? {} : { usage: attribute }),
   });
-  const codexFacts = await scanCodexSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: sortedCwds, salt: options.state.salt });
-  const geminiFacts = await scanGeminiSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: sortedCwds, salt: options.state.salt });
+  const codexFacts = await scanCodexSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: places, everyProject: options.knownFolders !== undefined, salt: options.state.salt });
+  const geminiFacts = await scanGeminiSetup({ env: options.env, homedir: options.homedir, tmpdir: options.tmpdir, platform: options.platform, cwds: places, salt: options.state.salt });
 
   const claudeUnreadable = unreadableCount(claude.read);
   const claudeObserved = { skills: claudeObservation(claude.summaries, claudeUnreadable, "skill"), mcp: claudeObservation(claude.summaries, claudeUnreadable, "mcp") };
@@ -249,5 +278,5 @@ export async function gatherCheckupInput(options: CheckupInputOptions): Promise<
     ...(during.length > 0 ? { registeredDuring: during } : {}),
     ...(usageTouched ? { claudeUsageTouched: true } : {}),
   };
-  return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools, practice };
+  return { input, collected: { claude, codex, gemini, web }, facts: { claude: claudeFacts, codex: codexFacts, gemini: geminiFacts }, tools, folders, unplaced, practice };
 }

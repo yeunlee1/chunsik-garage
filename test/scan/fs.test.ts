@@ -21,6 +21,19 @@ describe("readJson과 readText", () => {
     await mkdir(join(root, "dir.json"));
     expect(await readJson(join(root, "dir.json"))).toEqual({ status: "unreadable" });
   });
+  it("글이 없는 파일(0바이트, 빈칸이나 BOM뿐)은 풀리지 않는 파일이다. 도구가 빈 파일을 받는 설정이면 부른 쪽이 준 값으로 본다", async () => {
+    for (const [index, text] of ["", " \n\t\n", "\uFEFF", "\uFEFF \n"].entries()) {
+      const path = join(root, `blank-${index}.json`);
+      await put(path, text);
+      expect(await readJson(path)).toEqual({ status: "unparsable" });
+      expect(await readJson(path, {})).toEqual({ status: "ok", value: {} });
+    }
+    await put(join(root, "bad.json"), "{");
+    await put(join(root, "null.json"), "null");
+    expect(await readJson(join(root, "bad.json"), {})).toEqual({ status: "unparsable" });
+    expect(await readJson(join(root, "null.json"), {})).toEqual({ status: "ok", value: null });
+    expect(await readJson(join(root, "none.json"), {})).toEqual({ status: "missing" });
+  });
   it("맨 앞의 BOM을 떼고 푼다", async () => {
     await put(join(root, "bom.json"), "﻿{\"a\":1}");
     expect(await readJson(join(root, "bom.json"))).toEqual({ status: "ok", value: { a: 1 } });

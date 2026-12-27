@@ -30,7 +30,7 @@ export interface ResultUsage {
   activeDays: number;
   /** 출력 토큰. 점수에 넣는 도구 가운데 토큰을 기록하는 것이 없으면(웹 채팅만 있으면) null이다(0.5.0) */
   outputTokens: number | null;
-  /** 캐시 적중. E1의 잰 값이다(도구마다 식이 달라 토큰을 더하지 않는다). 못 쟀으면 null */
+  /** 캐시 적중. E1의 잰 값이다(도구마다 제 식으로 낸 캐시 읽기와 전체 입력을 더한 비율). 못 쟀으면 null */
   cacheHit: number | null;
   /** 셸 명령이 0이 아닌 값으로 끝난 몫. 점수에 넣지 않고 정보로만 보인다. 셸 결과가 없거나 못 보는 형식이면 null */
   shellNonZero: number | null;

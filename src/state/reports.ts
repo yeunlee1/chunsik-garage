@@ -1,8 +1,9 @@
 // 평가 결과 파일과 결과 화면을 결과 폴더(reports/)나 OS 임시 폴더에 쓰고, 결과 폴더에서 최근 20번의 점검만 남긴다. 이름의 시각은 평가 시계를 UTC로 적어 글자 차례가 시각 차례다(설계 12.3, 13.2, 19.2)
-import { lstat, mkdir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizePath } from "../adapters/claude/locate.ts";
 import { expectedRealDir, removeFiles } from "./folder.ts";
+import { replaceFile } from "./held.ts";
 
 export const REPORTS_DIR = "reports";
 /** 결과 폴더에 남기는 점검의 수. 한 점검의 결과 화면과 평가 결과 파일을 한 번으로 센다 */
@@ -12,27 +13,17 @@ const TEMP_PREFIX = "chunsik-garage-result-";
 const TEMP_REPORT_PREFIX = "chunsik-garage-report-";
 /** 이 도구가 결과 폴더에 쓰는 이름. 시각 뒤에 결과 화면(.html)이나 평가 결과 파일(.json)이 붙는다 */
 const STAMPED = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)\.(json|html)$/;
+/** 점검의 결과 파일이면 이름에 든 시각. 쓰다 꺼져 남은 임시 파일이나 사용자가 둔 파일이면 null이다 */
+export const stampOf = (name: string): string | null => STAMPED.exec(name)?.[1] ?? null;
 
 /** 평가 시계의 UTC 시각을 파일 이름에 쓸 수 있게 적는다. 2026-11-13T13-23-34-938Z 꼴이다 */
 export function resultStamp(nowMs: number): string {
   return new Date(nowMs).toISOString().replace(/[:.]/g, "-");
 }
 
-/** 임시 파일에 쓰고 이름을 바꾼다. 실패하면 임시 파일을 남기지 않는다 */
-async function writeText(path: string, text: string): Promise<void> {
-  const temporary = `${path}.${process.pid}.tmp`;
-  try {
-    await writeFile(temporary, text);
-    await rename(temporary, path);
-  } catch (error) {
-    await rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
 /** JSON 한 벌을 임시 파일에 쓰고 이름을 바꾼다. 정비 계획(6단계)도 쓴다 */
 export async function writeJson(path: string, value: unknown): Promise<void> {
-  await writeText(path, `${JSON.stringify(value, null, 2)}\n`);
+  await replaceFile(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 /** 결과 폴더에 <시각>.json으로 쓰고 경로를 돌려준다. 같은 이름이 있으면 덮어쓴다 */
@@ -56,14 +47,14 @@ export async function writeReport(stateDir: string, stamp: string, html: string)
   const reports = join(stateDir, REPORTS_DIR);
   await mkdir(reports, { recursive: true });
   const path = join(reports, `${stamp}.html`);
-  await writeText(path, html);
+  await replaceFile(path, html);
   return path;
 }
 
 /** 저장 없는 실행이나 결과 폴더에 쓰지 못한 점검의 결과 화면. OS 임시 폴더에 쓰고 경로를 돌려준다(설계 20.2) */
 export async function writeTempReport(tmpdir: string, stamp: string, html: string): Promise<string> {
   const path = join(tmpdir, `${TEMP_REPORT_PREFIX}${stamp}.html`);
-  await writeText(path, html);
+  await replaceFile(path, html);
   return path;
 }
 
@@ -104,9 +95,8 @@ export async function staleReports(stateDir: string, keep: number = KEEP_REPORTS
 
   const files: { name: string; stamp: string }[] = [];
   for (const name of await readdir(reports)) {
-    const match = STAMPED.exec(name);
-    if (match === null) continue;
-    if ((await lstat(join(reports, name))).isFile()) files.push({ name, stamp: match[1]! });
+    const stamp = stampOf(name);
+    if (stamp !== null && (await lstat(join(reports, name))).isFile()) files.push({ name, stamp });
   }
   const stamps = new Set(files.map((file) => file.stamp));
   const others = [...stamps].filter((stamp) => stamp !== keepStamp).sort().reverse();

@@ -9,7 +9,7 @@ import { exportKey, primeWebCache } from "../collect/web.ts";
 import { TOOL_NAMES } from "../core/copy/common.ts";
 import { fill } from "../core/copy/format.ts";
 import type { Lang } from "../core/copy/lang.ts";
-import { readWebExports, withExport, writeWebExports, type WebExportEntry } from "../state/web-exports.ts";
+import { openWebExports, updateWebExports, withExport, type WebExportEntry } from "../state/web-exports.ts";
 
 export interface ImportOptions {
   stateDir: string;
@@ -81,12 +81,6 @@ export function webToolOf(text: string | null): WebToolId | null {
   return null;
 }
 
-/** 넣은 목록. 깨졌으면 빈 목록과 깨졌다는 표시다. 목록에는 파일의 자리만 있어 새로 만들어도 내보내기 파일은 그대로다 */
-async function entriesFor(stateDir: string): Promise<{ entries: WebExportEntry[]; broken: boolean }> {
-  const loaded = await readWebExports(stateDir);
-  return { entries: loaded.entries, broken: loaded.status === "broken" };
-}
-
 export async function runImportAdd(path: string, options: ImportOptions): Promise<ImportOutcome> {
   const copy = COPY[options.lang];
   const absolute = resolve(path);
@@ -95,11 +89,10 @@ export async function runImportAdd(path: string, options: ImportOptions): Promis
   } catch {
     throw failure("not-found", `no file at ${absolute}`);
   }
-  const { entries, broken } = await entriesFor(options.stateDir);
   const windows = makeWindows(options.clock.nowMs, options.clock.timeZone);
   const keepFrom = windows.collectDates[0]!;
   // 읽기 전의 열쇠. 읽는 동안 바뀌었으면 캐시를 만들지 않는다
-  const before = options.cache ? await exportKey(absolute, options.clock.timeZone).catch(() => null) : null;
+  const key = options.cache ? await exportKey(absolute, options.clock.timeZone).catch(() => null) : null;
   let exported;
   try {
     exported = await readExport(absolute, options.clock.timeZone, keepFrom);
@@ -108,9 +101,11 @@ export async function runImportAdd(path: string, options: ImportOptions): Promis
     throw error;
   }
   const tool = exported.tool;
-  const replaced = entries.find((entry) => entry.tool === tool && entry.path !== absolute)?.path ?? null;
-  await writeWebExports(options.stateDir, withExport(entries, { tool, path: absolute, addedAt: new Date(options.clock.nowMs).toISOString() }));
-  if (options.cache) await primeWebCache(join(options.stateDir, "cache"), absolute, before, exported, keepFrom, options.clock.timeZone);
+  // 깨진 목록은 새로 만든다. 목록에는 파일의 자리만 있어 내보내기 파일은 그대로다
+  const before = await updateWebExports(options.stateDir, ({ entries }) => withExport(entries, { tool, path: absolute, addedAt: new Date(options.clock.nowMs).toISOString() }));
+  const broken = before.status === "broken";
+  const replaced = before.entries.find((entry) => entry.tool === tool && entry.path !== absolute)?.path ?? null;
+  if (options.cache) await primeWebCache(join(options.stateDir, "cache"), absolute, key, exported, keepFrom, options.clock.timeZone);
 
   const dateOf = (ms: number | null): string | null => (ms === null ? null : localDateOf(ms, options.clock.timeZone));
   const added: ImportAdded = {
@@ -139,19 +134,15 @@ export async function runImportAdd(path: string, options: ImportOptions): Promis
 export async function runImportRemove(which: string | null, options: Omit<ImportOptions, "cache">): Promise<ImportOutcome> {
   const tool = webToolOf(which);
   if (tool === null) throw failure("unknown-tool", `not a web chat: ${which ?? "(none)"}; use chatgpt or claude`);
-  const { entries, broken } = await entriesFor(options.stateDir);
-  if (broken) {
-    await writeWebExports(options.stateDir, []);
-    return { action: "remove", removed: null, run: { text: COPY[options.lang].removedReset } };
-  }
-  const removed = entries.find((entry) => entry.tool === tool) ?? null;
-  if (removed !== null) await writeWebExports(options.stateDir, entries.filter((entry) => entry.tool !== tool));
+  const before = await updateWebExports(options.stateDir, ({ status, entries }) => (status === "broken" || entries.some((entry) => entry.tool === tool) ? entries.filter((entry) => entry.tool !== tool) : null));
+  if (before.status === "broken") return { action: "remove", removed: null, run: { text: COPY[options.lang].removedReset } };
+  const removed = before.entries.find((entry) => entry.tool === tool) ?? null;
   const name = TOOL_NAMES[tool][options.lang];
   return { action: "remove", removed, run: { text: fill(removed === null ? COPY[options.lang].notAdded : COPY[options.lang].removed, { tool: name }) } };
 }
 
 export async function runImportList(options: Omit<ImportOptions, "cache">): Promise<ImportOutcome> {
-  const loaded = await readWebExports(options.stateDir);
+  const loaded = await openWebExports(options.stateDir);
   const copy = COPY[options.lang];
   const exports = loaded.entries;
   const text = exports.length === 0 ? copy.none : fill(copy.list, { tools: exports.map((entry) => TOOL_NAMES[entry.tool][options.lang]).join(", ") });

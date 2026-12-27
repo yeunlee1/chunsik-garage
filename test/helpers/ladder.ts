@@ -6,9 +6,9 @@ import type { EvaluationInput, ToolInput } from "../../src/core/evaluate.ts";
 import type { SelfIdentity } from "../../src/core/installs/candidates.ts";
 import { codexReadKey, codexSkillPlace } from "../../src/core/stage.ts";
 import { emptyInstructionSet, type InstructionSet } from "../../src/scan/instructions.ts";
-import type { GeminiSetupFacts, HookCommandOwner, McpFact, SkillFact } from "../../src/scan/types.ts";
+import type { HookCommandOwner, McpFact, SkillFact } from "../../src/scan/types.ts";
 import { claudeTool, codexTool, evaluationInput, webTool } from "./evaluation.ts";
-import { codexProject, instructionFile, instructions, mcpServer, project, skill } from "./facts.ts";
+import { codexProject, EVERYWHERE, geminiFacts, geminiProject, hookOwner, instructionFile, instructions, mcpServer, project, skill } from "./facts.ts";
 import { summary, type DayInput, type SummaryInput } from "./summaries.ts";
 
 export type LadderTool = "claude-code" | "codex" | "gemini";
@@ -73,10 +73,10 @@ function guide(path: string, blank = false): InstructionSet {
 
 function hookOwners(): HookCommandOwner[] {
   return [
-    { fingerprint: fp(USER_HOOK), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] },
-    { fingerprint: fp(SELF_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: [SELF_PLUGIN], projectPlugins: [], pluginOffRoots: [] },
-    { fingerprint: fp(LEGACY_HOOK), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["superpowers@superpowers-marketplace", SELF_PLUGIN], projectPlugins: [], pluginOffRoots: [] },
-    { fingerprint: fp(MANAGED_HOOK), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [], projectPlugins: [], pluginOffRoots: [] },
+    hookOwner(USER_HOOK, { settings: EVERYWHERE }),
+    hookOwner(SELF_HOOK, { plugins: [{ id: SELF_PLUGIN, places: EVERYWHERE }] }),
+    hookOwner(LEGACY_HOOK, { plugins: ["superpowers@superpowers-marketplace", SELF_PLUGIN].map((id) => ({ id, places: EVERYWHERE })) }),
+    hookOwner(MANAGED_HOOK, { inManaged: true }),
   ].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
 }
 
@@ -114,6 +114,10 @@ function dayCell(user: LadderUser, tool: LadderTool, index: number): DayInput {
     else cell.skillSignals = { ...cell.skillSignals, [tool === "claude-code" ? "chunsik-garage:aq" : "aq"]: { tool: 1 } };
   }
   if (within(user.hookDays)) cell.hookCommands = { [fp(HOOK_COMMAND[user.hook ?? "user"])]: 1 };
+  // 이 도우미의 호출은 모두 성공한 기록이다.
+  cell.mcpSuccesses = { ...cell.mcpCalls };
+  cell.hookSuccesses = { ...cell.hookCommands };
+  cell.skillSuccesses = Object.fromEntries(Object.keys(cell.skillSignals ?? {}).map((name) => [name, 1]));
   return cell;
 }
 
@@ -151,32 +155,19 @@ export function cliTool(user: LadderUser, roots: readonly string[], offset = 0, 
     });
   }
   if (tool === "gemini") {
-    const setup: GeminiSetupFacts = {
-      tool: "gemini",
-      home: "/home/u/.gemini",
-      settings: "ok",
-      managedParts: [],
-      folderTrust: false,
-      trustedFolders: "missing",
+    const setup = geminiFacts({
       globalInstructions: global,
-      globalMentions: {},
-      safety: { approvalMode: "default", sandbox: false, shellAutoApproved: false },
-      skills: [],
       mcpServers: serversOf(user),
-      projects: roots.map((root) => ({ normRoot: root, scanned: true, trusted: true, settingsStatus: "missing" as const, instructions: user.project ? guide(`${root}/GEMINI.md`) : emptyInstructionSet(), safety: { approvalMode: "default", sandbox: false, shellAutoApproved: false } })),
-      problems: [],
-      secrets: [],
-      unreadableDirs: [],
-      unreadableSkillPlaces: { user: false, projects: [], plugins: [] },
-    };
+      projects: roots.map((root) => geminiProject(root, { instructions: user.project ? guide(`${root}/GEMINI.md`) : emptyInstructionSet() })),
+    });
     return { tool: "gemini", summaries: sessions.map((session) => summary(session)), coverage: GEMINI_COVERAGE, shellTools: ["run_shell_command"], complete: { skills: false, mcp: true }, setup };
   }
   return claudeTool({
     sessions,
     setup: {
       globalInstructions: global,
-      settings: { user: "ok", managedParts: [], defaultMode: { user: user.bypass ? "bypass" : null, managed: null } },
-      hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [], commandOwners: hookOwners() },
+      settings: { user: "ok", managedParts: [], defaultMode: { user: user.bypass ? "bypass" : null, managed: null }, bypassDisabled: false },
+      hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadableSettings: [], commandOwners: hookOwners() },
       skills: skillsOf(user, tool),
       mcpServers: serversOf(user),
       projects: roots.map((root) => project(root, { instructions: user.project ? guide(`${root}/CLAUDE.md`) : emptyInstructionSet() })),

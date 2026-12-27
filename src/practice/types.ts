@@ -6,7 +6,8 @@ export { ITEM_KEYS, type PracticeItemKey } from "./item-keys.ts";
 /** 2교시 저장 형식. 1교시의 RESULT_SCHEMA와 따로 센다 */
 export const EXAM_SCHEMA = 1;
 /** 2교시 채점 규칙 버전. 1교시 RULES_VERSION과 따로다 */
-export const EXAM_RULES_VERSION = "1.0.0";
+export const LEGACY_EXAM_RULES_VERSION = "1.0.0";
+export const EXAM_RULES_VERSION = "1.0.1";
 /** 문항 묶음(세 저장소·생성기) 버전 */
 export const SUITE_VERSION = "1.0.0";
 

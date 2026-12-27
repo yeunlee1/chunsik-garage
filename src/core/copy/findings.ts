@@ -1,11 +1,13 @@
 // 평가 결과의 규칙 하나에서 문장(제목, 설명, 처방, 어떻게 쟀나)을 만든다. 분류와 상태에 따라 문구 표에서 고르고 숫자를 끼운다. 이름과 경로는 넣지 않는다(순수 함수, 설계 11.5, 12.2, 13.1, 19.1)
 import type { Coverage, ToolId } from "../../adapters/types.ts";
 import type { Evidence } from "../measure.ts";
-import type { ToolSafeguard } from "../metrics/setup.ts";
+import { projectsToName, type MissingInstructions } from "../metrics/fit.ts";
+import { unguardedTools, type ToolSafeguard } from "../metrics/setup.ts";
 import type { Reason } from "../reasons.ts";
 import type { ResultFinding, ResultToolValue, UnjudgedServer } from "../result/assemble.ts";
 import { ruleSpec, type RuleId, type ValueKind } from "../rules.ts";
-import { OTHER_TOOL_COPY, PROXY_LINE, REASON_COPY, SAFEGUARD_COPY, TOOL_CALL_GRAIN, TOOL_CALL_GRAIN_JOIN, TOOL_LINE, TOOL_NAMES, UNJUDGED_COPY } from "./common.ts";
+import { settleScore } from "../score.ts";
+import { COMPACTION_LINE, OTHER_TOOL_COPY, PROXY_LINE, REASON_COPY, SAFEGUARD_COPY, SUMMARY_COPY, TOOL_CALL_GRAIN, TOOL_CALL_GRAIN_JOIN, TOOL_LINE, TOOL_NAMES, UNJUDGED_COPY } from "./common.ts";
 import { fill, formatValue, rulePlaces, slots } from "./format.ts";
 import type { Lang, Texts } from "./lang.ts";
 import { EFFICIENCY_COPY } from "./rules-efficiency.ts";
@@ -14,7 +16,7 @@ import { INTENSITY_COPY } from "./rules-intensity.ts";
 import { SETUP_COPY } from "./rules-setup.ts";
 import type { ReasonCopy, RuleCopy } from "./types.ts";
 
-/** 규칙 스물둘의 문구(규칙 표의 차례) */
+/** 규칙 스물셋의 문구(규칙 표의 차례) */
 export const RULE_COPY: Record<RuleId, Texts<RuleCopy>> = { ...SETUP_COPY, ...EFFICIENCY_COPY, ...FIT_COPY, ...INTENSITY_COPY };
 
 /** 규칙 하나의 문장(한 언어) */
@@ -30,7 +32,7 @@ export interface FindingText {
   /** 못 잰 이유의 낱말. 점수 자리에 "잴 수 없음"과 함께 보인다. 쟀으면 null이다 */
   reason: string | null;
   description: string;
-  /** 처방. 보통과 정비할 것에만 있다 */
+  /** 처방. 보통과 정비할 것에만 있다. 도구가 둘 이상 걸리면 도구마다 한 줄이다(줄바꿈으로 나눈다) */
   prescription: string | null;
   /** 어떻게 쟀나. 계산식 한 줄과 근거 숫자의 줄(도구별 규칙은 도구마다 한 줄) */
   method: string[];
@@ -45,6 +47,9 @@ export type FindingInput = Omit<ResultFinding, "text">;
 export interface FindingDetails {
   safeguards: readonly ToolSafeguard[];
   unjudgedServers: readonly UnjudgedServer[];
+  /** S1에서 전역 지침이 없다고 확인된 도구와 F3에서 전용 지침이 모자란 프로젝트. 없으면 빈 것이다 */
+  missingGlobal?: readonly ToolId[];
+  missingInstructions?: readonly MissingInstructions[];
   /** 합침 규칙을 잰 도구와 그 관측 범위(결과 조립이 넘긴다). 없으면 빈 것이다 */
   mergedTools?: Readonly<Partial<Record<RuleId, readonly { tool: ToolId; observed: Coverage }[]>>>;
 }
@@ -91,7 +96,7 @@ function reasonEvidence(finding: FindingInput): Evidence {
 const candidateSources = (finding: FindingInput): (ResultToolValue & { reason: "too_little" | "watching" })[] =>
   finding.tools.filter((value): value is ResultToolValue & { reason: "too_little" | "watching" } => value.status === "unmeasured" && value.candidates.length > 0 && (value.reason === "too_little" || value.reason === "watching"));
 
-function description(finding: FindingInput, copy: RuleCopy, lang: Lang, shown: { value: string; unit: string } | null): string {
+function description(finding: FindingInput, copy: RuleCopy, details: FindingDetails, lang: Lang, shown: { value: string; unit: string } | null): string {
   if (finding.category === "strength" || finding.category === "average") return copy.why;
   if (finding.category === "unmeasured") return fillEvidence(reasonOf(copy, finding.reason!, lang).text, reasonEvidence(finding));
   const sources = candidateSources(finding);
@@ -103,7 +108,10 @@ function description(finding: FindingInput, copy: RuleCopy, lang: Lang, shown: {
     return sentences.length > 0 ? sentences.join(" ") : fillEvidence(reasonOf(copy, finding.reason!, lang).text, reasonEvidence(finding));
   }
   const others = sources.map((value) => fillEvidence(OTHER_TOOL_COPY[value.reason][lang], value.evidence, { tool: TOOL_NAMES[value.tool][lang], candidates: value.candidates.length }));
-  return [fill(copy.problem, { value: joinValue(shown!.value, shown!.unit, lang) }), ...others].join(" ");
+  // 안전장치가 없는 도구는 이름으로 알린다. 거의 쓰지 않은 도구라도 비중(99.9%)만으로는 어느 도구인지 알 수 없다
+  const named = finding.ruleId === "S2" ? unguardedTools(details.safeguards).map((tool) => TOOL_NAMES[tool][lang]).join(SUMMARY_COPY[lang].toolJoin) : "";
+  const problem = named !== "" && copy.problemNamed !== undefined ? copy.problemNamed : copy.problem;
+  return [fill(problem, { value: joinValue(shown!.value, shown!.unit, lang), tools: named }), ...others].join(" ");
 }
 
 /** 도구마다 안전장치가 인정된 조건. Codex는 확인 훅을 안전장치로 치지 않고, 승인 없음과 전면 해제를 함께 쓰는 곳이 없는 것으로 본다(설계 「5단계 3부 계획 전 결정」 5번) */
@@ -122,23 +130,33 @@ function safeguardLine(safeguard: ToolSafeguard, lang: Lang): string {
 }
 
 /**
- * 처방. 도구마다의 처방이 있는 규칙은 그 규칙이 가리키는 도구마다의 문장을 도구의 차례로 잇는다. S2는 안전장치가 없는 도구(읽지 못해 뺀 도구는 아니다)이고,
- * E6은 정비 후보가 나온 도구다(「6단계 1부 계획 전 결정」 8번). 가리키는 도구가 없으면 두 도구에 맞는 처방이다
+ * 처방이 가리키는 도구. S1은 전역 지침이, S2는 안전장치가 없다고 확인된 도구(읽지 못해 뺀 도구는 아니다)이고, F3은 이름을 드는 프로젝트에서 지침이 모자란 도구,
+ * E6은 정비 후보가 나온 도구(「6단계 1부 계획 전 결정」 8번), 그 밖의 도구별 규칙은 만점이 아닌 도구다
  */
+function pointedTools(finding: FindingInput, details: FindingDetails): ToolId[] {
+  switch (finding.ruleId) {
+    case "S1":
+      return [...(details.missingGlobal ?? [])];
+    case "S2":
+      return unguardedTools(details.safeguards);
+    case "F3":
+      return projectsToName(details.missingInstructions ?? [], finding.score).named.flatMap((project) => project.tools);
+    case "E6":
+      return finding.tools.filter((value) => value.candidates.length > 0).map((value) => value.tool);
+    default:
+      return finding.tools.filter((value) => value.score !== null && settleScore(value.score) < 1).map((value) => value.tool);
+  }
+}
+
+/** 처방. 도구마다의 처방이 있는 규칙은 그 규칙이 가리키는 도구마다의 글을 도구의 차례로 한 줄씩 적는다. 가리키는 도구가 없으면 도구를 가리지 않는 처방이다 */
 function prescriptionOf(finding: FindingInput, copy: RuleCopy, details: FindingDetails): string {
   const byTool = copy.prescriptionByTool;
   if (byTool === undefined) return copy.prescription;
-  const pointed =
-    finding.ruleId === "S2"
-      ? details.safeguards.filter((safeguard) => safeguard.guardHook === false && safeguard.permissionChecks === false).map((safeguard) => safeguard.tool)
-      : finding.ruleId === "E6"
-        ? finding.tools.filter((value) => value.candidates.length > 0).map((value) => value.tool)
-        : [];
-  const sentences = [...new Set(pointed)]
+  const sentences = [...new Set(pointedTools(finding, details))]
     .sort()
     .map((tool) => byTool[tool])
     .filter((sentence): sentence is string => sentence !== undefined);
-  return sentences.length > 0 ? sentences.join(" ") : copy.prescription;
+  return sentences.length > 0 ? sentences.join("\n") : copy.prescription;
 }
 
 /**
@@ -151,7 +169,8 @@ function measurementNotes(finding: FindingInput, details: FindingDetails, lang: 
     ruleSpec(finding.ruleId).unit === "merged"
       ? (details.mergedTools?.[finding.ruleId] ?? [])
       : finding.tools.filter((value) => value.status === "scored").map((value) => ({ tool: value.tool, observed: value.observed }));
-  const lines = used.filter((item) => item.observed === "proxy").map((item) => fill(PROXY_LINE[lang], { tool: TOOL_NAMES[item.tool][lang] }));
+  const proxyLine = finding.ruleId === "E3" ? COMPACTION_LINE : PROXY_LINE;
+  const lines = used.filter((item) => item.observed === "proxy").map((item) => fill(proxyLine[lang], { tool: TOOL_NAMES[item.tool][lang] }));
   // 도구 호출을 세는 굵기는 Codex만 다르다. Codex와 다른 도구로 함께 쟀을 때만 붙이고, 모델이 낸 호출 하나를 하나로 세는 도구의 이름을 넣는다(0.4.0)
   const usedTools = new Set(used.map((item) => item.tool));
   const modelGrain = (["claude-code", "gemini"] as const).filter((tool) => usedTools.has(tool));
@@ -185,6 +204,18 @@ export function ruleValueText(ruleId: RuleId, value: number, lang: Lang): string
   return joinValue(shown.value, shown.unit, lang);
 }
 
+/** 다음 등급으로 가는 차례에 적는 할 일과 처방. 잘하고 있는 것과 보통인 것도 만점이 아니면 차례에 들므로, 분류와 상관없이 정비할 것의 제목과 처방을 쓴다 */
+export interface StepText {
+  title: string;
+  /** 도구가 둘 이상 걸리면 도구마다 한 줄이다(줄바꿈으로 나눈다) */
+  prescription: string;
+}
+
+export function stepText(finding: FindingInput, details: FindingDetails, lang: Lang): StepText {
+  const copy = RULE_COPY[finding.ruleId][lang];
+  return { title: copy.fix, prescription: prescriptionOf(finding, copy, details) };
+}
+
 export function findingText(finding: FindingInput, details: FindingDetails, lang: Lang): FindingText {
   const copy = RULE_COPY[finding.ruleId][lang];
   const places = rulePlaces(ruleSpec(finding.ruleId));
@@ -200,7 +231,7 @@ export function findingText(finding: FindingInput, details: FindingDetails, lang
     value: shown?.value ?? null,
     unit: shown?.unit ?? null,
     reason: finding.status === "unmeasured" ? reasonOf(copy, finding.reason!, lang).word : null,
-    description: description(finding, copy, lang, shown),
+    description: description(finding, copy, details, lang, shown),
     prescription: finding.category === "average" || finding.category === "repair" ? prescriptionOf(finding, copy, details) : null,
     method,
     notes: finding.ruleId === "E6" ? unjudgedNotes(details.unjudgedServers, lang) : [],

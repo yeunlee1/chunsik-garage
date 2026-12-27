@@ -11,6 +11,7 @@ import { evaluate } from "../../src/core/evaluate.ts";
 import { checkupResult, type ResultFinding } from "../../src/core/result/assemble.ts";
 import { NOTICE_KINDS } from "../../src/core/result/notices.ts";
 import { checkupSummary } from "../../src/core/result/summary.ts";
+import { RULES } from "../../src/core/rules.ts";
 import type { CollectedTool } from "../../src/core/result/tools.ts";
 import { claudeTool, evaluationInput } from "../helpers/evaluation.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
@@ -279,7 +280,7 @@ describe("틀 그대로", () => {
   const LINES = [
     "1. Start, before running: `📋 춘삼이 (o_o)  기록을 읽고 있습니다. 많으면 1~2분 걸립니다.` or `📋 Chunsam (o_o)  Reading your records. This can take a minute or two.`",
     "2. Result.",
-    '   - With an AQ: `📋 춘삼이 <face>  점검 끝! AQ <summary.aq> · <summary.grade>등급 「<summary.text.grade>」 · <summary.text.stage>` or `📋 Chunsam <face>  Checkup done! AQ <summary.aq> · Grade <summary.grade> "<summary.text.grade>" · <summary.text.stage>`. The setup stage caps the AQ: the AQ is the average of the four dimensions, but never above the stage\'s ceiling.',
+    '   - With an AQ: `📋 춘삼이 <face>  점검 끝! AQ <summary.aq> · <summary.grade>등급 「<summary.text.grade>」 · <summary.text.stage>` or `📋 Chunsam <face>  Checkup done! AQ <summary.aq> · Grade <summary.grade> "<summary.text.grade>" · <summary.text.stage>`. AQ measures recorded setup and usage. Use the actual ceiling and conditions from the summary. The ceiling can vary within a stage. Keep practice scores separate and do not present AQ as proof of task quality.',
     "   - Without an AQ: `📋 춘삼이 (o_o)  점검 끝! <the summary.text.notices sentence whose summary.notices kind is score_withheld>` or the same with `Chunsam` and `Checkup done!`. Then, indented, `summary.text.diagnosis`.",
     "3. Best, indented: `가장 잘하는 것  <summary.text.best.title> (<summary.text.best.detail>)` or `Best at  <summary.text.best.title> (<summary.text.best.detail>)`. If `summary.text.best` is null, write `summary.text.noBest` instead, or nothing if that is null too.",
     "4. Fix first: only the first item of `summary.text.fixFirst`, as `🔧 춘식이 (-_-)9 먼저 고칠 것  <summary.text.fixFirst[0].title> (<summary.text.fixFirst[0].detail>)` or `🔧 Chunsik (-_-)9 Fix first  <summary.text.fixFirst[0].title> (<summary.text.fixFirst[0].detail>)`. If `summary.text.fixFirst` is empty and `summary.text.noFixFirst` is not null, write `📋 춘삼이 (^_^)b <summary.text.noFixFirst>` or `📋 Chunsam (^_^)b <summary.text.noFixFirst>`. If both are empty, skip this line.",
@@ -305,6 +306,7 @@ describe("틀 그대로", () => {
     "| `report_failed` | the sentence of `report_failed` |",
     "| `save_failed` | the sentence of `save_failed` |",
     "| `practice_unknown` | the sentence of `practice_unknown` |",
+    "| `read_failed` | the sentence of `read_failed` |",
     "| `result_unwritten` | the sentence of `result_unwritten` |",
     "| `not_saved` | the sentence of `not_saved`, unless the user asked not to save |",
     "| `report_unwritten` | none (the report line already says it) |",
@@ -358,7 +360,7 @@ describe("알림 표", () => {
     const known = new Set<string>([...RUN_NOTICE_KINDS, ...NOTICE_KINDS]);
     const practice = section("## 13. Practical exam (pilot)");
     for (const kind of kindsIn(body.replace(practice, ""))) expect([kind, known.has(kind)]).toEqual([kind, true]);
-    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "retest_already_used", "consent_required", "choose_tools", "report_unwritten"]);
+    const practiceStatuses = new Set(["cost_cap_unenforceable", "launch_failed", "supervisor_stopped", "retest_already_used", "retest_version_unsupported", "retest_source_not_done", "retest_source_expired", "retest_source_missing_result", "retest_source_is_retest", "consent_required", "choose_tools", "report_unwritten", "record_unreadable", "storage_error", "writer_exit_unconfirmed", "earlier_writer_unknown", "config_unparsable", "missing_tool"]);
     for (const kind of kindsIn(practice)) expect([kind, practiceStatuses.has(kind)]).toEqual([kind, true]);
     expect(kindsIn(section("## 3. What to tell the user"))).toEqual(["score_withheld"]);
   });
@@ -366,6 +368,33 @@ describe("알림 표", () => {
   it("실전 결과를 여는 두 안내(단독 회차·접수)는 성적표를 이번에 쓰지 못한 때 출력의 결과를 전하고 같은 명령으로 다시 열라고 한다", () => {
     const practice = section("## 13. Practical exam (pilot)");
     expect(practice.split("If the output says `report_unwritten` and gives no report path").length - 1).toBe(2);
+  });
+
+  it("정리 안내는 지우지 못한 것·잠금·끝나지 않은 시험의 번호를, 실전 안내는 멈춘 시험을 잇거나 끝내는 명령과 기다리는 시험의 번호를 전하라고 한다", () => {
+    const cleaning = section("## 8. Where the files are and cleaning up");
+    expect(cleaning).toMatch(/If `failed` is not empty, say what could not be removed .*running the same command later removes the rest\./);
+    expect(cleaning).toMatch(/If `practice\.status` is `locked`, .*none of it was removed/);
+    expect(cleaning).toMatch(/`practice\.status` is `active`, and `practice\.id` is that exam\..*Without `practice\.id`, an exam record could not be read/);
+    const practice = section("## 13. Practical exam (pilot)");
+    expect(practice).toMatch(/If a status or result has `next`, the exam stopped before it ended, .*only when the user chooses, run `next\.resume` .*`next\.cancel` to end the exam\./);
+    // 이어 가는 명령이 없는 것은 되돌리면 다시 나오는 것(설정)과 끝내는 것뿐인 것을 가른다
+    expect(practice).toMatch(/Without `next\.resume`, the exam cannot go on now\. The reason `stale` means the settings changed since the plan, .*After the user changes them back, look again: `next\.resume` is listed again\. .*With any other `reason`, .*or with none, .*ending it is the only choice\. If going on returns `consent_required` or `unsupported`, .*so look again\./);
+    expect(practice).toMatch(/A cancel command on a tool that has not started frees the place it holds/);
+    expect(practice).toMatch(/`waitingFor` is the other exam a tool waits for; look at that one with the status command too/);
+    expect(practice).toMatch(/`busy` means another exam on this PC has not ended, .*look at that exam \(`examId`\) with the status command/);
+  });
+
+  it("실전 안내는 저절로 도는 도구와 멈춘 도구를 가르고, 이미 끝난 회차를 돈다고 하지 않으며, 읽지 못한 기록으로 진행을 말하지 않게 한다", () => {
+    const practice = section("## 13. Practical exam (pilot)");
+    expect(practice).toMatch(/On `started`, .*; if `supervisor` is `finished`, that exam has already ended, so give its result \(step 4\) instead\./);
+    expect(practice).toMatch(/`phase` is `reserved`, `running`, `grading`, or `cancelling` has started\. Without a command it is going on by itself, so there is nothing to run\. With a command it stopped .*Any other tool that has neither a score nor a command, .*cannot go on with this plan;/);
+    expect(practice).toMatch(/`broken` means a saved record could not be read, .*never that the exam is running, finished, or gone, and offer to run the same command again in a moment\./);
+    expect(practice).toMatch(/In `cancellations`, .*`broken` means its records could not be read, so it was not cancelled;/);
+    expect(practice).toMatch(/`stale` means the settings changed since the plan, .*After the user changes them back, look again: the command to go on is listed again, and if it is not, offer a new plan\./);
+  });
+
+  it("상태 폴더의 파일이 쓰이고 있어 멈춘 명령은 바뀐 것이 없다고 하고 다시 부르자고 하게 한다", () => {
+    expect(section("## 2. When the program fails")).toMatch(/\n- Say more only where this skill tells you what a code means and what to offer\. For the commands in the sections below, the code `state-busy` means .*another program was using it or because the command may not write to `~\/\.chunsik-garage`.*Nothing was changed\. Say that, and offer to run the same command again in a moment\./);
   });
 
   it("결과 화면 줄의 표는 맞는 첫 행을 쓰고, 알림 종류가 조건인 행은 그 종류의 문장을 쓴다", () => {
@@ -379,14 +408,14 @@ describe("알림 표", () => {
     }
   });
 
-  it("알림 줄의 표는 실행 알림 아홉을 한 번씩 우선순위대로 두고, 행마다 그 종류의 문장을 쓰거나 아무것도 쓰지 않는다", () => {
+  it("알림 줄의 표는 실행 알림 열을 한 번씩 우선순위대로 두고, 행마다 그 종류의 문장을 쓰거나 아무것도 쓰지 않는다", () => {
     const rows = tableRows(notices, "| Kind | Notice line |");
-    expect(RUN_NOTICE_KINDS).toHaveLength(9);
-    expect(rows.map((row) => row[0])).toEqual(["`report_failed`", "`save_failed`", "`practice_unknown`", "`result_unwritten`", "`not_saved`", "`report_unwritten`", "`report_unopened`", "`prune_failed`", "`prune_skipped`"]);
+    expect(RUN_NOTICE_KINDS).toHaveLength(10);
+    expect(rows.map((row) => row[0])).toEqual(["`report_failed`", "`save_failed`", "`practice_unknown`", "`read_failed`", "`result_unwritten`", "`not_saved`", "`report_unwritten`", "`report_unopened`", "`prune_failed`", "`prune_skipped`"]);
     expect(new Set(rows.map((row) => row[0]!.slice(1, -1)))).toEqual(new Set(RUN_NOTICE_KINDS));
     for (const [kindCell, line] of rows) {
       const kind = kindCell!.slice(1, -1);
-      const writes = ["report_failed", "save_failed", "practice_unknown", "result_unwritten", "not_saved"].includes(kind);
+      const writes = ["report_failed", "save_failed", "practice_unknown", "read_failed", "result_unwritten", "not_saved"].includes(kind);
       expect([kind, writes ? line!.startsWith(`the sentence of \`${kind}\``) : line!.startsWith("none")]).toEqual([kind, true]);
       expect([kind, kindsIn(line!)]).toEqual([kind, writes ? [kind] : []]);
     }
@@ -439,6 +468,22 @@ describe("정비의 되돌리기(0.1.1)", () => {
     // 같은 줄 안에서 조건(작업 ID가 없음)과 할 일(ID 없이 돌림)이 이어져야 한다
     expect(tune).toMatch(/no work ID[^\n]*run the same command without the work ID/);
     expect(tune).toMatch(/`nothing-to-undo` means/);
+  });
+
+  it("항목이 없어도 읽지 못했거나 빠졌을 수 있다는 알림이 있으면 끌 것이 없다고 하지 않는다", () => {
+    const tune = section("## 5. Tune-up: turning off what is not used");
+    expect(tune).toMatch(/If there are no items, stop\.[^\n]*when a notice says something could not be read or told apart, or may be missing from the plan, say only what that notice says/);
+  });
+});
+
+describe("고칠 것의 값과 기준을 견주는 법", () => {
+  it("합산해 채점하는 규칙은 합친 값을 기준과 견주라고 하고, 그 목록은 규칙 표와 같다", () => {
+    const fixing = section("## 10. Fixing what the checkup found");
+    const pooled = /Pooled rules \(([^)]*)\)[^\n]*/.exec(fixing)!;
+    expect(pooled[1]!.split(", ")).toEqual(RULES.filter((spec) => spec.unit === "pooled").map((spec) => spec.id));
+    expect(pooled[0]).toContain("Compare `value` with `zeroAt` and `fullAt`");
+    // 나머지 규칙은 평균값을 기준과 견주지 않는다
+    expect(/For the other rules[^\n]*/.exec(fixing)![0]).toContain("do not compare it with `zeroAt` or `fullAt`");
   });
 });
 

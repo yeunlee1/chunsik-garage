@@ -15,7 +15,9 @@ import { pickLang } from "./core/copy/lang.ts";
 import { clean } from "./commands/clean.ts";
 import { doctor } from "./commands/doctor.ts";
 import { where } from "./commands/where.ts";
+import type { PlanEnvironment } from "./practice/plan.ts";
 import { stateDir } from "./state/folder.ts";
+import { StateBusy } from "./state/held.ts";
 import { ID_PATTERN } from "./tune/work.ts";
 import { PROGRAM_VERSION } from "./version.ts";
 
@@ -99,6 +101,11 @@ export function tuneRunArgs(command: "apply" | "undo" | "verify", rest: readonly
   return { lang, rescan, id, items };
 }
 
+/** 실전 시험이 지금 설정과 실행 파일을 볼 이 PC의 환경. 설정 지문이 응시·정책 조회 폴더와 같은 임시 폴더를 보게 한다 */
+const practiceEnvironment = (context: CliContext): PlanEnvironment => ({
+  env: context.env, homedir: context.homedir, platform: context.platform ?? process.platform, osRelease: context.practice?.osRelease ?? release(), tmpRoot: context.tmpdir ?? tmpdir(),
+});
+
 /** 하위 명령을 돌린다. 모르는 명령이면 null이다. */
 async function run(command: string | undefined, rest: string[], context: CliContext): Promise<number | null> {
   if (command === "doctor") {
@@ -118,7 +125,7 @@ async function run(command: string | undefined, rest: string[], context: CliCont
     return 0;
   }
   if (command === "clean" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--all"))) {
-    printJson(await clean(stateDir(context.homedir), rest[0] === "--all" ? "all" : "clean", context.clock?.nowMs ?? Date.now()));
+    printJson(await clean(stateDir(context.homedir), rest[0] === "--all" ? "all" : "clean", { environment: practiceEnvironment(context), nowMs: context.clock?.nowMs }));
     return 0;
   }
   if (command === "badge") {
@@ -237,12 +244,10 @@ async function run(command: string | undefined, rest: string[], context: CliCont
       process.stderr.write("Unknown or invalid practice command.\n");
       return 64;
     }
-    const platform = context.platform ?? process.platform;
     const lang = "lang" in args ? pickLang(args.lang, context.locale ?? Intl.DateTimeFormat().resolvedOptions().locale) : "en";
-    const { cwd, osRelease, ...hooks } = context.practice ?? {};
+    const { cwd, osRelease: _, ...hooks } = context.practice ?? {};
     const outcome = await runPractice(args, {
-      // 설정 지문이 응시·정책 조회 폴더와 같은 임시 폴더를 보게 한다
-      environment: { env: context.env, homedir: context.homedir, platform, osRelease: osRelease ?? release(), tmpRoot: context.tmpdir ?? tmpdir() },
+      environment: practiceEnvironment(context),
       stateDir: stateDir(context.homedir),
       tmpdir: context.tmpdir ?? tmpdir(),
       nowMs: () => context.clock?.nowMs ?? Date.now(),
@@ -295,7 +300,7 @@ export async function main(argv: string[], context: CliContext = { env: process.
     code = await run(command, rest, context);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-    printJson({ error: { code: err.code ?? "unexpected", message: err instanceof Error ? err.message : String(error) } });
+    printJson({ error: { code: error instanceof StateBusy ? "state-busy" : (err.code ?? "unexpected"), message: err instanceof Error ? err.message : String(error) } });
     return 1;
   }
   if (code !== null) return code;

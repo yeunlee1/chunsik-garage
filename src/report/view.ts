@@ -2,12 +2,13 @@
 import type { LocalDate } from "../adapters/common/dates.ts";
 import { stageConditionText } from "../core/copy/next-grade.ts";
 import type { ToolId } from "../adapters/types.ts";
-import type { FindingText } from "../core/copy/findings.ts";
+import { stepText, type FindingText, type StepText } from "../core/copy/findings.ts";
 import type { ResultText } from "../core/copy/grades.ts";
 import type { Lang, Texts } from "../core/copy/lang.ts";
 import { daysBefore } from "../core/installs/age.ts";
-import type { CountedProblem } from "../core/metrics/setup.ts";
+import { unguardedTools, type CountedProblem } from "../core/metrics/setup.ts";
 import type { CheckupResult, FailedServer, ResultFinding, SecretPlace, UnjudgedServer } from "../core/result/assemble.ts";
+import { projectsShort } from "../core/result/summary.ts";
 import type { ResultUsage } from "../core/result/usage.ts";
 import type { AxisScore, Withheld } from "../core/scoreboard.ts";
 
@@ -21,10 +22,10 @@ export interface ViewFinding {
   measured: boolean;
   /** 예상 효과. 없으면 null이다 */
   gain: number | null;
-  /** 잰 값과 규칙 점수(0~1). 못 쟀으면 null이다(0.3.0. 덧붙이는 말과 다음 등급으로 가는 법에 쓴다). 도구마다 재는 규칙이면 응답 수로 평균한 것이다 */
+  /** 잰 값과 규칙 점수(0~1). 못 쟀으면 null이다(0.3.0. 덧붙이는 말과 다음 등급으로 가는 법에 쓴다). 도구마다 채점하는 규칙이면 응답 수로 평균한 것이고, 합산 규칙(E1·E2)이면 모든 도구를 더한 값이다 */
   value: number | null;
   score: number | null;
-  /** 도구마다 재는 규칙에서 잰 도구마다의 값과 점수(0.3.0 짝 3차 필수 2번). 만점 기준은 도구마다 맞춰야 한다. 합쳐 재는 규칙이면 비었다 */
+  /** 잰 도구마다의 값과 점수(0.3.0 짝 3차 필수 2번). 만점 기준은 도구마다 맞춰야 한다. 합산 규칙(E1·E2)에서는 현황일 뿐이다. 합쳐 재는 규칙이면 비었다 */
   tools: { tool: ToolId; value: number; score: number }[];
   /** 정리할 것의 이름(정비 후보의 대상). 후보의 차례 그대로다 */
   targets: string[];
@@ -78,8 +79,10 @@ export interface ReportView {
   failedServers: FailedServer[];
   servers: ViewServer[];
   setupProblems: CountedProblem[];
-  /** F3에서 지침이 없다고 센 프로젝트의 폴더 이름 */
-  missingInstructions: string[];
+  /** S2에서 안전장치가 없다고 확인된 도구 */
+  unguarded: ToolId[];
+  /** F3에서 전용 지침이 모자란 프로젝트. 이름을 들 것의 폴더 이름과 지침 없이 일한 날 수(많이 일한 차례), 지침이 모자란 도구(도구를 하나만 재면 비었다), 그 밖에 하루 이틀 쓴 것의 수다 */
+  missingInstructions: ReturnType<typeof projectsShort>;
   /** F4에서 전역 지침과 가장 많이 겹친 프로젝트의 폴더 이름 */
   worstOverlap: string | null;
   /** 다음 등급까지 할 일의 문장(0.2.0). 없으면 null이다 */
@@ -87,7 +90,7 @@ export interface ReportView {
   /** 사용자가 그대로 두기로 한 규칙(0.3.0). 정비할 것에 꼬리표를 붙이고 진단 칸의 먼저 고칠 것에서 뺀다 */
   ignored: ResultFinding["ruleId"][];
   /** 다음 등급까지 할 일의 차례(0.3.0, 다음 등급으로 가는 셋팅 방법). 없으면 null이다 */
-  nextPlan: { grade: string; need: number; reaches: boolean; mean: number; steps: { ruleId: ResultFinding["ruleId"]; aq: number }[]; stage: { stage: number; ceiling: number; conditions: Texts<string>[] } | null } | null;
+  nextPlan: { grade: string; need: number; reaches: boolean; mean: number; steps: { ruleId: ResultFinding["ruleId"]; aq: number; text: Texts<StepText> }[]; stage: { stage: number; ceiling: number; conditions: Texts<string>[] } | null } | null;
   /** 「일부만 읽었다」 띠를 띄울 도구마다 읽지 못한 비율(낼 수 없으면 null)과 그 비율이 아래 경계인지다(설계 9.8, 20.1) */
   partialReads: { tool: ToolId; share: number | null; lowerBound: boolean }[];
 }
@@ -144,7 +147,8 @@ export function reportView(result: CheckupResult, run: ReportRun): ReportView {
       daysUntil: server.judgeFrom === null ? null : daysBefore(server.judgeFrom, result.window.today),
     })),
     setupProblems: result.details.setupProblems,
-    missingInstructions: result.details.missingInstructions.map((project) => project.name),
+    unguarded: unguardedTools(result.details.safeguards),
+    missingInstructions: projectsShort(result),
     worstOverlap: result.details.worstOverlap?.name ?? null,
     nextGrade: result.nextGrade?.text ?? null,
     ignored: [...result.ignored],
@@ -156,7 +160,10 @@ export function reportView(result: CheckupResult, run: ReportRun): ReportView {
             need: result.nextGrade.need,
             reaches: result.nextGrade.reaches,
             mean: result.nextGrade.mean,
-            steps: result.nextGrade.steps.map((step) => ({ ruleId: step.ruleId, aq: step.aq })),
+            steps: result.nextGrade.steps.map((step) => {
+              const finding = result.findings.find((candidate) => candidate.ruleId === step.ruleId)!;
+              return { ruleId: step.ruleId, aq: step.aq, text: { en: stepText(finding, result.details, "en"), ko: stepText(finding, result.details, "ko") } };
+            }),
             stage: result.nextGrade.stage === null ? null : { stage: result.nextGrade.stage.stage, ceiling: result.nextGrade.stage.ceiling, conditions: result.nextGrade.stage.conditions.map((condition) => ({ en: stageConditionText(condition, "en"), ko: stageConditionText(condition, "ko") })) },
           },
     partialReads: result.coverage.filter((coverage) => coverage.partial).map((coverage) => ({ tool: coverage.tool, share: coverage.unreadableShare, lowerBound: coverage.lowerBound })),

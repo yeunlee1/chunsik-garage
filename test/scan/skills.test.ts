@@ -1,8 +1,9 @@
 // 스킬 폴더 훑기를 시험한다. 머리말 읽기, 내용 지문(같은 사본·다른 사본·견줄 수 없는 사본), 링크와 가리키는 곳이 없는 링크(설계 10, 11.3 F5, 21.1)
-import { rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
+import { fnv1a64 } from "../../src/adapters/common/hash.ts";
 import { contentHash, parseFrontmatter, readScalar, readSkillFolder, scanSkillPath, scanSkillRoot } from "../../src/scan/skills.ts";
 import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
@@ -20,6 +21,7 @@ describe("parseFrontmatter", () => {
       present: true,
       fields: { name: "deploy", "disable-model-invocation": "true" },
       unreadable: [],
+      describedAs: null,
     });
   });
   it("맨 앞이 ---가 아니거나 닫는 줄이 없으면 머리말이 없다", () => {
@@ -133,9 +135,18 @@ describe("머리말 값 읽기(YAML 한 줄 값)", () => {
     expect(front.unreadable).toEqual(["name"]);
     expect(front.fields.name).toBeUndefined();
   });
-  it("이름을 정할 수 있는 줄을 이 방법으로 다 읽지 못하면 이름을 모르는 것으로 둔다. 따옴표로 쓴 열쇠, 열쇠 뒤의 공백, 여러 줄 열쇠, 흐름 꼴이다", () => {
-    for (const text of ['---\n"name": idle\ndescription: x\n---\n', "---\n'name': idle\n---\n", "---\nname : idle\n---\n", "---\n? name\n: idle\n---\n", "---\n{name: idle}\n---\n"]) {
-      expect(parseFrontmatter(text).unreadable).toEqual(["name"]);
+  it("열쇠를 따옴표로 쓰거나 뒤에 공백을 두어도 같은 열쇠다. 한글 열쇠와 여러 줄로 적은 괄호 값이 있어도 이름을 읽는다(짝 13차)", () => {
+    for (const text of ['---\n"name": idle\ndescription: x\n---\n', "---\n'name': idle\n---\n", "---\nname : idle\n---\n", "---\n작성자: 정비소\nmy key: x\nname: idle\n---\n", "---\nallowed-tools: [\n  Read,\n  Bash\n]\nmetadata: {\n  a: 1\n} # 끝\nname: idle\n---\n"]) {
+      const front = parseFrontmatter(text);
+      expect([front.fields.name, front.unreadable.includes("name")], text).toEqual(["idle", false]);
+    }
+    expect({ ...parseFrontmatter('---\n"name": a\n"description": "b c"\n---\n').fields }).toEqual({ name: "a", description: "b c" });
+    // 두 꼴로 적은 같은 열쇠도 두 번 나온 것이다
+    expect(parseFrontmatter('---\nname: a\n"name": b\n---\n')).toMatchObject({ unreadable: ["name"] });
+  });
+  it("이름을 정할 수 있는 줄을 이 방법으로 다 읽지 못하면 이름을 모르는 것으로 둔다. 여러 줄 열쇠, 괄호로 쓴 머리말, 합친 묶음, 꼬리표, 탈출 글자를 쓴 열쇠, 괄호 값 없이 나온 닫는 괄호다", () => {
+    for (const text of ["---\n? name\n: idle\n---\n", "---\n{name: idle}\n---\n", "---\n<<: *base\n---\n", "---\n!!str name: idle\n---\n", '---\n"na\\x6de": idle\n---\n', "---\ntools: Read\n]\n---\n", "---\ntools: [\nRead\n]\n---\n"]) {
+      expect(parseFrontmatter(text).unreadable.filter((key) => key === "name"), text).toEqual(["name"]);
     }
     // name의 값이 다음 줄로 이어지면 읽은 앞부분은 이름이 아니다. 앞부분만 이름 꼴에 넣으면 다른 스킬의 기록을 이을 수 있다
     for (const text of ["---\nname:\n  idle\n---\n", "---\nname: idle\n  more\n---\n", "---\nname: idle\n\n  more\n---\n"]) {
@@ -167,6 +178,15 @@ describe("머리말 값 읽기(YAML 한 줄 값)", () => {
     expect(nested.fields.name).toBe("idle");
     expect(nested.unreadable).toEqual([]);
   });
+  it("들여쓰지 않은 목록은 바로 앞의 빈 열쇠의 값이다. 이름은 그대로 읽는다. name의 값이 목록이거나 앞의 열쇠에 값이 있으면 이름을 모른다", () => {
+    const list = parseFrontmatter("---\nname: idle\nallowed-tools:\n- Read\n-\n  Grep\n- Bash(git log:*)\nmetadata: # 주석\n- a: 1\n  b: 2\ndescription: x\n---\n");
+    expect(list.unreadable).toEqual([]);
+    expect({ ...list.fields }).toEqual({ name: "idle", "allowed-tools": "", metadata: "", description: "x" });
+    for (const text of ["---\nname:\n- idle\n---\n", "---\n- name: idle\n---\n", "---\nname: idle\n- more\n---\n", "---\nname: idle\ndescription: x\n- more\n---\n", "---\nname: idle\nallowed-tools:\n-Read\n---\n"]) {
+      expect(parseFrontmatter(text).unreadable, text).toEqual(["name"]);
+    }
+    expect(parseFrontmatter("---\nname:\n- idle\n---\n").fields.name).toBeUndefined();
+  });
   it("이름에 붙은 주석은 셋팅 사실로 넘어가지 않고, 읽지 못한 name은 표시한다", async () => {
     await put(join(root, "c", "SKILL.md"), "---\nname: sample # PRIVATE-COMMENT-123\ndisable-model-invocation: true # off\n---\n");
     const commented = await readSkillFolder(join(root, "c"), "c");
@@ -174,8 +194,21 @@ describe("머리말 값 읽기(YAML 한 줄 값)", () => {
     expect(JSON.stringify(commented)).not.toContain("PRIVATE-COMMENT-123");
     await put(join(root, "b", "SKILL.md"), "---\nname: |\n  multi\n---\n");
     expect(await readSkillFolder(join(root, "b"), "b")).toMatchObject({ declaredName: null, nameUnreadable: true });
-    await put(join(root, "q", "SKILL.md"), '---\n"name": idle\n---\n');
+    await put(join(root, "q", "SKILL.md"), '---\n? name\n: idle\n---\n');
     expect(await readSkillFolder(join(root, "q"), "q")).toMatchObject({ declaredName: null, nameUnreadable: true });
+  });
+  it("머리말의 표지는 이름의 견주는 꼴과, 거기에 설명 글의 지문을 이은 것이다. 이름이 없으면 둘 다 설명 글의 지문이고, 설명이 없거나 이름을 모르거나 읽지 못하면 없다. 설명 글은 남지 않는다(짝 13·14차)", async () => {
+    const marksOf = async (text: string) => { await put(join(root, "m", "SKILL.md"), text); return (await readSkillFolder(join(root, "m"), "m"))!.headerMarks; };
+    const markOf = async (text: string) => (await marksOf(text))?.name ?? null;
+    expect([await marksOf("---\nname: Reply\ndescription: 비밀 설명\n---\n"), await marksOf("---\ndescription: 비밀 설명\n---\n")]).toEqual([{ name: "reply", whole: `reply|${fnv1a64("비밀 설명")}` }, { name: `|${fnv1a64("비밀 설명")}`, whole: `|${fnv1a64("비밀 설명")}` }]);
+    expect([await markOf('---\nname: " Pair  Working "\ndescription: x\n---\n'), await markOf("---\nname: team:reply\ndescription: x\n---\n")]).toEqual(["pair working", "team:reply"]);
+    const nameless = await markOf("---\ndescription: >\n  비밀 설명\n  둘째 줄\n---\n");
+    expect(nameless).toBe(`|${fnv1a64("> 비밀 설명 둘째 줄")}`);
+    expect(await markOf("---\r\nname:\r\ndescription: >\r\n  비밀 설명\r\n  둘째 줄\r\nlicense: MIT\r\n---\r\n")).toBe(nameless);
+    expect(await markOf("---\ndescription: 다른 설명\n---\n")).not.toBe(nameless);
+    for (const text of ["---\nname: a\n---\n", "---\nname: |\n  a\ndescription: x\n---\n", "# 머리말 없음\n"]) expect(await markOf(text), text).toBeNull();
+    await mkdir(join(root, "locked", "SKILL.md"), { recursive: true });
+    expect(await readSkillFolder(join(root, "locked"), "locked")).toMatchObject({ readable: false, headerMarks: null });
   });
 });
 
@@ -192,12 +225,20 @@ describe("내용 지문의 상한", () => {
 describe("scanSkillPath", () => {
   it("경로 자체에 SKILL.md가 있으면 그 폴더가 스킬 하나다", async () => {
     await put(join(root, "extra", "one", "SKILL.md"), skillMd("name: one"));
-    const single = await scanSkillPath(join(root, "extra", "one"));
+    const single = await scanSkillPath(join(root, "extra", "one"), async () => true);
     expect(single.skills.map((s) => s.dirName)).toEqual(["one"]);
   });
   it("없으면 그 아래의 <이름>/SKILL.md를 훑는다", async () => {
     await put(join(root, "extra", "one", "SKILL.md"), skillMd("name: one"));
     await put(join(root, "extra", "two", "SKILL.md"), skillMd("name: two"));
-    expect((await scanSkillPath(join(root, "extra"))).skills.map((s) => s.dirName)).toEqual(["one", "two"]);
+    expect((await scanSkillPath(join(root, "extra"), async () => true)).skills.map((s) => s.dirName)).toEqual(["one", "two"]);
+  });
+  it("도구가 여는 자리가 아닌 SKILL.md는 없는 것이다. 경로 자체의 것이면 그 아래를 훑는다", async () => {
+    const [own, one, two] = [[], ["one"], ["two"]].map((parts) => join(root, "extra", ...parts, "SKILL.md")) as [string, string, string];
+    for (const path of [own, one, two]) await put(path, skillMd("name: x"));
+    const without = async (...closed: string[]) => (await scanSkillPath(join(root, "extra"), async (path) => !closed.includes(path))).skills.map((s) => s.dirName);
+    expect(await without()).toEqual(["extra"]);
+    expect(await without(own)).toEqual(["one", "two"]);
+    expect(await without(own, one)).toEqual(["two"]);
   });
 });

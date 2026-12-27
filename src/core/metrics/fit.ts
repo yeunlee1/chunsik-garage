@@ -1,15 +1,14 @@
 // 셋팅으로 재는 상황 적합 규칙 넷을 잰다. 도구를 합치는 F3, F4, F6과 도구별 규칙 F5(순수 함수, 설계 11.3 「상황 적합」, 11.4 「규칙마다의 이유」)
+import type { LocalDate } from "../../adapters/common/dates.ts";
 import type { ToolId } from "../../adapters/types.ts";
 import type { InstructionSet } from "../../scan/instructions.ts";
 import type { ProjectFact } from "../../scan/types.ts";
 import { scored, unmeasured, type Measurement } from "../measure.ts";
-import type { ProjectUsage, ProjectUse } from "../projects.ts";
+import type { ProjectUsage } from "../projects.ts";
 import { projectSettingsUnread, unread } from "../readability.ts";
-import type { ToolSetup } from "./setup.ts";
-
-/** 점수 구간에 주 세션이 이만큼이면 자주 쓰는 프로젝트이고, 그 프로젝트에서 주로 쓴 도구다(설계 11.3 F3) */
-/** 그 프로젝트에서 주 세션이 이만큼의 서로 다른 날에 있으면 자주 쓰는 프로젝트다. 세션을 어떻게 묶어도 같다(규칙 2.0.0, 짝 1·2차) */
-export const FREQUENT_DAYS = 3;
+import { RULES } from "../rules.ts";
+import { ruleScore, settleScore } from "../score.ts";
+import { globalSetsOf, globalsRead, globalTextUnread, instructionsUnread, MIN_GLOBAL_INSTRUCTION_BYTES, projectBytesOf, type ToolSetup } from "./setup.ts";
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -23,6 +22,8 @@ export interface ToolProject {
   name: string | null;
   /** 그 도구가 읽는 프로젝트 지침 */
   instructions: InstructionSet;
+  /** 그 프로젝트에서 함께 실리는 전역 지침 */
+  global: InstructionSet;
   /** 깃 저장소가 아니어도 그 도구의 지침 파일이나 프로젝트 쪽 설정이 이미 있어 프로젝트로 다루는 폴더다 */
   treated: boolean;
 }
@@ -33,27 +34,59 @@ export interface ToolProject {
  * 제미나이도 같다. 신뢰하지 않은 폴더에는 지침이 없고, 프로젝트 쪽 설정은 신뢰한 프로젝트의 .gemini/settings.json이 있는 것이다(설계 「0.4.0에서 정한 것」)
  */
 export function toolProjects(tool: ToolSetup): ToolProject[] {
+  const global = tool.setup.globalInstructions;
   const projects: ToolProject[] =
     tool.tool === "codex"
       ? tool.setup.projects
           .filter((project) => project.scanned)
-          .map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || (project.configStatus !== null && project.configStatus !== "missing") }))
+          .map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, global, treated: hasInstructionFiles(project.instructions) || (project.configStatus !== null && project.configStatus !== "missing") }))
       : tool.tool === "gemini"
         ? tool.setup.projects
             .filter((project) => project.scanned)
-            .map((project) => ({ normRoot: project.normRoot, name: null, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || (project.settingsStatus !== null && project.settingsStatus !== "missing") }))
+            .map((project) => ({
+              normRoot: project.normRoot,
+              name: null,
+              instructions: project.instructions,
+              global: project.globalInstructions ?? global,
+              treated: hasInstructionFiles(project.instructions) || (project.settingsStatus !== null && project.settingsStatus !== "missing"),
+            }))
         : tool.setup.projects
             .filter(scanned)
-            .map((project) => ({ normRoot: project.normRoot, name: project.name, instructions: project.instructions, treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings }));
+            .map((project) => ({
+              normRoot: project.normRoot,
+              name: project.name,
+              instructions: project.instructions,
+              global: project.globalInstructions ?? global,
+              treated: hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings,
+            }));
   return projects.sort((a, b) => byText(a.normRoot, b.normRoot));
 }
 
-/** 지침이 없다고 센 프로젝트와, 주로 쓴 도구 가운데 그 도구가 읽는 지침이 없는 도구(도구 식별자 차례) */
+/** 프로젝트 전용 지침이 기준에 못 미친 프로젝트와 도구(도구 식별자 차례) */
 export interface MissingInstructions {
   normRoot: string;
   /** 프로젝트 폴더의 이름(ProjectFact.name) */
   name: string;
-  tools: string[];
+  tools: ToolId[];
+  /** 그 도구들로 일한 서로 다른 날 수. 같은 프로젝트라도 지침이 충분한 도구로 일한 날은 넣지 않는다 */
+  days: number;
+}
+
+/** 이만큼 일한 프로젝트부터 이름을 들어 지침을 권한다 */
+export const NAMED_PROJECT_DAYS = 3;
+/** 그만큼 일한 프로젝트가 하나도 없을 때 이름을 드는 수 */
+export const SHORT_PROJECT_LIMIT = 3;
+
+/**
+ * 지침을 권할 프로젝트. 점수는 하루 연 프로젝트도 일한 날만큼 세지만, 그런 폴더마다 지침을 두라고 하면 오래 쓴 프로젝트가 묻힌다.
+ * 사흘 이상 일한 것만 이름을 들고 나머지는 수로 알린다. 사흘 이상이 하나도 없으면 많이 쓴 셋을 들고, 점수가 이미 만점이면 짧게 쓴 것은 알리지 않는다.
+ * 받는 목록은 많이 일한 차례다
+ */
+export function projectsToName(missing: readonly MissingInstructions[], score: number | null): { named: MissingInstructions[]; rest: number } {
+  const often = missing.filter((project) => project.days >= NAMED_PROJECT_DAYS);
+  if (score !== null && settleScore(score) >= 1) return { named: often, rest: 0 };
+  const named = often.length > 0 ? often : missing.slice(0, SHORT_PROJECT_LIMIT);
+  return { named, rest: missing.length - named.length };
 }
 
 /** 전역 지침과 가장 많이 겹치는 프로젝트 지침 */
@@ -64,46 +97,69 @@ export interface WorstOverlap {
   name: string;
 }
 
+/** 지침 파일이 있거나 읽지 못한 것이 있다. 설정을 읽지 못해 실리는지 모르는 것만으로는 있다고 하지 않는다 */
 function hasInstructionFiles(set: InstructionSet): boolean {
-  return set.files.length > 0 || set.unreadable.length > 0 || set.unreadableDirs.length > 0;
+  return set.files.length > 0 || instructionsUnread({ ...set, loading: "known" });
 }
 /** 깃 저장소가 아니어도 프로젝트 지침이나 프로젝트 쪽 설정이 이미 있는 폴더는 프로젝트로 다루는 폴더다 */
 const treatedAsProject = (project: ProjectFact): boolean => hasInstructionFiles(project.instructions) || project.hasSettings || project.hasLocalSettings;
-/** 내용이 있는 지침 파일이 하나라도 있다. 빈 파일과 읽지 못한 파일은 세지 않는다 */
-const hasInstructions = (project: ToolProject | undefined): boolean => project?.instructions.files.some((file) => file.hasContent) ?? false;
 
-/** 그 프로젝트에서 사흘 이상 일한 도구와, 일한 날이 가장 많은 도구(날 수가 같으면 그 도구들 모두) */
-function mainTools(use: ProjectUse): string[] {
-  const most = Math.max(...Object.values(use.days).map((dates) => dates.length));
-  return Object.keys(use.days).filter((tool) => use.days[tool]!.length >= FREQUENT_DAYS || use.days[tool]!.length === most);
+/** 한 프로젝트에서 한 도구로 일한 몫. share는 그 도구가 읽는 전용 지침의 충족도(0에서 1)이고, 지침을 읽지 못해 모르면 null이다 */
+interface WorkShare {
+  project: ProjectFact;
+  tool: ToolId;
+  dates: readonly LocalDate[];
+  share: number | null;
+}
+type KnownShare = WorkShare & { share: number };
+const workDays = (shares: readonly WorkShare[]): number => shares.reduce((sum, { dates }) => sum + dates.length, 0);
+/** 작업일 수로 가중한 충족도 */
+const coverageOf = (shares: readonly KnownShare[]): number => shares.reduce((sum, { dates, share }) => sum + dates.length * share, 0) / workDays(shares);
+
+/**
+ * 판단할 수 있는 몫. 전역 지침을 다 읽지 못했으면 프로젝트의 글이 그것을 옮겨 적은 것일 수 있어 글이 있는 몫도 뺀다.
+ * 뺀 날이 남은 날보다 많으면 남은 몫만으로 전체를 말하게 되므로 하나도 판단하지 않는다(짝 14·15차).
+ * 전역 지침을 몰라도 모든 글을 전용으로, 모르는 몫을 만점으로 쳐서 0점이면 0점이 확실하다. 그때도 기준을 넘는 글이 전용인지는 몰라 빼고, 모자란 글은 확인된 분량이 없는 것으로 둔다(짝 15차)
+ */
+function judgedShares(shares: readonly WorkShare[], globalsWereRead: boolean): readonly KnownShare[] {
+  let judged = shares.filter((work): work is KnownShare => work.share !== null);
+  if (!globalsWereRead) {
+    const { zeroAt, fullAt } = RULES.find((spec) => spec.id === "F3")!;
+    const most = coverageOf(shares.map((work) => ({ ...work, share: work.share ?? 1 })));
+    if (settleScore(ruleScore(most, zeroAt, fullAt)) === 0) return judged.filter(({ share }) => share < 1).map((work) => ({ ...work, share: 0 }));
+    judged = judged.filter(({ share }) => share === 0);
+  }
+  return workDays(shares) <= 2 * workDays(judged) ? judged : [];
 }
 
 function f3(tools: readonly ToolSetup[], usage: ProjectUsage): { measurement: Measurement; missing: MissingInstructions[] } {
   const byId = new Map<string, Map<string, ToolProject>>(tools.map((tool) => [tool.tool, new Map(toolProjects(tool).map((project) => [project.normRoot, project]))]));
-  const missing: MissingInstructions[] = [];
-  let targets = 0;
-  let unreadTargets = 0;
-  for (const use of usage.projects) {
-    const { project } = use;
-    if (use.dayCount < FREQUENT_DAYS || !scanned(project)) continue;
-    if (project.kind !== "git" && !treatedAsProject(project) && ![...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)) continue;
-    const without = mainTools(use).filter((tool) => !hasInstructions(byId.get(tool)?.get(project.normRoot)));
-    // 지침이 없다고 본 도구가 모두 지침 파일을 읽지 못한 것이면 없는 것이 아니라 모르는 것이다. 대상에서 빼고 센다(못 본 것을 0으로 치지 않기, 짝 4차 5번)
-    if (without.length > 0 && without.every((tool) => { const instructions = byId.get(tool)?.get(project.normRoot)?.instructions; return instructions !== undefined && instructionsUnread(instructions); })) {
-      unreadTargets++;
-      continue;
-    }
-    targets++;
-    if (without.length > 0) missing.push({ normRoot: project.normRoot, name: project.name, tools: without });
-  }
-  const withInstructions = targets - missing.length;
-  const evidence = { targets, withInstructions, unreadTargets };
+  const projectBytes = projectBytesOf(tools);
+  const uses = usage.projects.filter(
+    ({ project, dayCount }) => dayCount >= 1 && scanned(project) && (project.kind === "git" || treatedAsProject(project) || [...byId.values()].some((projects) => projects.get(project.normRoot)?.treated === true)),
+  );
+  // 같은 프로젝트에서 다른 도구를 하루 썼다고 모든 날을 그 도구 기준으로 재지 않는다. 도구마다 실제 작업일 수로 가중하고, 지침을 읽지 못해 판단할 수 없는 도구의 날은 모름으로 둔다
+  const shares = uses.flatMap(({ project, days }) =>
+    (Object.entries(days) as [ToolId, readonly LocalDate[]][]).map(([tool, dates]): WorkShare => {
+      const set = byId.get(tool)?.get(project.normRoot)?.instructions;
+      if (!set) return { project, tool, dates, share: 0 };
+      const { bytes, sure } = projectBytes(set);
+      return { project, tool, dates, share: instructionsUnread(set) && sure < MIN_GLOBAL_INSTRUCTION_BYTES ? null : Math.min(1, bytes / MIN_GLOBAL_INSTRUCTION_BYTES) };
+    }),
+  );
+  const judged = judgedShares(shares, globalsRead(tools));
+  const targets = new Set(judged.map(({ project }) => project)).size;
+  const missing = uses.flatMap(({ project }): MissingInstructions[] => {
+    const without = judged.filter((work) => work.project === project && work.share < 1);
+    return without.length === 0 ? [] : [{ normRoot: project.normRoot, name: project.name, tools: without.map(({ tool }) => tool), days: new Set(without.flatMap(({ dates }) => dates)).size }];
+  });
+  // 고칠 차례가 보이게 지침 없이 많이 일한 프로젝트부터 둔다
+  missing.sort((a, b) => b.days - a.days || byText(a.normRoot, b.normRoot));
+  const evidence = { targets, withInstructions: targets - missing.length, unreadTargets: uses.length - targets };
   // 대상이 없는 것은 기록이 모자란 것이 아니라 해당하지 않는 것이다(설계 11.4 「F3과 I4」)
-  if (targets === 0 && unreadTargets > 0) return { measurement: unmeasured("unreadable", evidence), missing };
-  return { measurement: targets === 0 ? unmeasured("not_applicable", evidence) : scored(withInstructions / targets, evidence), missing };
+  if (targets === 0) return { measurement: unmeasured(uses.length > 0 ? "unreadable" : "not_applicable", evidence), missing };
+  return { measurement: scored(coverageOf(judged), evidence), missing };
 }
-
-const instructionsUnread = (set: InstructionSet): boolean => set.unreadable.length > 0 || set.unreadableDirs.length > 0;
 
 function f4(tools: readonly ToolSetup[], names: ReadonlyMap<string, string>): { measurement: Measurement; worst: WorstOverlap | null } {
   let unreadable = false;
@@ -111,14 +167,14 @@ function f4(tools: readonly ToolSetup[], names: ReadonlyMap<string, string>): { 
   let comparedProjects = 0;
   let worst: (WorstOverlap & { overlapping: number; globalLines: number }) | null = null;
   for (const tool of [...tools].sort((a, b) => byText(a.tool, b.tool))) {
-    const global = tool.setup.globalInstructions;
+    const globals = globalSetsOf(tool.setup);
     const projects = toolProjects(tool);
-    if (instructionsUnread(global) || projects.some((project) => instructionsUnread(project.instructions))) unreadable = true;
-    const lines = new Set(global.lineHashes);
-    globalLines += lines.size;
-    // 전역 지침이 없거나 견줄 줄(20자 이상)이 없으면 이 도구에서는 견줄 것이 없다
-    if (global.files.length === 0 || lines.size === 0) continue;
+    if (globals.some(globalTextUnread) || projects.some((project) => instructionsUnread(project.instructions))) unreadable = true;
+    globalLines += new Set(globals.flatMap((set) => set.lineHashes)).size;
     for (const project of projects) {
+      const lines = new Set(project.global.lineHashes);
+      // 전역 지침이 없거나 견줄 줄(20자 이상)이 없으면 견줄 것이 없다
+      if (project.global.files.length === 0 || lines.size === 0) continue;
       // 프로젝트 지침이 없거나 전역 지침과 같은 파일뿐이면 견주지 않는다. Codex의 프로젝트 지침에는 같은 파일 표시가 없어 같은 파일도 견준다(설계 「5단계 2부 계획 전 결정」 5번)
       if (!project.instructions.files.some((file) => !file.sameAsGlobal)) continue;
       comparedProjects++;

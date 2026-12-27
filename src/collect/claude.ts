@@ -1,11 +1,11 @@
 // Claude Code 기록을 모아 세션 요약 목록과 읽은 양을 낸다. 바뀐 파일만 다시 읽고, 결과는 정규화한 경로 차례다(설계 8, 9.2~9.4, 9.8, 20.1)
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { open, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { originEntryKey, workspaceOf, type OriginEntry, type OriginIndex } from "../practice/origin.ts";
 import { makeWindows, type LocalDate } from "../adapters/common/dates.ts";
 import { readLines } from "../adapters/common/lines.ts";
-import { claudeHome, listClaudeFiles, type FileList, type LogFile } from "../adapters/claude/locate.ts";
+import { claudeHome, listClaudeFiles, parentSessionOf, type FileList, type LogFile } from "../adapters/claude/locate.ts";
 import { mostlyBroken, CLAUDE_USAGE_MARKERS } from "../adapters/claude/observation.ts";
 import { CLAUDE_PARSER_VERSION, ClaudeSessionParser } from "../adapters/claude/parser.ts";
 import type { SessionSummary } from "../adapters/types.ts";
@@ -54,6 +54,10 @@ export interface ClaudeCollectResult {
   read: ClaudeReadStats;
   visibleFrom: LocalDate | null;
   overlappingSessions: number;
+  /** 기록에서 안 작업 폴더 모두. 응답이 없는 세션과 하위 세션의 것도 든다(정비의 확인이 본다, 설계 16.7) */
+  folders: string[];
+  /** 읽지 못해 작업 폴더를 모르는 주 세션의 기록 파일과, 목록을 읽지 못해 그런 기록이 있을 수 있는 폴더. 그 프로젝트의 설정은 보지 못했다 */
+  unplaced: string[];
   /** 2교시 시험 기록을 가른 결과. examSkills는 문항(originEntryKey)마다 그 시험 세션에서 사용 신호가 있었던 스킬 이름이다(전역 집계의 바뀐 시각을 그 문항의 몫으로 가를 근거) */
   practice?: { excluded: number; uncertain: boolean; examSkills?: Record<string, string[]> };
 }
@@ -65,6 +69,12 @@ export function unreadableCount(read: ClaudeReadStats): number {
   return read.unreadableFiles.length + read.unreadableDirs.length;
 }
 
+/** 다 읽지 못한(partial) 기록이나 풀지 못한 줄이 있는 기록에서 작업 폴더가 나오지 않았다. 읽지 못한 곳에 적혀 있었을 수 있다. 하위 세션의 작업 폴더는 사람이 고른 것이 아니라 보지 않는다 */
+export const hidesFolder = ({ kind, cwd, missing }: SessionSummary, partial: boolean): boolean =>
+  kind === "main" && cwd === null && (partial || missing.brokenLines + missing.tooLongLines + missing.tailFragments > 0);
+
+const foldersOf = (summaries: readonly SessionSummary[]): string[] => summaries.flatMap(({ cwd }) => (cwd === null ? [] : [cwd]));
+
 /** 끝난 시험 기록이 이만큼보다 늦게 바뀌었으면 끝난 뒤 이어 쓴 것으로 본다(Codex 수집과 같다) */
 const MIXED_MARGIN_MS = 10_000;
 /** 문항 폴더를 등록하기 이만큼 전보다 앞서 바뀐 기록은 같은 폴더여도 시험이 아니다 */
@@ -72,13 +82,19 @@ const REGISTER_MARGIN_MS = 60_000;
 /** 첫 안내 표식을 찾으려고 기록 앞에서부터 읽는 크기 한도 */
 const MARKER_SCAN_LIMIT = 8 * 1024 * 1024;
 
+/** 첫 사람 입력 셋에서 찾은 표식. complete가 거짓이면 셋을 다 보기 전에 한도에 닿은 것이라 뒤쪽 입력에 다른 표식이 있는지 모른다 */
+interface MarkerScan {
+  markers: string[];
+  complete: boolean;
+}
+
 /**
- * 기록 앞쪽의 사람 입력(세 개까지)에 첫 안내 표식이 있는지. 도구 결과나 어시스턴트 출력에 인용된 것은 보지 않는다.
- * 앞에서부터 한도만큼만 읽는다. 사람 입력 세 개를 보기 전에 한도에 닿았거나 읽지 못하면 가를 수 없어 unknown이다
+ * 기록 앞쪽의 사람 입력(세 개까지)에 든 첫 안내 표식을 모두 낸다. 도구 결과나 어시스턴트 출력에 인용된 것은 보지 않는다.
+ * 앞에서부터 한도만큼만 읽는다. 시험의 첫 안내는 그 세션의 첫 사람 입력이라, 하나라도 보았는데 표식이 없으면 시험 기록이 아니다
+ * (하위 세션처럼 사람 입력이 셋보다 적은 긴 대화가 흔하다). 하나도 보지 못한 채 한도에 닿았거나 읽지 못하면 가를 수 없어 unknown이다
  */
-/** 첫 사람 입력 세 줄 안에 표식이 있으면 찾은 표식을 낸다 */
-async function hasMarker(path: string, size: number, markers: readonly string[]): Promise<{ markers: string[]; complete: boolean } | "no" | "unknown"> {
-  if (markers.length === 0) return "no";
+async function findMarkers(path: string, size: number, markers: readonly string[]): Promise<MarkerScan | "unknown"> {
+  if (markers.length === 0) return { markers: [], complete: true };
   let text: string;
   let whole: boolean;
   try {
@@ -123,10 +139,8 @@ async function hasMarker(path: string, size: number, markers: readonly string[])
     for (const marker of markers) if (texts.some((value) => value.includes(marker))) found.add(marker);
     if (++seen >= 3) break;
   }
-  // 앞부분만 읽어 첫 사람 입력 셋을 다 보지 못했으면, 표식을 찾았어도 뒤쪽 입력에 다른 표식이 있는지 모른다
-  const complete = whole || seen >= 3;
-  if (found.size > 0) return { markers: [...found], complete };
-  return complete ? "no" : "unknown";
+  if (!whole && seen === 0) return "unknown";
+  return { markers: [...found], complete: whole || seen >= 3 };
 }
 
 /** 요약에서 사용 신호(스킬 도구 호출·귀속·사람이 친 슬래시 명령·주입)가 있었던 스킬 이름. core의 usedSkillNames와 같은 신호다 */
@@ -148,12 +162,6 @@ async function examSkillNames(file: LogFile, options: CollectOptions): Promise<s
   } catch {
     return [];
   }
-}
-
-/** 읽지 못한 파일의 경로에서 시험 세션을 찾는다(하위 세션은 부모 폴더 이름으로) */
-function examOfPath(path: string, byId: ReadonlyMap<string, OriginEntry>): OriginEntry | undefined {
-  const dir = dirname(path);
-  return basename(dir) === "subagents" ? byId.get(basename(dirname(dir))) : byId.get(basename(path, ".jsonl"));
 }
 
 /**
@@ -220,7 +228,7 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
   // 크기도 보지 못한 시험 기록은 빼되, 끝난 문항이면 끝난 뒤 바뀌었는지 알 수 없다
   const unreadableFiles: string[] = [];
   for (const path of list.unreadableFiles) {
-    const entry = examOfPath(path, byId);
+    const entry = byId.get(parentSessionOf(home, path) ?? basename(path, ".jsonl"));
     if (entry === undefined) {
       unreadableFiles.push(path);
       continue;
@@ -241,7 +249,7 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
   const markedEntries = (found: readonly string[]): OriginEntry[] => found.flatMap((marker) => withMarker.get(marker) ?? []);
   const earliest = Math.min(...since.values());
   let copied = 0;
-  // 시험 등록 뒤에 바뀌었는데 표식을 가를 수 없던 기록(앞부분이 너무 크거나 읽지 못함). 평소 사용으로 세되 귀속 불명이다
+  // 시험 등록 뒤에 바뀌었는데 첫 안내를 볼 수 없던 기록(앞부분에 사람 입력이 하나도 없거나 읽지 못함). 평소 사용으로 세되 귀속 불명이다
   let undecided = 0;
   const recent = (file: LogFile): boolean => file.mtimeMs >= earliest - REGISTER_MARGIN_MS;
   const byContent = async (summary: SessionSummary, file: LogFile): Promise<boolean> => {
@@ -253,18 +261,18 @@ export async function collectClaude(options: CollectOptions & { practice?: Origi
       if (names.length > 0) {
         // 폴더로 가른 사본도 첫 안내의 표식이 다른 문항을 가리키면(다른 시험 기록을 이 폴더에서 이어 쓴 것 같은) 어느 문항의 사용인지 정할 수 없다.
         // 표식을 다 확인하지 못했으면 근거로 쓰지 않는다
-        const found = await hasMarker(file.path, file.size, markers);
-        if (found === "no" || (found !== "unknown" && found.complete)) noteSkills([...(withWorkspace.get(root) ?? []), ...(found === "no" ? [] : markedEntries(found.markers))], names);
+        const found = await findMarkers(file.path, file.size, markers);
+        if (found !== "unknown" && found.complete) noteSkills([...(withWorkspace.get(root) ?? []), ...markedEntries(found.markers)], names);
       }
       return exam;
     }
     if (summary.cwd !== null && !recent(file)) return false;
-    const found = await hasMarker(file.path, file.size, markers);
+    const found = await findMarkers(file.path, file.size, markers);
     if (found === "unknown") {
       if (recent(file)) undecided++;
       return false;
     }
-    if (found === "no") return false;
+    if (found.markers.length === 0) return false;
     // 다른 폴더가 적혀 있어도 시험 등록 뒤에 바뀐 기록에 첫 안내 표식이 남았으면 시험 기록의 사본이거나 재개한 것이다. 빼되, 일반 사용과 섞였을 수 있어 귀속 불명이다
     if (summary.cwd !== null) copied++;
     if (found.complete) noteSkills(markedEntries(found.markers), signaledSkills(summary));
@@ -282,7 +290,17 @@ export async function collectFromList(home: string, list: FileList, options: Col
   const cacheDir = options.cacheDir === null ? null : join(options.cacheDir, "claude-code");
   const files = [...list.files].sort((a, b) => (a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0));
   const summaries: SessionSummary[] = [];
+  const seen = new Set<string>();
+  const include = (summary: SessionSummary): void => {
+    if (summary.recordDigest) {
+      const key = summary.kind + ":" + summary.recordDigest;
+      if (seen.has(key)) return;
+      seen.add(key);
+    }
+    summaries.push(summary);
+  };
   const unreadableFiles = [...list.unreadableFiles];
+  const unplaced = [...list.unreadableDirs, ...list.unreadableFiles].filter((path) => parentSessionOf(home, path) === null);
   let unreadableFileBytes = 0;
   let bytes = 0;
   let fromCache = 0;
@@ -309,14 +327,16 @@ export async function collectFromList(home: string, list: FileList, options: Col
           const hit = await loadCached(cacheDir, key);
           if (hit !== null) {
             if (await isExam(hit.summary, file)) continue;
-            summaries.push(hit.summary);
+            include(hit.summary);
             bytes += hit.bytesRead;
             fromCache++;
             if (mostlyBroken(hit.summary)) markUnreadable(file.path, file.size);
+            if (hidesFolder(hit.summary, false)) unplaced.push(file.path);
             continue;
           }
         }
       }
+      const digest = createHash("sha256");
       const parser = new ClaudeSessionParser({
         sessionId: file.sessionId,
         kind: file.kind,
@@ -331,15 +351,17 @@ export async function collectFromList(home: string, list: FileList, options: Col
           line: (text) => parser.line(text),
           tooLong: (found) => parser.tooLong(found),
         },
-        { markers: CLAUDE_USAGE_MARKERS },
+        { markers: CLAUDE_USAGE_MARKERS, onChunk: (chunk) => { digest.update(chunk); } },
       );
       const summary = parser.finish(outcome.tail, outcome.inProgress);
+      if (!outcome.endedEarly && summary.firstResponseIdHashes.length > 0) summary.recordDigest = digest.digest("hex");
       const examRecord = await isExam(summary, file);
       if (!examRecord) {
-        summaries.push(summary);
+        include(summary);
         bytes += outcome.bytesRead;
         // 읽는 동안 줄어 연 크기까지 읽지 못했으면 앞부분만 읽은 것이라 읽지 못한 파일로도 센다(관측이 빠짐없다고 하지 않게)
         if (mostlyBroken(summary) || outcome.endedEarly) markUnreadable(file.path, file.size);
+        if (hidesFolder(summary, outcome.endedEarly)) unplaced.push(file.path);
       }
       if (outcome.inProgress) {
         if (!examRecord) inProgress++;
@@ -355,6 +377,7 @@ export async function collectFromList(home: string, list: FileList, options: Col
       }
     } catch {
       markUnreadable(file.path, file.size);
+      if (file.kind === "main") unplaced.push(file.path);
     }
   }
 
@@ -378,6 +401,8 @@ export async function collectFromList(home: string, list: FileList, options: Col
     },
     visibleFrom: visibleFrom(summaries, list.olderThanWindow, windows.collectDates[0]!),
     overlappingSessions: overlappingSessions(summaries),
+    folders: foldersOf(summaries),
+    unplaced,
     ...(exam === undefined ? {} : { practice: { excluded: examFiles, uncertain: false } }),
   };
 }

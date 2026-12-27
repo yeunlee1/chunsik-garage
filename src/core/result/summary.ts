@@ -4,6 +4,8 @@ import { AXIS_NAMES, SUMMARY_COPY, TOOL_NAMES } from "../copy/common.ts";
 import { joinValue, ruleValueText } from "../copy/findings.ts";
 import { fill } from "../copy/format.ts";
 import type { Lang } from "../copy/lang.ts";
+import { projectsToName } from "../metrics/fit.ts";
+import { unguardedTools } from "../metrics/setup.ts";
 import { ruleSpec, type Axis, type RuleId, type ValueKind } from "../rules.ts";
 import type { NextGrade } from "../next-grade.ts";
 import type { Withheld } from "../scoreboard.ts";
@@ -17,7 +19,7 @@ export const FIX_FIRST_LIMIT = 3;
 export interface SummaryFix {
   ruleId: RuleId;
   axis: Axis;
-  /** 예상 효과. 없으면 null이고 덧붙이는 말은 후보의 수로 만든다(설계 11.5 「터미널의 요약에 실릴 때」) */
+  /** 예상 효과(기준 점수가 오르는 폭). 없으면 null이다. 없거나 0이면 덧붙이는 말은 다른 것으로 만든다(설계 11.5 「터미널의 요약에 실릴 때」) */
   gain: number | null;
   /** 규칙을 쟀다. 거짓이면 "비율은 잴 수 없음"이다 */
   measured: boolean;
@@ -26,14 +28,17 @@ export interface SummaryFix {
   /** 후보가 나왔는데 비율을 못 잰 도구. 규칙은 다른 도구로 쟀을 때 "{도구}의 비율은 잴 수 없음"이다 */
   unmeasuredTools: ToolId[];
   /**
-   * 고칠 대상의 이름(0.3.0, 다른 PC 피드백 2번). S3은 문제의 위치, S5는 연결에 실패한 서버(실패한 세션이 많은 차례), F3은 지침이 없는 프로젝트,
+   * 고칠 대상의 이름(0.3.0, 다른 PC 피드백 2번). S2는 안전장치가 없는 도구, S3은 문제의 위치, S5는 연결에 실패한 서버(실패한 세션이 많은 차례), F3은 전용 지침이 모자란 프로젝트(많이 일한 차례, projectsToName),
    * F4는 전역 지침과 가장 많이 겹친 프로젝트, 정비 후보가 있는 규칙은 후보의 이름이다. 값과 절대 경로는 넣지 않는다
    */
   targets: string[];
-  /** 지금 잰 값과 규칙 점수(0~1). 못 쟀으면 null이다. 도구마다 재는 규칙이면 응답 수로 평균한 것이다 */
+  /** 지금 잰 값과 규칙 점수(0~1). 못 쟀으면 null이다. 도구마다 채점하는 규칙이면 응답 수로 평균한 것이고, 합산 규칙(E1·E2)이면 모든 도구를 더한 값이다 */
   value: number | null;
   score: number | null;
-  /** 도구마다 재는 규칙에서 잰 도구마다의 값과 점수(0.3.0 짝 3차 필수 2번). 만점 기준은 도구마다 맞춰야 하므로 평균값(value)과 견주지 않는다. 합쳐 재는 규칙이면 비었다 */
+  /**
+   * 잰 도구마다의 값과 점수(0.3.0 짝 3차 필수 2번). 합쳐 재는 규칙이면 비었다. 도구마다 채점하는 규칙은 기준도 도구마다 맞춰야 하므로 평균값(value)과 견주지 않는다.
+   * 합산 규칙은 value를 기준과 견주고, 이 목록은 어디를 고칠지 보는 현황이다
+   */
   tools: { tool: ToolId; value: number; score: number }[];
   /** 규칙의 0점 기준과 만점 기준(0.3.0, 다른 PC 피드백 4번) */
   zeroAt: number;
@@ -41,7 +46,10 @@ export interface SummaryFix {
 }
 
 /** 덧붙이는 말에 쓰는 것 */
-export type FixDetailInput = Pick<SummaryFix, "ruleId" | "axis" | "gain" | "measured" | "candidates" | "unmeasuredTools" | "value" | "score" | "tools">;
+export type FixDetailInput = Pick<SummaryFix, "ruleId" | "axis" | "gain" | "measured" | "candidates" | "unmeasuredTools" | "value" | "score" | "tools"> & {
+  /** 안전장치가 없다고 확인된 도구. S2에만 쓴다 */
+  unguarded: readonly ToolId[];
+};
 
 /** 이름과 경로를 뺀 알림. detail은 정해진 값(지표, 무엇을 읽지 못했는지, 세지 않은 까닭)이고 count는 대상의 수다 */
 export interface SummaryNotice {
@@ -59,7 +67,7 @@ export interface SummaryText {
   diagnosis: string;
   /** 가장 잘하는 것의 제목과 덧붙이는 말(규칙 이름과 잰 값). 없으면 null이다 */
   best: { title: string; detail: string } | null;
-  /** 가장 잘하는 것이 없을 때의 문장 */
+  /** 가장 잘하는 것이 없을 때의 문장. 고칠 것부터 하자는 말이라, 먼저 고칠 것을 싣지 않으면(AQ를 내지 않았거나 남은 것이 없음) null이다 */
   noBest: string | null;
   /** 먼저 고칠 것마다 제목과 덧붙이는 말(fixFirst와 같은 차례) */
   fixFirst: { title: string; detail: string }[];
@@ -105,7 +113,7 @@ export interface CheckupSummary {
 function stageText(score: CheckupResult["score"], lang: Lang): string | null {
   if (score.aq === null || score.stage === null || score.stage === undefined || score.ceiling === null || score.ceiling === undefined) return null;
   const copy = SUMMARY_COPY[lang];
-  const base = score.stage === 4 ? fill(copy.stageTop, {}) : fill(copy.stage, { stage: score.stage, ceiling: score.ceiling });
+  const base = score.ceiling === 100 ? fill(copy.stageTop, {}) : fill(copy.stage, { stage: score.stage, ceiling: score.ceiling });
   return score.mean !== null && score.mean !== undefined && score.mean > score.aq ? fill(copy.stageCapped, { base, mean: score.mean }) : base;
 }
 
@@ -169,25 +177,43 @@ export function beyondZeroMark(ruleId: RuleId, value: number): boolean {
   return spec.zeroAt > spec.fullAt ? now > mark : now < mark;
 }
 
+/** 두 도구 넘게 쟀고 기준을 도구마다 맞춰야 하는 규칙이다. 합산 규칙은 도구가 여럿이어도 더한 값 하나를 기준과 견준다 */
+export const judgedPerTool = (ruleId: RuleId, tools: readonly unknown[]): boolean => ruleSpec(ruleId).unit === "perTool" && tools.length >= 2;
+
+/** 지금 값의 말. 도구마다 채점하는 규칙은 도구별 값을 늘어놓고, 합산 규칙은 더한 값 뒤에 도구별 값을 현황으로 붙인다. 도구가 하나면 그 값이다 */
+export function nowText(ruleId: RuleId, value: number, tools: FixDetailInput["tools"], lang: Lang): string {
+  const total = ruleValueText(ruleId, value, lang);
+  if (tools.length < 2) return total;
+  const each = tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(ruleId, tool.value, lang)}`).join(SUMMARY_COPY[lang].toolJoin);
+  return judgedPerTool(ruleId, tools) ? each : fill(SUMMARY_COPY[lang].pooled, { value: total, tools: each });
+}
+
 /**
  * 먼저 고칠 것의 덧붙이는 말. 결과 화면의 진단 띠도 같은 말을 쓴다. 규칙 점수가 0이고 지금 값이 0점 기준보다 나쁘면 조금 고쳐서는 오르지 않으므로
- * 지금 값과 점수가 오르기 시작하는 값(0점 기준)을 함께 적는다(0.3.0, 다른 PC 피드백 4번). 두 도구 넘게 잰 도구별 규칙은 한 도구만 기준을 넘어도
- * 오르므로 평균값을 기준과 견주지 않고, 도구마다의 지금 값과 「도구마다」 오르기 시작하는 값을 적는다(짝 4차 필수 2번)
+ * 지금 값과 점수가 오르기 시작하는 값(0점 기준)을 함께 적는다(0.3.0, 다른 PC 피드백 4번). 도구마다 채점하는 규칙을 두 도구 넘게 쟀으면 한 도구만 기준을
+ * 넘어도 오르므로 평균값을 기준과 견주지 않고, 도구마다의 지금 값과 「도구마다」 오르기 시작하는 값을 적는다(짝 4차 필수 2번). 합산 규칙(E1·E2)은
+ * 더한 값이 기준을 넘어야 오르므로 더한 값을 견준다
  */
 export function fixDetail(fix: FixDetailInput, lang: Lang): string {
   const copy = SUMMARY_COPY[lang];
   const spec = ruleSpec(fix.ruleId);
   const below = spec.zeroAt > spec.fullAt;
-  const perTool = fix.tools.length >= 2;
+  const perTool = judgedPerTool(fix.ruleId, fix.tools);
   const beyond = perTool ? fix.tools.some((tool) => beyondZeroMark(fix.ruleId, tool.value)) : fix.value !== null && beyondZeroMark(fix.ruleId, fix.value);
-  const now = fix.value === null ? null : perTool ? fix.tools.map((tool) => `${TOOL_NAMES[tool.tool][lang]} ${ruleValueText(fix.ruleId, tool.value, lang)}`).join(copy.toolJoin) : ruleValueText(fix.ruleId, fix.value, lang);
+  const now = fix.value === null ? null : nowText(fix.ruleId, fix.value, fix.tools, lang);
   // 0점이고 0점 기준보다 나쁘면 지금 값과 점수가 오르기 시작하는 값을 적는다. 예상 효과(기준 점수가 오르는 폭)는 셀 수 있을 때만 붙인다(짝 5차)
   const hint = now !== null && fix.score !== null && settleScore(fix.score) === 0 && beyond ? { now, start: ruleValueText(fix.ruleId, spec.zeroAt, lang) } : null;
-  if (fix.gain !== null) {
+  // 고쳐도 기준 점수의 반올림이 그대로면 0이다. 「최대 +0」은 고칠 까닭이 없다는 말로 읽히므로 쓰지 않는다
+  const gains = fix.gain !== null && fix.gain > 0;
+  if (fix.ruleId === "S2" && fix.unguarded.length > 0) {
+    const named = fill(copy.unguarded, { tools: fix.unguarded.map((tool) => TOOL_NAMES[tool][lang]).join(copy.toolJoin) });
+    return gains ? `${fill(copy.gain, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain })} · ${named}` : named;
+  }
+  if (gains) {
     if (hint !== null) return fill(perTool ? (below ? copy.gainBelowTools : copy.gainAboveTools) : below ? copy.gainBelow : copy.gainAbove, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain, ...hint });
     return fill(copy.gain, { axis: AXIS_NAMES[fix.axis][lang], gain: fix.gain });
   }
-  // 득점 규칙을 하나도 못 잰 기준이라 고쳐도 기준 점수가 없으면 효과 숫자 없이 값만 적는다
+  // 득점 규칙을 하나도 못 잰 기준이라 고쳐도 기준 점수가 없거나 그대로면 효과 숫자 없이 값만 적는다
   if (fix.measured && hint !== null) return fill(perTool ? (below ? copy.hintBelowTools : copy.hintAboveTools) : below ? copy.hintBelow : copy.hintAbove, hint);
   // 부분 점수이고 정리할 설치 후보가 없는 규칙(F1 같은 것)은 「정리할 것 0개」가 아니라 지금 값과 만점이 되는 값을 적는다(짝 6차)
   if (fix.measured && fix.candidates === 0 && now !== null) return fill(copy.aim, { now, full: ruleValueText(fix.ruleId, spec.fullAt, lang) });
@@ -196,16 +222,29 @@ export function fixDetail(fix: FixDetailInput, lang: Lang): string {
   return fill(copy.candidates, { candidates: fix.candidates });
 }
 
+/** F3에서 이름을 들 프로젝트와 그 밖의 수. 셋팅을 재는 도구가 둘 이상이면 지침이 모자란 도구도 싣는다. 하나뿐이면 말하지 않아도 안다 */
+export function projectsShort(result: CheckupResult): { named: { name: string; days: number; tools: ToolId[] }[]; rest: number } {
+  const { named, rest } = projectsToName(result.details.missingInstructions, result.findings.find((finding) => finding.ruleId === "F3")?.score ?? null);
+  // 안전장치의 근거는 셋팅을 재는 도구마다 하나다
+  const several = result.details.safeguards.length > 1;
+  return { named: named.map((project) => ({ name: project.name, days: project.days, tools: several ? [...project.tools] : [] })), rest };
+}
+
 /** 고칠 대상의 이름(SummaryFix.targets). 같은 이름은 한 번만 싣는다 */
 function targetsOf(finding: ResultFinding, result: CheckupResult): string[] {
+  const toolNames = (tools: readonly ToolId[]): string[] => tools.map((tool) => TOOL_NAMES[tool][result.lang]);
   const names = (() => {
     switch (finding.ruleId) {
+      case "S1":
+        return toolNames(result.details.missingGlobal);
+      case "S2":
+        return toolNames(unguardedTools(result.details.safeguards));
       case "S3":
         return result.details.setupProblems.map((problem) => problem.place);
       case "S5":
         return result.details.failedMcpServers.map((server) => server.name);
       case "F3":
-        return result.details.missingInstructions.map((project) => project.name);
+        return projectsShort(result).named.map((project) => (project.tools.length === 0 ? project.name : `${project.name} (${toolNames(project.tools).join(SUMMARY_COPY[result.lang].toolJoin)})`));
       case "F4":
         return result.details.worstOverlap === null ? [] : [result.details.worstOverlap.name];
       default:
@@ -261,8 +300,8 @@ export function checkupSummary(result: CheckupResult, reportPath: string | null)
       grade: result.text[lang].grade,
       diagnosis: result.text[lang].diagnosis,
       best: strength === null ? null : { title: strength.text[lang].title, detail: fill(SUMMARY_COPY[lang].best, { name: strength.text[lang].name, value: joinValue(strength.text[lang].value!, strength.text[lang].unit!, lang) }) },
-      noBest: result.text[lang].noStrengths,
-      fixFirst: repairs.map((finding, index) => ({ title: finding.text[lang].title, detail: fixDetail(fixFirst[index]!, lang) })),
+      noBest: repairs.length === 0 ? null : result.text[lang].noStrengths,
+      fixFirst: repairs.map((finding, index) => ({ title: finding.text[lang].title, detail: fixDetail({ ...fixFirst[index]!, unguarded: unguardedTools(result.details.safeguards) }, lang) })),
       noFixFirst: result.text[lang].noRepairs,
       nextGrade: result.nextGrade?.text[lang] ?? null,
       stage: stageText(result.score, lang),

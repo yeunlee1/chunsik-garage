@@ -133,6 +133,12 @@ describe("toolTotals", () => {
     expect(totals.humanRequests).toBe(1);
   });
 
+  it("작업 폴더를 읽지 못한 세션은 그 표시를 옮겨, 작업 폴더를 적지 않는 옛 기록과 가른다(짝 17차)", () => {
+    const at = (id: string, input: Parameters<typeof summary>[0]) => summary({ sessionId: id, cwd: null, days: { "2026-11-12": { responses: 1 } }, ...input });
+    const { mainSessions } = toolTotals([at("a", { cwdUnread: true }), at("b", {}), at("c", { cwd: "/work/c" })], windows, SHELL);
+    expect(mainSessions.map((session) => [session.sessionId, "cwdUnread" in session])).toEqual([["a", true], ["b", false], ["c", false]]);
+  });
+
   it("요약의 차례를 섞어도 결과가 같다", () => {
     const list = [
       summary({ sessionId: "x", days: { "2026-11-02": { responses: 1, efforts: { high: 1 } } } }),

@@ -1,8 +1,9 @@
 // 공개 시험과 숨은 채점이 함께 쓰는 Node 실행기: 사례마다 깨끗한 시작 저장소에 제출 구현 파일만 얹은 새 임시 폴더를 만들고 새 Node 자식으로 돌려 부모가 비교한다
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { HELD_WAIT_MS, mkdir, rm, waitingUpTo, writeFile } from "../state/held.ts";
 import { sameJson, type CaseVia, type ItemSpec, type Variant } from "./cases.ts";
 import { HARNESS_FILE, HARNESS_SOURCE, readHarnessOutput } from "./harness.ts";
 import { runManaged, type ManagedResult } from "./process.ts";
@@ -150,6 +151,7 @@ async function runOne(options: RunOptions, files: Record<string, string | Buffer
   } catch {
     return { status: "error", detail: null };
   } finally {
-    if (root !== null) await rm(root, { recursive: true, force: true }).catch(() => undefined);
+    const made = root;
+    if (made !== null) await waitingUpTo(HELD_WAIT_MS, () => rm(made, { recursive: true, force: true })).catch(() => undefined);
   }
 }

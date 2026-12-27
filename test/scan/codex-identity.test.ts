@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { emptyInstructionSet } from "../../src/scan/instructions.ts";
 import { codexInstallKeysOf, codexMcpInstallKey, codexSkillInstallKey, codexUnseenInUnreadablePlace, mcpInstallKey, skillInstallKey } from "../../src/scan/identity.ts";
 import type { CodexPluginFact, CodexProjectFact, CodexSetupFacts, McpFact, SkillFact } from "../../src/scan/types.ts";
+import { marksOf } from "../helpers/facts.ts";
 
 const P = "c:/work/p";
 const Q = "c:/work/q";
@@ -21,9 +22,11 @@ const skill = (scope: SkillFact["scope"], name: string, projectRoot: string | nu
   projectRoot,
   pluginId,
   enabled: true,
+  enabledPlaces: { outside: true, except: [] },
   listed: true,
   readable: true,
   nameUnreadable: false,
+  headerMarks: marksOf(name),
   managedFixed: false,
   hookProvided: false,
   usageLastUsedMs: null,
@@ -37,6 +40,7 @@ const server = (scope: McpFact["scope"], name: string, projectRoot: string | nul
   pluginId,
   definitionHash,
   enabled: true,
+  enabledPlaces: { outside: true, except: [] },
   managedFixed: false,
 });
 const plugin = (id: string, extra: Partial<CodexPluginFact> = {}): CodexPluginFact => ({ id, configured: true, enabled: true, idValid: true, install: "ok", manifest: "ok", namespace: id.split("@")[0]!, compositionKnown: true, mcpUnreadable: false, skills: [], ...extra });

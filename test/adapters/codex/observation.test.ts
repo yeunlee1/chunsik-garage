@@ -69,7 +69,7 @@ describe("MCP 호출의 관측", () => {
     const { tooLongMcpLines: _dropped, ...withoutCount } = old.missing;
     expect(codexMcpObservation([{ ...old, missing: withoutCount }], 0).complete).toBe(false);
     // 도구 출력 줄의 표지는 스킬 파일 읽기의 출력을 버렸는지 보는 데 쓴다(짝 7차)
-    expect(CODEX_USAGE_MARKERS.map((marker) => [marker.name, marker.bytes.toString()])).toEqual([["mcp", '"McpToolCall"'], ["mcp", '"mcp__'], ["output", '"function_call_output"'], ["output", '"custom_tool_call_output"']]);
+    expect(CODEX_USAGE_MARKERS.map((marker) => [marker.name, marker.bytes.toString()])).toEqual([["mcp", '"McpToolCall"'], ["mcp", '"mcp_tool_call_end"'], ["mcp", '"mcp__'], ["output", '"function_call_output"'], ["output", '"custom_tool_call_output"']]);
   });
 
   it("깨진 줄과 끝 조각이 사용 신호가 될 수 없는 종류로 온전히 읽히면 상관없는 줄이다", () => {

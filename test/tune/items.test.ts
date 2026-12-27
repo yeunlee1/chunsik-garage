@@ -7,7 +7,7 @@ import { CODEX_HOME, HOME, mcpServer, skill } from "../helpers/facts.ts";
 import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 const candidate = (unit: Candidate["unit"], target: string): Candidate => ({ id: `${unit}:${unit === "A4" ? "codex" : "claude-code"}:${target}`, unit, rule: unit === "A1" || unit === "A2" ? "E5" : "E6", tool: unit === "A4" ? "codex" : "claude-code", target });
-const context = (input: Partial<ItemContext> = {}): ItemContext => ({ home: HOME, bundles: [], servers: [], versionOk: true, ...input });
+const context = (input: Partial<ItemContext> = {}): ItemContext => ({ home: HOME, bundles: [], servers: [], onElsewhere: { skills: [], plugins: [] }, versionOk: true, ...input });
 const ok = (text: string | Buffer): TargetRead => ({ status: "ok", bytes: Buffer.isBuffer(text) ? text : Buffer.from(text, "utf8"), regular: true });
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
@@ -63,6 +63,9 @@ describe("영향 범위", () => {
   it("서버 막기는 같은 이름으로 함께 막히는 켜진 로컬·프로젝트 범위 서버와 claude.ai 연결을 센다. 플러그인 서버와 꺼 둔 것은 세지 않는다", () => {
     const servers = [mcpServer("db"), mcpServer("db", { scope: "local", projectRoot: "/a" }), mcpServer("db", { scope: "project", projectRoot: "/b" }), mcpServer("db", { scope: "project", projectRoot: "/c", enabled: false }), mcpServer("db", { scope: "plugin", pluginId: "p@m" }), mcpServer("db", { scope: "claude-ai", definitionHash: null }), mcpServer("other", { scope: "local", projectRoot: "/a" })].map((server) => ({ server }));
     expect(tuneItem(candidate("A3", "db"), context({ servers }), ok("{}\n")).impact).toEqual({ unit: "A3", sameName: { local: 1, project: 1, claudeAi: 1 } });
+    // 막으면 대신 이어지는 플러그인 서버가 있으면 그 이름을 함께 낸다(짝 19차)
+    const again = [mcpServer("db", { standIns: ["plugin:p:db"] }), mcpServer("other", { standIns: ["plugin:q:x"] })].map((server) => ({ server }));
+    expect(tuneItem(candidate("A3", "db"), context({ servers: again }), ok("{}\n")).impact).toEqual({ unit: "A3", sameName: { local: 0, project: 0, claudeAi: 0 }, standIns: ["plugin:p:db"] });
   });
 
   it("서버 끄기는 같은 이름을 다시 적은 신뢰한 프로젝트의 켜진 서버를 센다", () => {
@@ -85,6 +88,43 @@ describe("자동으로 고칠 수 없는 까닭", () => {
   it("확인한 범위 밖 버전이면 파일의 모양보다 먼저 그 까닭으로 막는다", () => {
     expect(blockedOf("A1", ok("{}\n"), false)).toBe("unverified-version");
     expect(blockedOf("A4", { status: "missing", folder: true }, false)).toBe("unverified-version");
+  });
+
+  it("사용자 설정에 끄는 값을 적어도 꺼지는 곳이 없으면 버전이나 파일의 모양보다 먼저 그 까닭으로 막는다. 서버는 사용자 설정만으로 고르므로 상관없다", () => {
+    const onElsewhere = { skills: ["db"], plugins: ["p@m"] };
+    const blocks = (read: TargetRead, input: Partial<ItemContext> = {}) =>
+      [candidate("A1", "db"), candidate("A2", "p@m"), candidate("A1", "p@m"), candidate("A2", "db"), candidate("A3", "db")].map((item) => tuneItem(item, context({ onElsewhere, ...input }), read).blocked);
+    const text = json({ skillOverrides: { db: "off" } });
+    expect(blocks(ok(text))).toEqual(["on-elsewhere", "on-elsewhere", null, null, null]);
+    expect(blocks(ok(text), { versionOk: false })).toEqual(["on-elsewhere", "on-elsewhere", "unverified-version", "unverified-version", "unverified-version"]);
+    expect(blocks(ok(`\uFEFF${text}`))).toEqual(["on-elsewhere", "on-elsewhere", "byte-order-mark", "byte-order-mark", "byte-order-mark"]);
+    expect(blocks({ status: "missing", folder: false })).toEqual(["on-elsewhere", "on-elsewhere", "file-missing", "file-missing", "file-missing"]);
+    expect(tuneItem(candidate("A4", "db"), context({ home: CODEX_HOME, onElsewhere }), ok('[mcp_servers.db]\ncommand = "x"\nenabled = false\n')).blocked).toBeNull();
+  });
+
+  it("막힌 항목도 지금 값을 보인다. 그 단위가 받는 꼴이 아니면 싣지 않고, 보지 못했으면 정하지 않은 것과 가른다", () => {
+    const shown = (unit: Candidate["unit"], read: TargetRead, versionOk = true) => {
+      const { blocked, current, currentIs } = tuneItem(candidate(unit, unit === "A2" ? "p@m" : "db"), context({ home: unit === "A4" ? CODEX_HOME : HOME, versionOk }), read);
+      return [blocked, current, currentIs];
+    };
+    const on = json({ skillOverrides: { db: "on" }, enabledPlugins: { "p@m": true } });
+    const toml = '[mcp_servers.db]\ncommand = "x"\nenabled = true\n';
+    for (const [read, versionOk, blocked] of [[ok(on), false, "unverified-version"], [ok(`\uFEFF${on}`), true, "byte-order-mark"], [{ ...ok(on), regular: false } as TargetRead, true, "not-regular"]] as const) {
+      expect(shown("A1", read, versionOk)).toEqual([blocked, "on", undefined]);
+      expect(shown("A2", read, versionOk)).toEqual([blocked, true, undefined]);
+    }
+    expect(shown("A4", ok(toml), false)).toEqual(["unverified-version", true, undefined]);
+    expect(shown("A4", ok(`\uFEFF${toml}`))).toEqual(["byte-order-mark", true, undefined]);
+    for (const text of ['mcp_servers.db = { command = "x", enabled = true }\n', '[mcp_servers]\ndb.command = "x"\ndb.enabled = true\n']) expect(shown("A4", ok(text))).toEqual(["table-shape", true, undefined]);
+    // 적혀 있지 않은 것
+    for (const read of [ok("{}\n"), { status: "missing", folder: false } as TargetRead]) expect(shown("A1", read, false)).toEqual(["unverified-version", undefined, undefined]);
+    // 받는 꼴이 아닌 것과 보지 못한 것
+    expect(shown("A1", ok(json({ skillOverrides: { db: 1 } })), false)).toEqual(["unverified-version", undefined, "unexpected"]);
+    expect(shown("A1", ok(json({ skillOverrides: { db: 1 } })))).toEqual(["value-shape", undefined, "unexpected"]);
+    for (const versionOk of [true, false]) for (const read of [ok("{"), ok("[]\n"), ok('{"skillOverrides": []}\n'), { status: "unreadable" } as TargetRead]) expect(shown("A1", read, versionOk).slice(1)).toEqual([undefined, "unknown"]);
+    expect(shown("A4", ok("[mcp_servers.db\n"))).toEqual(["not-toml", undefined, "unknown"]);
+    // 막는 목록에는 값이 없다
+    expect(shown("A3", ok("{"))).toEqual(["not-json-object", undefined, undefined]);
   });
 
   it("JSON은 바이트 순서 표시가 없고, 주석이 없는 표준 JSON이며, 맨 바깥과 바꿀 열쇠의 부모가 맞는 꼴이어야 한다", () => {
@@ -166,7 +206,7 @@ describe("표 이름의 따옴표와 이스케이프(6단계 1부 구현 검증)
 });
 
 describe("지금 자리와 다시 보는 까닭(6단계 2부)", () => {
-  it("그 자리의 지금 상태를 읽는다. 목록은 이 도구가 더하는 항목이 있는지이고, 풀리지 않거나 부모의 꼴이 다르면 null이다", () => {
+  it("그 자리의 지금 상태를 읽는다. 목록은 이 도구가 더하는 항목이 있는지이고, 부모의 꼴이 다르면 null이며, 읽지 못했거나 풀리지 않으면 그렇다고 한다", () => {
     const skillKey = { kind: "json-entry", parent: "skillOverrides", name: "idle" } as const;
     const denyKey = { kind: "json-list-add", parent: "deniedMcpServers", entry: { serverName: "db" } } as const;
     const tomlKey = { kind: "toml-table-key", table: "db", key: "enabled" } as const;
@@ -174,13 +214,19 @@ describe("지금 자리와 다시 보는 까닭(6단계 2부)", () => {
     expect(slotOf(ok('{"x": 1}'), skillKey)).toEqual({ present: false });
     expect(slotOf({ status: "missing", folder: true }, skillKey)).toEqual({ present: false });
     expect(slotOf(ok('{"skillOverrides": []}'), skillKey)).toBeNull();
-    expect(slotOf(ok("{"), skillKey)).toBeNull();
+    for (const text of ["{", "[]", '"x"', "null"]) expect(slotOf(ok(text), skillKey), text).toBe("unparsable");
+    // 도구는 글이 없는 설정 파일을 빈 설정으로 읽는다
+    for (const text of ["", " \n", "\uFEFF"]) expect([slotOf(ok(text), skillKey), slotOf(ok(text), denyKey)], JSON.stringify(text)).toEqual([{ present: false }, { present: false }]);
+    expect(slotOf(ok('\uFEFF{"skillOverrides": {"idle": "off"}}'), skillKey)).toEqual({ present: true, value: "off" });
     expect(slotOf(ok('{"deniedMcpServers": [{"serverName": "db"}]}'), denyKey)).toEqual({ present: true });
     expect(slotOf(ok('{"deniedMcpServers": [{"serverName": "db", "x": 1}]}'), denyKey)).toEqual({ present: false });
     expect(slotOf(ok('[mcp_servers.db]\nenabled = false\n'), tomlKey)).toEqual({ present: true, value: false });
     expect(slotOf(ok('[mcp_servers.db]\ncommand = "x"\n'), tomlKey)).toEqual({ present: false });
-    expect(slotOf(ok('[mcp_servers.other]\ncommand = "x"\n'), tomlKey)).toBeNull();
-    expect(slotOf({ status: "unreadable" }, tomlKey)).toBeNull();
+    for (const text of ['[mcp_servers.other]\ncommand = "x"\n', 'model = "x"\n', ""]) expect(slotOf(ok(text), tomlKey), text).toEqual({ present: false });
+    for (const text of ['mcp_servers = "x"\n', '[mcp_servers]\ndb = "x"\n']) expect(slotOf(ok(text), tomlKey), text).toBeNull();
+    expect(slotOf(ok("\uFEFF[mcp_servers.db]\nenabled = false\n"), tomlKey)).toEqual({ present: true, value: false });
+    expect(slotOf(ok("[[["), tomlKey)).toBe("unparsable");
+    expect(slotOf({ status: "unreadable" }, tomlKey)).toBe("unreadable");
   });
 
   it("바꾸기 바로 앞에서 그 바이트로 고칠 수 없는 까닭을 다시 본다", () => {

@@ -85,7 +85,7 @@ describe("셋팅 단계의 천장이 막을 때(규칙 2.0.0)", () => {
   const stages = (unmet: Partial<Record<1 | 2 | 3 | 4, StageCondition[]>>): StageResult => ({
     stage: 0,
     ceiling: 49,
-    facts: {} as StageResult["facts"],
+    facts: { setupDays: 0 } as StageResult["facts"],
     conditions: { 1: unmet[1] ?? [], 2: unmet[2] ?? [], 3: unmet[3] ?? [], 4: unmet[4] ?? [] },
   });
   const need = (id: StageCondition["id"]): StageCondition => ({ id, met: false, unknown: false, current: null, need: null });
@@ -93,7 +93,7 @@ describe("셋팅 단계의 천장이 막을 때(규칙 2.0.0)", () => {
 
   it("평균은 이미 다음 등급인데 천장이 막으면 단계 조건만 내고 규칙 차례는 비운다", () => {
     const next = nextGrade(rules, { aq: 64, grade: "C", mean: 90, stage: 1, ceiling: 64 }, new Set(), stages({ 2: [need("steady_tool")] }))!;
-    expect(next).toEqual({ grade: "B", need: 1, steps: [], reaches: true, mean: 90, stage: { stage: 2, ceiling: 79, conditions: [need("steady_tool")] } });
+    expect(next).toEqual({ grade: "B", need: 1, steps: [], reaches: true, mean: 90, stage: { stage: 2, ceiling: 67, conditions: [need("steady_tool")] } });
   });
   it("평균과 천장이 둘 다 모자라면 둘 다 낸다. 규칙 차례의 AQ는 채울 단계의 천장으로 자르고 평균은 따로 싣는다(짝 2·3차의 37 D)", () => {
     const next = nextGrade(rules, { aq: 37, grade: "D", mean: 37, stage: 0, ceiling: 49 }, new Set(), stages({ 1: [need("instructions_or_tool")] }))!;

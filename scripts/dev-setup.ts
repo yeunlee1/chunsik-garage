@@ -78,7 +78,7 @@ console.log(
         bypass: facts.projects.filter((p) => p.bypassInProject || p.bypassInLocal).length,
         permissionConflicts: facts.projects.reduce((n, p) => n + p.permissionConflicts, 0),
       },
-      hooks: { guards: tally(facts.hooks.guards, (g) => `${g.source}:${g.coversShell ? "shell" : "other"}:${g.canBlock ? "block" : "async"}`), userDisableAll: facts.hooks.userDisableAll, unreadablePlugins: facts.hooks.unreadablePlugins.length, unreadableSettings: facts.hooks.unreadableSettings.length },
+      hooks: { guards: tally(facts.hooks.guards, (g) => `${g.source}:${g.coversShell ? "shell" : "other"}:${g.canBlock ? "block" : "async"}`), userDisableAll: facts.hooks.userDisableAll, unreadableSettings: facts.hooks.unreadableSettings.length },
       problems: tally(facts.problems, (p) => `${p.kind}:${p.owner}`),
       unreadableDirs: facts.unreadableDirs.length,
       installKeys: installKeysOf(facts).length,

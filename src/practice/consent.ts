@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { costCapEnforcement } from "./plan.ts";
 import { runManaged, type ManagedResult, type ManagedSpec } from "./process.ts";
-import { approvePlan, createPlan, discardPlan, loadExam, loadPlan, startExam, supersedePlan, type PracticeClock } from "./state.ts";
+import { approvePlan, createPlan, discardPlan, loadExam, readPlan, settled, startExam, supersedePlan, type PracticeClock } from "./state.ts";
 import { practiceToolName, type PlanRecord, type PracticeLang, type PracticeTool } from "./types.ts";
 
 export type ConsentStage = "policy" | "start";
@@ -95,11 +95,14 @@ export function defaultDialog(platform: NodeJS.Platform = process.platform): Dia
 
 export type PolicyQuery = (plan: PlanRecord) => Promise<{ status: "ok"; version: string | null; summary: Record<string, unknown> } | { status: "unsupported" | "failed"; reason: string }>;
 
+/** 계획을 읽는다. 없거나 깨졌으면 null이고, 지금 읽지 못하면 RecordUnread를 낸다(없는 계획이나 대체된 계획으로 다루지 않는다) */
+const planOf = async (stateDir: string, planId: string): Promise<PlanRecord | null> => settled(await readPlan(stateDir, planId));
+
 /** 정책 확인으로 대체된 계획이면 확인한 승자 계획의 번호를 돌려준다 */
 async function checkedWinner(stateDir: string, planId: string): Promise<string | null> {
-  const plan = await loadPlan(stateDir, planId);
+  const plan = await planOf(stateDir, planId);
   if (plan === null || plan.supersededBy === null) return null;
-  const winner = await loadPlan(stateDir, plan.supersededBy);
+  const winner = await planOf(stateDir, plan.supersededBy);
   return winner !== null && winner.supersededBy === null && winner.conditions.policy.status === "checked" ? winner.planId : null;
 }
 
@@ -125,13 +128,13 @@ export async function runPolicyStep(options: {
   /** 로컬 계획의 미지원 사유(설정을 읽지 못함 등). 있으면 조회하지 않는다 */
   blocked?: string | null;
 }): Promise<PolicyStepOutcome> {
-  const plan = await loadPlan(options.stateDir, options.planId);
+  const plan = await planOf(options.stateDir, options.planId);
   if (plan === null) return { status: "missing" };
-  const settled = async (): Promise<PolicyStepOutcome | null> => {
+  const decided = async (): Promise<PolicyStepOutcome | null> => {
     const winner = await checkedWinner(options.stateDir, plan.planId);
     return winner === null ? null : { status: "checked", planId: winner, previousPlanId: plan.planId, changes: [], summary: null };
   };
-  if (plan.supersededBy !== null) return (await settled()) ?? { status: "superseded" };
+  if (plan.supersededBy !== null) return (await decided()) ?? { status: "superseded" };
   if (plan.conditions.policy.status === "checked") return { status: "already_checked" };
   if ((options.blocked ?? null) !== null) return { status: "unsupported", reason: options.blocked! };
   if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "stale" };
@@ -141,7 +144,7 @@ export async function runPolicyStep(options: {
   if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "stale" };
   const approved = await approvePlan(options.stateDir, plan.planId, "policy", plan.fingerprint, options.clock);
   // 그사이 다른 조회가 이 계획을 확정했으면 그 번호를 쓴다
-  if (approved === "superseded") return (await settled()) ?? { status: "superseded" };
+  if (approved === "superseded") return (await decided()) ?? { status: "superseded" };
   if (approved !== "approved") return { status: approved === "invalid" ? "missing" : approved };
   if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "stale" };
   const result = await options.query(plan);
@@ -157,8 +160,8 @@ export async function runPolicyStep(options: {
   if (replaced === "taken") {
     // 같은 계획을 다른 조회가 먼저 확정했다. 그 번호가 승자이고 이번에 만든 계획은 지운다. 바뀐 것은 승자 계획 기준이다
     await discardPlan(options.stateDir, next.planId);
-    const winnerId = (await loadPlan(options.stateDir, plan.planId))?.supersededBy ?? null;
-    const winner = winnerId === null ? null : await loadPlan(options.stateDir, winnerId);
+    const winnerId = (await planOf(options.stateDir, plan.planId))?.supersededBy ?? null;
+    const winner = winnerId === null ? null : await planOf(options.stateDir, winnerId);
     if (winner === null) return { status: "broken" };
     const winnerChanges = ["policy", ...(winner.conditions.executable.version !== plan.conditions.executable.version ? ["executable.version"] : [])];
     return { status: "checked", planId: winner.planId, previousPlanId: plan.planId, changes: winnerChanges, summary: null };
@@ -198,7 +201,7 @@ export async function runStartStep(options: {
   /** 지금 로컬 조건의 미지원 사유. 있으면 응시하지 않는다 */
   blocked?: string | null;
 }): Promise<StartStepOutcome> {
-  const plan = await loadPlan(options.stateDir, options.planId);
+  const plan = await planOf(options.stateDir, options.planId);
   if (plan === null) return { status: "missing" };
   if (plan.supersededBy !== null) return { status: "superseded" };
   if (plan.conditions.policy.status !== "checked") return { status: "policy_required" };
@@ -215,7 +218,8 @@ export async function runStartStep(options: {
     // 창이 열린 동안 조건이 바뀌었으면 승인하지 않는다
     if ((await options.currentFingerprint()) !== plan.fingerprint) return { status: "consent_required" };
     const approved = await approvePlan(options.stateDir, plan.planId, "start", plan.fingerprint, options.clock);
-    if (approved !== "approved") return { status: approved === "broken" || approved === "invalid" ? "missing" : approved === "stale" ? "consent_required" : approved };
+    if (approved === "broken") return { status: "broken", examId: null };
+    if (approved !== "approved") return { status: approved === "invalid" ? "missing" : approved === "stale" ? "consent_required" : approved };
   }
   if (options.approveOnly) return { status: "approved" };
   const started = await startExam(options.stateDir, { planId: plan.planId, fingerprint: await options.currentFingerprint(), verify: options.currentFingerprint }, options.clock);

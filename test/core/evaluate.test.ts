@@ -1,4 +1,4 @@
-// 입력 묶음에서 평가까지를 시험한다. 규칙 스물둘이 제 입력에 이어졌는지, 점수에 넣는 도구에서만 재는지, 같은 입력이면 글자 하나 다르지 않은지(설계 9.3, 12.1, 12.2, 21.1 「결정성」)
+// 입력 묶음에서 평가까지를 시험한다. 규칙 스물셋이 제 입력에 이어졌는지, 점수에 넣는 도구에서만 재는지, 같은 입력이면 글자 하나 다르지 않은지(설계 9.3, 12.1, 12.2, 21.1 「결정성」)
 import { describe, expect, it } from "vitest";
 import { evaluate, type EvaluationInput } from "../../src/core/evaluate.ts";
 import { RULES } from "../../src/core/rules.ts";
@@ -44,7 +44,7 @@ describe("evaluate", () => {
   it("규칙 스물셋을 한 번씩 재고, 구간과 점수에 넣는 도구를 함께 낸다", () => {
     const result = evaluate(INPUT());
     expect(result.findings.map((f) => f.ruleId).sort()).toEqual(RULES.map((rule) => rule.id).sort());
-    expect(result.rulesVersion).toBe("2.0.0");
+    expect(result.rulesVersion).toBe("3.0.0");
     expect(result.windows).toEqual({ today: "2026-11-13", score: { from: "2026-10-15", to: "2026-11-13" }, collect: { from: "2026-10-10", to: "2026-11-13" } });
     expect(result.tools.map((tool) => [tool.tool, tool.scored, tool.inCalendar, tool.totals.responses])).toEqual([["claude-code", true, true, 60]]);
   });
@@ -68,7 +68,7 @@ describe("evaluate", () => {
   it("도구마다 재는 규칙은 도구별 값에 그 도구의 값과 근거 숫자를 싣는다", () => {
     const result = evaluate(INPUT());
     expect(toolValue(result, "S4")).toMatchObject({ tool: "claude-code", status: "scored", value: 0.01, evidence: { failures: 1, runs: 100 } });
-    expect(toolValue(result, "S5")).toMatchObject({ value: 1 / 3, score: 0, evidence: { enabledServers: 1, failedSessions: 1, mainSessions: 3 } });
+    expect(toolValue(result, "S5")).toMatchObject({ value: 1 / 3, score: 0, evidence: { enabledServers: 1, failedSessions: 1, leftOutSessions: 0, mainSessions: 3 } });
     expect(toolValue(result, "E1")).toMatchObject({ value: 0.8 });
     expect(toolValue(result, "E2")).toMatchObject({ value: 0.06, evidence: { errors: 3, results: 50 } });
     expect(toolValue(result, "E3")).toMatchObject({ value: 1 / 3 });

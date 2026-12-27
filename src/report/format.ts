@@ -1,11 +1,11 @@
 // 결과 화면의 숫자 서식. 출력 토큰의 줄임과 백분율이다. 실행 환경의 로캘에 기대지 않고 core의 반올림과 자리 끊기를 쓴다(순수 함수, 설계 11.4, 13.1)
-import { groupDigits, oneDecimal } from "../core/copy/format.ts";
+import { formatValue, groupDigits } from "../core/copy/format.ts";
 import type { Lang } from "../core/copy/lang.ts";
 import { roundHalfUp } from "../core/score.ts";
 
-/** 몫(0~1)을 소수 한 자리 백분율로 적는다 */
+/** 몫(0~1)을 소수 한 자리 백분율로 적는다. 규칙의 잰 값과 같은 서식이다 */
 export function percent(share: number): string {
-  return `${oneDecimal(share * 100)}%`;
+  return `${formatValue("share", share)}%`;
 }
 
 /**

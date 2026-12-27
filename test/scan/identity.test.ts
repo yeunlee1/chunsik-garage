@@ -5,6 +5,7 @@ import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { installKeysOf, mcpInstallKey, skillInstallKey, unseenInUnreadablePlace } from "../../src/scan/identity.ts";
 import { emptyInstructionSet } from "../../src/scan/instructions.ts";
 import type { ClaudeSetupFacts, McpFact, PluginFact, ProjectFact, SkillFact } from "../../src/scan/types.ts";
+import { marksOf } from "../helpers/facts.ts";
 
 const skill = (over: Partial<SkillFact>): SkillFact => ({
   scope: "user",
@@ -19,9 +20,11 @@ const skill = (over: Partial<SkillFact>): SkillFact => ({
   projectRoot: null,
   pluginId: null,
   enabled: true,
+  enabledPlaces: { outside: true, except: [] },
   listed: true,
   readable: true,
   nameUnreadable: false,
+  headerMarks: marksOf("a"),
   managedFixed: false,
   hookProvided: false,
   usageLastUsedMs: null,
@@ -37,6 +40,7 @@ const server = (over: Partial<McpFact>): McpFact => ({
   pluginId: null,
   definitionHash: "h1",
   enabled: true,
+  enabledPlaces: { outside: true, except: [] },
   managedFixed: false,
   installKey: null,
   ...over,
@@ -116,12 +120,14 @@ describe("읽지 못한 곳에 든 설치(설계 18.1 「읽지 못한 곳」)",
     exists: true,
     excluded: false,
     cwds: [app],
+    rootUnread: null,
     settingsStatus: "missing",
     localSettingsStatus: "missing",
     mcpJsonStatus: "ok",
     hasSettings: false,
     hasLocalSettings: false,
     instructions: emptyInstructionSet(),
+    globalInstructions: null,
     bypassInProject: false,
     bypassInLocal: false,
     permissionConflicts: 0,

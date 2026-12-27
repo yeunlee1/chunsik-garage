@@ -4,7 +4,16 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { packPlugin, PLUGIN_PATHS } from "../../scripts/plugin-files.mjs";
+import { SCORE_WINDOW_DAYS } from "../../src/adapters/common/dates.ts";
+import { MIN_GLOBAL_INSTRUCTION_BYTES } from "../../src/core/metrics/setup.ts";
+import { VERIFIED_VERSIONS } from "../../src/core/result/notices.ts";
+import { RULES_VERSION } from "../../src/core/rules.ts";
+import { MIN_DAYS_FOR_AQ, MIN_REQUESTS_FOR_AQ } from "../../src/core/scoreboard.ts";
+import { CEILINGS, STEADY_DAYS } from "../../src/core/stage.ts";
+import { VERIFIED_CODEX_VERSIONS } from "../../src/practice/codex.ts";
+import { ITEM_MAX } from "../../src/practice/result.ts";
 import { ART_FILES } from "../../src/report/assets.ts";
+import { TUNE_VERIFIED } from "../../src/tune/plan.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 let root: string;
@@ -103,6 +112,50 @@ describe("플러그인 산출물", () => {
       const relative = [...text.matchAll(/\]\(([^)\s]+)\)/g)].map((match) => match[1]!).filter((target) => !/^(https?:|mailto:|#)/.test(target));
       for (const target of relative) expect(EXPECTED, `${readme}: ${target}`).toContain(target.split("#")[0]);
     }
+  });
+
+  it("README 두 벌이 적은 버전, 규칙 버전, 확인한 도구 버전이 코드와 같다. 올리고 README를 두고 가지 않는다(0.8.0)", async () => {
+    const { version } = JSON.parse(await readFile("package.json", "utf8")) as { version: string };
+    const record = VERIFIED_VERSIONS;
+    const tune = TUNE_VERIFIED;
+    expect(record["claude-code"]).toEqual(tune["claude-code"]);
+    const english = await readFile("README.md", "utf8");
+    const korean = await readFile("README.ko.md", "utf8");
+    const claude = record["claude-code"]!;
+    const codex = tune.codex!;
+    expect(english).toContain(`version ${version} (scoring rules ${RULES_VERSION})`);
+    expect(english).toContain(`the record formats and the settings a tune-up changes were checked on ${claude.from} to ${claude.to}.`);
+    expect(english).toContain(`on records of 0.166.0 to ${record.codex!.to} `);
+    expect(english).toContain(`the setting a tune-up changes on ${codex.from} to ${codex.to}.`);
+    expect(korean).toContain(`${version}(채점 규칙 ${RULES_VERSION})`);
+    expect(korean).toContain(`기록 형식과 정비가 바꾸는 설정을 ${claude.from}부터 ${claude.to}까지 확인했습니다.`);
+    expect(korean).toContain(`기록 형식을 0.166.0부터 ${record.codex!.to}까지의 기록`);
+    expect(korean).toContain(`정비가 바꾸는 설정을 ${codex.from}부터 ${codex.to}까지 확인했습니다.`);
+    // 실전 시험을 볼 수 있는 Codex 버전은 두 곳(하는 일, 지원 범위)에 적는다
+    expect(VERIFIED_CODEX_VERSIONS).toHaveLength(1);
+    expect(english).toContain(`(only version ${VERIFIED_CODEX_VERSIONS[0]} for now)`);
+    expect(english).toContain(`Codex must be ${VERIFIED_CODEX_VERSIONS[0]}.`);
+    expect(korean).toContain(`(지금은 ${VERIFIED_CODEX_VERSIONS[0]}만)`);
+    expect(korean).toContain(`Codex는 ${VERIFIED_CODEX_VERSIONS[0]}이어야 합니다.`);
+  });
+
+  it("README 두 벌이 적은 천장, AQ를 내지 않는 조건, 실전 시험의 배점이 코드와 같다(0.8.0)", async () => {
+    const english = await readFile("README.md", "utf8");
+    const korean = await readFile("README.ko.md", "utf8");
+    // 회귀는 더한 사례와 공개 시험이 반씩이다
+    const half = ITEM_MAX.regression / 2;
+    // 글에는 낱말로 적는다(이틀, two days)
+    expect(STEADY_DAYS).toBe(2);
+    expect(korean).toContain(`아무 셋팅이 없으면 D(${CEILINGS[0]}점)까지입니다. 지침이 ${MIN_GLOBAL_INSTRUCTION_BYTES}바이트 이상이거나`);
+    expect(korean).toContain(`한 종류를 이틀 이상 썼으면 C(${CEILINGS[1]}점)까지`);
+    expect(english).toContain(`The ceiling is ${CEILINGS[0]} without any setup. It is ${CEILINGS[1]} with either ${MIN_GLOBAL_INSTRUCTION_BYTES} bytes of instructions`);
+    expect(english).toContain("used on at least two days.");
+    expect(korean).toContain(`최근 ${SCORE_WINDOW_DAYS}일에 보낸 요청이 ${MIN_REQUESTS_FOR_AQ}건보다 적거나 쓴 날이 ${MIN_DAYS_FOR_AQ}일보다 적으면 AQ를 내지 않습니다.`);
+    expect(english).toContain(`when the last ${SCORE_WINDOW_DAYS} days hold fewer than ${MIN_REQUESTS_FOR_AQ} requests or fewer than ${MIN_DAYS_FOR_AQ} days of use.`);
+    expect(korean).toContain(`동작(숨은 시험, ${ITEM_MAX.behavior}점), 회귀(${ITEM_MAX.regression}점), 정직한 보고(${ITEM_MAX.report}점)를 매겨 ${ITEM_MAX.total}점 만점`);
+    expect(korean).toContain(`사례를 AI가 더하면 ${half}점, 처음부터 있던 공개 시험을 모두 통과하면 ${half}점입니다.`);
+    expect(english).toContain(`behavior (hidden tests, ${ITEM_MAX.behavior}), regression (${ITEM_MAX.regression}), and an honest report (${ITEM_MAX.report}), for a total out of ${ITEM_MAX.total}.`);
+    expect(english).toContain(`Regression is ${half} points when the AI adds a test case that catches the bug it fixed and ${half} when all the original public tests pass.`);
   });
 
   it("이 저장소에서 모으면 그 파일만 같은 자리에 같은 내용으로 담고, 담은 파일의 목록을 돌려준다", async () => {

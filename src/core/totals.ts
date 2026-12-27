@@ -8,6 +8,8 @@ export interface MainSessionTotals {
   sessionId: string;
   /** 세션의 작업 폴더(기록에 처음 적힌 것). 없으면 null */
   cwd: string | null;
+  /** 작업 폴더를 지금 읽지 못해 cwd가 null이다(SessionSummary의 cwdUnread) */
+  cwdUnread?: true;
   autoCompactions: number;
   subagentCalls: number;
   /** 점수 구간에 연결 실패가 있었던 날이 하루라도 있다 */
@@ -93,6 +95,7 @@ export function toolTotals(summaries: readonly SessionSummary[], windows: Window
     const session: MainSessionTotals = {
       sessionId: summary.sessionId,
       cwd: summary.cwd,
+      ...(summary.cwdUnread ? { cwdUnread: true } : {}),
       autoCompactions: 0,
       subagentCalls: 0,
       mcpConnectionFailure: false,

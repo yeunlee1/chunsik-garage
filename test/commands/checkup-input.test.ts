@@ -1,15 +1,17 @@
 // 점검의 입력 묶음을 모으는 것을 임시 홈 폴더로 시험한다. 기록 읽기와 셋팅 스캔에서 평가까지 이어 보고, 캐시를 켜고 끈 경우와 연달아 두 번 돌린 경우의 결과가 같은지 본다(설계 8, 12.1, 21.1 「결정성」)
-import { mkdir, utimes, writeFile } from "node:fs/promises";
+import { mkdir, truncate, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { CLAUDE_COVERAGE } from "../../src/adapters/claude/observation.ts";
 import { CODEX_COVERAGE } from "../../src/adapters/codex/observation.ts";
+import { MAX_LINE_BYTES } from "../../src/adapters/common/lines.ts";
 import { GEMINI_COVERAGE } from "../../src/adapters/gemini/observation.ts";
-import { gatherCheckupInput, type CheckupInputOptions } from "../../src/commands/checkup-input.ts";
+import { gatherCheckupInput, serversSeen, type CheckupInputOptions } from "../../src/commands/checkup-input.ts";
 import { evaluate } from "../../src/core/evaluate.ts";
 import { NO_SELF } from "../../src/core/installs/candidates.ts";
-import { assistant, user } from "../helpers/claude-lines.ts";
+import { assistant, attachment, user } from "../helpers/claude-lines.ts";
+import { summary } from "../helpers/summaries.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 const NOW = Date.parse("2026-11-12T03:00:00Z");
@@ -137,17 +139,88 @@ describe("gatherCheckupInput", () => {
     const { facts } = await gatherCheckupInput(options());
     expect(facts.claude.mcpServers.map((server) => [server.name, server.scope, server.installKey === null])).toEqual([["claude.ai Mail", "claude-ai", true], ["db", "user", false]]);
   });
+  it("연결에 늘 실패한 claude.ai 연결의 이름도 넘긴다. 설정에 정의가 있어야 하는 서버의 이름은 넘기지 않는다(짝 17차)", async () => {
+    await session("p-proj", "s4", [...turn("c-1", proj), attachment("2026-11-11T01:00:06Z", { type: "deferred_tools_delta", failedMcpServers: [{ name: "claude.ai Drive", error: "x" }, { name: "gone", error: "x" }] })]);
+    const { facts } = await gatherCheckupInput(options());
+    expect(facts.claude.mcpServers.map((server) => server.name)).toEqual(["claude.ai Drive", "claude.ai Mail", "db"]);
+  });
+  it("기록에 나온 서버의 이름을 작업 폴더마다 스캐너에 넘겨, 쓸지 답하지 않은 프로젝트 서버가 실렸는지 가른다(짝 18차)", async () => {
+    await put(join(proj, ".mcp.json"), JSON.stringify({ mcpServers: { called: { command: "a" }, failed: { command: "b" }, quiet: { command: "c" } } }));
+    const failed = attachment("2026-11-11T01:00:06Z", { type: "deferred_tools_delta", failedMcpServers: [{ name: "failed", error: "x" }] });
+    await session("p-proj", "s4", [...turn("c-1", join(proj, "sub"), { mcpServer: "called" }), failed]);
+    const { facts } = await gatherCheckupInput(options());
+    expect(facts.claude.mcpServers.filter((server) => server.scope === "project").map((server) => [server.name, server.enabled])).toEqual([["called", true], ["failed", true], ["quiet", false]]);
+  });
   it("읽지 못한 파일이 있으면 스킬 사용과 MCP 호출의 관측이 빠짐없지 않다", async () => {
     await session("p-proj", "broken", ["{깨진 줄", "{또 깨진 줄", user({ at: "2026-11-11T03:00:00Z", content: "x", origin: "human" })]);
     const { input, collected } = await gatherCheckupInput(options());
     expect(collected.claude.read.unreadableFiles).toHaveLength(1);
     expect(input.tools[0]!.complete).toEqual({ skills: false, mcp: false });
   });
+  it("세 도구의 기록에서 안 작업 폴더 모두와, 읽지 못해 작업 폴더를 모르는 기록을 낸다. 줄이 깨졌어도 작업 폴더를 알거나 하위 세션이면 모르는 기록이 아니다", async () => {
+    const places = async () => {
+      const { folders, unplaced } = await gatherCheckupInput(options());
+      return [folders, unplaced];
+    };
+    const third = join(root, "work", "third");
+    // 응답이 없는 세션과 하위 세션의 작업 폴더도 든다
+    expect(await places()).toEqual([[other, proj, join(proj, "sub")], []]);
+    await session("p-other", "s3", [user({ at: "2026-11-11T02:00:00Z", content: "열어만 봤다", origin: "human", extra: { cwd: other } }), "{깨진 줄", "{깨진 줄"]);
+    await session(join("p-other", "s3", "subagents"), "agent-x", [...turn("x-1", third), "{깨진 줄"]);
+    await session(join("p-other", "s3", "subagents"), "agent-y", ["{깨진 줄"]);
+    // 줄 상한보다 커서 풀지 않은 옛 꼴의 제미나이 기록. 작업 폴더는 기록 밖에 적혀 있다
+    const chats = join(home, ".gemini", "tmp", "fourth");
+    await put(join(chats, ".project_root"), join(root, "work", "fourth"));
+    const large = join(chats, "chats", "session-2026-11-11T04-00-g2000000.json");
+    await put(large, "{");
+    await truncate(large, MAX_LINE_BYTES + 1);
+    await utimes(large, FILE_TIME / 1000, FILE_TIME / 1000);
+    const known = [join(root, "work", "fourth"), other, proj, join(proj, "sub"), third];
+    expect(await places()).toEqual([known, []]);
+    const lost = await session("p-lost", "s4", ["{깨진 줄"]);
+    await codexSession(proj);
+    const codex = join(home, ".codex", "sessions", "2026", "11", "11", `rollout-2026-11-11T12-00-00-${CODEX_ID}.jsonl`);
+    await writeFile(codex, "{깨진 줄\n");
+    await utimes(codex, FILE_TIME / 1000, FILE_TIME / 1000);
+    expect(await places()).toEqual([known, [{ tool: "claude-code", path: lost }, { tool: "codex", path: codex }]]);
+  });
+  it("정비의 확인에는 프로젝트 목록 대신 지금 알 수 있는 프로젝트 모두의 셋팅을 준다. 확인이 준 것과 기록에서 안 것이고, Codex는 사용자 설정에서 신뢰한 것도 본다", async () => {
+    const at = (name: string): string => join(root, "work", name);
+    for (const name of ["known", "trusted"]) await put(join(at(name), ".git", "HEAD"), "ref: refs/heads/main\n");
+    await put(join(home, ".codex", "config.toml"), `[projects.${JSON.stringify(at("trusted"))}]\ntrust_level = "trusted"\n[projects."work/relative"]\ntrust_level = "trusted"\n[projects.${JSON.stringify(at("denied"))}]\ntrust_level = "untrusted"\n`);
+    const roots = async (overrides: Partial<CheckupInputOptions> = {}) => {
+      const { claude, codex } = (await gatherCheckupInput(options(overrides))).facts;
+      return [claude, codex].map(({ projects }) => projects.map((project) => project.normRoot).sort());
+    };
+    const norm = (...paths: string[]): string[] => paths.map((path) => normalizePath(path)).sort();
+    expect(await roots()).toEqual([norm(proj), norm(proj)]);
+    expect(await roots({ knownFolders: [] })).toEqual([norm(proj, other), norm(proj, other, at("trusted"))]);
+    expect(await roots({ knownFolders: [at("known"), proj] })).toEqual([norm(proj, other, at("known")), norm(proj, other, at("trusted"), at("known"))]);
+  });
   it("기록 폴더가 없어도 입력 묶음을 만든다. 평가는 점수 없이 나온다", async () => {
     const { input, collected } = await gatherCheckupInput(options({ homedir: join(root, "nobody") }));
     expect([collected.claude.detected, collected.codex.detected, collected.gemini.detected]).toEqual([false, false, false]);
     expect(input.tools.map((tool) => tool.summaries)).toEqual([[], [], [], [], []]);
     expect(evaluate(input).score).toMatchObject({ aq: null, grade: null });
+  });
+});
+
+describe("serversSeen", () => {
+  it("실렸거나, 불렸거나, 쓴 것으로 적혔거나, 연결에 실패한 서버의 이름을 작업 폴더마다 모은다. 하위 세션이 본 것은 띄운 세션의 폴더로 모은다(짝 18차)", () => {
+    const [first, second] = ["2026-11-10", "2026-11-11"];
+    const seen = serversSeen([
+      summary({ sessionId: "main", cwd: "C:/work/a", days: { [first]: { loadedMcpServers: ["loaded"], mcpCalls: { called: 1 } }, [second]: { mcpAttributions: { attributed: 1 }, mcpFailedServers: { failed: 1 }, mcpCalls: { called: 1 } } } }),
+      summary({ sessionId: "again", cwd: "C:/work/a", days: { [first]: { mcpCalls: { later: 1 } } } }),
+      summary({ sessionId: "sub", kind: "sub", parentSessionId: "main", cwd: "C:/work/a/tree", days: { [first]: { mcpCalls: { inner: 1 } } } }),
+      summary({ sessionId: "orphan", kind: "sub", parentSessionId: "gone", cwd: "C:/work/b", days: { [first]: { mcpFailedServers: { alone: 1 } } } }),
+      summary({ sessionId: "unknown", cwd: null, days: { [first]: { mcpCalls: { nowhere: 1 } } } }),
+      summary({ sessionId: "none", cwd: "C:/work/c", days: { [first]: {} } }),
+    ]);
+    expect(seen).toEqual([
+      { cwd: "C:/work/a", names: ["attributed", "called", "failed", "inner", "later", "loaded"] },
+      { cwd: "C:/work/b", names: ["alone"] },
+      { cwd: "C:/work/c", names: [] },
+    ]);
   });
 });
 
@@ -285,7 +358,7 @@ describe("gatherCheckupInput의 Gemini CLI(설계 「0.4.0에서 정한 것」)"
     ]);
     const finding = (id: string) => result.findings.find((f) => f.ruleId === id)!;
     expect(finding("E1").tools.find((value) => value.tool === "gemini")).toMatchObject({ status: "scored", value: 0.4 });
-    expect(finding("S2")).toMatchObject({ status: "scored", value: 0.5, evidence: { guarded: 1, tools: 2, unreadTools: 0 } });
+    expect(finding("S2")).toMatchObject({ status: "scored", value: 2 / 3, evidence: { guarded: 1, tools: 2, unreadTools: 0 } });
     // 스킬 폴더를 훑지 않는 제미나이의 F5는 읽지 못함이 아니라 잴 수 없음이다(짝 검토 2차 참고 3)
     expect(finding("F5").tools.find((value) => value.tool === "gemini")).toMatchObject({ status: "unmeasured", reason: "unsupported" });
 
@@ -349,7 +422,7 @@ describe("모은 입력으로 평가한 결과", () => {
     expect(finding("S2")).toMatchObject({ status: "scored", value: 1 });
     expect(finding("I1")).toMatchObject({ value: 1 });
     expect(finding("I4")).toMatchObject({ value: 1, evidence: { projects: 1, unlinkedSessions: 0 } });
-    expect(finding("F3")).toMatchObject({ status: "unmeasured", reason: "not_applicable" });
+    expect(finding("F3")).toMatchObject({ status: "scored", value: Buffer.byteLength("이저장소에서는계획문서를먼저읽고시험을돌린다.") / 200 });
     expect(result.score).toMatchObject({ aq: null, withheld: ["too_few_requests", "too_few_days"] });
   });
   it("캐시를 켜고 끈 경우와 연달아 두 번 돌린 경우에 글자 하나 다르지 않다", async () => {

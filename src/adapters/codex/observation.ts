@@ -35,11 +35,12 @@ export function codexMcpObservation(summaries: readonly SessionSummary[], unread
 }
 
 /**
- * 너무 긴 줄에서 찾는 Codex의 MCP 호출 표지(0.3.0, 다른 PC 피드백 7번). 실행 층의 McpToolCall과, 호출 층에 남을 수 있는 mcp__ 이름을 덮는다.
+ * 너무 긴 줄에서 찾는 Codex의 MCP 호출 표지(0.3.0, 다른 PC 피드백 7번). 실행 층의 McpToolCall과 옛 방식의 끝 사건(mcp_tool_call_end), 호출 층에 남을 수 있는 mcp__ 이름을 덮는다.
  * 맞더라도 판정을 막는 쪽으로만 틀린다
  */
 export const CODEX_USAGE_MARKERS: readonly LineMarker[] = [
   { name: "mcp", bytes: Buffer.from('"McpToolCall"', "utf8") },
+  { name: "mcp", bytes: Buffer.from('"mcp_tool_call_end"', "utf8") },
   { name: "mcp", bytes: Buffer.from('"mcp__', "utf8") },
   // 도구 출력 줄. 스킬 파일 읽기는 출력의 머리말로 확인하므로, 읽기를 기다리는 동안 버린 출력은 확인하지 못한 것이다(짝 7차)
   { name: "output", bytes: Buffer.from('"function_call_output"', "utf8") },

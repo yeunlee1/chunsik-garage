@@ -2,6 +2,7 @@
 import type { ToolId } from "../../adapters/types.ts";
 import type { InstructionSet } from "../../scan/instructions.ts";
 import { setupTools, type EvaluationInput, type SetupToolInput } from "../evaluate.ts";
+import { globalSetsOf } from "../metrics/setup.ts";
 import { ruleSpec } from "../rules.ts";
 
 /** 전역 지침에 한 프로젝트의 경로나 이름이 이만큼 이상 나오면 단서다 */
@@ -12,6 +13,8 @@ export const REPEATED_LINES_HINT_MIN = 3;
 export const LARGE_GLOBAL_TOKENS = ruleSpec("E4").fullAt;
 
 export type DeepHint =
+  /** 있는데 읽지 못한 지침 파일과 폴더. 단서와 파일 목록에서 빠진 것이다 */
+  | { kind: "instructions_unread"; paths: string[] }
   | { kind: "global_mentions_project"; tool: ToolId; projects: { root: string; mentions: number }[] }
   | { kind: "repeated_project_lines"; tool: ToolId; lines: number; projects: string[] }
   | { kind: "large_global_instructions"; tool: ToolId; tokens: number }
@@ -22,7 +25,8 @@ const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** 도구 하나의 단서에 쓰는 셋팅. 프로젝트는 그 도구가 셋팅을 읽은 것만이고 경로는 입력 묶음의 프로젝트 목록과 같다 */
 interface HintSetup {
-  globalInstructions: InstructionSet;
+  /** 전역 지침의 묶음들. 첫째는 프로젝트 밖의 것이다(globalSetsOf) */
+  globals: InstructionSet[];
   globalMentions: Record<string, number>;
   projects: { root: string; instructions: InstructionSet }[];
   rootOf: Map<string, string>;
@@ -32,7 +36,7 @@ function hintSetup(tool: SetupToolInput, input: EvaluationInput): HintSetup {
   if (tool.tool === "claude-code") {
     const { setup } = tool;
     return {
-      globalInstructions: setup.globalInstructions,
+      globals: globalSetsOf(setup),
       globalMentions: setup.globalMentions,
       projects: setup.projects.filter((item) => item.exists && !item.excluded).map((project) => ({ root: project.root, instructions: project.instructions })),
       rootOf: new Map(setup.projects.map((project) => [project.normRoot, project.root])),
@@ -42,7 +46,7 @@ function hintSetup(tool: SetupToolInput, input: EvaluationInput): HintSetup {
   const rootOf = new Map(input.projects.map((project) => [project.normRoot, project.root]));
   const { setup } = tool;
   return {
-    globalInstructions: setup.globalInstructions,
+    globals: globalSetsOf(setup),
     globalMentions: setup.globalMentions,
     projects: setup.projects.filter((project) => project.scanned).map((project) => ({ root: rootOf.get(project.normRoot) ?? project.normRoot, instructions: project.instructions })),
     rootOf,
@@ -58,7 +62,7 @@ function toolHints(tool: ToolId, setup: HintSetup): DeepHint[] {
   if (mentioned.length > 0) hints.push({ kind: "global_mentions_project", tool, projects: mentioned });
 
   // 전역 지침에도 있는 줄은 전역과 겹치는 것(F4)이라 세지 않는다
-  const global = new Set(setup.globalInstructions.lineHashes);
+  const global = new Set(setup.globals.flatMap((set) => set.lineHashes));
   const seen = new Map<string, string[]>();
   for (const project of setup.projects) {
     for (const hash of new Set(project.instructions.lineHashes)) {
@@ -69,8 +73,7 @@ function toolHints(tool: ToolId, setup: HintSetup): DeepHint[] {
   const repeated = [...seen.values()].filter((roots) => roots.length >= 2);
   if (repeated.length >= REPEATED_LINES_HINT_MIN) hints.push({ kind: "repeated_project_lines", tool, lines: repeated.length, projects: [...new Set(repeated.flat())].sort(byText) });
 
-  const { ascii, other } = setup.globalInstructions.chars;
-  const tokens = ascii / 4 + other;
+  const tokens = Math.max(...setup.globals.map(({ chars }) => chars.ascii / 4 + chars.other));
   if (tokens > LARGE_GLOBAL_TOKENS) hints.push({ kind: "large_global_instructions", tool, tokens });
   return hints;
 }
@@ -93,7 +96,10 @@ function toolsDiffer(claude: InstructionSet, codex: InstructionSet): DeepHint | 
 export function deepHints(input: EvaluationInput): DeepHint[] {
   // 웹 채팅에는 지침 파일이 없다
   const tools = setupTools(input.tools).sort((a, b) => byText(a.tool, b.tool));
-  const hints = tools.flatMap((tool) => toolHints(tool.tool, hintSetup(tool, input)));
+  const setups = tools.map((tool) => hintSetup(tool, input));
+  const unread = setups.flatMap((setup) => [...setup.globals, ...setup.projects.map((project) => project.instructions)]).flatMap((set) => [...set.unreadable, ...set.unreadableDirs]);
+  const hints: DeepHint[] = unread.length > 0 ? [{ kind: "instructions_unread", paths: [...new Set(unread)].sort(byText) }] : [];
+  hints.push(...tools.flatMap((tool, index) => toolHints(tool.tool, setups[index]!)));
   const claude = tools.find((tool) => tool.tool === "claude-code");
   const codex = tools.find((tool) => tool.tool === "codex");
   const differ = claude === undefined || codex === undefined ? null : toolsDiffer(claude.setup.globalInstructions, codex.setup.globalInstructions);
@@ -124,7 +130,7 @@ export function deepFiles(input: EvaluationInput): DeepFile[] {
   };
   for (const tool of setupTools(input.tools).sort((a, b) => byText(a.tool, b.tool))) {
     const setup = hintSetup(tool, input);
-    for (const file of setup.globalInstructions.files) add(file, { tool: tool.tool, scope: "global", project: null, selected: true });
+    for (const file of setup.globals.flatMap((set) => set.files)) add(file, { tool: tool.tool, scope: "global", project: null, selected: true });
     for (const project of setup.projects) for (const file of project.instructions.files) if (!file.sameAsGlobal) add(file, { tool: tool.tool, scope: "project", project: project.root, selected: false });
   }
   return files;

@@ -7,7 +7,7 @@ import { AXIS_NAMES, SUMMARY_COPY, TOOL_NAMES, UNJUDGED_COPY } from "../core/cop
 import { joinValue, RULE_COPY, ruleValueText } from "../core/copy/findings.ts";
 import { fill, groupDigits } from "../core/copy/format.ts";
 import { LANGS, type Lang, type Texts } from "../core/copy/lang.ts";
-import { beyondZeroMark, fixDetail } from "../core/result/summary.ts";
+import { beyondZeroMark, fixDetail, judgedPerTool, nowText } from "../core/result/summary.ts";
 import { SCORE_WINDOW_DAYS } from "../adapters/common/dates.ts";
 import { AXES, MIN_DAYS_FOR_AQ, MIN_REQUESTS_FOR_AQ } from "../core/scoreboard.ts";
 import { RULES, ruleSpec } from "../core/rules.ts";
@@ -123,20 +123,31 @@ function serversBlock(finding: ViewFinding, view: ReportView): string {
   return `<details class="how"><summary>${both(copy("serversOut", { n: view.servers.length }))}</summary>${notes}<ul class="names">${items}${deny}</ul></details>`;
 }
 
+/** 처방. 도구마다의 처방이면 도구마다 한 줄이다. 두 언어는 같은 도구를 가리켜 줄 수가 같다 */
+function fixLines(text: Texts<{ prescription: string | null }>): string {
+  const lines = { en: text.en.prescription?.split("\n") ?? [], ko: text.ko.prescription?.split("\n") ?? [] };
+  return lines.en.map((_, index) => `<p class="fix">→ ${both(textsOf((l) => lines[l][index] ?? ""))}</p>`).join("");
+}
+
 /** 규칙이 가리키는 이름의 칩. 정리할 것(withTargets일 때), S3의 고칠 곳, S5의 연결에 실패한 서버, F3·F4의 프로젝트다. 항목과 다음 등급으로 가는 셋팅 방법이 같이 쓴다 */
 function ruleChips(finding: ViewFinding, view: ReportView, lang: Lang, withTargets: boolean): string {
   const targets = withTargets ? chips(lang, REPORT_COPY.targets, finding.targets.map((name) => `<li>${esc(name)}</li>`)) : "";
   const places = finding.ruleId === "S3" ? chips(lang, REPORT_COPY.places, view.setupProblems.map((problem) => `<li>${esc(problem.place)}<small>${both(PROBLEM_KIND_COPY[problem.kind])}</small></li>`)) : "";
   const failed = finding.ruleId === "S5" ? chips(lang, REPORT_COPY.failedServers, view.failedServers.map((server) => `<li>${esc(server.name)}<small>${both(copy("failedSessions", { n: server.sessions }))}</small></li>`)) : "";
-  const missing = finding.ruleId === "F3" ? chips(lang, REPORT_COPY.missingProjects, view.missingInstructions.map((name) => `<li>${esc(name)}</li>`)) : "";
+  const { named, rest } = view.missingInstructions;
+  const lacking = (project: (typeof named)[number]): Texts<string> =>
+    project.tools.length === 0 ? copy("missingDays", { n: project.days }) : textsOf((l) => fill(REPORT_COPY.missingDaysTools[l], { tools: project.tools.map((tool) => TOOL_NAMES[tool][l]).join(SUMMARY_COPY[l].toolJoin), n: project.days }));
+  const projects = named.map((project) => `<li>${esc(project.name)}<small>${both(lacking(project))}</small></li>`);
+  const missing = finding.ruleId === "F3" ? chips(lang, REPORT_COPY.missingProjects, rest > 0 ? [...projects, `<li class="etc">${both(copy("missingRest", { n: rest }))}</li>`] : projects) : "";
   const overlap = finding.ruleId === "F4" && view.worstOverlap !== null ? chips(lang, REPORT_COPY.overlapProject, [`<li>${esc(view.worstOverlap)}</li>`]) : "";
   return `${targets}${places}${failed}${missing}${overlap}`;
 }
 
 /**
  * 다음 등급으로 가는 셋팅 방법(0.3.0). 다음 등급까지의 차례마다 할 일, 지금 값과 목표(만점 기준), 거기까지 고친 AQ, 처방, 가리키는 이름을 보인다.
- * 규칙 점수가 0이고 지금 값이 0점 기준보다 나쁘면 점수가 오르기 시작하는 값(0점 기준)도 적는다. 도구마다 재는 규칙을 두 도구 넘게 쟀으면
- * 만점이 아닌 도구마다 따로 적는다. 평균값은 만점 기준과 견줄 수 없다(짝 3차 필수 2번). AQ가 없거나 다음 등급이 없으면(S등급) 그리지 않는다
+ * 규칙 점수가 0이고 지금 값이 0점 기준보다 나쁘면 점수가 오르기 시작하는 값(0점 기준)도 적는다. 도구마다 채점하는 규칙을 두 도구 넘게 쟀으면
+ * 만점이 아닌 도구마다 따로 적는다. 평균값은 만점 기준과 견줄 수 없다(짝 3차 필수 2번). 합산 규칙(E1·E2)은 더한 값 한 줄에 도구별 값을 현황으로 붙인다.
+ * AQ가 없거나 다음 등급이 없으면(S등급) 그리지 않는다
  */
 function nextPath(view: ReportView, lang: Lang): string {
   const plan = view.nextPlan;
@@ -144,7 +155,7 @@ function nextPath(view: ReportView, lang: Lang): string {
   const last = plan.steps.at(-1);
   const lead = textsOf((l) =>
     plan.stage !== null
-      ? fill((plan.stage.stage === 4 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling })
+      ? fill((plan.stage.ceiling === 100 ? REPORT_COPY.nextStageLeadTop : REPORT_COPY.nextStageLead)[l], { need: plan.need, grade: plan.grade, stage: plan.stage.stage, ceiling: plan.stage.ceiling })
       : fill(REPORT_COPY.nextLead[l], { need: plan.need, grade: plan.grade }) + (plan.reaches || last === undefined ? "" : ` ${fill(REPORT_COPY.nextShort[l], { last: last.aq })}`),
   );
   // 천장이 막으면 채울 셋팅 단계 조건을 먼저 보인다. 규칙 차례가 없으면(평균은 이미 닿음) 그 사실을 한 줄로 적는다(규칙 2.0.0)
@@ -164,15 +175,16 @@ function nextPath(view: ReportView, lang: Lang): string {
         if (settleScore(score) !== 0 || !beyondZeroMark(step.ruleId, value)) return line;
         return `${line} · ${fill((spec.zeroAt > spec.fullAt ? REPORT_COPY.nextBelow : REPORT_COPY.nextAbove)[l], { start: ruleValueText(step.ruleId, spec.zeroAt, l) })}`;
       };
-      const short = finding.tools.length >= 2 ? finding.tools.filter((tool) => settleScore(tool.score) < 1) : [];
+      const short = judgedPerTool(step.ruleId, finding.tools) ? finding.tools.filter((tool) => settleScore(tool.score) < 1) : [];
+      const pooled = spec.unit === "pooled" && finding.tools.length >= 2;
       const lines =
         short.length > 0
           ? short.map((tool) => textsOf((l) => nowLine(l, ruleValueText(step.ruleId, tool.value, l), tool.value, tool.score, tool.tool)))
           : finding.value === null || finding.score === null || finding.text.en.value === null
             ? []
-            : [textsOf((l) => nowLine(l, joinValue(finding.text[l].value!, finding.text[l].unit!, l), finding.value!, finding.score!, null))];
-      const fix = finding.text.en.prescription !== null ? `<p class="fix">→ ${both(textsOf((l) => finding.text[l].prescription ?? ""))}</p>` : "";
-      return `<li class="step"><div class="sh"><b>${both(textsOf((l) => finding.text[l].title))}</b><span class="aq">${both(copy("nextAfter", { aq: step.aq }))}</span></div>${lines.map((line) => `<p class="now">${both(line)}</p>`).join("")}${fix}${ruleChips(finding, view, lang, true)}</li>`;
+            : [textsOf((l) => nowLine(l, pooled ? nowText(step.ruleId, finding.value!, finding.tools, l) : joinValue(finding.text[l].value!, finding.text[l].unit!, l), finding.value!, finding.score!, null))];
+      const fix = fixLines(step.text);
+      return `<li class="step"><div class="sh"><b>${both(textsOf((l) => step.text[l].title))}</b><span class="aq">${both(copy("nextAfter", { aq: step.aq }))}</span></div>${lines.map((line) => `<p class="now">${both(line)}</p>`).join("")}${fix}${ruleChips(finding, view, lang, true)}</li>`;
     })
     .join("");
   const list = steps === "" ? "" : `<ol class="steps">${steps}</ol>`;
@@ -187,12 +199,12 @@ function howScore(): string {
     (axis) =>
       `<tr class="grp"><th colspan="4" scope="colgroup">${both(AXIS_NAMES[axis])}</th></tr>` +
       RULES.filter((spec) => spec.axis === axis)
-        .map((spec) => `<tr class="rule"><th scope="row">${both(textsOf((l) => RULE_COPY[spec.id][l].name))}</th><td class="n">${spec.weight}</td><td>${mark(spec.id, spec.zeroAt)}</td><td>${mark(spec.id, spec.fullAt)}</td></tr>`)
+        .map((spec) => `<tr class="rule"><th scope="row">${both(textsOf((l) => RULE_COPY[spec.id][l].name))}</th><td class="n">${spec.id === "E2" ? both(copy("weightUpTo", { n: spec.weight })) : spec.weight}</td><td>${mark(spec.id, spec.zeroAt)}</td><td>${mark(spec.id, spec.fullAt)}</td></tr>`)
         .join(""),
   ).join("");
   const table = `<table class="tv rules"><thead><tr><th scope="col">${both(REPORT_COPY.thRule)}</th><th scope="col" class="n">${both(REPORT_COPY.thWeight)}</th><th scope="col">${both(REPORT_COPY.thZero)}</th><th scope="col">${both(REPORT_COPY.thFull)}</th></tr></thead><tbody>${rows}</tbody></table>`;
   const stageRows = ([0, 1, 2, 3, 4] as const)
-    .map((stage) => `<tr><th scope="row" class="n">${stage}</th><td>${both(REPORT_COPY[`stage${stage}`])}</td><td class="n">${stage === 4 ? both(REPORT_COPY.noCeiling) : CEILINGS[stage]}</td></tr>`)
+    .map((stage) => `<tr><th scope="row" class="n">${stage}</th><td>${both(REPORT_COPY[`stage${stage}`])}</td><td class="n">${stage < 2 ? CEILINGS[stage] : `${CEILINGS[stage - 1]! + 1}–${CEILINGS[stage]}`}</td></tr>`)
     .join("");
   const stages = `<table class="tv stages"><caption>${both(REPORT_COPY.howStages)}</caption><thead><tr><th scope="col" class="n">${both(REPORT_COPY.thStage)}</th><th scope="col">${both(REPORT_COPY.thStageNeed)}</th><th scope="col" class="n">${both(REPORT_COPY.thCeiling)}</th></tr></thead><tbody>${stageRows}</tbody></table>`;
   return `<section class="how-score" aria-labelledby="h-how"><h2 id="h-how"><span class="no">04</span>${both(REPORT_COPY.howTitle)}</h2><ul class="rulesum">${lines.map((line) => `<li>${both(line)}</li>`).join("")}</ul><div class="tvwrap stagewrap">${stages}</div><details class="ruletable"><summary>${both(copy("howTable", { n: RULES.length }))}</summary><div class="tvwrap">${table}</div></details></section>`;
@@ -202,14 +214,15 @@ function howScore(): string {
 function item(finding: ViewFinding, view: ReportView, lang: Lang): string {
   const status = statusOf(finding);
   const repair = finding.category === "repair";
-  const gain = repair && view.score.aq !== null && finding.gain !== null ? finding.gain : null;
+  // 고쳐도 기준 점수가 그대로면(0) 효과를 적지 않는다. 덧붙이는 말(fixDetail)과 같다
+  const gain = repair && view.score.aq !== null && finding.gain !== null && finding.gain > 0 ? finding.gain : null;
   const tag =
     gain === null
       ? `<span class="tag">${both(AXIS_NAMES[finding.axis])}</span>`
       : `<span class="tag up">${both(textsOf((l) => fill(SUMMARY_COPY[l].gain, { axis: AXIS_NAMES[finding.axis][l], gain })))}</span>`;
   const kept = view.ignored.includes(finding.ruleId) ? `<span class="tag kept">${both(REPORT_COPY.kept)}</span>` : "";
   const description = finding.text.en.description || finding.text.ko.description ? `<p>${both(textsOf((l) => finding.text[l].description))}</p>` : "";
-  const prescription = finding.category !== "strength" && finding.text.en.prescription !== null ? `<p class="fix">→ ${both(textsOf((l) => finding.text[l].prescription ?? ""))}</p>` : "";
+  const prescription = finding.category === "strength" ? "" : fixLines(finding.text);
   const named = ruleChips(finding, view, lang, repair);
   const phrase = textsOf((l) => fill(REPORT_COPY.phrase[l], { name: finding.text[l].name }));
   const button = repair && finding.targets.length > 0 ? `<button type="button" class="act" data-act="copy" data-phrase-en="${esc(phrase.en)}" data-phrase-ko="${esc(phrase.ko)}">${both(REPORT_COPY.clean)}</button>` : "";
@@ -223,11 +236,11 @@ function item(finding: ViewFinding, view: ReportView, lang: Lang): string {
 function header(view: ReportView, art: ReportArt, lang: Lang): string {
   const face = art.face === null ? '<span class="noart" aria-hidden="true"></span>' : `<img id="${SCRIPT_IDS.face}" src="${esc(art.face)}" alt="" width="32" height="32">`;
   // 낱말 값(찾지 못함, 저장 안 함)은 고정폭 글꼴로 쓰면 한글 사이가 벌어져 본문 글꼴로 쓴다
-  // 도구가 셋 이상이면 이름 안에서는 줄을 바꾸지 않고, 좁은 화면에서는 이름 사이에서 바꾼다(휴대폰 폭의 한 줄에 다 들어가지 않는다). 둘 이하는 전과 같은 한 덩어리다
+  // 도구가 둘 이상이면 이름 안에서는 줄을 바꾸지 않고, 한 줄에 다 들어가지 않는 폭에서는 이름 사이에서 바꾼다
   const tools =
     view.tools.length === 0
       ? `<dd class="tx">${both(REPORT_COPY.noTools)}</dd>`
-      : view.tools.length > 2
+      : view.tools.length > 1
         ? `<dd class="tl">${pairHtml(textsOf((l) => view.tools.map((tool) => `<span class="nm">${esc(TOOL_NAMES[tool][l])}</span>`).join(" · ")))}</dd>`
         : `<dd>${both(textsOf((l) => view.tools.map((tool) => TOOL_NAMES[tool][l]).join(" · ")))}</dd>`;
   const round = !view.saved ? `<dd class="tx">${both(REPORT_COPY.notSaved)}</dd>` : `<dd>${view.round === null ? "—" : both(copy("roundValue", { n: view.round }))}</dd>`;
@@ -280,7 +293,7 @@ function hero(view: ReportView, art: ReportArt, lang: Lang): string {
         ? ""
         : `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.nextGrade)}</b>${next}</span></div>`
       : `<div class="pt">${ICONS[statusOf(first)]}<span><b>${both(REPORT_COPY.fixFirst)}</b>${both(
-          textsOf((l) => `${first.text[l].title} · ${fixDetail({ ruleId: first.ruleId, axis: first.axis, gain: first.gain, measured: first.measured, candidates: first.targets.length, unmeasuredTools: first.unmeasuredTools, value: first.value, score: first.score, tools: first.tools }, l)}`),
+          textsOf((l) => `${first.text[l].title} · ${fixDetail({ ruleId: first.ruleId, axis: first.axis, gain: first.gain, measured: first.measured, candidates: first.targets.length, unmeasuredTools: first.unmeasuredTools, value: first.value, score: first.score, tools: first.tools, unguarded: view.unguarded }, l)}`),
         )}${next}</span></div>`;
   // 셋팅 단계와 천장(규칙 2.0.0). 평균이 천장보다 높으면 걸렸다고 덧붙인다
   const stage = view.score.stage;
@@ -288,7 +301,7 @@ function hero(view: ReportView, art: ReportArt, lang: Lang): string {
     scored && stage !== null && view.score.ceiling !== null
       ? `<div class="pt">${ICONS.info}<span><b>${both(REPORT_COPY.stageLabel)}</b>${both(
           textsOf((l) => {
-            const line = stage === 4 ? REPORT_COPY.stageTop[l] : fill(REPORT_COPY.stageLine[l], { stage, ceiling: view.score.ceiling! });
+            const line = view.score.ceiling === 100 ? REPORT_COPY.stageTop[l] : fill(REPORT_COPY.stageLine[l], { stage, ceiling: view.score.ceiling! });
             return view.score.mean !== null && view.score.aq !== null && view.score.mean > view.score.aq ? `${line} · ${fill(REPORT_COPY.stageCapped[l], { mean: view.score.mean })}` : line;
           }),
         )}</span></div>`
@@ -365,7 +378,7 @@ function tools(view: ReportView): { chart: string; table: string } {
   return { chart, table };
 }
 
-/** 점검 이력 그래프와 지난 점검과의 차이. AQ가 있는 저장한 점검이 둘 이상일 때만 그린다. 그림은 읽기 도구에 숨기고 같은 수를 글로 둔다(설계 13.1, 18.1) */
+/** 점검 이력 그래프와 지난번 AQ와의 차이(보류된 점검은 건너뛴다). AQ가 있는 저장한 점검이 둘 이상일 때만 그린다. 그림은 읽기 도구에 숨기고 같은 수를 글로 둔다(설계 13.1, 18.1) */
 function historyChart(view: ReportView): string {
   // 규칙 버전이 이어지는 구간은 보류 점수를 빼기 전에 나눈다. 그래야 다른 버전의 보류를 사이에 둔 같은 버전 둘을 잇지 않는다(규칙 2.0.0, 짝 3차)
   let segment = -1;

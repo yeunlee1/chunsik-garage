@@ -1,4 +1,5 @@
 // aq checkup을 돌린다. 상태를 열고, 입력 묶음을 모아 평가하고, 평가 결과와 결과 화면을 결과 폴더(저장하지 않는 실행이면 OS 임시 폴더)에 쓰고, 상태와 이력을 고치고, 오래된 결과와 원본이 없어진 캐시를 정리하고, 결과 화면을 연다. 상태 폴더에 쓰다가 막히면 남은 저장을 멈추고 저장 없는 실행으로 바꾼다(설계 7.4, 12.2, 12.3, 18.1, 19.2, 20.1, 20.2)
+import { release } from "node:os";
 import { basename, join } from "node:path";
 import type { EvalClock } from "../collect/claude.ts";
 import type { Lang } from "../core/copy/lang.ts";
@@ -12,12 +13,14 @@ import { assetsDirOf, loadArt } from "../report/assets.ts";
 import { reportHtml } from "../report/html.ts";
 import { reportView } from "../report/view.ts";
 import { pruneCache } from "../state/cache.ts";
+import { lstat, StateBusy } from "../state/held.ts";
 import { appendHistory, historyCount, historyEntry, recentAq } from "../state/history.ts";
-import { nextState, openState } from "../state/next-state.ts";
-import { KEEP_REPORTS, pruneReports, resultStamp, writeReport, writeResult, writeTempReport, writeTempResult } from "../state/reports.ts";
-import { loadState, saveState, type StateFile } from "../state/state.ts";
+import { nextState, openReadable, openState, type OpenedState } from "../state/next-state.ts";
+import { KEEP_REPORTS, pruneReports, REPORTS_DIR, resultStamp, writeReport, writeResult, writeTempReport, writeTempResult } from "../state/reports.ts";
+import { saveState, type StateFile } from "../state/state.ts";
+import { inTurn } from "../state/turn.ts";
 import { readWebExports } from "../state/web-exports.ts";
-import { nextNames, notifyNames } from "../hook/notify.ts";
+import { nextNames, notifyNames, type NotifyNames } from "../hook/notify.ts";
 import { PROGRAM_VERSION } from "../version.ts";
 import { gatherCheckupInput, type CheckupInput } from "./checkup-input.ts";
 import { latestPracticeResult, practiceLink } from "./practice.ts";
@@ -60,6 +63,8 @@ export type RunNotice =
   | { kind: "not_saved" }
   /** 2교시 시험 기록이 일반 사용과 섞였거나 출처를 확인하지 못해 저장하지 않았다 */
   | { kind: "practice_unknown" }
+  /** 상태 폴더의 기록을 지금 읽지 못해(다른 프로그램이 쥐고 있는 것 따위) 그것 없이 점검했다. 저장하려던 점검의 상태 파일은 save_failed가 알린다 */
+  | { kind: "read_failed"; what: "state" | "web_exports"; code: string }
   /** OS 임시 폴더에도 평가 결과 파일을 쓰지 못했다 */
   | { kind: "result_unwritten"; code: string }
   /** 저장한 점검의 결과 화면을 결과 폴더에 쓰지 못했다. OS 임시 폴더에 쓴다 */
@@ -153,41 +158,73 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
   // 2교시 귀속 불명: 시험분이 섞였을 수 있는 AQ·기준 점수·발견은 못 잰 것으로 두고(저장하지 않는 점검도), 사용 기록 요약에서 Codex를 뺀다. 셋팅 알림은 그대로 둔다
   const attributionUnknown = gathered.practice.attribution === "unknown";
   const evaluation = attributionUnknown ? holdForPractice(evaluated) : evaluated;
-  const assembled = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken, webExportsBroken: webExports.status === "broken" }, ignored: opened.broken ? [] : (opened.state.ignoredRules ?? []) });
+  const assembled = checkupResult({ input: gathered.input, evaluation, collected: gathered.tools, appVersion: PROGRAM_VERSION, lang: options.lang, run: { stateBroken: opened.broken && opened.unread === undefined, webExportsBroken: webExports.status === "broken" && webExports.unread === undefined }, ignored: opened.broken ? [] : (opened.state.ignoredRules ?? []) });
   const result: CheckupResult = attributionUnknown ? { ...assembled, usage: heldUsage(gathered.input, gathered.tools, gathered.practice) } : assembled;
   const stamp = resultStamp(options.clock.nowMs);
 
   const notices: RunNotice[] = [];
+  if (webExports.status === "broken" && webExports.unread !== undefined) notices.push({ kind: "read_failed", what: "web_exports", code: webExports.unread });
+  const saves = options.save && !attributionUnknown;
+  if (opened.unread !== undefined && !saves) notices.push({ kind: "read_failed", what: "state", code: opened.unread });
   let saved = false;
   let resultPath: string | null = null;
+  let reportPath: string | null = null;
+  /** 지금까지 저장한 것으로 그린 결과 화면. 회차는 이력의 줄 수다(설계 13.1) */
+  const page = async (practical: string | null): Promise<string> => {
+    const round = saved ? await historyCount(options.stateDir).catch(() => null) : null;
+    const history = saved ? await recentAq(options.stateDir).catch(() => []) : [];
+    const view = reportView(result, { saved, round, history });
+    const repairs = view.findings.filter((finding) => finding.category === "repair").length;
+    return reportHtml(view, await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs }), practical);
+  };
+  const tidy = async (what: "reports" | "cache", prune: () => Promise<{ skipped: "state" | "reports" | "cache" | null }>): Promise<void> => {
+    try {
+      const { skipped } = await prune();
+      if (skipped !== null) notices.push({ kind: "prune_skipped", what, link: skipped });
+    } catch (error) {
+      notices.push({ kind: "prune_failed", what, code: codeOf(error) });
+    }
+  };
+  // 2교시 성적표 링크(가장 최근 접수나 단독 회차). 저장하는 점검은 상태 폴더의 성적표를 다시 써서 잇고, 저장하지 않는 점검은 상태 폴더에 쓰지 않고 임시 출력 옆에 사본을 둔다
+  const environment = { env: options.env, homedir: options.homedir, platform: options.platform, osRelease: release(), tmpRoot: options.tmpdir };
+  const practical = (write: boolean) => practiceLink({ stateDir: options.stateDir, lang: options.lang, nowMs: () => options.clock.nowMs, environment }, write).catch(() => null);
   // 2교시 시험과 일반 사용이 섞였거나 출처를 확인하지 못하면 결과·상태·이력을 저장하지 않는다(설치 열쇠·마지막 점검 시각·알림·배지 근거를 지킨다)
-  if (options.save && attributionUnknown) notices.push({ kind: "practice_unknown" });
-  else if (options.save) {
+  if (saves) {
+    // 2교시 잠금을 기다릴 수 있는 일은 차례를 잡기 전에 한다
+    const href = (await practical(true))?.href ?? null;
+    const names = notifyNames(options.env, options.homedir);
     let step: "result" | "state" | "history" = "result";
     try {
-      resultPath = await writeResult(options.stateDir, stamp, result);
-      step = "state";
-      const next = nextState(opened.state, gathered.facts, evaluation.windows.today, new Date(options.clock.nowMs).toISOString());
-      await saveState(options.stateDir, await withLatestNotify(next, options.stateDir, options.env, options.homedir));
-      step = "history";
-      await appendHistory(options.stateDir, historyEntry(evaluation, options.clock.nowMs));
-      saved = true;
+      // 결과 파일, 상태, 이력, 결과 화면을 한 차례에 쓴다. 나눠 쓰면 그 사이의 전체 정리가 앞에 쓴 것만 지워, 저장했다고 알린 결과 파일이 없다(짝 8차)
+      await inTurn(options.stateDir, async () => {
+        resultPath = await writeResult(options.stateDir, stamp, result);
+        step = "state";
+        // 지금 읽지 못한 상태 파일을 새 상태로 덮으면 관측 기록, 알림 설정, 그대로 두기로 한 항목을 잃는다
+        if (opened.unread !== undefined) throw new StateBusy(opened.unread);
+        const latest = await openReadable(options.stateDir);
+        // 관측 기록은 지금 있는 것에 잇는다. 점검하는 동안 모두 지웠으면 지우기 전 것을 되살리지 않고, 함께 돌던 다른 점검이 먼저 저장했으면 그것에 잇는다.
+        // 무작위 값이 다르면(지워져 없거나 그 뒤에 새로 생긴 파일) 이번에 본 설치의 열쇠와 견줄 수 없어, 이번에 쓴 값으로 처음부터 적는다
+        const past = latest.broken ? opened.state : latest.state.salt === opened.state.salt ? latest.state : { ...latest.state, salt: opened.state.salt, installs: null };
+        await saveState(options.stateDir, withLatestChoices(nextState(past, gathered.facts, evaluation.windows.today, new Date(options.clock.nowMs).toISOString()), latest, names));
+        step = "history";
+        await appendHistory(options.stateDir, historyEntry(evaluation, options.clock.nowMs));
+        saved = true;
+        try {
+          // 차례를 기다리는 동안 전체 정리가 성적표를 지웠으면 잇지 않는다
+          const linked = href !== null && (await lstat(join(options.stateDir, REPORTS_DIR, decodeURIComponent(href))).then((info) => info.isFile(), () => false));
+          reportPath = await writeReport(options.stateDir, stamp, await page(linked ? href : null));
+        } catch (error) {
+          notices.push({ kind: "report_failed", code: codeOf(error) });
+        }
+        // 이번 점검의 결과는 시계가 뒤로 가 있어도 남긴다
+        await tidy("reports", () => pruneReports(options.stateDir, KEEP_REPORTS, stamp));
+      });
     } catch (error) {
       notices.push({ kind: "save_failed", step, code: codeOf(error) });
     }
-    if (saved) {
-      // 이번 점검의 결과는 시계가 뒤로 가 있어도 남긴다
-      for (const [what, prune] of [["reports", () => pruneReports(options.stateDir, KEEP_REPORTS, stamp)], ["cache", () => pruneCache(options.stateDir)]] as const) {
-        try {
-          const report = await prune();
-          if (report.skipped !== null) notices.push({ kind: "prune_skipped", what, link: report.skipped });
-        } catch (error) {
-          notices.push({ kind: "prune_failed", what, code: codeOf(error) });
-        }
-      }
-    }
+    if (saved) await tidy("cache", () => pruneCache(options.stateDir));
   } else {
-    notices.push({ kind: "not_saved" });
+    if (!options.save) notices.push({ kind: "not_saved" });
     if (attributionUnknown) notices.push({ kind: "practice_unknown" });
   }
   if (resultPath === null) {
@@ -198,27 +235,12 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
     }
   }
 
-  // 결과 화면. 저장한 점검은 결과 폴더에, 저장하지 않았거나 결과 폴더에 쓰지 못하면 OS 임시 폴더에 쓴다. 회차는 이력의 줄 수다(설계 13.1, 13.2, 20.2)
-  const round = saved ? await historyCount(options.stateDir).catch(() => null) : null;
-  const history = saved ? await recentAq(options.stateDir) : [];
-  const view = reportView(result, { saved, round, history });
-  const repairs = view.findings.filter((finding) => finding.category === "repair").length;
-  // 2교시 성적표 링크(가장 최근 접수나 단독 회차). 저장하는 점검은 상태 폴더의 성적표를 다시 써서 잇고, 저장하지 않는 점검은 상태 폴더에 쓰지 않고 임시 출력 옆에 사본을 둔다
-  const practical = await practiceLink({ stateDir: options.stateDir, lang: options.lang, nowMs: () => options.clock.nowMs }, saved).catch(() => null);
-  const art = await loadArt(assetsDirOf(options.entryFile), { tier: result.score.tier, unreadable: view.unreadable, repairs });
-  let reportPath: string | null = null;
-  if (saved) {
-    try {
-      reportPath = await writeReport(options.stateDir, stamp, reportHtml(view, art, practical?.href ?? null));
-    } catch (error) {
-      notices.push({ kind: "report_failed", code: codeOf(error) });
-    }
-  }
+  // 저장하지 않았거나 결과 폴더에 쓰지 못한 점검의 결과 화면은 OS 임시 폴더에 쓴다(설계 13.2, 20.2)
   if (reportPath === null) {
-    let companion: string | null = null;
-    if (practical !== null) companion = await writeTempReport(options.tmpdir, `${stamp}-practice`, practical.html).then((path) => encodeURIComponent(basename(path)), () => null);
+    const copy = await practical(false);
+    const companion = copy === null ? null : await writeTempReport(options.tmpdir, `${stamp}-practice`, copy.html).then((path) => encodeURIComponent(basename(path)), () => null);
     try {
-      reportPath = await writeTempReport(options.tmpdir, stamp, reportHtml(view, art, companion));
+      reportPath = await writeTempReport(options.tmpdir, stamp, await page(companion));
     } catch (error) {
       notices.push({ kind: "report_unwritten", code: codeOf(error) });
     }
@@ -231,12 +253,10 @@ export async function runCheckup(options: CheckupOptions): Promise<CheckupOutcom
 }
 
 /**
- * 저장할 다음 상태에 알림 칸을 맞춘다. 점검이 도는 동안 다른 명령(aq notify off 같은 것)이 알림을 바꿨을 수 있어, 저장 바로 앞에서 상태 파일을 다시 읽어 그 알림 칸을 쓴다(7단계 구현 검증).
- * 알림이 켜져 있으면 알림용 이름 목록을 훅과 같은 함수로 새로 짓는다(설계 18.1)
+ * 저장할 다음 상태에 사용자가 고른 것(알림, 그대로 두기로 한 항목)을 맞춘다. 점검이 도는 동안 다른 명령(aq notify off, aq clean --all 같은 것)이 바꿨을 수 있어, 저장할 차례에 다시 읽은 상태(latest)의 것을 쓴다(7단계 구현 검증).
+ * 알림이 켜져 있으면 알림용 이름 목록을 훅과 같은 함수로 지은 지금 것(names)으로 바꾼다(설계 18.1)
  */
-export async function withLatestNotify(next: StateFile, stateDir: string, env: Record<string, string | undefined>, homedir: string): Promise<StateFile> {
-  const latest = await loadState(stateDir);
-  const notify = latest.status === "ok" ? latest.state.notify : next.notify;
-  if (notify === null || !notify.on) return { ...next, notify };
-  return { ...next, notify: { ...notify, names: nextNames(notify.names, notifyNames(env, homedir)) } };
+export function withLatestChoices(next: StateFile, latest: OpenedState, names: NotifyNames): StateFile {
+  const { notify, ignoredRules } = latest.broken ? next : latest.state;
+  return { ...next, notify: notify?.on === true ? { ...notify, ...nextNames(notify, names) } : notify, ignoredRules };
 }

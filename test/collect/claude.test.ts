@@ -7,6 +7,7 @@ import { rmSync, utimesSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClaudeSessionParser } from "../../src/adapters/claude/parser.ts";
 import { claudeObservation } from "../../src/adapters/claude/observation.ts";
+import * as locateModule from "../../src/adapters/claude/locate.ts";
 import { claudeHome, listClaudeFiles } from "../../src/adapters/claude/locate.ts";
 import { CLAUDE_PARSER_ID, collectClaude, collectFromList, overlappingSessions, unreadableCount, visibleFrom, type CollectOptions } from "../../src/collect/claude.ts";
 import { finishOrigin, readOrigins, registerOrigin } from "../../src/practice/origin.ts";
@@ -44,6 +45,20 @@ const sampleLines = (prefix: string): string[] => [
 ];
 
 describe("collectClaude", () => {
+  it("파일 이름이 다른 완전한 사본은 한 번만 세고 앞부분만 같은 기록은 남긴다", async () => {
+    const rows = sampleLines("same");
+    await session("a", "original", rows);
+    await session("b", "copy", rows);
+    await session("c", "continued", [...rows, ...sampleLines("extra")]);
+    const cached = options({ cacheDir: join(root, "cache") });
+    for (const input of [options(), cached, cached, { ...cached, rescan: true }]) {
+      const result = await collectClaude(input);
+      expect(result.summaries.map((s) => s.sessionId)).toEqual(["original", "continued"]);
+      expect(result.overlappingSessions).toBe(2);
+      expect(result.read.files).toBe(3);
+    }
+  });
+
   it("등록된 실전 세션을 빼고 이어 쓴 기록은 귀속 불명으로 남긴다", async () => {
     const stateDir = join(root, "state");
     const examId = "2026-11-11T00-00-00-000Z-abcdef";
@@ -180,10 +195,14 @@ describe("collectClaude", () => {
     await copy("split-marker", "표식 aq-exam-bbb 과제", "skill-split-marker", wsB, { text: "표식 aq-exam-aaa" });
     // 첫 안내 뒤가 표식 탐색 한도(8MiB)보다 길어 둘째 입력의 다른 표식을 보지 못한다
     await copy("cut-off", "표식 aq-exam-aaa 과제", "skill-cut-off", wsA, { text: "표식 aq-exam-bbb", padding: 85 });
+    // 문항 폴더의 긴 사본인데 앞부분에서 본 첫 입력에는 표식이 없고, 다른 문항의 표식은 한도 뒤에 있다
+    await copy("cut-off-plain", "과제", "skill-cut-off-plain", wsA, { text: "표식 aq-exam-bbb", padding: 85 });
+    // 폴더가 적히지 않은 긴 사본도 한도 뒤의 다른 표식을 보지 못해 첫 표식만으로 문항을 정하지 않는다
+    await copy("cut-off-marker", "표식 aq-exam-aaa 과제", "skill-cut-off-marker", null, { text: "표식 aq-exam-bbb", padding: 85 });
     await session("ordinary", "ordinary", sampleLines("ordinary"));
     const result = await collectClaude({ ...options(), practice: await readOrigins(stateDir) });
     expect(result.summaries.map((value) => value.sessionId)).toEqual(["ordinary"]);
-    expect(result.practice).toEqual({ excluded: 7, uncertain: false, examSkills: { [`${first}/ledger/1`]: ["skill-by-folder"], [`${first}/queue/1`]: ["skill-by-marker"] } });
+    expect(result.practice).toEqual({ excluded: 9, uncertain: false, examSkills: { [`${first}/ledger/1`]: ["skill-by-folder"], [`${first}/queue/1`]: ["skill-by-marker"] } });
   });
 
   it("종료 지문이 없는 시험 기록과 하위 세션은 끝난 시각 뒤에 바뀌었을 때만 귀속 불명이다", async () => {
@@ -206,6 +225,32 @@ describe("collectClaude", () => {
     await touch(sub, ended - 5_000);
     await touch(main, ended + 60_000);
     expect((await collectClaude({ ...options(), practice })).practice).toEqual({ excluded: 2, uncertain: true, examSkills: {} });
+  });
+
+  it("워크플로가 부른 하위 에이전트의 기록도 센다. 부모가 시험 세션이면 크기를 보지 못한 것까지 시험 기록이다", async () => {
+    const stateDir = join(root, "state");
+    const flow = (id: string): string => join("p", id, "subagents", "workflows", "wf_1");
+    for (const id of ["ordinary", "exam"]) await session("p", id, sampleLines(id));
+    await session(flow("ordinary"), "agent-1", sampleLines("a"));
+    await session(flow("exam"), "agent-2", sampleLines("b"));
+    const unseen = await session(flow("exam"), "agent-3", sampleLines("c"));
+    const kinds = (result: Awaited<ReturnType<typeof collectClaude>>): unknown[] => result.summaries.map((value) => [value.sessionId, value.kind, value.parentSessionId]);
+    const every = await collectClaude(options());
+    expect(kinds(every)).toEqual([["exam", "main", null], ["agent-2", "sub", "exam"], ["agent-3", "sub", "exam"], ["ordinary", "main", null], ["agent-1", "sub", "ordinary"]]);
+    await registerOrigin(stateDir, "2026-11-11T00-00-00-000Z-abcdef", { item: "ledger", workspace: join(root, "fixture"), marker: "aq-exam-flow", registeredAt: new Date(FILE_TIME).toISOString() }, "claude-code", "exam");
+    const listFiles = locateModule.listClaudeFiles;
+    const spy = vi.spyOn(locateModule, "listClaudeFiles").mockImplementation(async (...args) => {
+      const list = await listFiles(...args);
+      return { ...list, files: list.files.filter((file) => file.path !== unseen), unreadableFiles: [unseen] };
+    });
+    try {
+      const result = await collectClaude({ ...options(), practice: await readOrigins(stateDir) });
+      expect(kinds(result)).toEqual([["ordinary", "main", null], ["agent-1", "sub", "ordinary"]]);
+      expect(result.practice).toEqual({ excluded: 3, uncertain: false, examSkills: {} });
+      expect(result.read.unreadableFiles).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("구간보다 오래된 시험 기록은 오래된 파일 수에 세지 않는다", async () => {
@@ -572,6 +617,8 @@ describe("collectClaude", () => {
     }
     expect(cut).toBe(true);
     expect(result.read.unreadableFiles).toEqual([first, last]);
+    // 작업 폴더가 적힌 줄까지 읽지 못했다
+    expect([...result.unplaced].sort()).toEqual([first, last]);
   });
   it("수정 시각이 평가 시각에서 2초 안쪽이거나 평가 시각보다 뒤여도, 읽는 동안 줄어 덜 읽은 파일은 읽지 못한 파일이다(쓰는 중과 덜 읽음은 따로 안다)", async () => {
     const lines = sampleLines("a");
@@ -741,7 +788,7 @@ describe("collectClaude", () => {
   });
   it("같은 응답이 다른 세션 파일에 복사돼 있으면 겹친 세션 수를 센다", async () => {
     await session("p", "s1", sampleLines("same"));
-    await session("p", "s2", sampleLines("same"));
+    await session("p", "s2", [...sampleLines("same"), ...sampleLines("continued")]);
     await session("p", "s3", sampleLines("other"));
     const result = await collectClaude(options());
     expect(result.overlappingSessions).toBe(2);
@@ -783,6 +830,40 @@ describe("collectClaude", () => {
     expect(result.read.unreadableFiles.length / result.read.files).toBe(0);
     expect(claudeObservation(result.summaries, unreadableCount(result.read), "skill").complete).toBe(false);
   });
+  it("기록에서 안 작업 폴더 모두와, 읽지 못해 작업 폴더를 모르는 주 세션의 기록과 폴더를 낸다. 캐시를 써도 같다", async () => {
+    const line = (extra: Record<string, unknown> = {}): string => user({ at: "2026-11-11T01:00:00Z", content: "hi", origin: "human", extra });
+    const sub = join("p", "s2", "subagents");
+    // 응답이 없거나 절반 넘게 깨졌거나 하위 세션이어도 적힌 작업 폴더는 안다
+    await session("p", "s1", [line({ cwd: "C:/work/a" })]);
+    await session("p", "s2", [line({ cwd: "C:/work/b" }), "{broken", "{broken"]);
+    await session(sub, "agent-1", [line({ cwd: "C:/work/c" })]);
+    const lost = [
+      await session("p", "s3", ["{broken", line()]),
+      await session("p", "s4", [`{"cwd":"C:/work/d","x":"${"x".repeat(linesModule.MAX_LINE_BYTES)}"}`, line()]),
+      await session("p", "s5", [line()]),
+      await session("p", "s6", [line()]),
+    ];
+    // 쓰는 중이라 끝나지 않은 줄에 적혀 있을 수 있다
+    await writeFile(lost[2]!, `${line()}\n{"cwd":"C:/wo`);
+    await utimes(lost[2]!, NOW / 1000, NOW / 1000);
+    // 끝까지 읽었는데 적혀 있지 않은 것과 하위 세션은 모르는 기록이 아니다
+    await session("p", "s7", [line()]);
+    await session(sub, "agent-2", ["{broken"]);
+    const home = claudeHome({}, root);
+    const at = (...parts: string[]): string => join(home, "projects", ...parts);
+    const listed = await listClaudeFiles(home, null);
+    // s6과 하위 세션 하나는 목록에 든 뒤 열지 못하고, s8과 하위 세션 둘은 크기를 보지 못한 것으로, 프로젝트 폴더 하나와 하위 세션의 폴더들은 목록을 읽지 못한 것으로 넘긴다
+    const gone = await session(sub, "agent-3", [line()]);
+    const list = { ...(await listClaudeFiles(home, null)), unreadableFiles: [at("p", "s8.jsonl"), at(sub, "agent-4.jsonl"), at(sub, "workflows", "wf_1", "agent-5.jsonl")], unreadableDirs: [at("q"), at(sub), at(sub, "workflows"), at(sub, "workflows", "wf_1")] };
+    expect(list.files).toHaveLength(listed.files.length + 1);
+    await rm(lost[3]!);
+    await rm(gone);
+    for (const cacheDir of [null, join(root, "state", "cache"), join(root, "state", "cache")]) {
+      const { folders, unplaced } = await collectFromList(home, list, options({ cacheDir }));
+      expect(folders).toEqual(["C:/work/a", "C:/work/b", "C:/work/c"]);
+      expect([...unplaced].sort()).toEqual([...lost, at("p", "s8.jsonl"), at("q")].sort());
+    }
+  });
   it("볼 수 있는 날짜 범위는 세지 않는 종류의 줄 날짜도 본다", async () => {
     await session("p", "s1", ['{"type":"api-request","timestamp":"2026-10-20T05:00:00Z"}', ...sampleLines("a")]);
     const result = await collectClaude(options());
@@ -790,7 +871,7 @@ describe("collectClaude", () => {
   });
   it("요약의 차례를 섞어도 볼 수 있는 날짜 범위와 겹친 세션 수가 같다", async () => {
     await session("p", "s1", sampleLines("same"));
-    await session("p", "s2", sampleLines("same"));
+    await session("p", "s2", [...sampleLines("same"), ...sampleLines("continued")]);
     await session("q", "s3", ['{"type":"api-request","timestamp":"2026-10-25T05:00:00Z"}', ...sampleLines("other")]);
     const result = await collectClaude(options());
     const reversed = [...result.summaries].reverse();

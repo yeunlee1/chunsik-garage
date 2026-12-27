@@ -2,16 +2,17 @@
 import type { ObservationReason } from "../../adapters/claude/observation.ts";
 import { compareVersions, parseVersion } from "../../adapters/common/version.ts";
 import type { ToolId } from "../../adapters/types.ts";
-import type { CodexSetupFacts, FileStatus, GeminiSetupFacts, ProjectFact, SetupProblem, SecretFact } from "../../scan/types.ts";
+import type { CodexSetupFacts, FileStatus, GeminiSetupFacts, ProjectFact, SetupProblem, SecretFact, SkillFact } from "../../scan/types.ts";
 import { setupTools, type Evaluation, type EvaluationInput } from "../evaluate.ts";
+import { globalSetsOf } from "../metrics/setup.ts";
 import type { Withheld } from "../scoreboard.ts";
 import type { WebExportState } from "../../collect/web.ts";
 import type { CollectedCodex, CollectedTool } from "./tools.ts";
 
 /** 도구마다 기록의 해석 규약을 확인한 버전의 범위(설계 9.5). 새 버전의 기록을 확인하면 넓힌다. 이 밖의 버전은 읽을 수 있는 필드로 계산하고 알린다(설계 20.1). 웹 채팅의 내보내기 파일에는 버전이 없어 null이다 */
 export const VERIFIED_VERSIONS: Record<ToolId, { from: string; to: string } | null> = {
-  "claude-code": { from: "2.1.220", to: "2.1.322" },
-  codex: { from: "0.140.0", to: "0.169.0" },
+  "claude-code": { from: "2.1.220", to: "2.1.358" },
+  codex: { from: "0.140.0", to: "0.180.0" },
   // 제미나이 CLI는 세션 기록에 버전을 적지 않아 이 범위로 견줄 버전이 없다. 해석 규약은 공개 소스 v0.68.0으로 확인했다(설계 「0.4.0에서 정한 것」)
   gemini: { from: "0.68.0", to: "0.68.0" },
   "web-chatgpt": null,
@@ -22,7 +23,7 @@ export const WEAK_REQUEST_SHARE = 0.1;
 
 /**
  * 있는데 읽지 못한 셋팅이 무엇인지. 이 차례로 싣는다. codex_config와 codex_project_config는 Codex의 사용자 config.toml과 신뢰한 프로젝트의 .codex/config.toml이다.
- * gemini_trusted_folders는 제미나이의 작업 폴더 신뢰 규칙(trustedFolders.json)이다. 제미나이의 사용자·시스템·프로젝트 설정은 user_settings, managed_settings, project_settings로 싣는다
+ * gemini_trusted_folders는 제미나이의 작업 폴더 신뢰 규칙(trustedFolders.json), gemini_mcp_enablement는 명령으로 끈 MCP 서버의 목록(mcp-server-enablement.json)이다. 제미나이의 사용자·시스템·프로젝트 설정은 user_settings, managed_settings, project_settings로 싣는다
  */
 export type UnreadableSetup =
   | "claude_json"
@@ -35,10 +36,12 @@ export type UnreadableSetup =
   | "codex_config"
   | "codex_project_config"
   | "gemini_trusted_folders"
+  | "gemini_mcp_enablement"
   | "skill_dirs"
   | "instructions"
   | "hook_settings"
-  | "skill_files";
+  | "skill_files"
+  | "skill_names";
 /** 켜져 있는 플러그인을 세지 않은 까닭. 이 차례로 싣는다(설계 10 「구성을 모르는 플러그인」, 11.3 E5·E6, 16.2) */
 export type UncountedPlugin = "composition_unknown" | "not_installed" | "skills_unreadable" | "mcp_unreadable" | "hooks_unreadable";
 
@@ -132,6 +135,12 @@ function unscoredProblems(tool: ToolId, problems: readonly SetupProblem[]): Noti
   return unscored.length > 0 ? [{ kind: "setup_problems_unscored", tool, problems: unscored.sort((a, b) => byText(a.path, b.path) || byText(a.kind, b.kind)) }] : [];
 }
 
+/** 읽지 못한 SKILL.md와, 읽었지만 머리말의 이름을 읽지 못한 것. 이름을 모르면 쓴 날(S6)과 안 쓴 것(E5)을 정하지 못한다 */
+const skillFileNotices = (skills: readonly SkillFact[]): [UnreadableSetup, boolean, string[]][] => [
+  ["skill_files", false, skills.filter((skill) => !skill.readable).map((skill) => skill.path)],
+  ["skill_names", false, skills.filter((skill) => skill.readable && skill.nameUnreadable).map((skill) => skill.path)],
+];
+
 /**
  * Codex의 셋팅 쪽 알림. 읽지 못한 사용자 config.toml과 신뢰한 프로젝트의 설정, 스킬 폴더, 지침, SKILL.md, 켜져 있는데 세지 않은 플러그인, 점수에 세지 않는 플러그인 안의 문제다.
  * Codex에는 설치 기록 파일과 플러그인 훅이 없다. 프로젝트의 경로는 입력 묶음의 프로젝트 목록에서 얻는다(설계 「5단계 4부 계획 전 결정」 5번)
@@ -144,7 +153,7 @@ function codexSetupNotices(setup: CodexSetupFacts, projects: readonly ProjectFac
     ["codex_project_config", false, setup.projects.filter((project) => project.trust === "trusted" && unread(project.configStatus)).map((project) => rootOf.get(project.normRoot) ?? project.normRoot)],
     ["skill_dirs", false, setup.unreadableDirs],
     ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
-    ["skill_files", false, setup.skills.filter((skill) => !skill.readable).map((skill) => skill.path)],
+    ...skillFileNotices(setup.skills),
   ];
   for (const [what, whole, targets] of unreadable) {
     if (whole || targets.length > 0) notices.push({ kind: "setup_unreadable", tool: "codex", what, targets: sortedUnique(targets) });
@@ -172,7 +181,8 @@ function geminiSetupNotices(setup: GeminiSetupFacts, projects: readonly ProjectF
     ["managed_settings", false, setup.managedParts.filter((part) => unread(part.status)).map((part) => part.path)],
     ["project_settings", false, setup.projects.filter((project) => project.trusted && unread(project.settingsStatus)).map((project) => rootOf.get(project.normRoot) ?? project.normRoot)],
     ["gemini_trusted_folders", setup.folderTrust && unread(setup.trustedFolders), []],
-    ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
+    ["gemini_mcp_enablement", unread(setup.mcpEnablement), []],
+    ["instructions", false, [...globalSetsOf(setup), ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
   ];
   for (const [what, whole, targets] of unreadable) {
     if (whole || targets.length > 0) notices.push({ kind: "setup_unreadable", tool: "gemini", what, targets: sortedUnique(targets) });
@@ -214,14 +224,13 @@ export function setupNotices(input: EvaluationInput, evaluation: Evaluation, run
       ["skill_dirs", false, setup.unreadableDirs],
       ["instructions", false, [setup.globalInstructions, ...setup.projects.map((project) => project.instructions)].flatMap((set) => [...set.unreadable, ...set.unreadableDirs])],
       ["hook_settings", false, setup.hooks.unreadableSettings],
-      ["skill_files", false, setup.skills.filter((skill) => !skill.readable).map((skill) => skill.path)],
+      ...skillFileNotices(setup.skills),
     ];
     for (const [what, whole, targets] of unreadable) {
       if (whole || targets.length > 0) notices.push({ kind: "setup_unreadable", tool: id, what, targets: sortedUnique(targets) });
     }
 
-    // 켜져 있는 플러그인의 사실에서 고른다. 스캐너의 다른 목록은 쓰임이 달라 범위가 다르다. 스킬 폴더를 읽지 못한 목록에는 꺼진 플러그인도 들고,
-    // 훅을 읽지 못한 목록(S2의 확인 훅을 찾는 곳)에는 사용자 범위로 깔아 사용자 설정이나 관리 정책이 켠 것만 든다
+    // 켜져 있는 플러그인의 사실에서 고른다. 스킬 폴더를 읽지 못한 목록에는 꺼진 플러그인도 든다
     const enabled = setup.plugins.filter((plugin) => plugin.enabled);
     const enabledIds = new Set(enabled.map((plugin) => plugin.id));
     const uncounted: [UncountedPlugin, string[]][] = [

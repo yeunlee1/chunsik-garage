@@ -57,6 +57,61 @@ const REQUIRED_FIELDS = new Map<string, readonly string[]>([
   ["agent", ["prompt"]],
 ]);
 
+/** 성공만 돌려주는 문장이거나 빈 문장이다(앞뒤 공백을 뗀 것) */
+const NO_OP_STATEMENT = /^(?:true|:|(?:cmd(?:\.exe)?\s+\/c\s+)?exit(?:\s+\/b)?(?:\s+0)?)?$/i;
+
+/** 이 셸을 성공으로 끝내는 문장 */
+const EXIT_STATEMENT = /^exit(?:\s+0)?$/i;
+
+/** 낱말 머리의 #부터 줄 끝까지는 주석이다 */
+const COMMENT = /(^|[\s;&|()])#[^\n]*/g;
+
+/** &&, ||, | 뒤의 빈 줄은 문장을 끝내지 않는다. 다음 줄의 문장도 그 기호에 걸린다. |&도 파이프다 */
+const CONTINUED = /(&&|\|)[&\s]+/g;
+
+/** 문장을 가르는 기호. 묶음째 잡아 split이 문장과 기호를 번갈아 내게 한다 */
+const SEPARATOR = /(&&|\|\||[\n;&|()])/;
+
+/** 이 기호부터 보아 &&와 ||로 이은 목록이 &로 끝나는가. 그런 목록은 통째로 따로 돌아 안의 exit가 바깥 셸을 끝내지 않는다 */
+function runsBehind(parts: readonly string[], from: number): boolean {
+  let depth = 0;
+  for (let i = from; i < parts.length; i += 2) {
+    const mark = parts[i]!;
+    if (mark === "(") depth++;
+    else if (mark === ")") depth--;
+    else if (depth === 0 && !["&&", "||", "|"].includes(mark)) return mark === "&";
+  }
+  return false;
+}
+
+/**
+ * 하는 일이 없는 명령이다. 주석을 뺀 모든 문장이 비었거나 성공만 돌려준다. 조건 없이 도는 exit(괄호·파이프·뒤에서 돌리기가 아닌 것)는 그 셸을 끝내므로 뒤의 문장은 보지 않는다.
+ * 그 앞에 다른 문장이 하나라도 있으면 뜻을 추측하거나 실행해 보지 않고 일이 있는 것으로 본다. 따옴표는 풀지 않는다. 따옴표나 역슬래시가 든 문장은 어디에서 끊겨도 다른 문장이다
+ */
+function isNoOpCommand(command: string): boolean {
+  const parts = command.replace(COMMENT, "$1").replace(CONTINUED, "$1").split(SEPARATOR);
+  let depth = 0;
+  for (let i = 0; i < parts.length; i += 2) {
+    const text = parts[i]!.trim();
+    const before = parts[i - 1] ?? "";
+    const after = parts[i + 1] ?? "";
+    if (!NO_OP_STATEMENT.test(text)) return false;
+    // 앞의 문장은 모두 성공이라 && 뒤는 늘 돌고 || 뒤는 돌지 않는다
+    const runsHere = depth === 0 && ![before, after].includes("|") && before !== "||" && !runsBehind(parts, i + 1);
+    if (runsHere && EXIT_STATEMENT.test(text)) return true;
+    if (after === "(") depth++;
+    if (after === ")") depth--;
+  }
+  return true;
+}
+
+/** 실행할 일이 없는 처리기다. 종류마다 꼭 있어야 하는 값이 공백뿐이거나 명령이 하는 일이 없다. 도구가 싣기는 하지만(형식은 맞다) 막거나 하는 일이 없다 */
+function isNoOp(handler: Json): boolean {
+  const required = REQUIRED_FIELDS.get(handler.type as string) ?? [];
+  if (required.some((field) => (handler[field] as string).trim() === "")) return true;
+  return handler.type === "command" && isNoOpCommand(handler.command as string);
+}
+
 /** 처리기로 읽히는가. type이 다섯 종류 가운데 하나이고 그 종류의 필수 값이 모두 빈 글자가 아닌 글자다 */
 export function isHandler(handler: unknown): handler is Json {
   if (!isObject(handler) || typeof handler.type !== "string") return false;
@@ -92,7 +147,7 @@ export function preToolUseGuards(events: unknown, source: HookSource, pluginId: 
     if (!isObject(group) || !Array.isArray(group.hooks)) continue;
     for (const handler of group.hooks) {
       if (!isHandler(handler)) continue;
-      out.push({ source, pluginId, coversShell: coversShell(group.matcher, handler.if), canBlock: handler.async !== true && handler.asyncRewake !== true });
+      out.push({ source, pluginId, coversShell: coversShell(group.matcher, handler.if), canBlock: !isNoOp(handler) && handler.async !== true && handler.asyncRewake !== true });
     }
   }
   return out;
@@ -107,7 +162,7 @@ export function hookCommandStrings(events: unknown): string[] {
     for (const group of groups) {
       if (!isObject(group) || !Array.isArray(group.hooks)) continue;
       // 도구가 실제로 명령을 돌리는 처리기만 본다. 다른 종류에 command 칸만 붙인 것은 돌지 않는다(짝 4차)
-      for (const handler of group.hooks) if (isHandler(handler) && handler.type === "command") out.push(handler.command as string);
+      for (const handler of group.hooks) if (isHandler(handler) && handler.type === "command" && !isNoOp(handler)) out.push(handler.command as string);
     }
   }
   return out;

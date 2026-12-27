@@ -1,12 +1,16 @@
 // 셋팅 스캐너를 임시 홈 폴더로 처음부터 끝까지 시험한다. 설정 층 합치기, 스킬·플러그인·MCP 서버의 켜짐, 훅의 겉모양, 프로젝트와 파일의 읽기 상태, 문제와 그 주인, 그리고 값과 글이 결과에 남지 않는지(설계 10, 11.3, 19.1, 21.1)
 import { mkdir, readFile, realpath, rm } from "node:fs/promises";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { join, relative } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
+import { isOnIn } from "../../src/core/projects.ts";
 import { scanClaudeSetup, type ScanInput } from "../../src/scan/claude.ts";
+import * as fsModule from "../../src/scan/fs.ts";
 import { installKeysOf, mcpInstallKey, skillInstallKey } from "../../src/scan/identity.ts";
+import type { InstructionSet } from "../../src/scan/instructions.ts";
 import type { ClaudeSetupFacts } from "../../src/scan/types.ts";
+import { EVERYWHERE, hookOwner, onlyAt } from "../helpers/facts.ts";
 import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 let root: string;
@@ -224,6 +228,56 @@ describe("scanClaudeSetup", () => {
     expect(find(facts.skills, "ps")).toMatchObject({ scope: "project", projectRoot: normalizePath(join(root, "work", "proj")), enabled: true });
   });
 
+  it("켜져 있어도 사용자 설정에 끄는 값을 적어서는 꺼지는 곳이 없는 스킬과 플러그인을 모은다. 프로젝트 밖에서는 이미 꺼져 있거나, 다른 이름으로 켜 둔 스킬이다", async () => {
+    const proj = join(root, "work", "proj");
+    const own = join(input.homedir, ".claude", "skills");
+    const see = async (user: object, project: object) => {
+      await put(join(input.homedir, ".claude", "settings.json"), json(user));
+      await put(join(proj, ".claude", "settings.json"), json(project));
+      return scanClaudeSetup(input);
+    };
+    // 플러그인: 기본값, 사용자 설정의 값, 프로젝트 설정의 값, 켜져 있는가, 꺼도 꺼지는 곳이 없는가
+    const plugins: [boolean, boolean | null, boolean | null, boolean, boolean][] = [
+      [true, null, null, true, false],
+      [true, null, true, true, false],
+      [true, false, null, false, false],
+      [true, false, true, true, true],
+      [false, null, null, false, false],
+      [false, null, true, true, true],
+      [false, false, true, true, true],
+      [false, true, null, true, false],
+      [false, true, true, true, false],
+      [false, true, false, true, false],
+    ];
+    const layer = (value: boolean | null) => (value === null ? {} : { enabledPlugins: { "tool@skills-dir": value } });
+    for (const [byDefault, user, project, enabled, elsewhere] of plugins) {
+      await put(join(own, "tool", ".claude-plugin", "plugin.json"), json({ name: "tool", defaultEnabled: byDefault }));
+      const scanned = await see(layer(user), layer(project));
+      expect([find(scanned.plugins, "tool").enabled, scanned.onElsewhere.plugins], JSON.stringify([byDefault, user, project])).toEqual([enabled, elsewhere ? ["tool@skills-dir"] : []]);
+    }
+    // 스킬: 머리말의 이름, 사용자 설정, 프로젝트 설정. 같은 층에서는 글자 차례로 뒤인 이름의 값이 이긴다
+    const skills: [string, object, object, boolean, boolean][] = [
+      ["mid", {}, {}, true, false],
+      ["mid", {}, { mid: "on" }, true, false],
+      ["mid", { mid: "off" }, {}, false, false],
+      ["mid", { mid: "off" }, { mid: "on" }, true, true],
+      ["zzz", { zzz: "off" }, { mid: "on" }, true, true],
+      ["zzz", { zzz: "on" }, {}, true, true],
+      ["zzz", { zzz: "name-only" }, {}, true, true],
+      ["zzz", { mid: "on" }, {}, true, false],
+      ["aaa", { aaa: "on" }, {}, true, false],
+    ];
+    for (const [declared, user, project, enabled, elsewhere] of skills) {
+      await put(join(own, "mid", "SKILL.md"), skill(declared));
+      const scanned = await see({ skillOverrides: user }, { skillOverrides: project });
+      expect([find(scanned.skills, "mid").enabled, scanned.onElsewhere.skills], JSON.stringify([declared, user, project])).toEqual([enabled, elsewhere ? ["mid"] : []]);
+    }
+    // 프로젝트에 든 것은 사용자 설정으로 끄는 것이 아니라 넣지 않는다
+    await put(join(proj, ".claude", "skills", "mine", ".claude-plugin", "plugin.json"), json({ name: "mine", defaultEnabled: false }));
+    const scanned = await see({ skillOverrides: { ps: "off" } }, { skillOverrides: { ps: "on" }, enabledPlugins: { "mine@skills-dir": true } });
+    expect([find(scanned.skills, "ps").enabled, find(scanned.plugins, "mine").enabled, scanned.onElsewhere]).toEqual([true, true, { skills: [], plugins: [] }]);
+  });
+
   it("스킬: 훅 명령에 경로가 나오는 스킬과 훅을 가진 플러그인의 스킬은 훅이 내용을 넣어 주는 스킬이다", () => {
     expect(find(facts.skills, "hooked").hookProvided).toBe(true);
     expect(find(facts.skills, "pa:s1")).toMatchObject({ scope: "plugin", pluginId: "pa@m", enabled: true, hookProvided: true, recordNames: ["pa:s1"], usageLastUsedMs: 1_760_000_500_000 });
@@ -295,7 +349,7 @@ describe("scanClaudeSetup", () => {
     await put(join(input.homedir, ".claude", "CLAUDE.md"), `${"Keep the tests green before you say the work is done.\n".repeat(5)}@~/.agents/common.md\n`);
     await put(join(input.homedir, ".agents", "common.md"), "Shared working rules for every project.\n");
     const scanned = await scanClaudeSetup({ ...input, env: { CLAUDE_CONFIG_DIR: config } });
-    expect(scanned.globalInstructions.files.map((f) => f.path)).toEqual([join(input.homedir, ".agents", "common.md"), join(input.homedir, ".claude", "CLAUDE.md"), join(config, "CLAUDE.md")]);
+    expect(scanned.globalInstructions.files.map((f) => f.path)).toEqual([join(config, "CLAUDE.md"), join(input.homedir, ".claude", "CLAUDE.md"), join(input.homedir, ".agents", "common.md")]);
     expect(scanned.globalInstructions.bytes).toBeGreaterThanOrEqual(200);
   });
 
@@ -394,6 +448,158 @@ describe("scanClaudeSetup", () => {
     expect(find(facts.mcpServers, "ctx").enabled).toBe(true);
   });
 
+  it("서버와 스킬마다 켜진 곳을 낸다. 프로젝트 밖에서 켜져 있는지와, 그와 다른 프로젝트다(짝 12차)", async () => {
+    const [proj, other] = [join(root, "work", "proj"), join(root, "work", "other")];
+    const here = normalizePath(proj);
+    await put(join(other, ".git", "HEAD"), "ref: refs/heads/main\n");
+    const scan = async (user: object, project: object) => {
+      await put(join(input.homedir, ".claude", "settings.json"), json(user));
+      await put(join(proj, ".claude", "settings.json"), json(project));
+      const scanned = await scanClaudeSetup({ ...input, cwds: [proj, other] });
+      return Object.fromEntries([...scanned.mcpServers, ...scanned.skills].map((fact) => [fact.name, fact.enabledPlaces]));
+    };
+    const [everywhere, nowhere, onlyHere, butHere] = [{ outside: true, except: [] }, { outside: false, except: [] }, { outside: false, except: [here] }, { outside: true, except: [here] }];
+    // ctx는 .claude.json이 그 프로젝트에서만 껐다
+    expect(await scan({ enabledPlugins: { "pa@m": true }, skillOverrides: { "old-skill": "off" } }, {})).toMatchObject({
+      ctx: butHere,
+      blocked: everywhere,
+      loc: onlyHere,
+      pj: onlyHere,
+      unapproved: nowhere,
+      db: everywhere,
+      "claude.ai Gmail": everywhere,
+      "active-skill": everywhere,
+      "old-skill": nowhere,
+      ps: onlyHere,
+      "pa:s1": everywhere,
+    });
+    // 프로젝트 설정이 플러그인과 스킬과 서버를 끄거나 켠다
+    const off = { enabledPlugins: { "pa@m": false }, skillOverrides: { "active-skill": "off", "old-skill": "on", ps: "off" }, deniedMcpServers: [{ serverName: "blocked" }] };
+    expect(await scan({ enabledPlugins: { "pa@m": true }, skillOverrides: { "old-skill": "off" } }, off)).toMatchObject({ blocked: butHere, db: butHere, "pa:s1": butHere, "active-skill": butHere, "old-skill": onlyHere, ps: nowhere });
+    expect(await scan({ enabledPlugins: { "pa@m": false } }, { enabledPlugins: { "pa@m": true } })).toMatchObject({ db: onlyHere, "pa:s1": onlyHere });
+    // 플러그인은 켜 두고 그 서버만 막은 프로젝트
+    expect(await scan({ enabledPlugins: { "pa@m": true } }, { deniedMcpServers: [{ serverName: "plugin:pa:db" }] })).toMatchObject({ db: butHere, "pa:s1": everywhere });
+    // 권한 규칙이 도구를 모두 막은 곳은 그 서버를 쓸 수 있는 곳이 아니다. 도구 하나만 막은 곳은 그대로다
+    const plugins = { enabledPlugins: { "pa@m": true } };
+    const denying = (...deny: string[]) => ({ ...plugins, permissions: { deny } });
+    expect(await scan(denying("mcp__blocked", "mcp__plugin_pa_db__*", "mcp__pj__read", "mcp__claude_ai_Gmail"), {})).toMatchObject({ blocked: nowhere, db: nowhere, ctx: butHere, loc: onlyHere, pj: onlyHere, "claude.ai Gmail": nowhere, "pa:s1": everywhere });
+    expect(await scan(plugins, denying("mcp__blocked", "mcp__plugin_pa_db", "mcp__loc"))).toMatchObject({ blocked: butHere, db: butHere, loc: nowhere, pj: onlyHere });
+    expect(await scan(denying("mcp__*"), {})).toMatchObject({ ctx: nowhere, blocked: nowhere, loc: nowhere, pj: nowhere, db: nowhere, "active-skill": everywhere });
+  });
+
+  it("권한 규칙은 도구만 막고 연결은 그대로라, 도구가 모두 막힌 서버도 켜진 서버다(E6·S5·정비가 본다)", async () => {
+    const enabled = async (user: object) => {
+      await put(join(input.homedir, ".claude", "settings.json"), json({ enabledPlugins: { "pa@m": true }, ...user }));
+      return Object.fromEntries((await scanClaudeSetup(input)).mcpServers.map((server) => [server.name, server.enabled]));
+    };
+    const open = await enabled({});
+    expect(open).toMatchObject({ ctx: true, blocked: true, loc: true, pj: true, unapproved: false, db: true, "claude.ai Gmail": true });
+    expect(await enabled({ permissions: { deny: ["mcp__*"] } })).toEqual(open);
+    expect(await enabled({ deniedMcpServers: ["ctx", "blocked", "loc", "pj", "plugin:pa:db", "claude.ai Gmail"].map((serverName) => ({ serverName })) })).toMatchObject({ ctx: false, blocked: false, loc: false, pj: false, db: false, "claude.ai Gmail": false });
+  });
+
+  it("권한 규칙이 도구를 막아 쓸 수 있는 곳과 연결하는 곳이 다른 서버만 연결하는 곳을 따로 적는다(S5가 본다, 짝 17차)", async () => {
+    const here = normalizePath(join(root, "work", "proj"));
+    const connects = async (user: object, project: object) => {
+      await put(join(input.homedir, ".claude", "settings.json"), json({ enabledPlugins: { "pa@m": true }, ...user }));
+      await put(join(root, "work", "proj", ".claude", "settings.json"), json(project));
+      return Object.fromEntries((await scanClaudeSetup(input)).mcpServers.flatMap(({ name, connectPlaces }) => (connectPlaces === undefined ? [] : [[name, connectPlaces]])));
+    };
+    const deny = (...rules: string[]) => ({ permissions: { deny: rules } });
+    expect(await connects({}, {})).toEqual({});
+    // blocked는 관리 정책이 막아 연결도 하지 않는다. ctx는 .claude.json이 이 프로젝트에서만 껐다
+    expect(await connects({ ...deny("mcp__ctx", "mcp__loc", "mcp__pj__read"), deniedMcpServers: [{ serverName: "blocked" }] }, {})).toEqual({ ctx: { outside: true, except: [here] }, loc: onlyAt(here) });
+    expect(await connects({}, deny("mcp__plugin_pa_db", "mcp__claude_ai_Gmail"))).toEqual({ db: EVERYWHERE, "claude.ai Gmail": EVERYWHERE });
+  });
+
+  it("claude.ai 연결도 /mcp에서 한 프로젝트만 끌 수 있고, disableClaudeAiConnectors가 참인 층이 하나라도 있으면 거기서는 모두 꺼진다(짝 17차)", async () => {
+    const proj = join(root, "work", "proj");
+    const gmail = async (settings: { user?: object; project?: object; managed?: object }, projectEntry: object = {}) => {
+      await put(join(input.homedir, ".claude", "settings.json"), json(settings.user ?? {}));
+      await put(join(proj, ".claude", "settings.json"), json(settings.project ?? {}));
+      await put(join(root, "managed", "managed-settings.json"), json(settings.managed ?? {}));
+      await put(join(input.homedir, ".claude.json"), json({ claudeAiMcpEverConnected: ["claude.ai Gmail"], projects: { [proj.replace(/\\/g, "/")]: projectEntry } }));
+      const { enabled, enabledPlaces, managedFixed } = find((await scanClaudeSetup(input)).mcpServers, "claude.ai Gmail");
+      return { enabled, enabledPlaces, managedFixed };
+    };
+    const off = { disableClaudeAiConnectors: true };
+    const butHere = { outside: true, except: [normalizePath(proj)] };
+    const nowhere = { outside: false, except: [] };
+    expect(await gmail({})).toEqual({ enabled: true, enabledPlaces: EVERYWHERE, managedFixed: false });
+    expect(await gmail({}, { disabledMcpServers: ["claude.ai Gmail"] })).toEqual({ enabled: true, enabledPlaces: butHere, managedFixed: false });
+    expect(await gmail({ project: off })).toEqual({ enabled: true, enabledPlaces: butHere, managedFixed: false });
+    // 뒤 층의 거짓이 앞 층의 참을 되돌리지 못한다
+    expect(await gmail({ user: off, project: { disableClaudeAiConnectors: false } })).toEqual({ enabled: false, enabledPlaces: nowhere, managedFixed: false });
+    expect(await gmail({ managed: off })).toEqual({ enabled: false, enabledPlaces: nowhere, managedFixed: true });
+  });
+
+  describe("설정이 서버를 가리키는 법(짝 17차)", () => {
+    const [everywhere, nowhere] = [{ outside: true, except: [] }, { outside: false, except: [] }];
+    /** 사용자 범위의 서버를 servers로 바꾸고 설정을 둔 뒤 훑어, 서버마다 켜짐과 쓸 수 있는 곳을 낸다 */
+    const scanWith = async (settings: { user?: object; project?: object; managed?: object }, servers: Record<string, object> = {}, projectEntry: object = {}) => {
+      const [home, proj] = [input.homedir, join(root, "work", "proj")];
+      await put(join(home, ".claude", "settings.json"), json({ enabledPlugins: { "pa@m": true, "guide@m": true }, ...settings.user }));
+      await put(join(proj, ".claude", "settings.json"), json(settings.project ?? {}));
+      await put(join(root, "managed", "managed-settings.json"), json(settings.managed ?? {}));
+      await put(join(home, ".claude.json"), json({ mcpServers: servers, projects: { [proj.replace(/\\/g, "/")]: { mcpServers: { loc: { command: "loc" } }, enabledMcpjsonServers: ["pj"], ...projectEntry } } }));
+      const scanned = await scanClaudeSetup(input);
+      return Object.fromEntries(scanned.mcpServers.map(({ name, enabled, enabledPlaces, recordNames, managedFixed }) => [name, { enabled, enabledPlaces, recordNames, managedFixed }]));
+    };
+    const named = (...names: string[]) => names.map((serverName) => ({ serverName }));
+
+    it("막는 목록과 프로젝트에서 끈 목록은 붙인 이름 그대로만 듣는다. 도구 이름에 적히는 꼴은 호출 기록을 찾는 데만 쓴다", async () => {
+      const servers = { "my.server": { command: "a" }, docs_: { command: "b" } };
+      const on = { enabled: true, enabledPlaces: everywhere };
+      const open = await scanWith({ user: { deniedMcpServers: named("my_server", "docs") } }, servers, { disabledMcpServers: ["my_server", "docs"] });
+      expect(open).toMatchObject({ "my.server": { ...on, recordNames: ["my.server", "my_server"] }, docs_: { ...on, recordNames: ["docs", "docs_"] } });
+      const off = { enabled: false, enabledPlaces: nowhere };
+      expect(await scanWith({ user: { deniedMcpServers: named("my.server", "docs_") } }, servers)).toMatchObject({ "my.server": off, docs_: off });
+      expect(await scanWith({ managed: { deniedMcpServers: named("my_server") } }, servers)).toMatchObject({ "my.server": { ...on, managedFixed: false } });
+      expect(await scanWith({}, servers, { disabledMcpServers: ["my.server"] })).toMatchObject({ "my.server": { enabled: true, enabledPlaces: { outside: true, except: [normalizePath(join(root, "work", "proj"))] } }, docs_: on });
+    });
+
+    it("마켓 항목의 이름과 매니페스트의 이름이 다른 플러그인의 서버는 매니페스트의 이름으로만 막힌다. 지난 기록은 두 이름으로 찾는다", async () => {
+      const claude = join(input.homedir, ".claude");
+      const guide = join(claude, "plugins", "cache", "m", "guide", "1.0.0");
+      await put(join(guide, ".claude-plugin", "plugin.json"), json({ name: "actual" }));
+      await put(join(guide, ".mcp.json"), json({ mcpServers: { docs: { command: "docs" } } }));
+      await put(join(claude, "plugins", "installed_plugins.json"), json({ version: 2, plugins: { "guide@m": [{ scope: "user", installPath: guide, version: "1.0.0" }] } }));
+      await put(join(root, "market-m", ".claude-plugin", "marketplace.json"), json({ name: "m", plugins: [{ name: "guide", source: "./guide" }] }));
+      const docs = async (user: object) => (await scanWith({ user })).docs!;
+      const on = { enabled: true, enabledPlaces: everywhere, recordNames: ["plugin:actual:docs", "plugin:guide:docs", "plugin_actual_docs", "plugin_guide_docs"] };
+      expect(await docs({})).toMatchObject(on);
+      for (const deny of ["mcp__plugin_guide_docs__*", "mcp__plugin_guide_docs"]) expect(await docs({ permissions: { deny: [deny] } })).toMatchObject(on);
+      expect(await docs({ deniedMcpServers: named("plugin:guide:docs") })).toMatchObject(on);
+      for (const deny of ["mcp__plugin_actual_docs__*", "mcp__plugin_actual_docs"]) expect(await docs({ permissions: { deny: [deny] } })).toMatchObject({ enabled: true, enabledPlaces: nowhere });
+      expect(await docs({ deniedMcpServers: named("plugin:actual:docs") })).toMatchObject({ enabled: false, enabledPlaces: nowhere });
+    });
+
+    it("허용 목록은 층마다의 항목을 합쳐 듣고, 관리 정책이 자기 것만 쓰게 하면 그것만 듣는다", async () => {
+      const servers = { docs: { command: "docs" }, api: { type: "http", url: "https://api.example.com/mcp" } };
+      const enabled = async (settings: Parameters<typeof scanWith>[0]) => Object.entries(await scanWith(settings, servers)).filter(([, server]) => server.enabled).map(([name]) => name).sort();
+      expect(await enabled({ user: { allowedMcpServers: named("docs") }, project: { allowedMcpServers: named("loc") } })).toEqual(["docs", "loc"]);
+      expect(await enabled({ user: { allowedMcpServers: named("docs") }, managed: { allowedMcpServers: named("api") } })).toEqual(["api", "docs"]);
+      expect(await enabled({ user: { allowedMcpServers: named("docs") }, managed: { allowedMcpServers: named("api"), allowManagedMcpServersOnly: true } })).toEqual(["api"]);
+      // 그 종류의 항목이 있으면 이름만으로는 허용되지 않는다
+      expect(await enabled({ user: { allowedMcpServers: [...named("docs", "api"), { serverCommand: ["other"] }] } })).toEqual(["api"]);
+      expect(await enabled({ user: { allowedMcpServers: [...named("docs", "api"), { serverUrl: "https://other.example.com/*" }] } })).toEqual(["docs"]);
+    });
+
+    it("막는 주소는 호스트의 대소문자와 기본 포트와 생략한 경로를 도구처럼 견준다", async () => {
+      const servers = { api: { type: "http", url: "https://docs.example.com/mcp" } };
+      const enabled = async (serverUrl: string) => (await scanWith({ user: { deniedMcpServers: [{ serverUrl }] } }, servers)).api!.enabled;
+      for (const url of ["https://docs.example.com", "https://docs.example.com:443/*", "https://DOCS.example.com/*", "https://docs.example.com/*"]) expect([url, await enabled(url)]).toEqual([url, false]);
+      for (const url of ["https://docs.example.com/MCP", "https://docs.example.com:8443/*"]) expect([url, await enabled(url)]).toEqual([url, true]);
+    });
+
+    it("주소가 빈 원격 서버는 도구가 잇지 않아 어디서도 켜져 있지 않다. 플러그인이 자리만 둔 서버도 같다", async () => {
+      await put(join(input.homedir, ".claude", "plugins", "cache", "m", "pa", "1.0.0", ".mcp.json"), json({ mcpServers: { db: { type: "http", url: "" }, live: { type: "http", url: "https://live.example/mcp" } } }));
+      const scanned = await scanWith({}, { soon: { type: "http", url: "" }, untyped: { url: "https://a.example/mcp" }, api: { type: "sse", url: "https://a.example/sse" } });
+      const off = { enabled: false, enabledPlaces: nowhere };
+      expect(scanned).toMatchObject({ soon: off, untyped: off, db: off, live: { enabled: true, enabledPlaces: everywhere }, api: { enabled: true, enabledPlaces: everywhere } });
+    });
+  });
+
   it("플러그인: 켜짐, 관리 정책이 강제로 켬, 구성 요소, 사용 집계", () => {
     expect(find(facts.plugins, "pa")).toMatchObject({ id: "pa@m", entryName: "pa", scopes: ["user"], marketplaceEntry: "ok", enabled: true, compositionKnown: true, managedForced: false, hasHooks: true, components: ["hooks", "mcpServers", "skills"], dependencies: ["helper"], skills: ["pa:s1"], usageLastUsedMs: 1_760_000_600_000 });
     expect(find(facts.plugins, "forced")).toMatchObject({ enabled: true, managedForced: true, managedFixed: true });
@@ -441,25 +647,66 @@ describe("scanClaudeSetup", () => {
 
   it("훅 명령의 지문과 그 명령을 둔 곳(설정, 관리 정책, 플러그인)을 모은다. 명령의 글은 싣지 않는다(규칙 2.0.0)", () => {
     const claude = join(input.homedir, ".claude");
-    const fp = (command: string) => hookFingerprint(command)!;
     const expected = [
-      { fingerprint: fp("node C:/secret/guard-secret.mjs"), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] },
-      { fingerprint: fp(`node ${join(claude, "skills", "hooked", "inject.mjs")}`), inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] },
-      { fingerprint: fp("echo hi"), inUserSettings: false, projectRoots: [], inManaged: false, plugins: ["pa@m"], projectPlugins: [], pluginOffRoots: [] },
+      hookOwner("node C:/secret/guard-secret.mjs", { settings: EVERYWHERE }),
+      hookOwner(`node ${join(claude, "skills", "hooked", "inject.mjs")}`, { settings: EVERYWHERE }),
+      hookOwner("echo hi", { plugins: [{ id: "pa@m", places: EVERYWHERE }] }),
       // 관리 정책이 강제로 켠 플러그인의 명령은 관리 쪽이다(짝 4차)
-      { fingerprint: fp("check.sh"), inUserSettings: false, projectRoots: [], inManaged: true, plugins: [], projectPlugins: [], pluginOffRoots: [] },
+      hookOwner("check.sh", { inManaged: true }),
     ].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
     expect(facts.hooks.commandOwners).toEqual(expected);
   });
-  it("프로젝트·로컬 설정의 훅 명령은 그 프로젝트의 뿌리를 주인 자리로 적는다. 사용자 설정에도 있으면 둘 다 적는다(짝 5차)", async () => {
+  it("프로젝트·로컬 설정의 훅 명령은 그 프로젝트에서만 도는 것으로 적는다. 사용자 설정에도 있으면 어디서나 도는 것이다(짝 5차)", async () => {
     const proj = join(root, "work", "proj");
     await put(join(proj, ".claude", "settings.json"), json({ hooks: { PostToolUse: [{ hooks: [{ type: "command", command: "lint-here" }] }] } }));
     await put(join(proj, ".claude", "settings.local.json"), json({ hooks: { Stop: [{ hooks: [{ type: "command", command: "node C:/secret/guard-secret.mjs" }] }] } }));
     const scanned = await scanClaudeSetup(input);
     const root0 = scanned.projects.find((project) => project.root === proj)!.normRoot;
     const owner = (command: string) => scanned.hooks.commandOwners.find((item) => item.fingerprint === hookFingerprint(command));
-    expect(owner("lint-here")).toMatchObject({ inUserSettings: false, projectRoots: [root0] });
-    expect(owner("node C:/secret/guard-secret.mjs")).toMatchObject({ inUserSettings: true, projectRoots: [root0] });
+    expect(owner("lint-here")).toEqual(hookOwner("lint-here", { settings: onlyAt(root0) }));
+    expect(owner("node C:/secret/guard-secret.mjs")).toEqual(hookOwner("node C:/secret/guard-secret.mjs", { settings: EVERYWHERE }));
+  });
+  it("훅을 한꺼번에 끈 곳은 훅이 도는 곳이 아니다. 뒤 층의 거짓이 앞 층의 참을 덮고, 관리 정책의 훅은 관리 정책만 끈다(짝 13차)", async () => {
+    const proj = join(root, "work", "proj");
+    const here = normalizePath(proj);
+    const user = JSON.parse(await readFile(join(input.homedir, ".claude", "settings.json"), "utf8")) as object;
+    const owners = async (off: { user?: unknown; project?: unknown; local?: unknown }, managed: object = {}) => {
+      const layer = (value: unknown): object => (value === undefined ? {} : { disableAllHooks: value });
+      await put(join(input.homedir, ".claude", "settings.json"), json({ ...user, ...layer(off.user) }));
+      await put(join(proj, ".claude", "settings.json"), json({ hooks: { Stop: [{ hooks: [{ type: "command", command: "lint-here" }] }] }, ...layer(off.project) }));
+      await put(join(proj, ".claude", "settings.local.json"), json(layer(off.local)));
+      await put(join(root, "managed", "managed-settings.json"), json({ enabledPlugins: { "forced@m": true }, ...managed }));
+      const { commandOwners, userDisableAll } = (await scanClaudeSetup(input)).hooks;
+      const places = (command: string) => { const owner = commandOwners.find((item) => item.fingerprint === hookFingerprint(command)); return owner === undefined ? null : (owner.plugins[0]?.places ?? owner.settings); };
+      expect(commandOwners.find((item) => item.fingerprint === hookFingerprint("check.sh"))).toEqual(hookOwner("check.sh", { inManaged: true }));
+      return [places("node C:/secret/guard-secret.mjs"), places("echo hi"), places("lint-here"), userDisableAll];
+    };
+    const [here1, butHere] = [onlyAt(here), { outside: true, except: [here] }];
+    expect(await owners({})).toEqual([EVERYWHERE, EVERYWHERE, here1, false]);
+    expect(await owners({ user: true })).toEqual([null, null, null, true]);
+    expect(await owners({ user: true, project: false })).toEqual([here1, here1, here1, true]);
+    expect(await owners({ user: true, project: false, local: true })).toEqual([null, null, null, true]);
+    expect(await owners({ project: true })).toEqual([butHere, butHere, null, false]);
+    expect(await owners({ project: true, local: false })).toEqual([EVERYWHERE, EVERYWHERE, here1, false]);
+    // 참거짓이 아닌 값은 정하지 않은 것이다
+    expect(await owners({ user: true, project: "false" })).toEqual([null, null, null, true]);
+    // 관리 정책의 값이 가장 앞선다. 거짓으로 정하면 사용자 설정의 참은 듣지 않는다(S2도 같다)
+    expect(await owners({ project: false }, { disableAllHooks: true })).toEqual([null, null, null, false]);
+    expect(await owners({ user: true }, { disableAllHooks: false })).toEqual([EVERYWHERE, EVERYWHERE, here1, false]);
+    expect(await owners({}, { allowManagedHooksOnly: true })).toEqual([null, null, null, false]);
+  });
+  it("프로젝트·로컬 설정의 훅 뼈대가 맞지 않으면 훅을 읽지 못한 설정 파일로 낸다(13차)", async () => {
+    const [file, local] = ["settings.json", "settings.local.json"].map((name) => join(root, "work", "proj", ".claude", name)) as [string, string];
+    const good = { hooks: { Stop: [{ hooks: [{ type: "command", command: "lint-here" }] }] } };
+    const unread = async (project: object, mine: object) => {
+      await put(file, json(project));
+      await put(local, json(mine));
+      return (await scanClaudeSetup(input)).hooks.unreadableSettings;
+    };
+    expect(await unread(good, {})).toEqual([]);
+    expect(await unread({ hooks: { Stop: [{ hooks: [{ type: "command" }] }] } }, good)).toEqual([file]);
+    expect(await unread(good, { hooks: "x" })).toEqual([local]);
+    expect(await unread({ hooks: [] }, { hooks: { Stop: {} } })).toEqual([file, local]);
   });
   it("결과에는 설정의 값, 훅 명령, 권한 규칙, 지침과 스킬의 글, 메일이 남지 않는다", () => {
     const text = JSON.stringify(facts);
@@ -488,6 +735,113 @@ describe("scanClaudeSetup", () => {
     const overridden = await scanClaudeSetup(input);
     expect(facts.settings.defaultMode).toEqual({ user: "bypass", managed: null });
     expect(overridden.settings.defaultMode).toEqual({ user: "bypass", managed: "other" });
+  });
+
+  it("권한 우회를 못 쓰게 막은 것은 사용자 설정과 관리 정책의 것을 낸다. 프로젝트의 설정은 거기서만 막는다(짝 18차)", async () => {
+    const files = { user: join(input.homedir, ".claude", "settings.json"), managed: join(root, "managed", "managed-settings.json"), project: join(root, "work", "proj", ".claude", "settings.json") };
+    const off = json({ permissions: { disableBypassPermissionsMode: "disable" } });
+    const seen: Record<string, boolean> = {};
+    for (const [layer, path] of [["none", null], ...Object.entries(files)] as const) {
+      for (const file of Object.values(files)) await put(file, file === path ? off : "{}");
+      seen[layer] = (await scanClaudeSetup(input)).settings.bypassDisabled;
+    }
+    expect(seen).toEqual({ none: false, user: true, managed: true, project: false });
+  });
+
+  it("글이 없는 설정 파일과 .mcp.json은 도구처럼 빈 설정으로 읽어 고칠 문제로 세지 않는다. 깨진 파일은 그대로 문제다", async () => {
+    const proj = join(root, "work", "proj");
+    const files = [join(proj, ".claude", "settings.json"), join(proj, ".claude", "settings.local.json"), join(proj, ".mcp.json"), join(input.homedir, ".claude", "settings.json")];
+    const seen = async (text: string) => {
+      for (const file of files) await put(file, text);
+      const scanned = await scanClaudeSetup(input);
+      const { settingsStatus, localSettingsStatus, mcpJsonStatus } = scanned.projects.find((item) => item.root === proj)!;
+      const broken = scanned.problems.filter((problem) => problem.kind === "unparsable" && files.includes(problem.path)).length;
+      return [settingsStatus, localSettingsStatus, mcpJsonStatus, scanned.settings.user, broken];
+    };
+    expect(await seen("")).toEqual(["ok", "ok", "ok", "ok", 0]);
+    expect(await seen(" \n")).toEqual(["ok", "ok", "ok", "ok", 0]);
+    expect(await seen("{")).toEqual(["unparsable", "unparsable", "unparsable", "unparsable", 4]);
+  });
+  describe("설정이 뺀 지침(claudeMdExcludes, 짝 17차)", () => {
+    const layers = () => {
+      const proj = join(root, "work", "proj");
+      return { user: join(input.homedir, ".claude", "settings.json"), project: join(proj, ".claude", "settings.json"), local: join(proj, ".claude", "settings.local.json"), managed: join(root, "managed", "managed-settings.json") };
+    };
+    type Layer = keyof ReturnType<typeof layers>;
+    const BROKEN = Symbol("풀리지 않는 설정");
+    /** 층마다 무늬를 두고(locked인 층은 열지 못하게 하고) 훑어, 프로젝트 밖과 proj에서 실리는 전역 지침, proj의 지침을 낸다 */
+    const scanWith = async (excludes: Partial<Record<Layer, unknown>>, locked: Layer[] = []) => {
+      for (const [layer, path] of Object.entries(layers()) as [Layer, string][]) {
+        await rm(path, { recursive: true, force: true });
+        await (locked.includes(layer) ? mkdir(path, { recursive: true }) : put(path, excludes[layer] === BROKEN ? "{" : json({ claudeMdExcludes: excludes[layer] ?? [] })));
+      }
+      const scanned = await scanClaudeSetup(input);
+      const project = scanned.projects.find((item) => item.root === join(root, "work", "proj"))!;
+      const shown = (set: InstructionSet | null) => (set === null ? null : [set.loading, ...set.files.map((file) => relative(root, file.path).replace(/\\/g, "/"))]);
+      return [scanned.globalInstructions, project.globalInstructions, project.instructions].map(shown);
+    };
+    const [main, rule, own, agents] = ["home/.claude/CLAUDE.md", "home/.claude/rules/style.md", "work/proj/CLAUDE.md", "work/proj/AGENTS.md"];
+    beforeEach(async () => put(join(root, "work", "proj", "AGENTS.md"), "어느 도구나 읽는 이 저장소의 규칙이다.\n"));
+
+    it("네 층의 무늬를 합쳐 지침을 뺀다. 프로젝트의 설정이 전역 지침까지 빼면 그 프로젝트에서만 실리지 않는다", async () => {
+      expect(await scanWith({})).toEqual([["known", main, rule], null, ["known", own]]);
+      expect(await scanWith({ user: ["**/proj/CLAUDE.md"] })).toEqual([["known", main, rule], null, ["known", agents]]);
+      expect(await scanWith({ managed: ["**/proj/*.md"] })).toEqual([["known", main, rule], null, ["known"]]);
+      expect(await scanWith({ user: ["**/rules/**"], local: ["**/.claude/CLAUDE.md"] })).toEqual([["known", main], ["known"], ["known", own]]);
+      expect(await scanWith({ project: ["**/CLAUDE.md"], local: ["**/none.md"] })).toEqual([["known", main, rule], ["known", rule], ["known", agents]]);
+      expect(await scanWith({ local: ["**/proj/CLAUDE.md"] })).toEqual([["known", main, rule], null, ["known", agents]]);
+      // 틀린 값이 든 설정은 도구도 듣지 않는다
+      expect(await scanWith({ user: "**/CLAUDE.md", local: ["**/CLAUDE.md", 1] })).toEqual([["known", main, rule], null, ["known", own]]);
+      expect(await scanWith({ user: BROKEN, project: BROKEN, local: BROKEN })).toEqual([["known", main, rule], null, ["known", own]]);
+    });
+
+    it("설정을 열지 못하면 무엇을 뺐는지 몰라, 내용이 있는 지침이 실리는지 모른다. 없는 지침은 없는 것이 확실하다", async () => {
+      expect(await scanWith({}, ["user"])).toEqual([["unknown", main, rule], null, ["unknown", own]]);
+      for (const locked of ["project", "local"] as const) expect(await scanWith({}, [locked])).toEqual([["known", main, rule], ["some"], ["unknown", own]]);
+      // 열어 본 층이 이미 다 뺐으면 확실하다
+      expect(await scanWith({ project: ["**/*.md"] }, ["local"])).toEqual([["known", main, rule], ["known"], ["known"]]);
+      expect(await scanWith({ local: ["**/CLAUDE.md"] }, ["user"])).toEqual([["unknown", main, rule], ["unknown", rule], ["unknown", agents]]);
+      // 관리 정책을 열지 못하거나 풀지 못하면 도구가 시작하지 않는다. 지난 기록은 그것이 온전할 때의 것이라 무엇을 뺐는지 모른다. 권한이 없을 때만 도구가 그것 없이 돈다(공식 문서 managed-settings)
+      expect(await scanWith({}, ["managed"])).toEqual([["unknown", main, rule], null, ["unknown", own]]);
+      expect(await scanWith({ managed: BROKEN })).toEqual([["unknown", main, rule], null, ["unknown", own]]);
+      const dropIn = join(root, "managed", "managed-settings.d", "10-guide.json");
+      await put(dropIn, "{");
+      expect(await scanWith({})).toEqual([["unknown", main, rule], null, ["unknown", own]]);
+      await rm(dropIn);
+      const original = fsModule.readJson;
+      vi.spyOn(fsModule, "readJson").mockImplementation(async (path) => (path === layers().managed ? { status: "unreadable", denied: true } : original(path)));
+      expect(await scanWith({ managed: ["**/CLAUDE.md"] })).toEqual([["known", main, rule], null, ["known", own]]);
+      vi.restoreAllMocks();
+      for (const path of [main, rule, own, agents]) await rm(join(root, path!));
+      expect(await scanWith({}, ["user", "local"])).toEqual([["known"], null, ["known"]]);
+    });
+  });
+
+  it("프로젝트 밖을 가리키는 가져오기는 그 프로젝트에서 승인했을 때만 싣는다. 승인을 적는 파일(.claude.json)을 읽지 못하면 더 실렸는지 모른다(짝 18차)", async () => {
+    const [proj, file] = [join(root, "work", "proj"), join(input.homedir, ".claude.json")];
+    const key = proj.replace(/\\/g, "/");
+    await put(join(root, "shared", "team.md"), "팀이 함께 쓰는 규칙이다.\n");
+    await put(join(proj, "CLAUDE.md"), "프로젝트의 규칙이다.\n@../../shared/team.md\n");
+    const seen = async () => {
+      const set = (await scanClaudeSetup(input)).projects.find((item) => item.root === proj)!.instructions;
+      return [set.loading, ...set.files.map((one) => relative(root, one.path).replace(/\\/g, "/"))];
+    };
+    const [own, shared] = ["work/proj/CLAUDE.md", "shared/team.md"];
+    const approve = (...values: unknown[]) => put(file, json({ projects: Object.fromEntries(values.map((value, index) => [`${key}${"/.".repeat(index)}`, { hasClaudeMdExternalIncludesApproved: value }])) }));
+    await rm(file);
+    expect(await seen()).toEqual(["known", own]);
+    for (const [values, approved] of [[[], false], [[false], false], [["true"], false], [[true], true], [[false, true], true]] as const) {
+      await approve(...values);
+      expect([values, await seen()]).toEqual([values, approved ? ["known", own, shared] : ["known", own]]);
+    }
+    await put(file, "{");
+    expect(await seen()).toEqual(["more", own]);
+    await rm(file);
+    await mkdir(file);
+    expect(await seen()).toEqual(["more", own]);
+    // 밖을 가리키는 것이 없으면 승인을 몰라도 확실하다
+    await put(join(proj, "CLAUDE.md"), "프로젝트의 규칙이다.\n");
+    expect(await seen()).toEqual(["known", own]);
   });
 
   it("프로젝트 설정·로컬 설정·.mcp.json을 읽지 못하면 그 상태를 적는다. 깨진 것으로 세지 않는다", async () => {
@@ -573,15 +927,15 @@ describe("scanClaudeSetup의 플러그인", () => {
     await put(join(proj, ".claude", "settings.json"), json({ enabledPlugins: { "lint@demo": true } }));
     const scanned = await scanClaudeSetup(input);
     const projRoot = scanned.projects.find((project) => project.root === proj)!.normRoot;
-    expect(scanned.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toMatchObject({ plugins: [], projectPlugins: [{ id: "lint@demo", roots: [projRoot] }] });
+    expect(scanned.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toEqual(hookOwner("lint-project-only", { plugins: [{ id: "lint@demo", places: onlyAt(projRoot) }] }));
     // 사용자 설정에서 켜면 어디서든 그 플러그인의 것이다
     await setEnabled("lint@demo", true);
     const everywhere = await scanClaudeSetup(input);
-    expect(everywhere.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toMatchObject({ plugins: ["lint@demo"], projectPlugins: [], pluginOffRoots: [] });
+    expect(everywhere.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toEqual(hookOwner("lint-project-only", { plugins: [{ id: "lint@demo", places: EVERYWHERE }] }));
     // 사용자 설정에서 켜고 프로젝트 설정에서 끄면 그 프로젝트는 끈 자리로 적는다(짝 7차)
     await put(join(proj, ".claude", "settings.json"), json({ enabledPlugins: { "lint@demo": false } }));
     const offInProject = await scanClaudeSetup(input);
-    expect(offInProject.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toMatchObject({ plugins: ["lint@demo"], projectPlugins: [], pluginOffRoots: [{ id: "lint@demo", roots: [projRoot] }] });
+    expect(offInProject.hooks.commandOwners.find((owner) => owner.fingerprint === hookFingerprint("lint-project-only"))).toEqual(hookOwner("lint-project-only", { plugins: [{ id: "lint@demo", places: { outside: true, except: [projRoot] } }] }));
   });
 
   it("집계의 항목은 있는데 시각을 읽을 수 없으면 시각 모름으로 낸다. 이름 꼴 하나라도 그러면 그렇다(설계 11.3 「30일의 경계」)", async () => {
@@ -622,6 +976,61 @@ describe("scanClaudeSetup의 플러그인", () => {
     expect(find((await scanClaudeSetup(input)).plugins, "gone")).toMatchObject({ exists: false, installRealPath: null });
   });
 
+  it("로컬 마켓의 플러그인은 켠 곳마다, 기록 없이 받아 둔 플러그인은 사용자가 스스로 켠 곳에서만 실린다. 받아 온 마켓의 것에 기록이 있으면 그 범위다(짝 19차)", async () => {
+    const claude = join(input.homedir, ".claude");
+    // loose는 깃 저장소가 아닌 폴더다. 거기의 로컬 설정은 함께 쓰는 파일인지 가를 수 없어, 도구는 받아 둔 플러그인을 켜는 데 쓰지 않는다
+    const [proj, loose] = [join(root, "work", "proj"), join(root, "work", "loose")];
+    await put(join(loose, "x.txt"), "x");
+    input.cwds = [proj, loose];
+    const market = join(root, "market-own");
+    const cached = join(claude, "plugins", "cache", "own", "lint", "1.0.0");
+    for (const at of [join(market, "lint"), cached]) {
+      await put(join(at, ".claude-plugin", "plugin.json"), json({ name: "lint", version: "1.0.0" }));
+      await put(join(at, "skills", "tidy", "SKILL.md"), skill("tidy"));
+      await put(join(at, "hooks", "hooks.json"), json({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "lint-guard" }] }] } }));
+    }
+    await put(join(market, ".claude-plugin", "marketplace.json"), json({ name: "own", plugins: [{ name: "lint", source: "./lint" }] }));
+    const layers = {
+      user: join(claude, "settings.json"),
+      project: join(proj, ".claude", "settings.json"),
+      local: join(proj, ".claude", "settings.local.json"),
+      loose: join(loose, ".claude", "settings.local.json"),
+      managed: join(root, "managed", "managed-settings.json"),
+    };
+    const at = [["밖", null], ["proj", normalizePath(proj)], ["loose", normalizePath(loose)]] as const;
+    /** 한 층에서만 켰을 때 스킬이 켜진 곳과, 어디서나 도는 훅의 출처 */
+    const seen = async (source: string, records: object[], layer: keyof typeof layers): Promise<unknown> => {
+      await put(join(claude, "plugins", "known_marketplaces.json"), json({ own: { source: { source }, installLocation: market } }));
+      await put(join(claude, "plugins", "installed_plugins.json"), json({ version: 2, plugins: records.length === 0 ? {} : { "lint@own": records } }));
+      for (const [name, path] of Object.entries(layers)) await put(path, json(name === layer ? { enabledPlugins: { "lint@own": true } } : {}));
+      const scanned = await scanClaudeSetup(input);
+      expect([scanned.plugins.map(({ id }) => id), scanned.pluginsWithoutInstall]).toEqual([["lint@own"], []]);
+      const { enabledPlaces } = find(scanned.skills, "lint:tidy");
+      return [at.filter(([, project]) => isOnIn(enabledPlaces, project)).map(([name]) => name).join(" "), ...scanned.hooks.guards.map((guard) => guard.source)];
+    };
+    const elsewhere = [{ scope: "project", projectPath: join(root, "work", "other"), installPath: cached }];
+    const here = [{ scope: "project", projectPath: proj, installPath: cached }];
+    const mine = [{ scope: "user", installPath: cached }];
+    const everywhere = "밖 proj loose";
+    for (const records of [[], elsewhere, mine]) {
+      for (const [layer, want] of [["user", [everywhere, "user-plugin"]], ["project", ["proj"]], ["local", ["proj"]], ["loose", ["loose"]], ["managed", [everywhere, "managed-plugin"]]] as const) {
+        expect([records, layer, await seen("directory", records, layer)]).toEqual([records, layer, want]);
+      }
+    }
+    for (const [records, layer, want] of [
+      [[], "user", [everywhere, "user-plugin"]],
+      [[], "project", [""]],
+      [[], "local", ["proj"]],
+      [[], "loose", [""]],
+      [[], "managed", [everywhere, "managed-plugin"]],
+      [elsewhere, "user", [""]],
+      [here, "user", ["proj"]],
+      [mine, "project", ["proj"]],
+    ] as const) {
+      expect([records, layer, await seen("github", [...records], layer)]).toEqual([records, layer, want]);
+    }
+  });
+
   it("enabledPlugins에 @builtin으로 끝나는 ID가 켜져 있어도 설치 기록이 없는 플러그인으로 세지 않는다", async () => {
     await setEnabled("cc-plugin-agents-md@builtin", true);
     expect((await scanClaudeSetup(input)).pluginsWithoutInstall).toEqual(["ghost@m"]);
@@ -640,15 +1049,36 @@ describe("scanClaudeSetup의 플러그인", () => {
     expect(scanned.hooks.guards.some((g) => g.pluginId === "ph@m")).toBe(false);
   });
 
-  it("㉠의 플러그인 훅은 사용자 설정에서 켠 플러그인만 본다. 기본 켜짐으로 켜진 플러그인의 훅은 넣지 않는다", async () => {
+  it("설치 기록은 있는데 어느 설정에도 값이 없는 마켓 플러그인은 꺼져 있다. 그 안의 스킬·서버·훅도 꺼져 있다(짝 18차 뒤)", async () => {
     const p = join(root, "plugins", "dg");
     await put(join(p, "hooks", "hooks.json"), json({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "g" }] }] } }));
+    await put(join(p, "skills", "s", "SKILL.md"), skill("s"));
+    await put(join(p, ".mcp.json"), json({ mcpServers: { srv: { command: "x" } } }));
     await addPlugin("dg@m", p, { name: "dg", source: "./dg" });
-    const byDefault = await scanClaudeSetup(input);
-    expect(find(byDefault.plugins, "dg").enabled).toBe(true);
-    expect(byDefault.hooks.guards.some((g) => g.pluginId === "dg@m")).toBe(false);
+    const guard = { source: "user-plugin", pluginId: "dg@m", coversShell: true, canBlock: true };
+    const owner = hookFingerprint("g");
+    const seen = async () => {
+      const { plugins, skills, mcpServers, hooks } = await scanClaudeSetup(input);
+      return [find(plugins, "dg").enabled, find(skills, "dg:s").enabled, find(mcpServers, "srv").enabled, hooks.guards.some((one) => one.pluginId === "dg@m"), hooks.commandOwners.some((one) => one.fingerprint === owner)];
+    };
+    expect(await seen()).toEqual([false, false, false, false, false]);
     await setEnabled("dg@m", true);
-    expect((await scanClaudeSetup(input)).hooks.guards).toContainEqual({ source: "user-plugin", pluginId: "dg@m", coversShell: true, canBlock: true });
+    expect(await seen()).toEqual([true, true, true, true, true]);
+    expect((await scanClaudeSetup(input)).hooks.guards).toContainEqual(guard);
+  });
+
+  it("㉠의 플러그인 훅은 사용자 설정에서 켠 플러그인만 본다. 프로젝트의 설정만 켠 플러그인과 값 없이 켜진 스킬 폴더의 플러그인은 넣지 않는다", async () => {
+    const hooks = json({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "g" }] }] } });
+    const p = join(root, "plugins", "dg");
+    await put(join(p, "hooks", "hooks.json"), hooks);
+    await addPlugin("dg@m", p, { name: "dg", source: "./dg" });
+    await put(join(root, "work", "proj", ".claude", "settings.json"), json({ enabledPlugins: { "dg@m": true } }));
+    const folder = join(input.homedir, ".claude", "skills", "tool");
+    await put(join(folder, ".claude-plugin", "plugin.json"), json({ name: "tool" }));
+    await put(join(folder, "hooks", "hooks.json"), hooks);
+    const scanned = await scanClaudeSetup(input);
+    expect([find(scanned.plugins, "dg").enabled, find(scanned.plugins, "tool").enabled]).toEqual([true, true]);
+    expect(scanned.hooks.guards.filter((one) => one.source === "user-plugin" && one.pluginId !== "pa@m")).toEqual([]);
   });
 
   it("스킬 폴더에 둔 플러그인(@skills-dir)은 스킬로 세지 않고 플러그인으로 낸다. 설치 기록이 없어도 구성을 안다", async () => {

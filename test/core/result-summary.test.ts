@@ -135,7 +135,7 @@ describe("요약", () => {
         ...base.details,
         setupProblems: [{ tool: "claude-code" as const, kind: "unparsable" as const, place: "~/.claude/settings.json" }],
         failedMcpServers: [{ tool: "claude-code" as const, name: "gone", sessions: 4 }, { tool: "codex" as const, name: "gone", sessions: 1 }, { tool: "claude-code" as const, name: "auth", sessions: 1 }],
-        missingInstructions: [{ normRoot: "/w/a", name: "app" }],
+        missingInstructions: [{ normRoot: "/w/a", name: "app", days: 9 }, { normRoot: "/w/b", name: "lib", days: 3 }, { normRoot: "/w/c", name: "once", days: 1 }],
         worstOverlap: { normRoot: "/w/b", name: "site", lines: 3 },
       },
     } as unknown as CheckupResult;
@@ -143,7 +143,7 @@ describe("요약", () => {
     expect(summary.fixFirst.map((fix) => [fix.ruleId, fix.targets])).toEqual([
       ["S3", ["~/.claude/settings.json"]],
       ["S5", ["gone", "auth"]],
-      ["F3", ["app"]],
+      ["F3", ["app", "lib"]],
     ]);
     expect(checkupSummary({ ...result, findings: [result.findings[3]!] }, null).fixFirst[0]!.targets).toEqual(["site"]);
   });
@@ -171,6 +171,35 @@ describe("요약", () => {
     // 도구 하나만 쟀으면 지금처럼 그 값 하나를 적는다
     const one = { ...result, findings: [{ ...f1, value: 0.99, tools: [scored("codex", 0.99)] }] };
     expect(checkupSummary(one, null).text.fixFirst.map((fix) => fix.detail)).toEqual(["상황 적합 최대 +100 · 지금 99%, 95% 아래로 줄여야 오르기 시작"]);
+  });
+
+  it("도구를 합쳐 채점하는 캐시와 오류율은 합친 값을 0점 기준과 견주고, 도구별 값은 어디를 고칠지 보는 현황으로만 적는다", () => {
+    // Claude Code 0%·Codex 30%를 합쳐 15%다. Codex를 20%로만 줄여도 합이 10%라 점수가 오르므로 「도구마다 12% 아래」는 틀린 안내다
+    const scored = (tool: "claude-code" | "codex", value: number, score: number) => ({ tool, status: "scored" as const, reason: null, value, score, evidence: {}, candidates: [], observed: "measured" as const });
+    const e2 = finding("E2", { category: "repair", value: 0.15, score: 0, gain: 43, tools: [scored("claude-code", 0, 1), scored("codex", 0.3, 0)] });
+    const e1 = finding("E1", { category: "repair", value: 0.45, score: 0, gain: 40, tools: [scored("claude-code", 0.85, 0.875), scored("codex", 0.05, 0)] });
+    const result = { ...baseResult(), lang: "ko" as const, findings: [e2, e1] };
+    const details = (input: CheckupResult) => checkupSummary(input, null).text.fixFirst.map((fix) => fix.detail);
+    expect(details(result)).toEqual(["효율 최대 +43 · 지금 모두 합쳐 15%(Claude Code 0%·Codex 30%), 12% 아래로 줄여야 오르기 시작", "효율 최대 +40 · 지금 모두 합쳐 45%(Claude Code 85%·Codex 5%), 50% 위로 올려야 오르기 시작"]);
+    expect(details({ ...result, lang: "en" })).toEqual(["Efficiency up to +43 · now 15% combined (Claude Code 0% and Codex 30%), rises only below 12%", "Efficiency up to +40 · now 45% combined (Claude Code 85% and Codex 5%), rises only above 50%"]);
+    // 한 도구가 0점 기준을 넘어도 합친 값이 기준 안이면 바로 오르므로 기준을 덧붙이지 않는다
+    expect(details({ ...result, findings: [{ ...e2, value: 0.12 }] })).toEqual(["효율 최대 +43"]);
+    // 도구 하나만 쟀으면 그 값 하나다
+    expect(details({ ...result, findings: [{ ...e2, value: 0.3, tools: [scored("codex", 0.3, 0)] }] })).toEqual(["효율 최대 +43 · 지금 30%, 12% 아래로 줄여야 오르기 시작"]);
+  });
+
+  it("안전장치는 없는 도구와 천장을 적고, 고쳐도 기준 점수가 그대로인 규칙에 「최대 +0」을 쓰지 않는다", () => {
+    const base = baseResult();
+    const s2 = (gain: number) => finding("S2", { axis: "setup", category: "repair", severity: "info", value: 2400 / 2401, score: 2400 / 2401, gain, evidence: { guarded: 1, tools: 2, unreadTools: 0 } });
+    const withCodex = (findings: ReturnType<typeof finding>[], lang: "en" | "ko" = "ko"): CheckupResult => ({ ...base, lang, findings, details: { ...base.details, safeguards: [{ tool: "claude-code", guardHook: false, permissionChecks: true }, { tool: "codex", guardHook: false, permissionChecks: false }] } });
+    const details = (result: CheckupResult) => checkupSummary(result, null).text.fixFirst.map((fix) => fix.detail);
+    expect(details(withCodex([s2(0)]))).toEqual(["안전장치 없는 도구 Codex, 모두 갖춰야 AQ 90 이상"]);
+    expect(details(withCodex([s2(18)]))).toEqual(["셋팅 최대 +18 · 안전장치 없는 도구 Codex, 모두 갖춰야 AQ 90 이상"]);
+    expect(details(withCodex([s2(18)], "en"))).toEqual(["Setup up to +18 · no safeguard in Codex, and AQ 90 needs one in every tool"]);
+    expect(checkupSummary(withCodex([s2(0)]), null).fixFirst[0]!.targets).toEqual(["Codex"]);
+    // 득점이 0인 기준의 위생 규칙은 고쳐도 0이라 지금 값과 만점 기준을 적는다
+    const s3 = finding("S3", { axis: "setup", kind: "count", category: "repair", value: 2, score: 1 / 3, gain: 0 });
+    expect(details(withCodex([s3]))).toEqual(["지금 2개 → 만점 0개"]);
   });
 
   it("예상 효과를 낼 수 없는 기준의 부분 점수 규칙은 「정리할 것 0개」가 아니라 지금 값과 만점이 되는 값을 적는다(짝 6차)", () => {
@@ -313,9 +342,21 @@ describe("요약의 문장", () => {
     expect(checkupSummary({ ...result, text }, null).text).toMatchObject({ fixFirst: [], noFixFirst: "지금은 고칠 것이 없습니다." });
   });
 
-  it("가장 잘하는 것이나 먼저 고칠 것이 없으면 빈 목록의 문장을 싣는다", () => {
-    const result = { ...baseResult(), lang: "ko" as const, findings: [finding("E1", { category: "average" })] };
-    const text = { ...result.text, ko: { ...result.text.ko, noStrengths: "아직 뚜렷한 강점을 찾지 못했습니다. 고칠 것부터 하나씩 해 봅시다.", noRepairs: "지금은 고칠 것이 없습니다." } };
-    expect(checkupSummary({ ...result, text }, null).text).toMatchObject({ best: null, noBest: "아직 뚜렷한 강점을 찾지 못했습니다. 고칠 것부터 하나씩 해 봅시다.", fixFirst: [], noFixFirst: "지금은 고칠 것이 없습니다." });
+  it("가장 잘하는 것이 없으면 고칠 것부터 하자고 하고, 먼저 고칠 것도 보이지 않으면 그 말을 하지 않는다", () => {
+    const base = baseResult();
+    const summary = (findings: CheckupResult["findings"], noRepairs: string | null, more: Partial<CheckupResult> = {}) => {
+      const result = { ...base, lang: "ko" as const, findings, ...more };
+      const text = { ...result.text, ko: { ...result.text.ko, noStrengths: "아직 뚜렷한 강점을 찾지 못했습니다. 고칠 것부터 하나씩 해 봅시다.", noRepairs } };
+      return checkupSummary({ ...result, text }, null).text;
+    };
+    const repair = [finding("I1", { category: "repair" })];
+    const scored = { score: { ...base.score, aq: 40, grade: "D", tier: 1, withheld: [] } as CheckupResult["score"] };
+    expect(summary(repair, null, scored)).toMatchObject({ best: null, noBest: "아직 뚜렷한 강점을 찾지 못했습니다. 고칠 것부터 하나씩 해 봅시다.", noFixFirst: null });
+    expect(summary(repair, null, scored).fixFirst).toHaveLength(1);
+    // 기록이 없어 AQ를 내지 않았다(고칠 것을 앞세우지 않는다), 사용자가 그대로 두기로 했다, 고칠 것이 없다
+    const withheld = { score: { ...base.score, aq: null, grade: null, tier: null, withheld: ["too_few_requests", "too_few_days"] } as CheckupResult["score"] };
+    expect(summary(repair, null, withheld)).toMatchObject({ best: null, noBest: null, fixFirst: [], noFixFirst: null });
+    expect(summary(repair, null, { ...scored, ignored: ["I1"] })).toMatchObject({ best: null, noBest: null, fixFirst: [], noFixFirst: null });
+    expect(summary([finding("E1", { category: "average" })], "지금은 고칠 것이 없습니다.", scored)).toMatchObject({ best: null, noBest: null, fixFirst: [], noFixFirst: "지금은 고칠 것이 없습니다." });
   });
 });

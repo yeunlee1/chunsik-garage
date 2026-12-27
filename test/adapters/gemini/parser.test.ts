@@ -17,7 +17,7 @@ function parse(lines: string[], context = ctx()) {
 
 describe("GeminiSessionParser", () => {
   it("해석 버전이 있다. MCP 서버 이름의 앞부분마다 세고 스킬은 켜기에 성공한 것만(짝 5차), MCP는 서버에 닿은 호출만 세도록(짝 6차) 바뀌어 4로 올렸다(이전 캐시를 쓰지 않게)", () => {
-    expect(GEMINI_PARSER_VERSION).toBe(4);
+    expect(GEMINI_PARSER_VERSION).toBe(5);
   });
 
   it("사람 요청, 응답, 토큰, 모델, 도구 호출과 결과·오류·취소를 날짜 칸에 센다. 입력 토큰은 캐시를 포함한 값 그대로 두고 캐시는 따로 적는다", () => {
@@ -83,6 +83,8 @@ describe("GeminiSessionParser", () => {
     const only = (calls: ReturnType<typeof mcp>[]) => parse([meta(), user("u1", "2026-11-10T01:00:01.000Z", "찾아 줘"), gemini("g1", "2026-11-10T01:00:04.000Z", { tokens, toolCalls: calls })]).days["2026-11-10"]!;
     const blocked = only([mcp("t1", "error", "Tool execution denied by policy. 막힘"), mcp("t2", "cancelled")]);
     expect(blocked.mcpCalls).toEqual({});
+    expect(blocked.mcpSuccesses).toEqual({});
+    expect(only([mcp("t3", "error", "connection refused"), mcp("t4", "success")]).mcpSuccesses).toEqual({ db: 1 });
     expect(blocked.tools["mcp_db"]).toMatchObject({ calls: 2, deniedByPermission: 1, unknownDenial: 1 });
     expect(only([mcp("t3", "error", "connection refused"), mcp("t4", "success")]).mcpCalls).toEqual({ db: 2 });
   });

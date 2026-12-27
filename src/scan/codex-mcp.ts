@@ -1,5 +1,6 @@
 // Codex의 MCP 서버를 맥락마다 합쳐 서버 사실로 낸다. 설정의 서버(사용자 층과 신뢰한 프로젝트 층을 깊이 합친 것)가 플러그인의 서버를 이기고, 플러그인끼리는 ID의 사전순으로 앞선 것이 이기며, 이긴 등록이 꺼져 있으면 그 이름이 꺼진다. 정의는 enabled를 뺀 전부를 지문으로만 남긴다(설계 「5단계 2부 계획 전 결정」 7번)
 import { isTable, tomlToJson, type TomlTable } from "./codex-config.ts";
+import { enabledAnywhere, enabledPlacesIn, onlyIn } from "./enabled-places.ts";
 import { definitionHash } from "./mcp.ts";
 import { secretSpots, sortSecrets } from "./secrets.ts";
 import type { McpFact, SecretFact } from "./types.ts";
@@ -67,26 +68,30 @@ export function codexMcpSecrets(user: TomlTable, projects: readonly { normRoot: 
 export function codexMcpFacts(input: CodexMcpInput): Omit<McpFact, "installKey">[] {
   const facts: Omit<McpFact, "installKey">[] = [];
   const base = { managedFixed: false } as const;
+  const configuredOn = (definition: unknown): boolean => isTable(definition) && definition.enabled !== false;
   for (const [name, definition] of Object.entries(serversOf(input.user))) {
-    facts.push({ ...base, scope: "user", name, recordNames: [name], projectRoot: null, pluginId: null, definitionHash: hashOf(input.salt, definition), enabled: isTable(definition) && definition.enabled !== false });
+    const enabled = configuredOn(definition);
+    const enabledPlaces = enabledPlacesIn(input.contexts, (context) => enabled && configuredOn(serversOf(context.merged)[name]));
+    facts.push({ ...base, scope: "user", name, recordNames: [name], projectRoot: null, pluginId: null, definitionHash: hashOf(input.salt, definition), enabled, enabledPlaces });
   }
   for (const project of input.projects) {
     const context = input.contexts.find((c) => c.projectRoot === project.normRoot);
     const merged = context === undefined ? {} : serversOf(context.merged);
     for (const name of Object.keys(serversOf(project.layer))) {
       const definition = merged[name];
-      facts.push({ ...base, scope: "project", name, recordNames: [name], projectRoot: project.normRoot, pluginId: null, definitionHash: hashOf(input.salt, definition), enabled: isTable(definition) && definition.enabled !== false });
+      const enabled = configuredOn(definition);
+      facts.push({ ...base, scope: "project", name, recordNames: [name], projectRoot: project.normRoot, pluginId: null, definitionHash: hashOf(input.salt, definition), enabled, enabledPlaces: onlyIn(project.normRoot, enabled) });
     }
   }
   for (const [id, servers] of input.pluginServers) {
     for (const server of servers) {
-      const enabled = input.contexts.some((context) => {
+      const enabledPlaces = enabledPlacesIn(input.contexts, (context) => {
         if (!context.plugins.includes(id) || Object.hasOwn(serversOf(context.merged), server.name)) return false;
         // 그 이름을 가진 플러그인 가운데 ID의 사전순으로 앞선 것이 이긴 등록이다. 이긴 등록이 꺼져 있으면 그 이름이 꺼진다
         const winner = [...context.plugins].sort().find((other) => (input.pluginServers.get(other) ?? []).some((s) => s.name === server.name));
         return winner === id && pluginServerOn(context, id, server.name, server.definition);
       });
-      facts.push({ ...base, scope: "plugin", name: server.name, recordNames: [server.name], projectRoot: null, pluginId: id, definitionHash: hashOf(input.salt, server.definition), enabled });
+      facts.push({ ...base, scope: "plugin", name: server.name, recordNames: [server.name], projectRoot: null, pluginId: id, definitionHash: hashOf(input.salt, server.definition), enabled: enabledAnywhere(enabledPlaces), enabledPlaces });
     }
   }
   return facts.sort((a, b) => cmp(a.name, b.name) || SCOPE_ORDER[a.scope] - SCOPE_ORDER[b.scope] || cmp(a.projectRoot, b.projectRoot) || cmp(a.pluginId, b.pluginId) || cmp(a.definitionHash, b.definitionHash));

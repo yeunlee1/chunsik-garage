@@ -24,6 +24,8 @@ export const STATE_ENTRIES: readonly StateEntrySpec[] = [
   { name: "reports", kind: "dir", removedBy: "clean" },
   { name: "history.jsonl", kind: "file", removedBy: "all" },
   { name: "state.json", kind: "file", removedBy: "all" },
+  // 이 폴더에 쓰는 차례 표시(turn.ts). 쓰는 동안만 있고, 쓰다 꺼지면 남는다
+  { name: "state.lock", kind: "file", removedBy: "all" },
   { name: "notified", kind: "dir", removedBy: "all" },
   { name: "tune", kind: "dir", removedBy: "all" },
   // AQ 배지 그림(0.2.0). 가장 최근 것 하나만 둔다
@@ -41,7 +43,33 @@ export interface TreeSize {
   links: number;
 }
 
+/** 상태 폴더 바로 아래의 기록을 바꿔 쓰는 동안의 임시 파일(replaceFile, src/state/held.ts). 쓰다 꺼지면 남는다. 가운데는 프로세스 번호(앞에 0이 붙지 않는 32비트 양의 정수)다 */
+const WRITING = /^(state\.json|badge\.svg|web-exports\.json)\.([1-9]\d{0,9})\.tmp$/;
+const MAX_PID = 0xffff_ffff;
+
+/** 바꿔 쓰다 꺼져 남은 임시 파일의 이름과 그 기록(of). 프로세스 번호로 나올 수 없는 숫자이거나 보통 파일이 아니면 이 도구의 것이 아니다 */
+export async function leftovers(dir: string): Promise<{ name: string; of: string }[]> {
+  const found: { name: string; of: string }[] = [];
+  for (const item of await readdir(dir, { withFileTypes: true })) {
+    const [, of, pid] = WRITING.exec(item.name) ?? [];
+    if (of !== undefined && Number(pid) <= MAX_PID && item.isFile()) found.push({ name: item.name, of });
+  }
+  return found;
+}
+
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+
+/** 여러 경로에 each를 하고 그 크기를 더한다 */
+export async function sizesOf(paths: readonly string[], each: (path: string) => Promise<TreeSize>): Promise<TreeSize> {
+  const total: TreeSize = { files: 0, bytes: 0, links: 0 };
+  for (const path of paths) {
+    const { files, bytes, links } = await each(path);
+    total.files += files;
+    total.bytes += bytes;
+    total.links += links;
+  }
+  return total;
+}
 
 /** 경로 아래의 파일 수와 바이트를 센다. 링크는 따라가지 않고 수만 센다. 없으면 0이다. */
 export async function treeSize(path: string): Promise<TreeSize> {

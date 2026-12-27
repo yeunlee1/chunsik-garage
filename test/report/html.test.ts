@@ -15,8 +15,8 @@ import { REPORT_COPY, SCENE_ALT } from "../../src/report/copy.ts";
 import { reportHtml } from "../../src/report/html.ts";
 import { REPORT_SCRIPT, SCRIPT_IDS, type ClientData } from "../../src/report/script.ts";
 import { reportView, type ReportRun, type ReportView } from "../../src/report/view.ts";
-import { mcpServer, project } from "../helpers/facts.ts";
-import { ladderInput } from "../helpers/ladder.ts";
+import { codexSafety, mcpServer, project } from "../helpers/facts.ts";
+import { cliTool, ladderInput, rootsOf } from "../helpers/ladder.ts";
 import { claudeTool, codexTool, evaluationInput, type ClaudeToolInput } from "../helpers/evaluation.ts";
 
 const collected = (input: Partial<CollectedTool> = {}): CollectedTool => ({
@@ -111,7 +111,7 @@ describe("reportHtml", () => {
     const checked = result({ sessions, setup: { projects, mcpServers: [local] } }, { collected: collected({ read: { ...collected().read, unreadableFiles: ["C:/SECRET-PARENT/logs/s.jsonl"], unreadableDirs: ["C:/SECRET-PARENT/logs"] } }) });
     const html = reportHtml(viewOf(checked), art);
     expect(html.toLowerCase()).not.toContain("secret-parent");
-    expect(html).toContain("<li>MyApp</li>");
+    expect(html).toContain("<li>MyApp<small>");
     expect(html).toContain("<code>local-db</code><small>MyApp</small>");
   });
 
@@ -142,7 +142,7 @@ describe("reportHtml", () => {
         { tool: "claude-code", name: evil("connector"), scope: "claude-ai", projectName: null, why: "no_definition", daysUntil: null },
       ],
       setupProblems: [{ tool: "claude-code", kind: "unparsable", place: evil("place") }],
-      missingInstructions: [evil("missing")],
+      missingInstructions: { named: [{ name: evil("missing"), days: 4, tools: ["codex"] }], rest: 0 },
       worstOverlap: evil("overlap"),
       notices: [{ kind: "record_unreadable", tool: "claude-code", text: hostile("notice") }, { kind: "credentials_in_config", tool: "claude-code", text: hostile("secrets") }],
       credentialPlaces: [{ tool: "claude-code", scope: "local", server: evil("spot-server"), projectName: evil("spot-project"), field: "env", key: evil("spot-key") }],
@@ -275,9 +275,18 @@ describe("reportHtml", () => {
 
   it("S3의 위치, F3의 프로젝트, F4의 프로젝트를 이름 칩으로 그린다", () => {
     const view = viewOf(result());
-    const html = reportHtml({ ...view, setupProblems: [{ tool: "claude-code", kind: "unparsable", place: "~/.claude/settings.json" }], missingInstructions: ["web", "web (2)"], worstOverlap: "api" }, art);
+    const html = reportHtml({ ...view, setupProblems: [{ tool: "claude-code", kind: "unparsable", place: "~/.claude/settings.json" }], missingInstructions: { named: [{ name: "web", days: 12, tools: [] }, { name: "web (2)", days: 1, tools: [] }], rest: 3 }, worstOverlap: "api" }, art);
     expect(html).toContain('<li>~/.claude/settings.json<small><span lang="en" data-l="en">unparsable settings file</span><span lang="ko" data-l="ko">풀리지 않는 설정 파일</span></small></li>');
-    expect(html).toContain("<li>web</li><li>web (2)</li>");
+    // 프로젝트마다 지침 없이 일한 날 수를 붙이고, 이름을 들지 않은 것은 수만 적는다
+    const days = (en: string, ko: string) => `<small><span lang="en" data-l="en">${en}</span><span lang="ko" data-l="ko">${ko}</span></small>`;
+    expect(html).toContain(`<li>web${days("12 days", "12일")}</li><li>web (2)${days("1 day", "1일")}</li><li class="etc">`);
+    expect(html).toContain("그 밖에 하루 이틀 쓴 프로젝트 3개");
+    expect(html).toContain("and 3 more projects used for only a day or two");
+    const all = reportHtml({ ...view, missingInstructions: { named: [{ name: "web", days: 12, tools: [] }], rest: 0 } }, art);
+    expect(all).not.toContain('<li class="etc">');
+    // 도구를 여럿 재면 어느 도구의 지침이 모자란지도 적는다
+    const tools = reportHtml({ ...view, missingInstructions: { named: [{ name: "web", days: 12, tools: ["claude-code", "codex"] }, { name: "api", days: 3, tools: ["codex"] }], rest: 0 } }, art);
+    expect(tools).toContain(`<li>web${days("Claude Code and Codex, 12 days", "Claude Code·Codex 12일")}</li><li>api${days("Codex, 3 days", "Codex 3일")}</li>`);
     expect(html).toContain("<li>api</li>");
   });
 
@@ -328,7 +337,7 @@ describe("점검 이력 그래프(7단계)", () => {
     const html = reportHtml(viewOf(result(), { saved: true, round: 3, history }), art);
     expect(count(html, '<svg class="histsvg"')).toBe(1);
     expect(count(html, "<circle ")).toBeGreaterThanOrEqual(2);
-    expect(html).toContain("지난 점검보다 +11");
+    expect(html).toContain("지난번 AQ보다 +11");
     expect(html).toContain("최근 점검의 AQ는 50, 61입니다.");
   });
 
@@ -351,9 +360,29 @@ describe("다음 등급으로 가는 셋팅 방법(0.3.0, 사용자 추가 요�
       expect(section).toContain(esc(finding.text.ko.title));
       expect(section).toContain(esc(`여기까지 고치면 AQ ${step.aq}`));
       expect(section).toContain(esc(`지금 ${finding.text.ko.value}${finding.text.ko.unit} → 목표 ${ruleValueText(step.ruleId, ruleSpec(step.ruleId).fullAt, "ko")}`));
-      if (finding.text.ko.prescription !== null) expect(section).toContain(esc(finding.text.ko.prescription));
+      for (const line of finding.text.ko.prescription?.split("\n") ?? []) expect(section).toContain(esc(line));
     }
     expect(reportHtml({ ...view, nextPlan: null }, art)).not.toContain('<section class="next"');
+  });
+
+  it("잘하고 있는 것이나 보통인 것이 차례에 들어도 할 일의 제목과 처방을 적고, 그 항목의 단에는 처방을 붙이지 않는다", () => {
+    // F1(가장 높은 추론 강도의 몫)을 Codex 하나로 65%(점수 0.86, 잘하고 있는 것)와 70%(0.71, 보통)로 잰다. 다른 규칙은 그대로 두기로 해 F1만 차례에 남긴다
+    const sessions = (xhigh: number) => [0, 1, 2].map((index) => ({ days: { [`2026-11-1${index}`]: { responses: 100, humanRequests: 10, efforts: { xhigh, high: 100 - xhigh } } } }));
+    const { ko, en } = RULE_COPY.F1;
+    for (const [xhigh, category, column] of [[65, "strength", "h-good"], [70, "average", null]] as const) {
+      const input = evaluationInput([codexTool({ sessions: sessions(xhigh) })]);
+      const checked = checkupResult({ input, evaluation: evaluate(input), collected: [collected({ tool: "codex" })], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false }, ignored: RULES.map((spec) => spec.id).filter((id) => id !== "F1") });
+      expect(checked.findings.find((finding) => finding.ruleId === "F1")!.category).toBe(category);
+      expect(checked.nextGrade!.steps.map((step) => step.ruleId)).toEqual(["F1"]);
+      const html = reportHtml(viewOf(checked), art);
+      const section = between(html, '<section class="next"', "</section>");
+      for (const copy of [ko, en]) {
+        expect(section, category).toContain(esc(copy.fix));
+        expect(section, category).toContain(esc(copy.prescriptionByTool!.codex!));
+        expect(section, category).not.toContain(esc(copy.good));
+        if (column !== null) expect(between(html, `id="${column}"`, "</section>")).not.toContain(esc(copy.prescriptionByTool!.codex!));
+      }
+    }
   });
 
   it("도구마다 재는 규칙을 두 도구로 쟀으면 만점이 아닌 도구마다 지금 값과 목표를 적고, 평균값에 목표를 붙이지 않는다(짝 3차 필수 2번)", () => {
@@ -393,21 +422,66 @@ describe("다음 등급으로 가는 셋팅 방법(0.3.0, 사용자 추가 요�
     const section = between(html, '<section class="next"', "</section>");
     expect(section).toContain(esc("Claude Code 지금 98% → 목표 60% · 95%보다 줄여야 점수가 오르기 시작합니다."));
     expect(section).toContain(esc("Codex 지금 100% → 목표 60% · 95%보다 줄여야 점수가 오르기 시작합니다."));
+    // 처방은 도구마다 한 줄이다. 한 문단에 이으면 어디부터 다음 도구의 방법인지 보이지 않는다
+    const { ko, en } = RULE_COPY.F1;
+    for (const part of [section, between(html, 'id="h-fix"', "</section>")]) {
+      const lines = (part.match(/<p class="fix">.*?<\/p>/g) ?? []).map((line) => (["claude-code", "codex"] as const).filter((tool) => [ko, en].every((copy) => line.includes(esc(copy.prescriptionByTool![tool]!)))));
+      expect(lines.filter((tools) => tools.length > 0)).toEqual([["claude-code"], ["codex"]]);
+    }
   });
 
-  it("지금 값과 목표 뒤에 점수가 오르기 시작하는 값을 붙일 때 가운뎃점으로 나눠 숫자 둘이 붙지 않는다", () => {
-    // I3(요청 하나에 도구 호출)이 0회로 0점 기준(1회)보다 나쁘다. 다른 차례 후보는 그대로 두기로 해 I3만 남긴다
+  it("도구를 합쳐 채점하는 오류율은 합친 값 한 줄에 도구별 현황을 붙이고, 이미 만점인 도구나 도구마다의 목표를 적지 않는다", () => {
+    // 오류 0/60과 18/60을 합쳐 18/120 = 15%다
+    const sessions = (errors: number, tool: string) => [0, 1, 2].map((index) => ({ days: { [`2026-11-1${index}`]: { responses: 50, humanRequests: 10, tools: { [tool]: { calls: 20, results: 20, errors } } } } }));
+    const checkedWith = (errors: number): CheckupResult => {
+      const input = evaluationInput([claudeTool({ sessions: sessions(0, "Read") }), codexTool({ sessions: sessions(errors, "apply_patch") })]);
+      return checkupResult({ input, evaluation: evaluate(input), collected: [collected(), collected({ tool: "codex" })], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false }, ignored: RULES.map((spec) => spec.id).filter((id) => id !== "E2") });
+    };
+    const checked = checkedWith(6);
+    const e2 = checked.findings.find((f) => f.ruleId === "E2")!;
+    expect([e2.value, e2.score, e2.tools.map((tool) => tool.value)]).toEqual([0.15, 0, [0, 0.3]]);
+    const html = reportHtml(viewOf(checked), art);
+    const section = between(html, '<section class="next"', "</section>");
+    expect(section).toContain(esc("지금 모두 합쳐 15%(Claude Code 0%·Codex 30%) → 목표 2% · 12%보다 줄여야 점수가 오르기 시작합니다."));
+    expect(section).toContain(esc("Now 15% combined (Claude Code 0% and Codex 30%) → aim for 2% · The score starts to rise below 12%."));
+    expect(section).not.toContain("Codex 지금");
+    expect(between(html, REPORT_COPY.fixFirst.ko, "</div>")).toContain(esc("지금 모두 합쳐 15%(Claude Code 0%·Codex 30%), 12% 아래로 줄여야 오르기 시작"));
+    // Codex를 20%로 줄이면 도구마다의 기준(12%)은 아직 넘지만 합이 10%라 안내대로 점수가 오른다
+    expect(checkedWith(4).findings.find((f) => f.ruleId === "E2")!.score).toBeCloseTo(0.2, 9);
+  });
+
+  it("드물게 쓴 도구 하나에만 안전장치가 없으면 100%나 +0으로 보이지 않고 그 도구와 천장을 적는다", () => {
+    const base = { days: 24, requestsPerDay: 100, callsPerRequest: 8, projects: 2, global: true, project: true, mcpDays: 24, errorShare: 0 };
+    const codex = cliTool({ ...base, tool: "codex", days: 1, requestsPerDay: 1 }, rootsOf(2));
+    if (codex.tool !== "codex") throw new Error("Codex 입력이 아니다");
+    codex.setup.safety = codexSafety({ approval: "never", sandbox: "danger-full-access", fullAccess: true });
+    const input = ladderInput(base, [codex]);
+    const checked = checkupResult({ input, evaluation: evaluate(input), collected: [collected(), collected({ tool: "codex" })], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false } });
+    const s2 = checked.findings.find((f) => f.ruleId === "S2")!;
+    expect([s2.category, s2.gain, checked.score.ceiling]).toEqual(["repair", 0, 89]);
+    const html = reportHtml(viewOf(checked), art);
+    const item = html.slice(html.indexOf('id="it-S2"')).split('<div class="it"')[0]!;
+    expect(item).toContain('class="fig">99.9%<small>안전장치</small>');
+    expect(item).toContain("Codex는 묻지 않고 셸 명령을 실행할 수 있습니다. 모든 도구에 안전장치를 두어야 AQ가 90점 이상이 될 수 있습니다.");
+    expect(html).not.toMatch(/\+0(?!\d)/);
+    // 먼저 고칠 것이 안전장치뿐이면 진단 칸도 도구와 천장을 적는다
+    const only = reportHtml({ ...viewOf(checked), findings: viewOf(checked).findings.filter((f) => f.ruleId === "S2") }, art);
+    expect(between(only, REPORT_COPY.fixFirst.ko, "</div>")).toContain("안전장치 없는 도구 Codex, 모두 갖춰야 AQ 90 이상");
+  });
+
+  it("요청당 한 번이면 충분하고 여러 번 호출하라는 안내가 없다", () => {
+    // I3(요청 하나에 도구 호출)이 0회로 0점 기준과 같다. 다른 차례 후보는 그대로 두기로 해 I3만 남긴다
     const input = evaluationInput([claudeTool({ sessions: enough })]);
     const checked = checkupResult({ input, evaluation: evaluate(input), collected: [collected()], appVersion: "0.1.0", lang: "ko", run: { stateBroken: false }, ignored: ["S1", "S6", "I1", "I2"] });
     expect(checked.nextGrade!.steps.map((step) => step.ruleId)).toEqual(["I3"]);
     const section = between(reportHtml(viewOf(checked), art), '<section class="next"', "</section>");
-    expect(section).toContain(esc("지금 0회/요청 → 목표 8회/요청 · 1회/요청보다 늘려야 점수가 오르기 시작합니다."));
-    expect(section).toContain(esc("Now 0 calls per request → aim for 8 calls per request · The score starts to rise above 1 call per request."));
+    expect(section).toContain(esc("지금 0회/요청 → 목표 1회/요청"));
+    expect(section).toContain(esc("Now 0 calls per request → aim for 1 call per request"));
   });
 });
 
 describe("점수 매기는 법(0.3.0, 사용자 추가 요청)", () => {
-  it("AQ·기준 점수·규칙 점수의 계산과 등급의 경계, AQ를 내지 않는 조건을 적고, 규칙 스물둘의 무게와 0점·만점 기준을 표로 보인다", () => {
+  it("AQ·기준 점수·규칙 점수의 계산과 등급의 경계, AQ를 내지 않는 조건을 적고, 규칙 스물셋의 무게와 0점·만점 기준을 표로 보인다", () => {
     const html = reportHtml(viewOf(result()), art);
     const section = between(html, '<section class="how-score"', "</section>");
     expect(section).toContain("S 90 이상, A 80~89, B 65~79, C 50~64, D 49 이하");
@@ -421,7 +495,9 @@ describe("점수 매기는 법(0.3.0, 사용자 추가 요청)", () => {
       const name = RULE_COPY[spec.id].ko.name;
       const pair = (en: string, ko: string): string => `<span lang="en" data-l="en">${esc(en)}</span><span lang="ko" data-l="ko">${esc(ko)}</span>`;
       const mark = (value: number): string => pair(ruleValueText(spec.id, value, "en"), ruleValueText(spec.id, value, "ko"));
-      expect(section).toContain(`<tr class="rule"><th scope="row">${pair(RULE_COPY[spec.id].en.name, name)}</th><td class="n">${spec.weight}</td><td>${mark(spec.zeroAt)}</td><td>${mark(spec.fullAt)}</td></tr>`);
+      // 오류율의 무게는 셸 밖 결과가 50개가 될 때까지 표본에 비례하므로 표의 값은 가장 클 때의 무게다
+      const weight = spec.id === "E2" ? pair("up to 3", "최대 3") : String(spec.weight);
+      expect(section).toContain(`<tr class="rule"><th scope="row">${pair(RULE_COPY[spec.id].en.name, name)}</th><td class="n">${weight}</td><td>${mark(spec.zeroAt)}</td><td>${mark(spec.fullAt)}</td></tr>`);
     }
     // 위 비교는 같은 함수의 출력과 견주므로, 반올림으로 바뀌기 쉬운 E7의 두 기준은 글자 그대로 본다(짝 3차 필수 3번)
     expect(section).toContain('<td><span lang="en" data-l="en">0.15 stops per request</span><span lang="ko" data-l="ko">0.15회/요청</span></td><td><span lang="en" data-l="en">0.02 stops per request</span><span lang="ko" data-l="ko">0.02회/요청</span></td>');
@@ -448,12 +524,14 @@ describe("그대로 두기로 한 규칙(0.3.0, 다른 PC 피드백 5번)", () =
 });
 
 describe("머리말의 도구 목록(0.4.0)", () => {
-  it("도구가 셋 이상이면 좁은 화면에서 이름 사이에서만 줄을 바꾸게 이름마다 묶고, 둘 이하는 전과 같은 한 덩어리다(짝 검토 2·3차 참고 1)", () => {
+  it("도구가 둘 이상이면 좁은 화면에서 이름 사이에서만 줄을 바꾸게 이름마다 묶고, 하나는 한 덩어리다(짝 검토 2·3차 참고 1)", () => {
     const base = viewOf(result());
+    const one = reportHtml({ ...base, tools: ["claude-code"] }, art);
     const two = reportHtml({ ...base, tools: ["claude-code", "codex"] }, art);
     const three = reportHtml({ ...base, tools: ["claude-code", "codex", "gemini"] }, art);
-    expect(two).toContain(`<dd>${pairOf({ en: "Claude Code · Codex", ko: "Claude Code · Codex" })}</dd>`);
-    expect(two).not.toContain('<dd class="tl">');
+    expect(one).toContain(`<dd>${pairOf({ en: "Claude Code", ko: "Claude Code" })}</dd>`);
+    expect(one).not.toContain('<dd class="tl">');
+    expect(two).toContain('<dd class="tl">');
     expect(three).toContain('<dd class="tl">');
     expect(count(three, '<span class="nm">Gemini CLI</span>')).toBe(2);
   });
@@ -473,7 +551,7 @@ describe("셋팅 단계(규칙 2.0.0)", () => {
   });
   it("다음 등급 칸에 채울 단계 조건을 먼저 보인다", () => {
     const checked = capped();
-    expect(checked.nextGrade!.stage).toMatchObject({ stage: 2, ceiling: 79 });
+    expect(checked.nextGrade!.stage).toMatchObject({ stage: 2, ceiling: 67 });
     const section = between(reportHtml(viewOf(checked), art), '<section class="next"', "</section>");
     expect(section).toContain('<div class="need">');
     expect(section).toContain(esc("셋팅 2단계 조건"));
@@ -482,7 +560,7 @@ describe("셋팅 단계(규칙 2.0.0)", () => {
   it("점수 매기는 법에 단계 다섯 줄과 천장을 표로 보인다", () => {
     const section = between(reportHtml(viewOf(capped()), art), '<section class="how-score"', "</section>");
     expect(count(section, '<tr><th scope="row" class="n">')).toBe(5);
-    for (const ceiling of [49, 64, 79, 89]) expect(section).toContain(`<td class="n">${ceiling}</td>`);
+    for (const ceiling of [49, 64, "65–79", "80–89", "90–100"]) expect(section).toContain(`<td class="n">${ceiling}</td>`);
     expect(section).toContain(esc("셋팅 단계와 천장"));
   });
 });
@@ -497,8 +575,8 @@ describe("점검 이력 그래프의 규칙 버전(규칙 2.0.0)", () => {
       { at: "2026-11-04T00:00:00.000Z", aq: 62, rulesVersion: "2.0.0" },
     ]);
     expect(count(html, "<polyline")).toBe(2);
-    expect(html).toContain(esc("지난 점검보다 +2"));
-    expect(html).not.toContain(esc("지난 점검보다 -23"));
+    expect(html).toContain(esc("지난번 AQ보다 +2"));
+    expect(html).not.toContain("-23");
   });
   it("보류 점수를 빼기 전에 버전 구간을 나눈다. 1.0.0 87, 2.0.0 보류, 1.0.0 90은 선도 +3도 없다(짝 3차)", () => {
     const html = chart([
@@ -508,6 +586,18 @@ describe("점검 이력 그래프의 규칙 버전(규칙 2.0.0)", () => {
     ]);
     expect(count(html, "<polyline")).toBe(0);
     expect(html).not.toContain("+3");
+    expect(html).toContain(esc("지난번 AQ 뒤에 규칙 버전이 바뀌어 견주지 않음"));
+  });
+  it("버전이 바뀐 뒤의 첫 점검이 보류되고 그다음에 AQ가 나오면, 견주지 않는 까닭을 바로 앞 점검이 아니라 지난번 AQ를 두고 말한다", () => {
+    // 바로 앞 점검은 지금과 같은 3.0.0이다. 「지난 점검과 규칙 버전이 다르다」고 하면 사실과 다르다
+    const html = chart([
+      { at: "2026-11-01T00:00:00.000Z", aq: 79, rulesVersion: "2.0.0" },
+      { at: "2026-11-02T00:00:00.000Z", aq: null, rulesVersion: "3.0.0" },
+      { at: "2026-11-03T00:00:00.000Z", aq: 66, rulesVersion: "3.0.0" },
+    ]);
+    expect(html).toContain(esc("지난번 AQ 뒤에 규칙 버전이 바뀌어 견주지 않음"));
+    expect(html).toContain(esc("Scoring rules changed after the last AQ, so the two are not compared"));
+    expect(html).not.toMatch(/지난 점검|last checkup/);
   });
   it("이번 점검이 점수를 내지 않았으면 지난 두 점검의 차이를 이번 변화로 적지 않는다. 앞 버전의 선은 그대로 둔다(짝 5차)", () => {
     const html = chart([
@@ -516,7 +606,7 @@ describe("점검 이력 그래프의 규칙 버전(규칙 2.0.0)", () => {
       { at: "2026-11-03T00:00:00.000Z", aq: null, rulesVersion: "2.0.0" },
     ]);
     expect(count(html, "<polyline")).toBe(1);
-    expect(html).not.toContain(esc("지난 점검보다 +10"));
+    expect(html).not.toContain("+10");
     expect(html).not.toContain('class="histd"');
   });
   it("읽기 보조 목록에 점마다 규칙 버전을 적는다", () => {

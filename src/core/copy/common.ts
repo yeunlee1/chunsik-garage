@@ -23,11 +23,12 @@ export const AXIS_NAMES: Record<Axis, Texts<string>> = {
 
 /**
  * 터미널 요약의 덧붙이는 말. 가장 잘하는 것은 규칙 이름에 잰 값을 붙이고, 먼저 고칠 것은 예상 효과가 있으면 그것을,
- * 없으면 후보의 수를 적는다. 예상 효과의 자리에 0을 넣지 않는다(설계 11.5 「터미널의 요약에 실릴 때」, 15)
+ * 없거나 0이면 지금 값과 목표나 후보의 수를 적는다. 예상 효과의 자리에 0을 넣지 않는다(설계 11.5 「터미널의 요약에 실릴 때」, 15).
+ * 안전장치(S2)는 거의 쓰지 않은 도구 하나가 빠져도 천장에 걸리므로, 어느 도구인지와 천장을 함께 적는다
  */
-export const SUMMARY_COPY: Texts<{ best: string; gain: string; gainBelow: string; gainAbove: string; gainBelowTools: string; gainAboveTools: string; hintBelow: string; hintAbove: string; hintBelowTools: string; hintAboveTools: string; aim: string; toolJoin: string; unmeasured: string; otherTools: string; candidates: string; credentials: string; stage: string; stageTop: string; stageCapped: string }> = {
-  en: { credentials: "{count} {count:place in your settings has|places in your settings have} an API key or token written as it is. See where in the report page and move {count:it|them} into environment variables.", best: "{name} {value}", gain: "{axis} up to +{gain}", gainBelow: "{axis} up to +{gain} · now {now}, rises only below {start}", gainAbove: "{axis} up to +{gain} · now {now}, rises only above {start}", gainBelowTools: "{axis} up to +{gain} · now {now}, each rises only below {start}", gainAboveTools: "{axis} up to +{gain} · now {now}, each rises only above {start}", hintBelow: "now {now}, rises only below {start}", hintAbove: "now {now}, rises only above {start}", hintBelowTools: "now {now}, each rises only below {start}", hintAboveTools: "now {now}, each rises only above {start}", aim: "now {now} → full marks at {full}", toolJoin: " and ", unmeasured: "{candidates} to clean up · share not measured", otherTools: "{candidates} to clean up · share for {tools} not measured", candidates: "{candidates} to clean up", stage: "setup stage {stage} (ceiling {ceiling})", stageTop: "setup stage 4 (no ceiling)", stageCapped: "{base}, average {mean} held at the ceiling" },
-  ko: { credentials: "설정 {count}곳에 API 키나 토큰이 그대로 적혀 있습니다. 결과 화면에서 위치를 보고 환경 변수로 옮기세요.", best: "{name} {value}", gain: "{axis} 최대 +{gain}", gainBelow: "{axis} 최대 +{gain} · 지금 {now}, {start} 아래로 줄여야 오르기 시작", gainAbove: "{axis} 최대 +{gain} · 지금 {now}, {start} 위로 올려야 오르기 시작", gainBelowTools: "{axis} 최대 +{gain} · 지금 {now}, 도구마다 {start} 아래로 줄여야 오르기 시작", gainAboveTools: "{axis} 최대 +{gain} · 지금 {now}, 도구마다 {start} 위로 올려야 오르기 시작", hintBelow: "지금 {now}, {start} 아래로 줄여야 오르기 시작", hintAbove: "지금 {now}, {start} 위로 올려야 오르기 시작", hintBelowTools: "지금 {now}, 도구마다 {start} 아래로 줄여야 오르기 시작", hintAboveTools: "지금 {now}, 도구마다 {start} 위로 올려야 오르기 시작", aim: "지금 {now} → 만점 {full}", toolJoin: "·", unmeasured: "정리할 것 {candidates}개 · 비율은 잴 수 없음", otherTools: "정리할 것 {candidates}개 · {tools}의 비율은 잴 수 없음", candidates: "정리할 것 {candidates}개", stage: "셋팅 {stage}단계(천장 {ceiling}점)", stageTop: "셋팅 4단계(천장 없음)", stageCapped: "{base}, 평균 {mean}점이 천장에 걸림" },
+export const SUMMARY_COPY: Texts<{ best: string; gain: string; gainBelow: string; gainAbove: string; gainBelowTools: string; gainAboveTools: string; hintBelow: string; hintAbove: string; hintBelowTools: string; hintAboveTools: string; aim: string; pooled: string; unguarded: string; toolJoin: string; unmeasured: string; otherTools: string; candidates: string; credentials: string; stage: string; stageTop: string; stageCapped: string }> = {
+  en: { credentials: "{count} {count:place in your settings has|places in your settings have} an API key or token written as it is. See where in the report page and move {count:it|them} into environment variables.", best: "{name} {value}", gain: "{axis} up to +{gain}", gainBelow: "{axis} up to +{gain} · now {now}, rises only below {start}", gainAbove: "{axis} up to +{gain} · now {now}, rises only above {start}", gainBelowTools: "{axis} up to +{gain} · now {now}, each rises only below {start}", gainAboveTools: "{axis} up to +{gain} · now {now}, each rises only above {start}", hintBelow: "now {now}, rises only below {start}", hintAbove: "now {now}, rises only above {start}", hintBelowTools: "now {now}, each rises only below {start}", hintAboveTools: "now {now}, each rises only above {start}", aim: "now {now} → full marks at {full}", pooled: "{value} combined ({tools})", unguarded: "no safeguard in {tools}, and AQ 90 needs one in every tool", toolJoin: " and ", unmeasured: "{candidates} to clean up · share not measured", otherTools: "{candidates} to clean up · share for {tools} not measured", candidates: "{candidates} to clean up", stage: "setup stage {stage} (ceiling {ceiling})", stageTop: "setup stage 4 (no ceiling)", stageCapped: "{base}, average {mean} held at the ceiling" },
+  ko: { credentials: "설정 {count}곳에 API 키나 토큰이 그대로 적혀 있습니다. 결과 화면에서 위치를 보고 환경 변수로 옮기세요.", best: "{name} {value}", gain: "{axis} 최대 +{gain}", gainBelow: "{axis} 최대 +{gain} · 지금 {now}, {start} 아래로 줄여야 오르기 시작", gainAbove: "{axis} 최대 +{gain} · 지금 {now}, {start} 위로 올려야 오르기 시작", gainBelowTools: "{axis} 최대 +{gain} · 지금 {now}, 도구마다 {start} 아래로 줄여야 오르기 시작", gainAboveTools: "{axis} 최대 +{gain} · 지금 {now}, 도구마다 {start} 위로 올려야 오르기 시작", hintBelow: "지금 {now}, {start} 아래로 줄여야 오르기 시작", hintAbove: "지금 {now}, {start} 위로 올려야 오르기 시작", hintBelowTools: "지금 {now}, 도구마다 {start} 아래로 줄여야 오르기 시작", hintAboveTools: "지금 {now}, 도구마다 {start} 위로 올려야 오르기 시작", aim: "지금 {now} → 만점 {full}", pooled: "모두 합쳐 {value}({tools})", unguarded: "안전장치 없는 도구 {tools}, 모두 갖춰야 AQ 90 이상", toolJoin: "·", unmeasured: "정리할 것 {candidates}개 · 비율은 잴 수 없음", otherTools: "정리할 것 {candidates}개 · {tools}의 비율은 잴 수 없음", candidates: "정리할 것 {candidates}개", stage: "셋팅 {stage}단계(천장 {ceiling}점)", stageTop: "셋팅 4단계(천장 없음)", stageCapped: "{base}, 평균 {mean}점이 천장에 걸림" },
 };
 
 /** 못 잰 이유의 낱말과 설명. 규칙이 따로 쓴 것이 없을 때 쓴다(설계 11.4) */
@@ -117,10 +118,16 @@ export const PROXY_LINE: Texts<string> = {
   ko: "{tool}: 기록이 그대로 남기지 않는 값이라 가까운 값으로 쟀습니다.",
 };
 
+/** 대화 넘침(E3)을 대신 본 것으로 쟀을 때 가까운 값이라는 줄 대신 적는 줄. 직접 시킨 압축도 세므로 미리 압축해도 값이 낮아지지 않는다(짝 14차) */
+export const COMPACTION_LINE: Texts<string> = {
+  en: "{tool}: the records do not tell automatic compactions from the ones you run yourself, so all of them are counted.",
+  ko: "{tool}: 자동 압축과 직접 시킨 압축이 기록에서 갈리지 않아 모두 셌습니다.",
+};
+
 /** 요청당 도구 호출(I3)을 두 도구에서 쟀을 때 어떻게 쟀나에 더하는 줄. 도구 호출을 세는 굵기가 도구마다 다르다(설계 9.7) */
 export const TOOL_CALL_GRAIN: Texts<string> = {
-  en: "Tool calls are counted at a different grain in each tool. In {models} one call the model makes is one, and in Codex one action that actually ran is one.",
-  ko: "도구 호출을 세는 굵기가 도구마다 다릅니다. {models}는 모델이 낸 호출 하나가, Codex는 실제로 실행된 작업 하나가 하나입니다.",
+  en: "Tool calls are counted at a different grain in each tool. In {models} one call the model makes is one, and in Codex one action it takes, such as a command, a file change, or a server call, is one.",
+  ko: "도구 호출을 세는 굵기가 도구마다 다릅니다. {models}는 모델이 낸 호출 하나가, Codex는 명령 실행이나 파일 고치기, 서버 호출 같은 작업 하나가 하나입니다.",
 };
 /** 모델이 낸 호출 하나를 하나로 세는 도구(Claude Code, 제미나이)의 이름을 잇는 말 */
 export const TOOL_CALL_GRAIN_JOIN: Texts<string> = { en: " and ", ko: "와 " };
@@ -136,7 +143,7 @@ export const UNJUDGED_COPY: Texts<{ intro: string; line: string; why: Record<Unj
       not_established: "still being watched",
       observation_incomplete: "records could not all be read",
     },
-    deny: "To block a claude.ai connector that Claude Code loads itself, add { \"serverName\": \"<name>\" } to the deniedMcpServers list in your user settings (~/.claude/settings.json). Connectors that the desktop app passes in directly are not blocked this way. Disconnect those at claude.ai/customize/connectors.",
+    deny: "To block a claude.ai connector that Claude Code loads itself, add { \"serverName\": \"<name>\" } to the deniedMcpServers list in your user settings (settings.json in the config folder, ~/.claude by default). Connectors that the desktop app passes in directly are not blocked this way. Disconnect those at claude.ai/customize/connectors.",
   },
   ko: {
     intro: "판정에서 뺀 서버 가운데 부른 기록이 없는 것입니다. 끄자고 하지 않습니다.",
@@ -147,6 +154,6 @@ export const UNJUDGED_COPY: Texts<{ intro: string; line: string; why: Record<Unj
       not_established: "아직 지켜보는 중",
       observation_incomplete: "기록을 빠짐없이 읽지 못함",
     },
-    deny: "Claude Code가 직접 가져오는 claude.ai 연결을 막으려면 사용자 설정(~/.claude/settings.json)의 deniedMcpServers 목록에 { \"serverName\": \"<이름>\" }을 더하세요. 데스크톱 앱이 직접 넘기는 연결은 이렇게 막히지 않습니다. 그런 연결은 claude.ai/customize/connectors에서 끊으세요.",
+    deny: "Claude Code가 직접 가져오는 claude.ai 연결을 막으려면 사용자 설정(설정 폴더의 settings.json, 기본은 ~/.claude/settings.json)의 deniedMcpServers 목록에 { \"serverName\": \"<이름>\" }을 더하세요. 데스크톱 앱이 직접 넘기는 연결은 이렇게 막히지 않습니다. 그런 연결은 claude.ai/customize/connectors에서 끊으세요.",
   },
 };

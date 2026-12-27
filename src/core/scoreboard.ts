@@ -1,5 +1,6 @@
 // 잰 것을 점수판으로 묶는다. 도구별 규칙의 평균과 이유, 기준 점수, AQ와 등급, 화면에 내는 분류, 심각도, 예상 효과, 차례(순수 함수, 설계 11.4, 11.5, 11.6, 12.2)
 import type { ToolId } from "../adapters/types.ts";
+import { MIN_TOOL_RESULTS } from "./metrics/usage.ts";
 import type { Candidate } from "./installs/candidates.ts";
 import type { Evidence, Measurement } from "./measure.ts";
 import { ruleReason, type Reason } from "./reasons.ts";
@@ -10,7 +11,7 @@ export type MergedRuleId = "S1" | "S2" | "S3" | "S6" | "F3" | "F4" | "F6" | "I1"
 export type ToolRuleId = Exclude<RuleId, MergedRuleId>;
 
 const isMerged = (id: RuleId): id is MergedRuleId => RULES.some((spec) => spec.id === id && spec.unit === "merged");
-/** 도구를 합쳐 한 번 재는 규칙과 도구마다 재는 규칙(규칙 표의 차례) */
+/** 도구를 합쳐 한 번 재는 규칙과 도구별 값이 있는 규칙(합산과 도구별, 규칙 표의 차례) */
 export const MERGED_RULES: readonly MergedRuleId[] = RULES.map((spec) => spec.id).filter(isMerged);
 export const TOOL_RULES: readonly ToolRuleId[] = RULES.map((spec) => spec.id).filter((id): id is ToolRuleId => !isMerged(id));
 
@@ -98,7 +99,7 @@ function rateMerged(spec: RuleSpec, measurement: Measurement): Rated {
   return { status: "scored", reason: null, value: measurement.value, score: ruleScore(measurement.value, spec.zeroAt, spec.fullAt), evidence: measurement.evidence, tools: [] };
 }
 
-/** 도구마다 점수를 낸 뒤 응답 수를 무게로 평균한다. 못 잰 도구는 평균에서 빼고, 남는 도구가 없으면 도구마다의 이유에서 하나를 고른다. */
+/** 캐시와 오류는 실제 분자와 분모를 먼저 더한다. 나머지는 응답 수를 무게로 평균한다. 못 잰 도구는 평균에서 빼고, 남는 도구가 없으면 도구마다의 이유에서 하나를 고른다. */
 function rateTools(spec: RuleSpec, id: ToolRuleId, tools: readonly ToolMeasured[]): Rated {
   const responses = new Map<ToolId, number>(tools.map((tool) => [tool.tool, tool.responses]));
   const values = tools.map((tool): ToolValue => {
@@ -109,6 +110,23 @@ function rateTools(spec: RuleSpec, id: ToolRuleId, tools: readonly ToolMeasured[
   });
   const measured = values.filter((value) => value.status === "scored");
   if (measured.length === 0) return { status: "unmeasured", reason: ruleReason(values.map((value) => value.reason!)), value: null, score: null, evidence: {}, tools: values };
+  if (spec.unit === "pooled") {
+    let numerator = 0;
+    let denominator = 0;
+    for (const { tool, evidence: e } of measured) {
+      if (id === "E2") {
+        numerator += e.errors ?? 0;
+        denominator += e.results ?? 0;
+      } else {
+        numerator += e.cacheRead ?? 0;
+        denominator += (e.input ?? 0) + (tool === "claude-code" ? (e.cacheRead ?? 0) + (e.cacheWrite ?? 0) : 0);
+      }
+    }
+    if (denominator > 0) {
+      const value = numerator / denominator;
+      return { status: "scored", reason: null, value, score: ruleScore(value, spec.zeroAt, spec.fullAt), evidence: {}, tools: values };
+    }
+  }
   const weight = measured.reduce((sum, value) => sum + responses.get(value.tool)!, 0);
   const mean = (pick: (value: ToolValue) => number): number => measured.reduce((sum, value) => sum + pick(value) * responses.get(value.tool)!, 0) / weight;
   return { status: "scored", reason: null, value: mean((value) => value.value!), score: mean((value) => value.score!), evidence: {}, tools: values };
@@ -123,6 +141,8 @@ function categoryOf(spec: RuleSpec, rated: Rated, candidates: readonly string[])
   const fromUnmeasuredTool = rated.tools.some((tool) => tool.status === "unmeasured" && tool.candidates.length > 0);
   if (spec.tunable && (fromUnmeasuredTool || (score !== null && score < 1 && candidates.length > 0))) return "repair";
   if (score === null) return "unmeasured";
+  // 응답이 드문 도구라도 안전장치가 빠진 것이 확인되면 강점으로 안내하지 않는다.
+  if (spec.id === "S2" && (rated.evidence.guarded ?? 0) < (rated.evidence.tools ?? 0)) return "repair";
   return score >= 0.8 ? "strength" : score >= 0.6 ? "average" : "repair";
 }
 
@@ -182,18 +202,21 @@ function compareFindings(a: Finding, b: Finding, order: ReadonlyMap<RuleId, numb
 export function scoreboard(measured: Measured): { axes: AxisScore[]; findings: Finding[] } {
   const tools = [...measured.tools].sort((a, b) => byText(a.tool, b.tool));
   const rated = new Map<RuleId, Rated>(RULES.map((spec) => [spec.id, isMerged(spec.id) ? rateMerged(spec, measured.merged[spec.id]) : rateTools(spec, spec.id as ToolRuleId, tools)]));
-  const scores = new Map<Axis, number | null>(AXES.map((axis) => [axis, axisScore(RULES.filter((spec) => spec.axis === axis).map((spec) => ({ weight: spec.weight, score: rated.get(spec.id)!.score, role: spec.role })))]));
+  // 오류율은 관측 그대로 보여 주고 50건까지는 표본에 비례해 기준 점수에 반영한다.
+  const results = rated.get("E2")!.tools.reduce((sum, t) => sum + (t.evidence.results ?? 0), 0);
+  const weightOf = (spec: RuleSpec) => spec.id === "E2" && results > 0 ? spec.weight * Math.min(1, results / MIN_TOOL_RESULTS) : spec.weight;
+  const scores = new Map<Axis, number | null>(AXES.map((axis) => [axis, axisScore(RULES.filter((spec) => spec.axis === axis).map((spec) => ({ weight: weightOf(spec), score: rated.get(spec.id)!.score, role: spec.role })))]));
 
   const findings = RULES.map((spec): Finding => {
     const rule = rated.get(spec.id)!;
     const candidates = rule.tools.flatMap((tool) => tool.candidates);
     const category = categoryOf(spec, rule, candidates);
     // 그 규칙만 만점으로 바꿔 기준 점수를 다시 계산하고(반올림까지) 지금 기준 점수를 뺀다. 화면에 보이는 점수의 차이와 늘 맞는다
-    const raised = RULES.filter((other) => other.axis === spec.axis).map((other) => ({ weight: other.weight, score: other.id === spec.id ? 1 : rated.get(other.id)!.score, role: other.role }));
+    const raised = RULES.filter((other) => other.axis === spec.axis).map((other) => ({ weight: weightOf(other), score: other.id === spec.id ? 1 : rated.get(other.id)!.score, role: other.role }));
     // 득점 규칙을 하나도 못 잰 섞인 기준은 고쳐도 기준 점수가 없다. 그때는 0이 아니라 예상 효과가 없는 것이다(짝 5차)
     const [after, before] = [axisScore(raised), scores.get(spec.axis)!];
     const gain = rule.score !== null && settleScore(rule.score) < 1 && after !== null && before !== null ? after - before : null;
-    return { ruleId: spec.id, axis: spec.axis, kind: spec.kind, weight: spec.weight, status: rule.status, reason: rule.reason, value: rule.value, score: rule.score, category, severity: severityOf(category, rule.score, spec.weight), gain, evidence: rule.evidence, tools: rule.tools, candidates };
+    return { ruleId: spec.id, axis: spec.axis, kind: spec.kind, weight: weightOf(spec), status: rule.status, reason: rule.reason, value: rule.value, score: rule.score, category, severity: severityOf(category, rule.score, weightOf(spec)), gain, evidence: rule.evidence, tools: rule.tools, candidates };
   });
 
   const axes = AXES.map((axis): AxisScore => {

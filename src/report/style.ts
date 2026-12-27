@@ -34,6 +34,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .info dt{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink2)}
 .info dd{margin:0;font-family:var(--mono);font-size:13px;font-weight:700;white-space:nowrap}
 .info dd.tx{font-family:var(--font)}
+.info dd.tl{white-space:normal}.info dd.tl .nm{white-space:nowrap}
 .hero{display:grid;grid-template-columns:264px 330px 1fr;gap:26px 40px;align-items:center;padding:28px 0 26px}
 .scene{margin:0}
 .scene .pic{width:264px;height:264px;border-radius:20px;overflow:hidden}
@@ -59,7 +60,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .ax .v.none{font-size:12px;font-family:var(--font);color:var(--ink2);line-height:1.2;overflow-wrap:normal}
 .ax .ct{display:block;font-size:12px;font-weight:400;color:var(--ink2);white-space:nowrap}
 .ax .ct b{color:var(--ink)}
-.verdict{grid-column:1/-1;display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:32px;align-items:start;border-top:1px dashed var(--mute);padding-top:20px}
+.verdict{grid-column:1/-1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:32px;align-items:start;border-top:1px dashed var(--mute);padding-top:20px}
 .verdict h2{margin:0 0 4px;font-size:12px;letter-spacing:.14em;color:var(--ink2);font-weight:700}
 .verdict p{margin:0;font-size:17px;line-height:1.5;font-weight:700;letter-spacing:-.01em}
 .verdict .pt{display:grid;grid-template-columns:20px 1fr;gap:8px;align-items:start;font-size:14px;line-height:1.45}
@@ -97,6 +98,7 @@ h2 .cnt{font-family:var(--mono);margin-left:10px;color:var(--ink2);font-weight:7
 .chips li{font-family:var(--mono);padding:2px 8px;border:1px solid var(--hair);border-radius:12px;background:#fff}
 .chips li.k{font-family:var(--font);font-weight:700;color:var(--ink2);border:0;background:none;padding:2px 0}
 .chips li small{font-family:var(--font);color:var(--ink2);margin-left:4px}
+.chips li.etc{font-family:var(--font);color:var(--ink2);border:0;background:none;padding:2px 0}
 details{margin-top:2px}
 summary{font-size:13px;color:var(--ink2);cursor:pointer;width:max-content;max-width:100%;min-height:44px;padding:12px 0;line-height:20px}
 .how p{font-size:13px;background:var(--wash);border-radius:4px;padding:8px 10px;margin-top:4px;color:var(--ink)}
@@ -142,6 +144,7 @@ summary{font-size:13px;color:var(--ink2);cursor:pointer;width:max-content;max-wi
 table.tv{border-collapse:collapse;font-size:12px;width:100%}
 table.tv th,table.tv td{border-bottom:1px solid var(--hair);padding:4px 6px;text-align:left}
 table.tv td.n{font-family:var(--mono);text-align:right}
+table.stages .n{white-space:nowrap}
 .tvwrap{max-height:280px;overflow:auto;border:1px solid var(--hair);border-radius:4px}
 .tools{display:grid;gap:14px}
 .tools .t{display:grid;grid-template-columns:1fr auto;font-size:14px;gap:4px 12px}
@@ -183,7 +186,7 @@ dialog.card h2{font-size:16px;text-transform:none;letter-spacing:0;margin:0 0 12
 .scene .pic{width:208px;height:208px}
 .score{height:146px}.score .n{font-size:150px}
 .stamp{width:104px;height:104px}.stamp b{font-size:48px}
-.verdict{gap:22px}
+.verdict{grid-auto-flow:row;grid-template-columns:1fr 1fr;gap:22px}
 .grid2{gap:32px}
 }
 @media (max-width:920px){
@@ -191,12 +194,14 @@ dialog.card h2{font-size:16px;text-transform:none;letter-spacing:0;margin:0 0 12
 .kpis{grid-template-columns:1fr 1fr}.kpi:nth-child(odd){border-left:0}.kpi:nth-child(n+3){border-top:1px solid var(--hair)}
 .grid2{grid-template-columns:1fr}
 }
+@media (min-width:761px) and (max-width:1100px){
+.hdr{display:contents}.info{grid-column:1/-1;justify-self:start}
+}
 @media (max-width:760px){
 .scene{justify-self:center}.verdict{grid-template-columns:1fr;gap:14px}
 .sheet{margin:0 0 40px;padding:28px 18px 22px}
 .hd{grid-template-columns:1fr}.hdr{justify-items:start}
 .info{grid-auto-flow:row;grid-template-columns:1fr 1fr}.info div:nth-child(odd){border-left:0}.info div:nth-child(n+3){border-top:1px solid var(--ink)}
-.info dd.tl{white-space:normal}.info dd.tl .nm{white-space:nowrap}
 .title{font-size:26px}
 .hero{grid-template-columns:1fr}.score{height:150px;max-width:330px}.score .n{font-size:150px}
 .ax{grid-template-columns:100px 1fr 60px;gap:12px}

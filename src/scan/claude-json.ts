@@ -1,13 +1,7 @@
-// Claude Code의 .claude.json(CLAUDE_CONFIG_DIR가 있으면 그 폴더 안, 없으면 홈)에서 MCP 서버 정의, 프로젝트마다의 MCP 승인·끄기, 도구가 세는 사용 집계, 연결한 적 있는 claude.ai 서버의 이름만 읽는다(설계 10 「~/.claude.json」)
-import { join, resolve } from "node:path";
+// Claude Code의 .claude.json(CLAUDE_CONFIG_DIR가 있으면 그 폴더 안, 없으면 홈)에서 MCP 서버 정의, 프로젝트마다의 MCP 승인·끄기와 바깥 지침 승인, 도구가 세는 사용 집계, 연결한 적 있는 claude.ai 서버의 이름만 읽는다(설계 10 「~/.claude.json」)
 import { normalizePath } from "../adapters/claude/locate.ts";
 import { readJson } from "./fs.ts";
 import { mcpMapOf, type McpDefinitionEntry } from "./plugins.ts";
-
-export function claudeJsonPath(env: Record<string, string | undefined>, homedir: string): string {
-  const fromEnv = env.CLAUDE_CONFIG_DIR?.trim();
-  return fromEnv ? join(resolve(fromEnv), ".claude.json") : join(homedir, ".claude.json");
-}
 
 export interface ClaudeJsonProject {
   /** .claude.json에 적힌 그대로의 열쇠 */
@@ -17,6 +11,8 @@ export interface ClaudeJsonProject {
   enabledMcpjsonServers: string[];
   disabledMcpjsonServers: string[];
   disabledMcpServers: string[];
+  /** 프로젝트 밖을 가리키는 가져오기와 규칙 파일을 싣도록 승인했다(Claude Code 2.1.356에서 확인, 짝 18차) */
+  outsideGuidesApproved: boolean;
 }
 
 export interface ClaudeJsonFacts {
@@ -93,6 +89,7 @@ export async function readClaudeJson(path: string): Promise<ClaudeJsonFacts> {
         enabledMcpjsonServers: strings(entry.enabledMcpjsonServers),
         disabledMcpjsonServers: strings(entry.disabledMcpjsonServers),
         disabledMcpServers: strings(entry.disabledMcpServers),
+        outsideGuidesApproved: entry.hasClaudeMdExternalIncludesApproved === true,
       });
     }
     facts.projects.sort((a, b) => (a.normKey !== b.normKey ? (a.normKey < b.normKey ? -1 : 1) : a.key < b.key ? -1 : 1));

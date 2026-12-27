@@ -6,7 +6,7 @@ import { gradeOf, roundHalfUp, ruleScore, settleScore } from "../../src/core/sco
 
 describe("규칙 표", () => {
   it("규칙은 스물셋이고 기준마다 6, 7, 6, 4개다. 표의 차례가 화면의 차례다(규칙 2.0.0에서 S6을 더함)", () => {
-    expect(RULES_VERSION).toBe("2.0.0");
+    expect(RULES_VERSION).toBe("3.0.0");
     expect(RULES.map((rule) => rule.id)).toEqual([
       "S1", "S2", "S3", "S4", "S5", "S6",
       "E1", "E2", "E3", "E4", "E5", "E6", "E7",
@@ -24,7 +24,7 @@ describe("규칙 표", () => {
 
   it("득점 규칙은 S1·S6·F2·F3과 강도 넷이고 나머지는 위생 규칙이다(규칙 2.0.0)", () => {
     expect(RULES.filter((rule) => rule.role === "earn").map((rule) => rule.id)).toEqual(["S1", "S6", "F2", "F3", "I1", "I2", "I3", "I4"]);
-    expect(ruleSpec("S6")).toEqual({ id: "S6", axis: "setup", kind: "count", zeroAt: 0, fullAt: 2, weight: 3, unit: "merged", role: "earn", tunable: false });
+    expect(ruleSpec("S6")).toEqual({ id: "S6", axis: "setup", kind: "rate", zeroAt: 0, fullAt: 2, weight: 3, unit: "merged", role: "earn", tunable: false });
   });
 
   it("정비할 수 있는 규칙은 E5와 E6뿐이다", () => {
@@ -32,7 +32,8 @@ describe("규칙 표", () => {
   });
 
   it("설계의 기준값 그대로다", () => {
-    expect(ruleSpec("E1")).toEqual({ id: "E1", axis: "efficiency", kind: "share", zeroAt: 0.5, fullAt: 0.9, weight: 3, unit: "perTool", role: "hygiene", tunable: false });
+    expect(ruleSpec("E1")).toEqual({ id: "E1", axis: "efficiency", kind: "share", zeroAt: 0.5, fullAt: 0.9, weight: 3, unit: "pooled", role: "hygiene", tunable: false });
+    expect(RULES.filter((spec) => spec.unit === "pooled").map((spec) => spec.id)).toEqual(["E1", "E2"]);
     expect(ruleSpec("E4")).toMatchObject({ kind: "amount", zeroAt: 16000, fullAt: 4000, weight: 2, unit: "perTool" });
     expect(ruleSpec("F1")).toMatchObject({ zeroAt: 0.95, fullAt: 0.6, weight: 1 });
     expect(ruleSpec("S3")).toMatchObject({ kind: "count", zeroAt: 3, fullAt: 0, unit: "merged" });

@@ -6,7 +6,7 @@ import { normalizePath } from "../../src/adapters/claude/locate.ts";
 import { scanCodexSetup, type CodexScanInput } from "../../src/scan/codex.ts";
 import * as fsModule from "../../src/scan/fs.ts";
 import type { CodexSetupFacts } from "../../src/scan/types.ts";
-import { linkDir, makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
+import { linkDir, makeTemp, put, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 let root: string;
 let home: string;
@@ -221,6 +221,21 @@ describe("scanCodexSetup", () => {
     expect(facts.skills.every((s) => s.installKey.includes("codex"))).toBe(true);
   });
 
+  it("스킬도 켜진 곳을 낸다. 저장소의 스킬은 그 프로젝트에서만이고, 플러그인의 스킬은 그 플러그인을 켠 맥락에서만이다(짝 12차)", async () => {
+    const repo = normalizePath(proj);
+    const places = async () => Object.fromEntries((await scan()).skills.map((s) => [s.name, s.enabledPlaces]));
+    expect(await places()).toMatchObject({
+      active: { outside: true, except: [] },
+      "old-skill": { outside: false, except: [] },
+      "repo-skill": { outside: false, except: [repo] },
+      "other-skill": { outside: false, except: [normalizePath(other)] },
+      "pa:s1": { outside: true, except: [] },
+    });
+    // 프로젝트 설정이 하나는 끄고 다른 하나는 켠다
+    await put(join(proj, ".codex", "config.toml"), '[plugins."pa@m"]\nenabled = false\n[plugins."off@m"]\nenabled = true\n');
+    expect(await places()).toMatchObject({ "pa:s1": { outside: true, except: [repo] }, "off:hidden": { outside: false, except: [repo] } });
+  });
+
   it("플러그인은 설정의 항목마다 내고, 켜져 있고 Codex가 싣는 것만 켜진 플러그인이다", async () => {
     const facts = await scan();
     const view = facts.plugins.map((p) => [p.id, p.configured, p.enabled, p.install, p.manifest, p.compositionKnown]);
@@ -289,6 +304,35 @@ describe("scanCodexSetup", () => {
     expect([p.configStatus, p.safety]).toEqual(["unparsable", null]);
     expect(facts.problems.map((x) => [x.kind, x.place])).toContainEqual(["unparsable", "proj/.codex/config.toml"]);
     expect(facts.mcpServers.filter((s) => s.scope === "project")).toEqual([]);
+  });
+
+  it("신뢰·한도·지침 이름을 정하는 설정을 읽지 못하면 프로젝트 지침이 실리는지 모른다. 전역 지침은 설정과 상관없이 실린다(짝 15차)", async () => {
+    const [config, layer] = [join(codex, "config.toml"), join(proj, ".codex", "config.toml")];
+    const user = await readFile(config, "utf8");
+    const seen = async () => {
+      const facts = await scan();
+      return [facts.globalInstructions.loading, ...[proj, other].map((path) => projectFact(facts, path).instructions).map((set) => `${set.loading} ${set.files.length}`)];
+    };
+    expect(await seen()).toEqual(["known", "known 1", "known 0"]);
+    // 한도를 0으로 정한 것이 확실하면 실리지 않는 것도 확실하다
+    await put(config, `project_doc_max_bytes = 0\n${user}`);
+    expect(await seen()).toEqual(["known", "known 0", "known 0"]);
+    // 신뢰한 프로젝트의 설정 하나를 읽지 못했으면 그 프로젝트만 모른다. 신뢰하지 않는 프로젝트의 깨진 설정은 쓰이지 않는다
+    await put(layer, "approval_policy = \n");
+    expect(await seen()).toEqual(["known", "unknown 0", "known 0"]);
+    await put(config, user);
+    expect(await seen()).toEqual(["known", "unknown 1", "known 0"]);
+    const open = await seal(layer);
+    expect(await seen()).toEqual(["known", "unknown 1", "known 0"]);
+    await open();
+    await put(layer, "");
+    expect(await seen()).toEqual(["known", "known 1", "known 0"]);
+    // 사용자 설정을 읽지 못했으면 신뢰하지 않는다고 적힌 프로젝트인지도 모른다
+    await put(config, `project_doc_max_bytes = \n${user}`);
+    expect(await seen()).toEqual(["known", "unknown 1", "unknown 1"]);
+    await put(config, user);
+    await seal(config);
+    expect(await seen()).toEqual(["known", "unknown 1", "unknown 1"]);
   });
 
   it("[features]의 plugins가 거짓이면 플러그인을 쓰지 않는다", async () => {

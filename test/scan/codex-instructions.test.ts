@@ -41,12 +41,12 @@ describe("readCodexGlobalInstructions", () => {
   });
 
   it("둘 다 없거나 비었으면 전역 지침이 없다", async () => {
-    expect((await readCodexGlobalInstructions(home, [])).set).toEqual({ files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [] });
+    expect((await readCodexGlobalInstructions(home, [])).set).toEqual({ files: [], bytes: 0, chars: { ascii: 0, other: 0 }, lineHashes: [], unreadable: [], unreadableDirs: [], settled: 0, loading: "known" });
     await put(join(home, "AGENTS.md"), "\n");
     expect((await readCodexGlobalInstructions(home, [])).set.files).toEqual([]);
   });
 
-  it("있는데 읽지 못한 파일은 읽지 못한 것으로 적고 다음 후보를 본다(Codex도 경고하고 다음으로 간다)", async () => {
+  it("있는데 읽지 못한 파일은 읽지 못한 것으로 적고 다음 후보를 본다(Codex도 경고하고 다음으로 간다). 지금만 읽지 못한 것이면 Codex는 앞의 파일을 싣는다. 다음 후보가 실리는지 모르는 것으로 둔다(짝 15차 뒤)", async () => {
     await put(join(home, "AGENTS.override.md"), `${LONG}\n`);
     await put(join(home, "AGENTS.md"), `${LONG} 둘째\n`);
     const original = fsModule.readText;
@@ -54,6 +54,11 @@ describe("readCodexGlobalInstructions", () => {
     const { set } = await readCodexGlobalInstructions(home, []);
     expect(set.files.map((f) => f.path)).toEqual([join(home, "AGENTS.md")]);
     expect(set.unreadable).toEqual([join(home, "AGENTS.override.md")]);
+    expect(set.loading).toBe("unknown");
+    // 읽었는데 비어 있는 override는 건너뛰는 것이 분명하다
+    vi.restoreAllMocks();
+    await put(join(home, "AGENTS.override.md"), "\n");
+    expect((await readCodexGlobalInstructions(home, [])).set).toMatchObject({ files: [{ path: join(home, "AGENTS.md") }], unreadable: [], loading: "known" });
   });
 
   it("전역 지침에 목록의 프로젝트가 나온 횟수를 센다", async () => {

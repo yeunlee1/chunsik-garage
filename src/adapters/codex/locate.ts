@@ -1,4 +1,4 @@
-// Codex 기록 폴더를 찾고, 수집 구간에 걸리는 세션 파일(압축본 포함)의 목록과 같은 기록 파일의 사본을 정본 차례로 묶는다(설계 9.1, 9.2, 「5단계 계획 전 결정」 3·7번)
+// Codex 기록 폴더를 찾고, 수집 구간에 걸리는 세션 파일(압축본과 보관한 대화 포함)의 목록과 같은 기록 파일의 사본을 정본 차례로 묶는다(설계 9.1, 9.2, 「5단계 계획 전 결정」 3·7번)
 import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { normalizePath } from "../claude/locate.ts";
@@ -53,20 +53,19 @@ const ROLLOUT = /^rollout-.*?-(?:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4
 export type StatFile = (path: string) => Promise<{ size: number; mtimeMs: number; ctimeMs: number }>;
 
 export async function listCodexFiles(home: string, minChangedMs: number | null, statFile: StatFile = stat): Promise<CodexFileList> {
-  const sessions = join(home, "sessions");
   const files: CodexLogFile[] = [];
   const unreadableDirs: string[] = [];
   let olderThanWindow = 0;
   let unnamedFiles = 0;
 
-  // 날짜 폴더(연, 월, 일)만 따라 내려간다. 숫자가 아닌 폴더와 날짜 폴더가 아닌 깊이의 파일은 보지 않는다(설계 9.1)
+  // 날짜 폴더(연, 월, 일)만 따라 내려간다. 숫자가 아닌 폴더와 날짜 폴더가 아닌 깊이의 파일은 보지 않는다(설계 9.1). 폴더가 없으면 거짓이다
   const walk = async (dir: string, depth: number): Promise<boolean> => {
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch (error) {
-      if (depth === 0 && isMissing(error)) return false;
-      if (!isMissing(error)) unreadableDirs.push(dir);
+      if (isMissing(error)) return false;
+      unreadableDirs.push(dir);
       return true;
     }
     for (const entry of entries) {
@@ -101,8 +100,9 @@ export async function listCodexFiles(home: string, minChangedMs: number | null, 
     return true;
   };
 
-  const found = await walk(sessions, 0);
-  if (!found) return { sessionsFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unnamedFiles: 0 };
+  // 대화를 보관하면(codex archive, 앱의 보관) 기록이 날짜 폴더 없이 archived_sessions 바로 아래로 옮겨진다
+  const found = [await walk(join(home, "sessions"), 0), await walk(join(home, "archived_sessions"), 3)];
+  if (!found.includes(true)) return { sessionsFound: false, files: [], olderThanWindow: 0, unreadableDirs: [], unnamedFiles: 0 };
   files.sort((a, b) => (a.normPath < b.normPath ? -1 : a.normPath > b.normPath ? 1 : 0));
   unreadableDirs.sort();
   return { sessionsFound: true, files, olderThanWindow, unreadableDirs, unnamedFiles };

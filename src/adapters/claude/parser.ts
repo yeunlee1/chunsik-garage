@@ -18,18 +18,20 @@ import {
   type SkillSignalCounts,
   type ToolCounts,
 } from "../types.ts";
-import { classifyUser, denialOf, isInterruptMarker, slashCommandOf, type DenialKind } from "./classify.ts";
+import { classifyQueued, classifyUser, denialOf, isInterruptMarker, slashCommandOf, type DenialKind } from "./classify.ts";
 import { ResponseTable } from "./responses.ts";
 
 /** 해석 버전. 캐시 열쇠에 들어가, 읽기나 해석이 바뀌어 예전 버전이 넣은 캐시가 틀릴 수 있으면 올린다(설계 9.4).
  *  2: 1~4단계의 줄 읽기는 읽는 동안 줄었다 되돌아온 파일을 온전하다고 보아, 앞부분만 읽은 요약을 온전한 파일의 열쇠로 넣을 수 있었다(5단계 1부 계획 리뷰 17차) */
-export const CLAUDE_PARSER_VERSION = 6;
+export const CLAUDE_PARSER_VERSION = 8;
 
 /** 숫자를 세는 종류. 그 밖의 종류는 풀리는지와 날짜만 본다(설계 9.4) */
 const COUNTED_TYPES: ReadonlySet<string> = new Set(["assistant", "user", "attachment", "system"]);
 const FIRST_RESPONSE_IDS = 20;
 export const SHELL_TOOLS: ReadonlySet<string> = new Set(["Bash", "PowerShell"]);
-export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
+export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task", "Workflow"]);
+/** 도구가 돌지 않은 것이 확실한 거절 */
+const REFUSALS: ReadonlySet<DenialKind> = new Set(["user", "hook", "permission"]);
 export const UNKNOWN_TOOL = "?";
 
 /** 도구 이름을 세는 열쇠로 바꾼다. MCP 도구(mcp__<서버>__<도구>)는 서버로 묶는다. */
@@ -109,7 +111,15 @@ export class ClaudeSessionParser {
   private readonly unknownHookKinds = nameRecord<number>();
   private readonly toolNames = new Map<string, string>();
   /** 결과를 기다리는 MCP 호출(tool_use id → 그 날짜와 서버). 거절이 아닌 결과를 받은 것만 부른 것으로 센다(짝 7·8차) */
+  private readonly pendingSkills = new Map<string, { date: LocalDate; name: string }>();
+  /**
+   * 마지막 Skill 도구 호출이 아직 성공하지 않은 스킬(이름 → 그 호출의 tool_use id). 이때의 귀속은 쓴 근거가 아니다.
+   * 그 호출의 성공, 그 뒤의 슬래시 입력과 주입이 지운다. 겹쳐 부른 앞 호출의 성공은 지우지 않는다. 날짜가 바뀌어도 이어진다
+   */
+  private readonly unprovenSkills = new Map<string, string>();
   private readonly pendingMcp = new Map<string, { date: LocalDate; server: string }>();
+  /** 하위 에이전트를 부른 호출(tool_use id → 그 날짜). 거절됐다는 결과가 오면 그날의 수에서 뺀다(짝 15차) */
+  private readonly delegations = new Map<string, LocalDate>();
   private pendingCommand: { date: LocalDate; mode: string | null } | null = null;
   private readonly slashCommands: Array<{ name: string; date: LocalDate }> = [];
   private lastUserWasUserRejection = false;
@@ -140,7 +150,7 @@ export class ClaudeSessionParser {
   tooLong(found?: ReadonlySet<string>): void {
     this.lines++;
     this.tooLongLines++;
-    if (found?.has("skill")) this.tooLongSkillLines++;
+    if (found?.has("skill") || (found?.has("result") === true && this.pendingSkills.size > 0)) this.tooLongSkillLines++;
     if (found?.has("mcp") || (found?.has("result") === true && this.pendingMcp.size > 0)) this.tooLongMcpLines++;
   }
 
@@ -155,6 +165,7 @@ export class ClaudeSessionParser {
     const syntheticResponses = this.foldResponses();
     // 결과 줄 없이 끝난 MCP 호출은 서버에 닿았는지 확인되지 않아 세지 않는다. 이어받은 다른 기록에 그 결과가 있으면 그 기록이 센다(짝 8차)
     this.pendingMcp.clear();
+    this.pendingSkills.clear();
     for (const command of this.slashCommands) {
       if (this.everLoadedSkills.has(command.name)) this.skillSignal(this.day(command.date), command.name).slash++;
     }
@@ -220,7 +231,10 @@ export class ClaudeSessionParser {
       if (response.effort !== null) bump(day.efforts, response.effort);
       else day.unknownEffort++;
       if (response.lengthStop) day.lengthStops++;
-      if (response.skill !== null) this.skillSignal(day, response.skill).attribution++;
+      if (response.skill !== null) {
+        this.skillSignal(day, response.skill).attribution++;
+        if (response.skillProven) bump(day.skillSuccesses, response.skill);
+      }
       if (response.mcpServer !== null) bump(day.mcpAttributions, response.mcpServer);
     }
     return synthetic;
@@ -306,8 +320,9 @@ export class ClaudeSessionParser {
       }
       const stop = str(message.stop_reason);
       if (stop !== null) this.responses.setStop(row, stop);
-      this.responses.setLast(row, "skill", str(line.attributionSkill));
-      this.responses.setLast(row, "mcpServer", str(line.attributionMcpServer));
+      const skill = str(line.attributionSkill);
+      this.responses.setSkill(row, skill, skill !== null && !this.unprovenSkills.has(skill));
+      this.responses.setServer(row, str(line.attributionMcpServer));
     }
     if (date === null || !Array.isArray(message.content)) return;
     for (const raw of message.content) {
@@ -322,10 +337,17 @@ export class ClaudeSessionParser {
       this.tool(day, key).calls++;
       // MCP 호출은 결과 줄을 보고 센다. 사람·훅·권한 규칙이 거절했거나 끊은 호출은 서버에 닿지 않았다(짝 7차)
       if (key.startsWith("mcp__")) this.pendingMcp.set(blockId, { date, server: key.slice("mcp__".length) });
-      if (SUBAGENT_TOOLS.has(name)) day.subagentCalls++;
+      if (SUBAGENT_TOOLS.has(name)) {
+        day.subagentCalls++;
+        this.delegations.set(blockId, date);
+      }
       if (name === "Skill") {
         const skill = str(obj(block.input)?.skill);
-        if (skill !== null) this.skillSignal(day, skill).tool++;
+        if (skill !== null) {
+          this.skillSignal(day, skill).tool++;
+          this.pendingSkills.set(blockId, { date, name: skill });
+          this.unprovenSkills.set(skill, blockId);
+        }
       }
     }
   }
@@ -344,7 +366,10 @@ export class ClaudeSessionParser {
     this.toolResults(line, day, denial);
     if (isInterruptMarker(line) && !afterUserRejection) day.interruptedTurns++;
     const slash = slashCommandOf(line);
-    if (slash !== null) this.slashCommands.push({ name: slash, date });
+    if (slash !== null) {
+      this.slashCommands.push({ name: slash, date });
+      this.unprovenSkills.delete(slash);
+    }
     switch (verdict.kind) {
       case "human":
         this.resolvePending(false);
@@ -377,15 +402,34 @@ export class ClaudeSessionParser {
     // 결과를 받은 MCP 호출. 거절 표시가 붙은 줄은 첫 결과가 거절된 호출이다
     const settle = (block: Json | undefined, ran: boolean): void => {
       const id = block === undefined ? null : str(block.tool_use_id);
-      const pending = id === null ? undefined : this.pendingMcp.get(id);
-      if (pending === undefined) return;
-      this.pendingMcp.delete(id!);
-      if (ran) bump(this.day(pending.date).mcpCalls, pending.server);
+      if (id === null) return;
+      const success = ran && block?.is_error !== true;
+      const skill = this.pendingSkills.get(id);
+      this.pendingSkills.delete(id);
+      if (skill && success) {
+        bump(this.day(skill.date).skillSuccesses, skill.name);
+        if (this.unprovenSkills.get(skill.name) === id) this.unprovenSkills.delete(skill.name);
+      }
+      // context: fork인 스킬은 하위 에이전트가 맡는다. 그렇게 돌았는지는 부를 때가 아니라 결과에 적힌다
+      if (skill && ran && obj(line.toolUseResult)?.status === "forked") this.day(skill.date).subagentCalls++;
+      const pending = this.pendingMcp.get(id);
+      this.pendingMcp.delete(id);
+      if (!pending || !ran) return;
+      const called = this.day(pending.date);
+      bump(called.mcpCalls, pending.server);
+      if (success) bump(called.mcpSuccesses, pending.server);
     };
     if (denial !== null) {
       settle(results[0], false);
       for (const block of results.slice(1)) settle(block, true);
       const first = results[0];
+      // 사람이나 훅이나 권한 규칙이 거절한 하위 에이전트는 일을 맡지 않았다. 끊긴 것은 맡긴 뒤에 멈춘 것이고, 모르는 표시는 거절로 보지 않는다(짝 15차)
+      const asked = first === undefined ? null : str(first.tool_use_id);
+      const delegated = asked === null || !REFUSALS.has(denial.kind) ? undefined : this.delegations.get(asked);
+      if (asked !== null && delegated !== undefined) {
+        this.day(delegated).subagentCalls--;
+        this.delegations.delete(asked);
+      }
       const counts = this.tool(day, first === undefined ? UNKNOWN_TOOL : this.toolNameOf(first));
       if (denial.kind === "user") counts.deniedByUser++;
       else if (denial.kind === "hook") counts.deniedByHook++;
@@ -439,6 +483,16 @@ export class ClaudeSessionParser {
     const body = obj(line.attachment);
     const type = body === null ? null : str(body.type);
     if (body === null || type === null) return;
+    if (type === "queued_command") {
+      if (date === null) return;
+      // 도는 차례에 끼어든 글이라 그 앞의 명령은 아직 응답을 기다린다(resolvePending을 부르지 않는다)
+      const verdict = classifyQueued(line, body, this.ctx.kind === "sub"), day = this.day(date);
+      if (verdict.kind === "human") {
+        day.humanRequests++;
+        if (verdict.weak) day.weakHumanRequests++;
+      } else if (verdict.kind === "skip") bump(day.nonHumanInputs, verdict.reason);
+      return;
+    }
     if (type === "skill_listing") {
       const names = strings(body.names);
       if (body.isInitial === true) {
@@ -488,7 +542,9 @@ export class ClaudeSessionParser {
     if (type === "invoked_skills") {
       for (const skill of Array.isArray(body.skills) ? body.skills : []) {
         const name = str(obj(skill)?.name);
-        if (name !== null) this.skillSignal(day, name).injected++;
+        if (name === null) continue;
+        this.skillSignal(day, name).injected++;
+        this.unprovenSkills.delete(name);
       }
       return;
     }
@@ -507,7 +563,9 @@ export class ClaudeSessionParser {
       const counts = this.hook(day, str(body.hookEvent) ?? UNKNOWN_TOOL);
       counts.runs++;
       if (type === "hook_non_blocking_error") counts.failures++;
-      bump(day.hookCommands, hookFingerprint(body.command) ?? NO_HOOK_COMMAND);
+      const command = hookFingerprint(body.command) ?? NO_HOOK_COMMAND;
+      bump(day.hookCommands, command);
+      if (type === "hook_success") bump(day.hookSuccesses, command);
       return;
     }
     if (type === "hook_blocking_error") {

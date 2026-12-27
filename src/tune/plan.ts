@@ -6,10 +6,10 @@ import { compareVersions, parseVersion } from "../adapters/common/version.ts";
 import { resultStamp, writeJson } from "../state/reports.ts";
 import type { TargetRead, TuneItem } from "./items.ts";
 
-/** 정비가 바꾸는 열쇠의 뜻을 확인한 범위. Claude Code의 2.1.325는 「6단계 계획 전 결정」 2번의 실측, Codex는 5단계에서 읽은 공개 소스다 */
+/** 정비가 바꾸는 열쇠의 뜻을 확인한 범위. 위쪽 끝은 합성 홈에서 두 도구를 실제로 돌려, 끄거나 막은 것만 실리지 않는 것을 본 버전이다(설계 「6단계 1부 계획 전 결정」 7번) */
 export const TUNE_VERIFIED: Record<ToolId, { from: string; to: string } | null> = {
-  "claude-code": { from: "2.1.220", to: "2.1.325" },
-  codex: { from: "0.166.0", to: "0.166.0" },
+  "claude-code": { from: "2.1.220", to: "2.1.358" },
+  codex: { from: "0.166.0", to: "0.180.0" },
   // 제미나이는 정비하지 않는다. 기록에 버전이 없어 늘 범위 밖이다(설계 「0.4.0에서 정한 것」)
   gemini: { from: "0.68.0", to: "0.68.0" },
   // 웹 채팅은 셋팅이 없어 정비하지 않는다(설계 「0.5.0에서 정한 것」)
@@ -44,8 +44,21 @@ export interface TunePlan {
   files: TunePlanFile[];
 }
 
-/** 계획의 실행 알림. 저장하지 않은 계획과 저장하지 못한 계획은 적용할 수 없다 */
-export type TuneRunNotice = { kind: "not_saved" } | { kind: "plan_unsaved"; code: string } | { kind: "unfinished_work"; count: number };
+/**
+ * 계획의 실행 알림. 저장하지 않은 계획과 저장하지 못한 계획은 적용할 수 없다.
+ * setup_unread(셋팅을 읽지 못함), skills_unnamed(이름을 모르는 스킬), plugins_unread(다 보지 못한 플러그인), unjudged(기록을 다 읽지 못함), state_broken(지켜본 기록이 없음), practice_unknown은 안 쓰는 것을 다 판정하지 못한 것이라, 항목이 없어도 끌 것이 없는 것이 아니다.
+ * impact_unread는 함께 꺼지는 것을 다 세지 못한 것이다
+ */
+export type TuneRunNotice =
+  | { kind: "not_saved" }
+  | { kind: "plan_unsaved"; code: string }
+  | { kind: "unfinished_work"; count: number }
+  | { kind: "setup_unread" | "skills_unnamed"; tool: ToolId; paths: string[] }
+  | { kind: "plugins_unread"; tool: ToolId; plugins: string[] }
+  | { kind: "state_broken"; path: string }
+  | { kind: "impact_unread"; paths: string[] }
+  | { kind: "unjudged"; tool: ToolId }
+  | { kind: "practice_unknown" };
 
 /** 계획 ID. 결과 파일과 같은 시각 꼴에 무작위 여섯 글자를 붙인다 */
 export function planIdOf(nowMs: number, random: string): string {

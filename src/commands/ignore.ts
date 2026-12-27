@@ -2,8 +2,8 @@
 import { RULE_COPY } from "../core/copy/findings.ts";
 import type { Lang } from "../core/copy/lang.ts";
 import { RULES, type RuleId } from "../core/rules.ts";
-import { openState } from "../state/next-state.ts";
-import { reviveIgnoredRules, saveState } from "../state/state.ts";
+import { openReadable, updateState } from "../state/next-state.ts";
+import { reviveIgnoredRules } from "../state/state.ts";
 
 export interface IgnoreOptions {
   stateDir: string;
@@ -44,22 +44,20 @@ function ruleIdOf(text: string | null): RuleId | null {
 export async function runIgnore(action: "add" | "remove" | "list", rule: string | null, options: IgnoreOptions): Promise<IgnoreOutcome> {
   const copy = COPY[options.lang];
   const nameOf = (id: RuleId): string => RULE_COPY[id][options.lang].name;
-  const opened = await openState(options.stateDir);
   if (action === "list") {
+    const opened = await openReadable(options.stateDir);
     const ignored = opened.broken ? [] : reviveIgnoredRules(opened.state.ignoredRules);
     return { ignored, run: { text: ignored.length === 0 ? copy.none : copy.list.replace("{names}", ignored.map((id) => copy.quote(nameOf(id))).join(", ")) } };
   }
   const id = ruleIdOf(rule);
   if (id === null) throw failure("unknown-rule", `not a rule id: ${rule ?? "(none)"}`);
-  // 깨진 상태 파일을 새 상태로 덮으면 관측 기록이 사라진다. 점검이 맞춘 뒤에 다시 하게 한다
-  if (opened.broken) throw failure("state-broken", "the state file could not be read; run a checkup first");
-  const { state } = opened;
-  const current = reviveIgnoredRules(state.ignoredRules);
-  const next = reviveIgnoredRules(action === "add" ? [...current, id] : current.filter((value) => value !== id));
-  if (next.join(",") !== current.join(",") || opened.fresh) {
-    if (next.length > 0) state.ignoredRules = next;
-    else delete state.ignoredRules;
-    if (next.length > 0 || !opened.fresh) await saveState(options.stateDir, state);
-  }
-  return { ignored: next, run: { text: (action === "add" ? copy.added : copy.removed).replace("{name}", nameOf(id)) } };
+  const state = await updateState(options.stateDir, (opened) => {
+    // 깨진 상태 파일을 새 상태로 덮으면 관측 기록이 사라진다. 점검이 맞춘 뒤에 다시 하게 한다
+    if (opened.broken) throw failure("state-broken", "the state file could not be read; run a checkup first");
+    const current = reviveIgnoredRules(opened.state.ignoredRules);
+    if (current.includes(id) === (action === "add")) return null;
+    const next = reviveIgnoredRules(action === "add" ? [...current, id] : current.filter((value) => value !== id));
+    return { ...opened.state, ignoredRules: next.length > 0 ? next : undefined };
+  });
+  return { ignored: reviveIgnoredRules(state.ignoredRules), run: { text: (action === "add" ? copy.added : copy.removed).replace("{name}", nameOf(id)) } };
 }

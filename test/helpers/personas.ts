@@ -3,7 +3,7 @@ import { hookFingerprint } from "../../src/adapters/common/hook-fingerprint.ts";
 import type { EvaluationInput } from "../../src/core/evaluate.ts";
 import type { SetupProblem } from "../../src/scan/types.ts";
 import { claudeTool, evaluationInput, watched } from "./evaluation.ts";
-import { instructionFile, instructions, mcpServer, project, skill } from "./facts.ts";
+import { EVERYWHERE, hookOwner, instructionFile, instructions, mcpServer, project, skill } from "./facts.ts";
 import type { DayInput, SummaryInput } from "./summaries.ts";
 
 /** 규칙마다 바라는 값. 세션은 열둘, 스킬은 열, MCP 서버는 넷으로 고정한다 */
@@ -80,6 +80,8 @@ export function personaInput(p: Persona): EvaluationInput {
     efforts: { high: 1000 - p.highEffort, xhigh: p.highEffort },
     skillSignals: Object.fromEntries(usedSkills.map((name) => [name, { tool: 1 }])),
     mcpCalls: Object.fromEntries(calledServers.map((name) => [name, 1])),
+    mcpSuccesses: Object.fromEntries(calledServers.map((name) => [name, 1])),
+    skillSuccesses: Object.fromEntries(usedSkills.map((name) => [name, 1])),
   };
   const sessions: SummaryInput[] = Array.from({ length: SESSIONS }, (_, i) => {
     // 날짜를 세션에 돌아가며 나눈다. 사용한 날이 세션보다 많으면 남는 날은 첫 세션이 쓴다
@@ -89,12 +91,14 @@ export function personaInput(p: Persona): EvaluationInput {
       responses: 1,
       skillSignals: Object.fromEntries(usedSkills.map((name) => [name, { tool: 1 }])),
       mcpCalls: Object.fromEntries(calledServers.map((name) => [name, 1])),
-      hookCommands: { [hookFingerprint(USER_HOOK)!]: 1 },
+      mcpSuccesses: Object.fromEntries(calledServers.map((name) => [name, 1])),
+      skillSuccesses: Object.fromEntries(usedSkills.map((name) => [name, 1])),
+      hookSuccesses: { [hookFingerprint(USER_HOOK)!]: 1 }, hookCommands: { [hookFingerprint(USER_HOOK)!]: 1 },
     });
     const days: Record<string, DayInput> = Object.fromEntries(own.map((date) => [date, daily()]));
     const first = own[0]!;
     days[first] = {
-      ...(i === 0 ? { ...bulk, hookCommands: { [hookFingerprint(USER_HOOK)!]: 1 } } : daily()),
+      ...(i === 0 ? { ...bulk, hookSuccesses: { [hookFingerprint(USER_HOOK)!]: 1 }, hookCommands: { [hookFingerprint(USER_HOOK)!]: 1 } } : daily()),
       autoCompactions: Math.floor(p.compactions / SESSIONS) + (i < p.compactions % SESSIONS ? 1 : 0),
       subagentCalls: i < p.delegatedSessions ? 1 : 0,
       mcpConnectionFailure: i < p.mcpFailedSessions,
@@ -107,8 +111,8 @@ export function personaInput(p: Persona): EvaluationInput {
   const copies = skills.slice(0, p.copiedSkills).map((fact) => skill(fact.name, { scope: "project", projectRoot: roots[0]!, path: `${roots[0]}/.claude/skills/${fact.name}`, enabled: false }));
   const setup = {
     globalInstructions: p.globalInstructions ? instructions({ files: [instructionFile("/home/u/.claude/CLAUDE.md", { bytes: 2000 })], lineHashes: globalLines }) : instructions(),
-    settings: { user: "ok" as const, managedParts: [], defaultMode: { user: p.safeguard ? null : ("bypass" as const), managed: null } },
-    hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadablePlugins: [], unreadableSettings: [], commandOwners: [{ fingerprint: hookFingerprint(USER_HOOK)!, inUserSettings: true, projectRoots: [], inManaged: false, plugins: [], projectPlugins: [], pluginOffRoots: [] }] },
+    settings: { user: "ok" as const, managedParts: [], defaultMode: { user: p.safeguard ? null : ("bypass" as const), managed: null }, bypassDisabled: false },
+    hooks: { guards: [], userDisableAll: false, managedDisableAll: false, managedAllowManagedOnly: false, unreadableSettings: [], commandOwners: [hookOwner(USER_HOOK, { settings: EVERYWHERE })] },
     projects: roots.map((root, i) =>
       project(root, {
         instructions: i < p.guidedProjects ? instructions({ files: [instructionFile(`${root}/CLAUDE.md`)], lineHashes: i === 0 ? [...globalLines.slice(0, p.overlappingLines), "own-line"] : ["own-line"] }) : instructions(),

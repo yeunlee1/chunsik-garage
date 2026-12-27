@@ -38,15 +38,17 @@ const UNREADABLE_SETUP: Record<UnreadableSetup, Texts<string>> = {
   codex_config: { en: "config.toml", ko: "config.toml" },
   codex_project_config: { en: "project config.toml", ko: "프로젝트의 config.toml" },
   gemini_trusted_folders: { en: "trustedFolders.json", ko: "trustedFolders.json" },
+  gemini_mcp_enablement: { en: "mcp-server-enablement.json", ko: "mcp-server-enablement.json" },
   skill_dirs: { en: "skill folders", ko: "스킬 폴더" },
   instructions: { en: "instruction files", ko: "지침 파일" },
   hook_settings: { en: "settings with hooks", ko: "훅을 적은 설정" },
   skill_files: { en: "SKILL.md files", ko: "SKILL.md" },
+  skill_names: { en: "names in SKILL.md files", ko: "SKILL.md의 이름" },
 };
 
 const UNCOUNTED: Record<UncountedPlugin, Texts<string>> = {
   composition_unknown: { en: "contents unknown", ko: "구성을 모름" },
-  not_installed: { en: "not in the install records", ko: "설치 기록에 없음" },
+  not_installed: { en: "installed location not found", ko: "설치된 곳을 찾지 못함" },
   skills_unreadable: { en: "skill folder could not be read", ko: "스킬 폴더를 읽지 못함" },
   mcp_unreadable: { en: "MCP definitions could not be read", ko: "MCP 정의를 읽지 못함" },
   hooks_unreadable: { en: "hooks could not be read", ko: "훅을 읽지 못함" },

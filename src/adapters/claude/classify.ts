@@ -64,6 +64,16 @@ export function classifyUser(line: Json, isSubSession: boolean): UserVerdict {
   return classifyOwnUser(line);
 }
 
+/**
+ * AI가 일하는 동안 보낸 글이 사람 요청인지. 도구를 부르는 사이에 지금 차례로 전해져 user 줄이 아니라 queued_command 첨부로만 남는다(공식 문서의 「Queue messages while Claude works」).
+ * 작업 알림과 다른 에이전트의 글도 같은 첨부라 user 줄과 같은 판별표로 가르고, 글로 보낸 것(commandMode가 prompt)이 아니면 세지 않는다
+ */
+export function classifyQueued(line: Json, body: Json, isSubSession: boolean): UserVerdict {
+  const verdict = classifyUser({ isSidechain: line.isSidechain, isMeta: body.isMeta, origin: body.origin, message: { content: body.prompt } }, isSubSession);
+  if (verdict.kind === "skip" || body.commandMode === "prompt") return verdict;
+  return { kind: "skip", reason: `queued:${typeof body.commandMode === "string" ? body.commandMode : "?"}` };
+}
+
 /** 끊은 턴의 표지 줄(판별표 10번)인지. 하위 세션의 줄이어도 본다. 끊은 턴은 주 세션과 하위 세션을 합쳐 센다(설계 9.2). */
 export function isInterruptMarker(line: Json): boolean {
   const verdict = classifyOwnUser(line);

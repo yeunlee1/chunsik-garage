@@ -1,18 +1,17 @@
 // 2교시 로컬 계획: 로컬 파일만 읽어 실행 파일·셸이 보태는 인수·설정·권한 요약과 예상 부담을 만들고 계획 번호를 준다(자식·통신·모델 기동 0건)
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { claudeHome } from "../adapters/claude/locate.ts";
+import { claudeHome, claudeJsonPath } from "../adapters/claude/locate.ts";
 import { codexHome } from "../adapters/codex/locate.ts";
-import { claudeJsonPath } from "../scan/claude-json.ts";
 import { isTable, parseCodexConfig, type TomlTable } from "../scan/codex-config.ts";
 import { safetyOf } from "../scan/codex-settings.ts";
+import { HELD_WAIT_MS, lstat, readdir, readFile, realpath, stat, waitingUpTo, whenFree } from "../state/held.ts";
 import { BUDGETS } from "./process.ts";
 import { createPlan, type PracticeClock } from "./state.ts";
-import { EXAM_RULES_VERSION, SUITE_VERSION, type CostCap, type PlanConditions, type PlanRecord, type PracticeLang, type PracticeTool } from "./types.ts";
+import { EXAM_RULES_VERSION, LEGACY_EXAM_RULES_VERSION, SUITE_VERSION, type CostCap, type PlanConditions, type PlanRecord, type PracticeLang, type PracticeTool } from "./types.ts";
 
 /** 이 버전에서 확인한, 셸이 보태도 그대로 넘겨도 되는 인수 */
 export const VERIFIED_SHELL_ARGS: readonly string[] = ["--no-daemon"];
@@ -69,13 +68,15 @@ export interface LocalFacts {
 const sha = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
 
 async function hashFile(path: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const hash = createHash("sha256");
-    const stream = createReadStream(path);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("error", () => resolve(null));
-    stream.on("end", () => resolve(hash.digest("hex")));
-  });
+  const read = (): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const hash = createHash("sha256");
+      const stream = createReadStream(path);
+      stream.on("data", (chunk) => hash.update(chunk));
+      stream.on("error", reject);
+      stream.on("end", () => resolve(hash.digest("hex")));
+    });
+  return whenFree(read).catch(() => null);
 }
 
 async function isFile(path: string): Promise<boolean> {
@@ -561,7 +562,10 @@ async function readClaudeFacts(environment: PlanEnvironment): Promise<LocalFacts
   const hashParts = [];
   const doc = (() => {
     if (typeof bytes === "string") return null;
-    try { return JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, "")) as unknown; }
+    const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
+    // Claude Code는 글이 없는 설정 파일을 빈 설정으로 읽는다
+    if (text.trim() === "") return {};
+    try { return JSON.parse(text) as unknown; }
     catch { return null; }
   })();
   const status = typeof bytes === "string" ? bytes : isPlainTable(doc) ? "ok" : "unparsable";
@@ -606,8 +610,12 @@ async function readClaudeFacts(environment: PlanEnvironment): Promise<LocalFacts
 }
 
 /** 로컬 파일만 읽는다. 자식 실행·통신·앱 서버·모델·훅·MCP 기동은 하지 않는다 */
-export async function readLocalFacts(environment: PlanEnvironment, tool: PracticeTool = "codex"): Promise<LocalFacts> {
-  if (tool === "claude-code") return readClaudeFacts(environment);
+export function readLocalFacts(environment: PlanEnvironment, tool: PracticeTool = "codex"): Promise<LocalFacts> {
+  // 사용자의 설정에는 늘 읽지 못하는 파일이 있을 수 있다. 뒤에서 도는 감독자도 문항마다 오래 멈추지 않게 짧게만 기다린다
+  return waitingUpTo(HELD_WAIT_MS, () => (tool === "claude-code" ? readClaudeFacts(environment) : readCodexFacts(environment)));
+}
+
+async function readCodexFacts(environment: PlanEnvironment): Promise<LocalFacts> {
   // 홈이나 Codex 홈이 네트워크 공유면 읽지 않는다(원격 파일 접근이 된다)
   if (isRemotePath(environment.homedir) || isRemotePath(codexHome(environment.env, environment.homedir))) {
     return {
@@ -645,6 +653,7 @@ export function costCapEnforcement(tool: string, cap: CostCap | null): "not_requ
 }
 
 export interface PlanOptions {
+  legacyRetest?: boolean;
   tool?: PracticeTool;
   groupId?: string;
   lang: PracticeLang;
@@ -665,7 +674,7 @@ export function conditionsFrom(facts: LocalFacts, options: PlanOptions): PlanCon
     permissions,
     costCap: options.costCap,
     suiteVersion: SUITE_VERSION,
-    examRulesVersion: EXAM_RULES_VERSION,
+    examRulesVersion: options.retestOf !== null && options.legacyRetest ? LEGACY_EXAM_RULES_VERSION : EXAM_RULES_VERSION,
     runs: options.runs,
     lang: options.lang,
     retestOf: options.retestOf,
@@ -678,11 +687,15 @@ export function expectedLoad(runs: number): { sessions: number; solveMs: number;
   return { sessions: 3 * runs, solveMs: BUDGETS.toolSolveMs * runs, totalMs: BUDGETS.toolTotalMs * runs, usage: "unmeasured" };
 }
 
-/** 지원 여부: Windows·codex.exe·설정을 읽을 수 있을 때만 이 시범의 대상이다 */
 /** Windows 11의 첫 빌드. 그보다 낮거나 알 수 없으면 시범 범위(Windows 11) 밖이다 */
 const WINDOWS_11_BUILD = 22000;
 
-export function unsupportedReason(facts: LocalFacts, platform: NodeJS.Platform, tool: PracticeTool = "codex"): string | null {
+/** 이 PC의 파일만 보고 정하는 미지원 사유. 설정을 되돌리면 풀린다(정책 조회가 내는 사유와 겹치지 않는다) */
+export const LOCAL_REASONS = ["os_not_supported_yet", "windows_version_not_supported", "codex_not_found", "claude_not_found", "config_unparsable", "config_unreadable", "custom_endpoint"] as const;
+export type LocalReason = (typeof LOCAL_REASONS)[number];
+
+/** 지원 여부: Windows·codex.exe·설정을 읽을 수 있을 때만 이 시범의 대상이다 */
+export function unsupportedReason(facts: LocalFacts, platform: NodeJS.Platform, tool: PracticeTool = "codex"): LocalReason | null {
   if (platform !== "win32") return "os_not_supported_yet";
   const build = /\b10\.0\.(\d+)\b/.exec(facts.os);
   if (build === null || Number(build[1]) < WINDOWS_11_BUILD) return "windows_version_not_supported";

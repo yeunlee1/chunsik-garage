@@ -1,10 +1,24 @@
 // 내보내기 파일 전체 읽기를 시험한다. zip 안의 conversations.json과 나뉜 파일, 안쪽 zip(저장만·압축), 대화 JSON 파일, 서비스 가리기, 버린 원소, 끊긴 배열, 읽을 수 없는 꼴(설계 「0.5.0에서 정한 것」)
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { basename, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExportError, exportFolderFiles, readExport } from "../../../src/adapters/web/source.ts";
 import { makeZip } from "../../helpers/zip-writer.ts";
+
+/** 풀어 둔 안쪽 zip의 폴더를 지우는 시도를 이만큼 실패시킨다(방금 쓴 파일을 백신이 보는 동안처럼) */
+const disk = vi.hoisted(() => ({ blocked: 0 }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  const watched: typeof real.rm = async (path, options) => {
+    if (disk.blocked > 0 && !basename(String(path)).startsWith("aq-web-source-")) {
+      disk.blocked--;
+      throw Object.assign(new Error("resource busy or locked"), { code: "EBUSY" });
+    }
+    return real.rm(path, options);
+  };
+  return { ...real, rm: watched };
+});
 
 let root: string;
 
@@ -13,6 +27,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -83,11 +98,17 @@ describe("readExport", () => {
         { name: "Files__files-001.zip", data: makeZip([{ name: "conversations.json", data: "[]" }]), method: 0 },
       ]),
     );
-    const before = (await readdir(tmpdir())).filter((name) => name.startsWith("aq-web-")).length;
+    // 함께 도는 다른 시험도 OS 임시 폴더를 쓰므로 이 시험의 임시 폴더를 따로 둔다
+    const temp = join(root, "tmp");
+    await mkdir(temp);
+    for (const name of ["TEMP", "TMP", "TMPDIR"]) vi.stubEnv(name, temp);
+    // 푼 파일을 지우는 순간 다른 프로그램이 잠깐 쥐고 있어도 대화를 읽고, 대화가 든 임시 파일을 남기지 않는다
+    disk.blocked = 2;
     const result = await read(path);
+    expect(disk.blocked).toBe(0);
     expect(result.files).toEqual(["Conversations__part-001.zip/conversations-000.json", "Conversations__part-002.zip/conversations-001.json"]);
     expect(result.summaries).toHaveLength(2);
-    expect((await readdir(tmpdir())).filter((name) => name.startsWith("aq-web-")).length).toBe(before);
+    expect(await readdir(temp)).toEqual([]);
   });
 
   it("Claude.ai 내보내기를 가리고, 대화 JSON 파일 하나를 바로 읽을 수도 있다", async () => {
@@ -101,7 +122,6 @@ describe("readExport", () => {
   });
 
   it("압축을 푼 폴더도 읽는다. 폴더 안(두 겹 아래까지)의 대화 파일과 대화를 담은 안쪽 zip을 자리 차례로 모두 읽는다(짝 검토 3 필수 1)", async () => {
-    const { mkdir } = await import("node:fs/promises");
     const folder = join(root, "extracted");
     await mkdir(join(folder, "export-2026", "dalle-generations"), { recursive: true });
     await writeFile(join(folder, "export-2026", "conversations-000.json"), JSON.stringify([gptConversation("a")]));
@@ -117,7 +137,6 @@ describe("readExport", () => {
   });
 
   it("같은 대화가 zip과 푼 파일로 함께 있으면 한 번만 센다(짝 검토 5 필수 3). 다른 대화는 그대로 함께 읽는다", async () => {
-    const { mkdir } = await import("node:fs/promises");
     const folder = join(root, "mixed");
     await mkdir(folder, { recursive: true });
     const text = JSON.stringify([gptConversation("same"), gptConversation("only-json")]);
@@ -129,8 +148,26 @@ describe("readExport", () => {
     expect(result.totals).toMatchObject({ requests: 3, responses: 3 });
   });
 
+  it("때가 다른 두 내보내기를 한 폴더에 풀어 두었으면 같은 대화는 더 늦게까지 이어진 것을 센다. 어느 것을 먼저 읽어도 같다", async () => {
+    const early = gptConversation("grown");
+    const said = (id: string, parent: string, role: string, at: number) => ({ [id]: { id, parent, children: [], message: { author: { role }, create_time: at, content: { content_type: "text", parts: ["비밀 글"] }, metadata: {} } } });
+    const DAY = 86_400;
+    const grown = { ...early, mapping: { ...early.mapping, ...said("u2", "a", "user", T + DAY), ...said("a2", "u2", "assistant", T + DAY + 5) } };
+    // 시각을 하나도 모르는 사본은 시각을 아는 사본을 밀어내지 않는다
+    const undated = { id: "grown", conversation_id: "grown", mapping: { u: { id: "u", parent: null, children: [], message: { author: { role: "user" }, content: { content_type: "text", parts: ["비밀 글"] }, metadata: {} } } } };
+    for (const [name, copies] of Object.entries({ "old-first": [early, grown], "new-first": [grown, early], "undated-last": [grown, undated], "undated-first": [undated, grown] })) {
+      const folder = join(root, name);
+      for (const [index, copy] of copies.entries()) {
+        await mkdir(join(folder, `export-${index}`), { recursive: true });
+        await writeFile(join(folder, `export-${index}`, "conversations.json"), JSON.stringify([copy, gptConversation(`only-${index}`)]));
+      }
+      const result = await read(folder);
+      expect(result.totals, name).toEqual({ requests: 4, responses: 4, firstMs: T * 1000, lastMs: (T + DAY + 5) * 1000 });
+      expect(result.summaries.map((summary) => Object.values(summary.days).map((day) => [day.humanRequests, day.responses])), name).toEqual([[[1, 1], [1, 1]], [[1, 1]], [[1, 1]]]);
+    }
+  });
+
   it("폴더를 훑는 항목 상한에 걸리면 끝까지 읽지 못한 것으로 알린다(짝 검토 5 필수 5)", async () => {
-    const { mkdir } = await import("node:fs/promises");
     const folder = join(root, "limited");
     await mkdir(join(folder, "a", "noise"), { recursive: true });
     await writeFile(join(folder, "a", "conversations-000.json"), JSON.stringify([gptConversation("first")]));

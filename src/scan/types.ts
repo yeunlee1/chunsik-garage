@@ -5,8 +5,17 @@ import type { InstructionSet } from "./instructions.ts";
 import type { ComponentKind } from "./plugins.ts";
 import type { SecretField } from "./secrets.ts";
 import type { ModeFact } from "./settings.ts";
+import type { HeaderMarks } from "./skills.ts";
 
 export type FileStatus = "ok" | "missing" | "unparsable" | "unreadable";
+
+/** 스킬이나 MCP 서버가 켜진 곳. 프로젝트의 설정이 사용자 설정과 다르게 켜고 끌 수 있어 따로 둔다. 세션의 프로젝트에서 지금 쓸 수 있는 것인지를 셋팅 단계가 본다(core/stage.ts) */
+export interface EnabledPlaces {
+  /** 프로젝트 밖(사용자 설정만 듣는 곳)에서 켜져 있다 */
+  outside: boolean;
+  /** 켜짐이 프로젝트 밖과 다른 프로젝트의 정규화한 뿌리. 글자 차례다 */
+  except: string[];
+}
 
 export interface SkillFact {
   scope: "user" | "project" | "plugin";
@@ -27,12 +36,16 @@ export interface SkillFact {
   pluginId: string | null;
   /** 어느 맥락(전역이나 목록의 프로젝트 하나)에서든 켜져 있다 */
   enabled: boolean;
+  /** 켜진 곳 */
+  enabledPlaces: EnabledPlaces;
   /** 실린 목록(skill_listing)에 실릴 수 있다. 머리말의 disable-model-invocation이나 skillOverrides의 off·user-invocable-only가 막으면 거짓이다 */
   listed: boolean;
   /** SKILL.md를 글로 읽었는지. 읽지 못했으면 머리말을 판정하지 않았고(머리말 없음 문제로 세지 않는다) 알림의 재료다(설계 11.3 S3, 20.1) */
   readable: boolean;
   /** 머리말에 name이 있는데 값을 읽지 못했다. 기록의 이름 꼴에는 폴더 이름만 들었다 */
   nameUnreadable: boolean;
+  /** SKILL.md를 읽은 출력에 나올 머리말의 표지 둘(skills.ts의 headerMarks). 이름이 없으면 설명 글의 지문이고, 모르면 null이다 */
+  headerMarks: HeaderMarks | null;
   /** 관리 정책의 skillOverrides가 이 이름을 정한다(바꿀 수 없음) */
   managedFixed: boolean;
   /** 훅을 가진 플러그인에 들었거나, 어느 훅 명령에 이 스킬의 경로가 나온다(E5 ⑤) */
@@ -66,12 +79,26 @@ export interface McpFact {
   name: string;
   /** 세션 기록의 이름과 맞출 꼴(names.ts의 mcpRecordNames) */
   recordNames: string[];
+  /** 도구가 지금 등록하는 이름이 name과 다르면 그 이름. 플러그인 서버의 plugin:<플러그인>:<서버>다. 연결 실패의 기록과 막는 목록이 쓰는 이름이다(짝 18차) */
+  registeredName?: string;
   projectRoot: string | null;
   pluginId: string | null;
   /** 정의의 지문(이 PC의 무작위 값을 섞은 HMAC). 정의가 PC에 없거나, 읽지 못하거나, 너무 깊게 중첩돼 정규화하지 못하면 null */
   definitionHash: string | null;
-  /** 어느 맥락에서든 켜져 있다(막히지 않았고, .mcp.json의 것은 승인됐고, 플러그인의 것은 플러그인이 켜져 있다) */
+  /**
+   * 어느 맥락에서든 켜져 있다. 막히지 않았고, 이름이 같은 더 앞선 범위의 서버(로컬, 프로젝트, 사용자 차례)가 없고, .mcp.json의 것은 승인됐거나 기록에 실렸고,
+   * 플러그인의 것은 플러그인이 켜져 있고 직접 적은 서버와 같은 곳을 가리키지 않는다(짝 18차). Codex의 사용자 범위 서버는 사용자 설정만 본다. 프로젝트가 켠 것은 그 프로젝트의 사실이 따로 있다
+   */
   enabled: boolean;
+  /**
+   * 켜져 있고 그 도구를 쓸 수 있는 곳(서버를 쓴 날을 셀 때 본다). Claude Code의 권한 규칙이 도구를 모두 막은 곳은 빠진다. 연결은 그대로라 enabled는 바뀌지 않는다.
+   * 앞선 서버를 적은 파일을 지금 열지 못해 이어지는지 확실하지 않은 곳도 빠진다(짝 19차)
+   */
+  enabledPlaces: EnabledPlaces;
+  /** 연결하거나, 열지 못한 파일에 따라 연결할 수 있는 곳(지난 연결 실패를 셀 때 본다). enabledPlaces와 다를 때만 있다(짝 17·19차) */
+  connectPlaces?: EnabledPlaces;
+  /** 이 이름을 막으면 대신 이어지는 플러그인 서버의 이름(registeredName). 여럿이면 앞의 것까지 막았을 때 이어질 것도 든다. 플러그인도 같은 서버를 넣어 둔 사용자 범위의 서버에만 있다(짝 19차) */
+  standIns?: string[];
   /** 관리 정책이 막거나 허용 목록으로 정한다(바꿀 수 없음) */
   managedFixed: boolean;
   /** 설치의 정체 열쇠(identity.ts의 mcpInstallKey). 정의의 지문이 없어 정체를 만들 수 없으면 null이다 */
@@ -125,6 +152,8 @@ export interface ProjectFact {
   exists: boolean;
   excluded: boolean;
   cwds: string[];
+  /** 본 저장소를 가리키는 파일 가운데 지금 읽지 못한 것(ProjectRef의 rootUnread) */
+  rootUnread: string | null;
   /** .claude/settings.json, .claude/settings.local.json, .mcp.json의 읽기 상태. 없어진 폴더와 프로젝트로 보지 않는 폴더는 읽지 않아 null이다 */
   settingsStatus: FileStatus | null;
   localSettingsStatus: FileStatus | null;
@@ -134,6 +163,11 @@ export interface ProjectFact {
   hasLocalSettings: boolean;
   /** 프로젝트 지침(전역과 같은 파일은 표시하고 줄 지문에서만 뺀다). 읽지 않은 폴더는 빈 묶음이다 */
   instructions: InstructionSet;
+  /**
+   * Claude Code가 이 프로젝트에서 싣는 전역 지침. 프로젝트 설정·로컬 설정의 claudeMdExcludes는 전역 지침도 뺀다. null이면 프로젝트 밖(ClaudeSetupFacts의 globalInstructions)과 같다.
+   * 그 설정을 읽지 못해 무엇을 뺐는지 모르면 빈 묶음이고 loading이 some이다(짝 17차)
+   */
+  globalInstructions: InstructionSet | null;
   /** 프로젝트 설정·로컬 설정의 기본 모드가 권한 우회다(S2의 옛 버전 판정에 쓴다) */
   bypassInProject: boolean;
   bypassInLocal: boolean;
@@ -147,10 +181,8 @@ export interface ClaudeHooksFacts {
   userDisableAll: boolean;
   managedDisableAll: boolean;
   managedAllowManagedOnly: boolean;
-  /** 훅 정의를 읽지 못한 켜진 플러그인('<이름>@<마켓>'). 그 플러그인의 훅은 읽은 만큼만 있다 */
-  unreadablePlugins: string[];
   /**
-   * hooks가 뼈대나 처리기 검사에 걸린 설정 파일(관리 정책 파일과 드롭인 파일, 사용자 설정)의 경로. 도구가 그 항목만 버리는지 그 파일의 훅을 통째로 버리는지
+   * hooks가 뼈대나 처리기 검사에 걸린 설정 파일(관리 정책 파일과 드롭인 파일, 사용자 설정, 프로젝트·로컬 설정)의 경로. 도구가 그 항목만 버리는지 그 파일의 훅을 통째로 버리는지
    * 가릴 수 없어서 그 파일의 확인 훅은 guards에 넣지 않았다(설계 11.3 ㉠의 「등록돼 있다」)
    */
   unreadableSettings: string[];
@@ -158,22 +190,19 @@ export interface ClaudeHooksFacts {
   commandOwners: HookCommandOwner[];
 }
 
-/** 훅 명령 하나의 주인. 같은 글의 명령을 여러 곳이 두면 모두 적는다 */
+/**
+ * 훅 명령 하나의 주인과 그 훅이 지금 도는 곳. 같은 글의 명령을 여러 곳이 두면 모두 적는다. 훅을 한꺼번에 끈 곳(disableAllHooks, 관리 정책의 allowManagedHooksOnly)은
+ * 도는 곳이 아니다. 도는 곳이 하나도 없는 명령은 싣지 않는다(짝 5~7차, 13차)
+ */
 export interface HookCommandOwner {
   /** hookFingerprint(명령 글) */
   fingerprint: string;
-  /** 사용자 설정 파일에 있다(어느 프로젝트의 세션에서든 돈다) */
-  inUserSettings: boolean;
-  /** 이 명령을 프로젝트·로컬 설정 파일에 둔 프로젝트의 정규화한 뿌리(글자 차례). 그 프로젝트의 세션에서 돈 것만 사용자가 맞춘 것으로 본다(짝 5차) */
-  projectRoots: string[];
-  /** 관리 정책 파일에 있다 */
+  /** 사용자·프로젝트·로컬 설정 파일에 두어 도는 곳 */
+  settings: EnabledPlaces;
+  /** 관리 정책 파일에 있거나, 관리 정책이 강제로 켠 플러그인이 가졌다 */
   inManaged: boolean;
-  /** 이 명령을 가진, 전역 맥락에서 켜진 플러그인('<이름>@<마켓>', 이름 차례). 어느 프로젝트의 세션에서든 그 플러그인의 것이다 */
-  plugins: string[];
-  /** 이 명령을 가진, 몇 프로젝트에서만 켜진 플러그인과 그 프로젝트의 정규화한 뿌리(이름 차례). 그 프로젝트의 세션에서만 그 플러그인의 것이다(짝 6차) */
-  projectPlugins: { id: string; roots: string[] }[];
-  /** plugins 가운데 프로젝트 설정이 끈 프로젝트의 정규화한 뿌리(이름 차례). 그 프로젝트의 세션에서는 그 플러그인의 것이 아니다(짝 7차) */
-  pluginOffRoots: { id: string; roots: string[] }[];
+  /** 이 명령을 가진 플러그인('<이름>@<마켓>', 이름 차례)과 그 훅이 도는 곳 */
+  plugins: { id: string; places: EnabledPlaces }[];
 }
 
 /** S3의 재료. 누구의 파일인지를 붙인다. 규칙이 어느 것을 셀지는 설계 11.3 S3가 정한다 */
@@ -199,6 +228,20 @@ export type SetupProblem = {
     }
 );
 
+/** 한 맥락에서 이름만으로 막힌 것이 확실한 서버(mcp.ts의 mcpBlocks). 서버를 찾는 다른 파일을 읽지 못해도 이어지지 않는다(S5, 짝 18차) */
+export interface McpBlocks {
+  /** 프로젝트의 정규화한 뿌리. 프로젝트 밖이면 null이다 */
+  projectRoot: string | null;
+  /** 막는 목록(deniedMcpServers)이나 그 프로젝트에서 끈 목록에 이름으로 적힌 서버 */
+  denied: string[];
+  /** .mcp.json의 서버 가운데 거절한 이름. 다른 곳에 적은 같은 이름의 서버는 막지 않는다 */
+  rejected: string[];
+  /** claude.ai 연결을 모두 껐다 */
+  connectorsOff: boolean;
+  /** 이름만 적은 허용 목록. 목록이 없거나 주소·명령 항목이 있으면 null이다 */
+  allowedNames: string[] | null;
+}
+
 export interface ClaudeSetupFacts {
   tool: "claude-code";
   home: string;
@@ -212,14 +255,23 @@ export interface ClaudeSetupFacts {
     managedParts: { path: string; status: FileStatus }[];
     /** 사용자 설정과 관리 정책의 기본 모드. 그 층이 정하지 않았으면 null이다(설계 11.3 S2 ㉡: 둘 다 정했으면 관리 정책의 값) */
     defaultMode: { user: ModeFact; managed: ModeFact };
+    /** 사용자 설정이나 관리 정책이 권한 우회를 못 쓰게 막았다. 기본 모드가 권한 우회여도 다른 모드로 시작한다(짝 18차) */
+    bypassDisabled: boolean;
   };
   hooks: ClaudeHooksFacts;
   pluginsFile: FileStatus;
   plugins: PluginFact[];
-  /** 어느 맥락에서 켜져 있는데 설치 기록이 없는 플러그인("<이름>@<마켓>", 구성을 모르는 플러그인) */
+  /** 어느 맥락에서 켜져 있는데 설치 기록에도 로컬 마켓에도 받아 둔 사본에도 없는 플러그인("<이름>@<마켓>", 구성을 모르는 플러그인) */
   pluginsWithoutInstall: string[];
+  /**
+   * 켜져 있는데 사용자 설정에 끄는 값을 적어도 꺼지는 곳이 없는 사용자 범위의 스킬(폴더 이름)과 플러그인(ID). 프로젝트 밖에서는 이미 꺼져 있고 프로젝트의 설정이 켰거나,
+   * 사용자 설정이 폴더 이름보다 앞서는 다른 이름으로 켜 둔 스킬이다. 정비가 자동으로 고치지 않는다(설계 16.3)
+   */
+  onElsewhere: { skills: string[]; plugins: string[] };
   skills: SkillFact[];
   mcpServers: McpFact[];
+  /** 프로젝트 밖과, 셋팅을 읽은 프로젝트마다 하나 */
+  mcpBlocks: McpBlocks[];
   projects: ProjectFact[];
   /** S3의 재료(종류, 주인, 경로 차례) */
   problems: SetupProblem[];
@@ -280,6 +332,12 @@ export interface GeminiSafetyFact {
   shellAutoApproved: boolean | null;
 }
 
+/** 제미나이 CLI에서 꺼 둔 스킬. all이면 스킬을 통째로 껐고, names는 이름을 들어 끈 것(소문자)이다 */
+export interface GeminiSkillsOff {
+  all: boolean;
+  names: string[];
+}
+
 /** 제미나이 CLI 프로젝트마다의 셋팅 사실. 프로젝트 목록과 이름은 Claude Code의 ProjectFact와 같고 정규화한 뿌리로 잇는다 */
 export interface GeminiProjectFact {
   normRoot: string;
@@ -287,13 +345,21 @@ export interface GeminiProjectFact {
   scanned: boolean;
   /**
    * 제미나이가 이 폴더를 신뢰한다. 작업 폴더 신뢰가 꺼져 있거나 신뢰 규칙(trustedFolders.json)이 신뢰한다고 정했을 때다. 맞는 규칙이 없으면 신뢰하지 않는다.
-   * 신뢰하지 않는 폴더에서는 프로젝트 설정과 프로젝트 지침을 쓰지 않는다(공개 소스 cli/src/config/settings.ts, context/memoryContextManager.ts)
+   * 신뢰하지 않는 폴더에서는 프로젝트 설정과 프로젝트 지침을 쓰지 않는다(공개 소스 cli/src/config/settings.ts, context/memoryContextManager.ts).
+   * 설정이나 규칙을 읽지 못해 모르면 거짓이고, 지침 묶음의 loading이 unknown이다(짝 15차). 신뢰한다고 쳐도 실을 글이 없으면 지침이 없는 것이 확실해 known이다
    */
   trusted: boolean;
   /** 신뢰한 프로젝트의 .gemini/settings.json의 읽기 상태. 신뢰하지 않거나 읽지 않는 폴더면 null */
   settingsStatus: FileStatus | null;
   /** 프로젝트 뿌리의 지침(context.fileName과 GEMINI.md). 신뢰하지 않거나 읽지 않는 폴더면 빈 묶음이다 */
   instructions: InstructionSet;
+  /**
+   * 이 폴더에서 함께 실리는 전역 지침. 프로젝트 설정이 정한 지침 파일 이름은 전역 지침(<홈>/.gemini)에도 쓰인다. null이면 프로젝트 밖(GeminiSetupFacts의 globalInstructions)과 같다.
+   * 프로젝트 설정이나 신뢰를 읽지 못해 다 알 수 없으면 확실히 실리는 것만 들고 loading이 some이나 more다(짝 16·17차)
+   */
+  globalInstructions: InstructionSet | null;
+  /** 이 폴더에서 꺼 둔 스킬. null이면 프로젝트 밖(GeminiSetupFacts의 skillsOff)과 같다. 신뢰하지 않거나 그 설정을 읽지 못한 폴더도 그렇다 */
+  skillsOff: GeminiSkillsOff | null;
   /** 시스템 기본값, 사용자 층, 프로젝트 층, 시스템 설정을 차례로 얹은 안전 설정. 신뢰하지 않거나 읽지 않는 폴더, 그 설정을 읽지 못했으면 null */
   safety: GeminiSafetyFact | null;
 }
@@ -310,7 +376,13 @@ export interface GeminiSetupFacts {
   folderTrust: boolean;
   /** 신뢰 규칙 파일(trustedFolders.json)의 읽기 상태. 값이 신뢰 단계가 아니면 unparsable이다 */
   trustedFolders: FileStatus;
+  /** 명령으로 끈 MCP 서버를 적은 파일(mcp-server-enablement.json)의 읽기 상태(짝 16차) */
+  mcpEnablement: FileStatus;
+  /** 프로젝트 밖에서 꺼 둔 스킬(짝 16차) */
+  skillsOff: GeminiSkillsOff;
   globalInstructions: InstructionSet;
+  /** 어느 폴더에서 일했든 확실히 실리는 전역 지침. null이면 어디서나 프로젝트 밖(globalInstructions)과 같다. 작업 폴더를 읽지 못한 세션에 쓴다(짝 17차) */
+  globalsAnywhere: InstructionSet | null;
   /** 전역 지침에 목록의 프로젝트 경로나 이름이 나온 횟수(정규화한 뿌리 → 횟수) */
   globalMentions: Record<string, number>;
   /** 프로젝트 밖(시스템 기본값, 사용자 층, 시스템 설정)의 안전 설정 */

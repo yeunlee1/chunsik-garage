@@ -1,10 +1,10 @@
 // 작업 하나를 파일마다 적용한다. 바꾸기 전 검사(16.3), 파일마다의 차례(16.5의 3.3~3.10), 되돌리기의 지금 값 확인(16.6)이고, 적용과 되돌리기가 같이 쓴다(「6단계 2부 계획 전 결정」 5·8번)
 import { stat } from "node:fs/promises";
 import { normalizePath } from "../adapters/claude/locate.ts";
-import { blockOf, fingerprintOf, sameSlot, slotOf, type TargetRead } from "./items.ts";
+import { fingerprintOf, slotOf, type Slot, type TargetRead } from "./items.ts";
 import { editJson, jsonMeaningOk, type JsonOp } from "./json-edit.ts";
 import { editToml, tomlMeaningOk, type TomlOp } from "./toml-edit.ts";
-import { writeDurable, type TuneWork, type WorkItem } from "./work.ts";
+import { stopOf, writeDurable, writtenOr, type TuneWork, type WorkItem } from "./work.ts";
 
 export interface EngineIo {
   read(path: string): Promise<TargetRead>;
@@ -27,8 +27,18 @@ export async function replaceSetting(path: string, data: string): Promise<void> 
   await writeDurable(path, data, mode);
 }
 
-/** 갈아 끼운 뒤 다시 읽으니 후보와 다른 파일. 누군가 갈아 끼운 뒤에 다시 쓴 것이다(16.5의 3.9) */
-export type EngineNotice = { kind: "overwritten"; path: string };
+/** overwritten은 갈아 끼운 뒤 다시 읽으니 후보와 다른 파일이다. 누군가 그 뒤에 다시 썼는데 이 도구가 쓴 값은 남아 있거나 볼 수 없다(16.5의 3.9). unread는 갈아 끼웠는데 지금 다시 읽지 못한 파일이다. record-unsaved는 설정을 바꾼 뒤 작업 기록을 쓰지 못한 것이다 */
+export type EngineNotice = { kind: "overwritten" | "unread"; path: string } | { kind: "record-unsaved"; code: string };
+
+/** 작업 기록을 쓴다. 쓰지 못하면 그 오류 코드다. 설정을 바꾼 뒤에 못 쓴 것은 오류로 끝내지 않고 알린다. 다음 정비 명령이 실제 파일로 맞춘다(reconcileWorks) */
+export async function trySave(io: Pick<EngineIo, "save">, work: TuneWork): Promise<string | null> {
+  try {
+    await io.save(work);
+    return null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code ?? "unknown";
+  }
+}
 
 const fingerprintRead = (read: TargetRead): string | null | undefined => (read.status === "ok" ? fingerprintOf(read.bytes) : read.status === "missing" ? null : undefined);
 
@@ -59,10 +69,13 @@ function candidateOf(original: string | null, items: readonly WorkItem[]): strin
 
 /**
  * 작업의 예정 항목을 파일마다 적용한다. 파일은 정규화한 경로의 차례이고, 한 파일에서 걸려도 다른 파일은 계속한다.
+ * 바꾸기 전에 작업 기록을 쓰지 못한 파일은 바꾸지 않는다(끊겼을 때 맞출 수 없다).
  * planned를 주면(적용) 파일의 지문이 계획 때와 같아야 하고, 바꾸기 전 값을 그 바이트로 적는다. null이면(되돌리기) 항목마다 지금 값이 before(그 적용이 쓴 값)와 같아야 한다
  */
 export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMap<string, string | null> | null): Promise<EngineNotice[]> {
   const notices: EngineNotice[] = [];
+  /** 마지막으로 기록을 쓰지 못한 오류 코드. 그 뒤에 썼으면 null이다 */
+  let unsaved: string | null = null;
   const files = [...work.files].sort((a, b) => (normalizePath(a.path) < normalizePath(b.path) ? -1 : 1));
   for (const file of files) {
     const items = work.items.filter((item) => item.file === file.path && item.state === "planned");
@@ -72,12 +85,12 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
         item.state = state;
         item.reason = reason;
       }
-      await io.save(work);
+      unsaved = await trySave(io, work);
     };
     const read = await io.read(file.path);
     const fingerprint = fingerprintRead(read);
     if (fingerprint === undefined) {
-      await mark(items, "rejected", "file-unreadable");
+      await mark(items, "not_applied", "unreadable");
       continue;
     }
     file.before = fingerprint;
@@ -88,26 +101,17 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
     // 고칠 수 있는 모양과 보통 파일인지는 그 순간의 바이트로 다시 본다(16.3의 앞 두 줄). 걸린 항목만 빼고 같은 파일의 다른 항목은 계속한다
     const ready: WorkItem[] = [];
     for (const item of items) {
-      const block = blockOf(read, item.key);
-      const slot = slotOf(read, item.key);
-      if (block !== null || slot === null) {
-        item.state = "rejected";
-        item.reason = block ?? "parent-shape";
-      } else if (sameSlot(slot, item.after)) {
-        // 이미 바꿀 값이면 쓰지 않는다. 되돌리기에서는 사용자가 직접 원래 값으로 돌려놓은 경우다(0.1.1)
-        item.state = "not_applied";
-        item.reason = "already-set";
-      } else if (planned === null && !sameSlot(slot, item.before)) {
-        // 되돌리기: 적용한 뒤 그 값이 바뀌었으면 덮어쓰지 않는다(16.6)
-        item.state = "not_applied";
-        item.reason = "changed-since-apply";
-      } else {
-        if (planned !== null) item.before = slot;
-        ready.push(item);
+      const stop = stopOf(read, item, work.kind);
+      if (stop !== null) {
+        [item.state, item.reason] = stop;
+        continue;
       }
+      // 바꿀 수 있는 항목은 지금 값을 본 것이다
+      if (planned !== null) item.before = slotOf(read, item.key) as Slot;
+      ready.push(item);
     }
     if (ready.length === 0) {
-      await io.save(work);
+      unsaved = await trySave(io, work);
       continue;
     }
     const candidate = candidateOf(read.status === "ok" ? read.bytes.toString("utf8") : null, ready);
@@ -117,10 +121,22 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
     }
     file.candidate = fingerprintOf(Buffer.from(candidate, "utf8"));
     await mark(ready, "writing", null);
+    if (unsaved !== null) {
+      await mark(ready, "not_applied", "record-unsaved");
+      continue;
+    }
     // 바꾸기 바로 앞에서 원본의 지문을 한 번 더 본다(16.5의 3.7)
     await io.beforeRecheck?.(file.path);
-    if (fingerprintRead(await io.read(file.path)) !== fingerprint) {
-      await mark(ready, "not_applied", "changed-before-write");
+    const again = await io.read(file.path);
+    const recheck = fingerprintRead(again);
+    if (recheck === undefined) {
+      await mark(ready, "not_applied", "unreadable");
+      continue;
+    }
+    if (recheck !== fingerprint) {
+      // 다시 계획하면 지금 값으로 짓지만, 되돌리기는 다시 해도 안 되는 것이면 그 까닭을 적는다(writtenOr와 같다)
+      for (const item of ready) [item.state, item.reason] = (work.kind === "undo" ? stopOf(again, item, work.kind) : null) ?? ["not_applied", "changed-before-write"];
+      unsaved = await trySave(io, work);
       continue;
     }
     try {
@@ -129,9 +145,14 @@ export async function runFiles(work: TuneWork, io: EngineIo, planned: ReadonlyMa
       await mark(ready, "not_applied", (error as NodeJS.ErrnoException).code ?? "write-failed");
       continue;
     }
-    await mark(ready, "written", null);
     await io.afterReplace?.(file.path);
-    if (fingerprintRead(await io.read(file.path)) !== file.candidate) notices.push({ kind: "overwritten", path: file.path });
+    const now = await io.read(file.path);
+    const after = fingerprintRead(now);
+    // 누가 그 뒤에 다시 썼으면 항목마다 쓴 값이 남았는지 본다. 남지 않은 것을 썼음으로 적으면 되돌리기를 끝낸 것이 되어 그 값을 다시 되돌릴 수 없다(짝 8차)
+    for (const item of ready) [item.state, item.reason] = after === file.candidate ? ["written", null] : writtenOr(now, item, work.kind);
+    unsaved = await trySave(io, work);
+    if (after !== file.candidate && ready.some((item) => item.state === "written")) notices.push({ kind: after === undefined ? "unread" : "overwritten", path: file.path });
   }
+  if (unsaved !== null && work.items.some((item) => item.state === "written")) notices.push({ kind: "record-unsaved", code: unsaved });
   return notices;
 }

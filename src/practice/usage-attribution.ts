@@ -1,6 +1,7 @@
 // 2교시 Claude 시험이 바꿨을 수 있는 Claude Code 전역 집계(~/.claude.json의 skillUsage·pluginUsage) 마지막 사용 시각을 띄우기 전 모습과 시험·일반 기록으로 가른다(설계 「Claude 지원 전에 해결할 것」)
 import { createHash } from "node:crypto";
-import { claudeJsonPath, readClaudeJson, type UsageTimes } from "../scan/claude-json.ts";
+import { claudeJsonPath } from "../adapters/claude/locate.ts";
+import { readClaudeJson, type UsageTimes } from "../scan/claude-json.ts";
 import type { ClaudeSetupFacts } from "../scan/types.ts";
 import { originEntryKey, type OriginIndex, type UsageSnapshot } from "./origin.ts";
 import { BUDGETS } from "./process.ts";

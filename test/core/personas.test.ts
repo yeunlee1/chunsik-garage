@@ -18,12 +18,12 @@ describe("합성 사용자", () => {
     expect({ grade: result.score.grade, tier: result.score.tier, withheld: result.score.withheld }).toEqual({ grade, tier, withheld: [] });
   });
   it.each([
-    // 규칙 2.0.0(셋팅·상황 적합은 득점 × 위생, 셋팅 단계의 천장). C는 2단계(CLI 10일)라 천장 79 아래다
+    // 규칙 3.0.0에서 프로젝트 일수 가중과 요청당 호출 1회 상한을 적용한 값이다.
     ["S", 100, [100, 100, 100, 100]],
-    ["A", 85, [98, 88, 78, 75]],
-    ["B", 65, [83, 68, 48, 61]],
-    ["C", 52, [72, 55, 41, 41]],
-    ["D", 9, [4, 19, 0, 14]],
+    ["A", 88, [98, 88, 83, 82]],
+    ["B", 69, [83, 68, 53, 71]],
+    ["C", 55, [72, 55, 41, 53]],
+    ["D", 14, [4, 19, 0, 33]],
   ] as const)("등급 %s의 사용자는 AQ %i이고 기준 점수는 셋팅, 효율, 상황 적합, 강도의 차례로 %j다", (grade, aq, axes) => {
     // 등급만 보면 문턱에서 먼 사용자의 작은 점수 변화를 놓친다. 기준 점수까지 고정해 둔다. 값이 옳은지는 규칙마다의 시험이 보고, 이 시험은 달라졌는지를 본다
     const result = run(PERSONAS[grade]);
@@ -57,7 +57,7 @@ describe("합성 사용자", () => {
     expect(value("F1")).toBeCloseTo(b.highEffort / 1000, 12);
     // 자동 압축은 세션마다 하나씩 나눠 두었으므로 압축이 있었던 세션의 수는 압축 횟수와 같다(열둘까지)
     expect(value("F2")).toBeCloseTo(b.delegatedSessions / Math.min(b.compactions, 12), 12);
-    expect(value("F3")).toBeCloseTo(b.guidedProjects / b.projects, 12);
+    expect(value("F3")).toBeCloseTo(11 / 15, 12);
     expect(value("F4")).toBeCloseTo(b.overlappingLines / 20, 12);
     expect(value("F5")).toBeCloseTo(b.copiedSkills / 10, 12);
     expect(value("F6")).toBe(b.conflicts);

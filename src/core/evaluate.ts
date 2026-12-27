@@ -1,4 +1,4 @@
-// 입력 묶음에서 평가를 낸다. 규칙 스물둘을 재고 설치를 판정해 점수판으로 묶는다. 입력 묶음이 같으면 결과는 글자 하나 다르지 않다(순수 함수, 설계 9.3, 12.1, 12.2)
+// 입력 묶음에서 평가를 낸다. 규칙 스물셋을 재고 설치를 판정해 점수판으로 묶는다. 입력 묶음이 같으면 결과는 글자 하나 다르지 않다(순수 함수, 설계 9.3, 12.1, 12.2)
 import { makeWindows, type LocalDate } from "../adapters/common/dates.ts";
 import type { SessionSummary, ToolCoverage, ToolId } from "../adapters/types.ts";
 import type { ClaudeSetupFacts, CodexSetupFacts, GeminiSetupFacts, ProjectFact } from "../scan/types.ts";
@@ -12,10 +12,11 @@ import { judgeSkills, type SkillBundle } from "./installs/skills.ts";
 import { recordMap } from "./installs/verdict.ts";
 import { fitToolRules, mergedFitRules, type MissingInstructions, type WorstOverlap } from "./metrics/fit.ts";
 import { intensityRules } from "./metrics/intensity.ts";
-import { highestMainVersion, mergedSetupRules, setupToolRules, type CountedProblem, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
+import { failedConnections, highestMainVersion, mergedSetupRules, setupToolRules, type CountedProblem, type FailedConnections, type ToolSafeguard, type ToolSetup } from "./metrics/setup.ts";
 import { usageRules } from "./metrics/usage.ts";
 import { projectLookup, projectUsage, type NormalizedCwds, type ProjectUsage } from "./projects.ts";
 import { blank, unmeasured } from "./measure.ts";
+import { locked, unread } from "./readability.ts";
 import { RULES_VERSION } from "./rules.ts";
 import { cliDays, customUse, gateEfficiency, gateIntensity, instructionFacts, s6, safeguardFacts, stageOf, steadiness, useObservationComplete, type StageResult } from "./stage.ts";
 import { overall, scoreboard, type AxisScore, type Finding, type Overall, type ToolMeasured } from "./scoreboard.ts";
@@ -66,6 +67,8 @@ export interface ToolEvaluation {
   /** 판정한 스킬 묶음과 서버. 점수에 넣지 않는 도구의 설치는 판정하지 않아 비어 있다 */
   skills: SkillBundle[];
   servers: JudgedServer[];
+  /** 지금 켜 둔 서버 가운데 점수 구간의 주 세션에서 연결에 실패한 것(S5가 센 것) */
+  failedServers: FailedConnections["servers"];
 }
 
 export interface Evaluation {
@@ -78,9 +81,11 @@ export interface Evaluation {
   /** 설계 11.5의 차례 */
   findings: Finding[];
   candidates: Candidate[];
+  /** S1에서 전역 지침이 없다고 확인된 도구. 읽지 못해 모르는 도구는 넣지 않는다 */
+  missingGlobal: ToolId[];
   /** S2의 근거. 점수에 넣는 도구마다 안전장치가 있는지와 인정된 조건 */
   safeguards: ToolSafeguard[];
-  /** F3에서 지침이 없다고 센 프로젝트 */
+  /** F3에서 전용 지침이 모자란 프로젝트(지침 없이 많이 일한 차례). 화면과 요약에 이름을 들 것은 projectsToName이 고른다 */
   missingInstructions: MissingInstructions[];
   /** F4에서 전역 지침과 가장 많이 겹친 프로젝트 지침 */
   worstOverlap: WorstOverlap | null;
@@ -102,7 +107,7 @@ function webToolRules(tool: ToolUsage): ToolMeasured["rules"] {
   const install = unmeasured("unsupported", blank(BLANK_INSTALL_EVIDENCE));
   return {
     ...usageRules(tool.totals, tool.coverage, tool.tool),
-    S5: unmeasured("unsupported", { enabledServers: null, failedSessions: null, mainSessions: null }),
+    S5: unmeasured("unsupported", { enabledServers: null, failedSessions: null, leftOutSessions: null, mainSessions: null }),
     F5: unmeasured("unsupported", { differingCopies: null, identicalCopies: null, skillKinds: null }),
     E5: install,
     E6: install,
@@ -136,26 +141,30 @@ export function evaluate(input: EvaluationInput): Evaluation {
     const skills = judgeSkills(setup, { ...base, used: usedSkillNames(summaries, windows), listings: sessionListings(summaries, "skill", input.normalizedCwds, lookup), complete: tool.input.complete.skills });
     const servers = judgeServers(setup, { ...base, used: calledMcpNames(summaries, windows), listings: sessionListings(summaries, "mcp", input.normalizedCwds, lookup), complete: tool.input.complete.mcp });
     const candidates = candidatesOf(setup, skills, servers, day, input.self);
+    const failures = failedConnections(setup, lookup);
     const measured: ToolMeasured = {
       tool: setup.tool,
       responses: setup.totals.responses,
-      rules: { ...usageRules(setup.totals, setup.coverage, setup.tool), ...setupToolRules(setup), ...fitToolRules(setup), E5: skills.measurement, E6: servers.measurement },
+      rules: { ...usageRules(setup.totals, setup.coverage, setup.tool), ...setupToolRules(setup, failures), ...fitToolRules(setup), E5: skills.measurement, E6: servers.measurement },
       candidates,
     };
-    return { tool: setup.tool, skills: skills.bundles, servers: servers.servers, candidates, measured };
+    return { tool: setup.tool, skills: skills.bundles, servers: servers.servers, failedServers: failures.servers, candidates, measured };
   });
 
   const web = scored.filter((tool) => tool.input.setup === null).map(({ input: tool, totals }): ToolMeasured => ({ tool: tool.tool, responses: totals.responses, rules: webToolRules({ tool: tool.tool, totals, coverage: tool.coverage }), candidates: [] }));
   // 강도 규칙은 웹 채팅까지 합쳐 잰다. 프로젝트 수(I4)는 셋팅 사실이 있는 도구의 것이다
   const usages = scored.map(({ input: tool, totals }): ToolUsage => ({ tool: tool.tool, totals, coverage: tool.coverage }));
 
-  const { S1, S2, S3, safeguards, setupProblems } = mergedSetupRules(setups);
+  const { S1, S2, S3, missingGlobal, safeguards, setupProblems } = mergedSetupRules(setups, usage);
   const { F3, F4, F6, missingInstructions, worstOverlap } = mergedFitRules(setups, usage, input.projects);
   // 사용자가 맞춘 도구를 실제로 쓴 날(S6과 셋팅 단계의 재료). 셋팅 사실이 있는 CLI 도구에서만 센다(규칙 2.0.0)
-  const use = customUse(withSetup.map((tool, index) => ({ setup: setups[index]!, summaries: tool.input.summaries })), windows, input.self, lookup);
+  const useSources = withSetup.map((tool, index) => ({ setup: setups[index]!, summaries: tool.input.summaries }));
   // 기록이나 주인을 잇는 설정을 다 읽지 못했으면 쓴 날은 찾은 만큼이다. 만점 아래의 S6과 단계 조건은 모름으로 둔다(짝 5차)
   const useComplete = withSetup.every((tool, index) => useObservationComplete(setups[index]!, tool.input));
-  const S6 = s6(setups.length, use, useComplete);
+  // 켜고 끄는 파일을 지금 열지 못한 곳의 날은 꺼 둔 것의 날일 수 있어, 그 파일이 정하는 종류를 찾은 날로 세지 않는다(짝 16·17차). S6의 만점은 그 파일을 다 읽고 푼 곳의 날만으로 확인한다(짝 13차)
+  const useWithout = (lost: typeof unread) => customUse(useSources, windows, input.self, lookup, useComplete ? null : lost);
+  const use = useWithout(locked);
+  const S6 = s6(setups.length, use, useComplete, useWithout(unread));
   const measuredTools = [...judged.map((tool) => tool.measured), ...web].sort((a, b) => byText(a.tool, b.tool));
   const board = scoreboard({ merged: { S1, S2, S3, S6, F3, F4, F6, ...intensityRules(usages, usage) }, tools: measuredTools });
   // 셋팅 단계. 관문의 효율과 강도는 웹 채팅을 뺀 CLI 도구의 공통 재료로만 낸다(설계 3안 1절)
@@ -166,6 +175,8 @@ export function evaluate(input: EvaluationInput): Evaluation {
     ...steadiness(use),
     useComplete,
     cliDays: cliDays(setups),
+    cliRequests: setups.reduce((sum, tool) => sum + tool.totals.humanRequests, 0),
+    gateResults: gate.results,
     gateEfficiency: gate.value,
     gateEfficiencyMissing: gate.missing,
     gateIntensity: gateIntensity(intensityRules(setups.map((tool): ToolUsage => ({ tool: tool.tool, totals: tool.totals, coverage: tool.coverage })), usage)),
@@ -183,12 +194,13 @@ export function evaluate(input: EvaluationInput): Evaluation {
     windows: { today: windows.today, score: span(windows.scoreDates), collect: span(windows.collectDates) },
     tools: all.map((tool): ToolEvaluation => {
       const own = judgedByTool.get(tool.input.tool);
-      return { tool: tool.input.tool, scored: tool.totals.responses > 0, inCalendar: tool.totals.collectResponses > 0, totals: tool.totals, skills: own?.skills ?? [], servers: own?.servers ?? [] };
+      return { tool: tool.input.tool, scored: tool.totals.responses > 0, inCalendar: tool.totals.collectResponses > 0, totals: tool.totals, skills: own?.skills ?? [], servers: own?.servers ?? [], failedServers: own?.failedServers ?? [] };
     }),
     score: overall(board.axes, humanRequests, activeDays, scored.length > 0 && withSetup.length === 0, stage),
     axes: board.axes,
     findings: board.findings,
     candidates: judged.flatMap((tool) => tool.candidates),
+    missingGlobal,
     safeguards,
     missingInstructions,
     worstOverlap,

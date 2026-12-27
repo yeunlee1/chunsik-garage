@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { installKey, updateInstalls } from "../../src/state/observations.ts";
 import { loadState, newState, reviveState, saveState, type StateFile } from "../../src/state/state.ts";
-import { makeTemp, removeTemp } from "../helpers/temp-fs.ts";
+import { makeTemp, removeTemp, seal } from "../helpers/temp-fs.ts";
 
 let dir: string;
 beforeEach(async () => {
@@ -47,6 +47,9 @@ describe("상태 파일", () => {
     expect(await loadState(dir)).toEqual({ status: "broken" });
     await writeFile(join(dir, "state.json"), JSON.stringify({ schema: 1, salt: "xyz", lastCheckupAt: null, installs: null }));
     expect(await loadState(dir)).toEqual({ status: "broken" });
+    // 깨진 것과 지금 읽지 못한 것을 가른다. 뒤의 것은 멀쩡한 파일일 수 있다
+    await seal(join(dir, "state.json"));
+    expect(await loadState(dir)).toEqual({ status: "broken", unread: "EISDIR" });
   });
 
   it("그대로 두기로 한 규칙은 없으면 빼고, 아는 규칙만 차례대로 한 번씩 되살린다. 모양이 어긋나도 상태 파일 전체를 깨진 것으로 보지 않는다(0.3.0)", () => {
@@ -65,6 +68,10 @@ describe("상태 파일", () => {
     // 알림 칸(7단계)은 없으면 꺼짐이고, 모양이 어긋나면 상태 파일이 다른 것이다
     expect(reviveState({ ...base, installs: null, notify: { on: true, lang: "ko", names: ["b", "a"] } })).toEqual({ ...base, installs: null, notify: { on: true, lang: "ko", names: ["a", "b"] } });
     expect(reviveState({ ...base, installs: null, notify: { on: "yes", lang: "ko", names: null } })).toBeNull();
+    // 목록을 지은 설정 폴더와 전역 파일(0.8.0)은 없거나 글이 아니면 칸이 없다
+    const notify = { on: true, lang: "ko", names: [] };
+    for (const key of ["home", "global"])
+      for (const [value, kept] of [["c:/work", { [key]: "c:/work" }], [7, {}]] as const) expect(reviveState({ ...base, installs: null, notify: { ...notify, [key]: value } })!.notify).toStrictEqual({ ...notify, ...kept });
   });
 
   it("저장한 파일에 무작위 값 말고 MCP 정의 원문이 들어갈 자리가 없다", async () => {

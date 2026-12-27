@@ -23,6 +23,18 @@ describe("readLayer", () => {
     await put(join(root, "ok.json"), JSON.stringify({ model: "x" }));
     expect(await readLayer(join(root, "ok.json"))).toEqual({ parts: [{ path: join(root, "ok.json"), status: "ok" }], value: { model: "x" }, hookSources: [] });
   });
+  it("글이 없는 파일은 도구처럼 빈 설정으로 읽는다. 샌드박스가 끊기며 남긴 0바이트 파일이 이런 것이다", async () => {
+    const path = join(root, "settings.local.json");
+    for (const text of ["", " \n", "\uFEFF"]) {
+      await put(path, text);
+      expect(await readLayer(path)).toEqual({ parts: [{ path, status: "ok" }], value: {}, hookSources: [] });
+    }
+    await put(join(root, "managed-settings.json"), "");
+    await put(join(root, "managed-settings.d", "10.json"), JSON.stringify({ disableAllHooks: true }));
+    await put(join(root, "managed-settings.d", "20.json"), "\n");
+    const managed = await readManagedLayer(root);
+    expect([managed.parts.map((part) => part.status), { ...managed.value }]).toEqual([["ok", "ok", "ok"], { disableAllHooks: true }]);
+  });
 });
 
 describe("관리 정책", () => {
@@ -92,6 +104,27 @@ describe("관리 정책", () => {
     await rm(join(root, "managed-settings.d"), { recursive: true, force: true });
     await put(join(root, "managed-settings.json"), JSON.stringify({ allowedMcpServers: "x" }));
     expect(viewOf((await readManagedLayer(root)).value).allowedMcpServers).toEqual([]);
+    // 싣지 않을 지침의 무늬는 파일마다 합치고, 틀린 값은 앞 파일의 것을 지우지 않는다(짝 17차)
+    const excludes = await makeTemp();
+    for (const [name, claudeMdExcludes] of Object.entries({ "10": ["**/a.md"], "20": "**/x.md", "30": ["**/b.md", 3], "40": ["**/a.md", "**/c.md"] })) await put(join(excludes, "managed-settings.d", `${name}.json`), JSON.stringify({ claudeMdExcludes }));
+    expect(viewOf((await readManagedLayer(excludes)).value).claudeMdExcludes).toEqual(["**/a.md", "**/c.md"]);
+    await removeTemp(excludes);
+    // 허용 목록을 관리 정책의 것으로 묶는 열쇠도 틀리면 엄한 값(참)이다. 글자 참거짓은 그 참거짓이고 null은 열쇠를 지운다(짝 17차)
+    for (const [written, read] of [["x", true], [3, true], ["true", true], ["false", false], [null, false], [true, true], [false, false]] as const) {
+      await put(join(root, "managed-settings.json"), JSON.stringify({ allowManagedMcpServersOnly: written }));
+      expect([written, viewOf((await readManagedLayer(root)).value).allowManagedMcpServersOnly]).toEqual([written, read]);
+      // claude.ai 연결을 모두 끄는 열쇠도 같다
+      await put(join(root, "managed-settings.json"), JSON.stringify({ disableClaudeAiConnectors: written }));
+      expect([written, viewOf((await readManagedLayer(root)).value).disableClaudeAiConnectors]).toEqual([written, read]);
+    }
+    // 권한 우회의 확인창을 받아들인 표시는 틀리면 받아들이지 않은 것이다(엄한 값 거짓, 짝 18차)
+    for (const [written, read] of [["x", false], [3, false], ["true", true], ["false", false], [null, false], [true, true], [false, false]] as const) {
+      expect([written, viewOf(sanitizeManagedPart({ skipDangerousModePermissionPrompt: written })).skipBypassPrompt]).toEqual([written, read]);
+    }
+    // 권한 우회를 막는 칸은 값이 하나뿐이라 무엇을 적든 막는 것이고, null은 적지 않은 것이다
+    for (const [written, read] of [["disable", true], ["disabled", true], [true, true], [false, true], [null, false]] as const) {
+      expect([written, viewOf(sanitizeManagedPart({ permissions: { disableBypassPermissionsMode: written } })).bypassDisabled]).toEqual([written, read]);
+    }
   });
 
   it("관리 정책이 없으면 파일도 값도 없다. 풀리지 않는 드롭인은 따로 알린다", async () => {
@@ -182,6 +215,17 @@ describe("viewOf", () => {
     expect(viewOf(null)).toMatchObject({ bypass: false, allowedMcpServers: null, skillOverrides: {}, enableAllProjectMcpServers: null });
     expect(viewOf({ enableAllProjectMcpServers: false }).enableAllProjectMcpServers).toBe(false);
     expect(viewOf({ enableAllProjectMcpServers: "true" }).enableAllProjectMcpServers).toBeNull();
+    expect([true, false, "true", undefined].map((value) => viewOf({ disableClaudeAiConnectors: value }).disableClaudeAiConnectors)).toEqual([true, false, false, false]);
+    // 싣지 않을 지침의 무늬는 모두 글자일 때만 듣는다. 틀린 것이 섞이면 도구가 그 설정을 싣지 않는다(짝 17차)
+    expect(viewOf({ claudeMdExcludes: ["**/a/CLAUDE.md", "/b/**"] }).claudeMdExcludes).toEqual(["**/a/CLAUDE.md", "/b/**"]);
+    for (const wrong of ["**/CLAUDE.md", ["**/CLAUDE.md", 1], null, undefined]) expect(viewOf({ claudeMdExcludes: wrong }).claudeMdExcludes).toEqual([]);
+  });
+
+  it("기본 모드의 글, 권한 우회를 막는 칸, 우회의 확인창을 받아들인 표시를 낸다. 틀린 값은 적지 않은 것이다(짝 18차)", () => {
+    const read = (value: Record<string, unknown> | null) => (({ mode, bypassDisabled, skipBypassPrompt }) => [mode, bypassDisabled, skipBypassPrompt])(viewOf(value));
+    expect(read({ permissions: { defaultMode: "plan", disableBypassPermissionsMode: "disable" }, skipDangerousModePermissionPrompt: true })).toEqual(["plan", true, true]);
+    expect(read({ permissions: { defaultMode: 5, disableBypassPermissionsMode: true }, skipDangerousModePermissionPrompt: "true" })).toEqual([null, false, false]);
+    expect(read(null)).toEqual([null, false, false]);
   });
 
   it("권한 우회가 아닌 기본 모드는 모두 권한 우회가 아니다", () => {

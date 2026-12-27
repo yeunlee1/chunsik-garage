@@ -8,6 +8,8 @@ export type LayerStatus = "ok" | "missing" | "unparsable" | "unreadable";
 export interface SettingsPart {
   path: string;
   status: LayerStatus;
+  /** 권한이 없어 읽지 못했다. 관리 정책이면 도구도 그것 없이 돈다 */
+  denied?: true;
 }
 
 export interface SettingsLayer {
@@ -34,9 +36,10 @@ export function managedSettingsDir(platform: NodeJS.Platform): string {
   return "/etc/claude-code";
 }
 
+/** 설정 파일 하나를 읽는다. 도구는 글이 없는 파일을 빈 설정으로 읽는다(Claude Code 2.1.356에서 확인. 샌드박스가 끊기면 이런 파일이 남는다. 공식 문서 errors 「Sandbox mask files left behind at write-deny paths」) */
 async function readPart(path: string): Promise<{ part: SettingsPart; value: Json | null }> {
-  const read = await readJson(path);
-  if (read.status !== "ok") return { part: { path, status: read.status }, value: null };
+  const read = await readJson(path, {});
+  if (read.status !== "ok") return { part: { path, ...read }, value: null };
   if (!isObject(read.value)) return { part: { path, status: "unparsable" }, value: null };
   return { part: { path, status: "ok" }, value: read.value };
 }
@@ -96,15 +99,23 @@ function failClosedBoolean(value: unknown, restrictive: boolean): boolean {
 /** skillOverrides의 값. 이 밖의 값은 정하지 않은 것으로 본다(공식 문서 settings-reference 「skillOverrides」). 정비 계획도 지금 값의 꼴을 이것으로 본다 */
 export const SKILL_OVERRIDE_MODES: ReadonlySet<string> = new Set(["on", "name-only", "user-invocable-only", "off"]);
 const PERMISSION_LISTS = new Set(["allow", "deny", "ask"]);
+/** permissions.disableBypassPermissionsMode의 하나뿐인 값 */
+const BYPASS_OFF = "disable";
 /** 곁의 제한 목록(deny·ask)을 전혀 읽지 못하면 보류하는 허용 칸(공식 문서 managed-settings 「Keys that fail closed」) */
 const PERMISSION_GRANTS = ["allow", "additionalDirectories"];
+/** 엄한 값이 참인 열쇠 */
+const STRICT_WHEN_TRUE = new Set(["allowManagedHooksOnly", "allowManagedMcpServersOnly", "disableClaudeAiConnectors"]);
+/** 엄한 값이 거짓인 열쇠 */
+const STRICT_WHEN_FALSE = new Set(["enableAllProjectMcpServers", "skipDangerousModePermissionPrompt"]);
 const MANAGED_LISTS = new Set(["deniedMcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers"]);
+/** claudeMdExcludes의 값. 목록이 아니거나 글자가 아닌 항목이 섞이면 도구가 그 값을 쓰지 않는다(Claude Code 2.1.356에서 확인, 짝 17차) */
+const excludePatterns = (value: unknown): string[] | null => (Array.isArray(value) && value.every((item) => typeof item === "string") ? value : null);
 
 /**
  * 관리 정책 파일 하나에서 스캐너가 읽는 열쇠의 틀린 값을 도구처럼 고친다. 도구는 관리 정책의 틀린 값을 버리거나 엄한 값으로 읽고 나머지를 지킨다
  * (공식 문서 managed-settings 「Find entries Claude Code dropped」). 고치지 않고 합치면 뒤 파일의 틀린 값이 앞 파일의 맞는 값을 덮는다.
- * null은 그 열쇠를 지운다. disableAllHooks는 틀리면(글자 참거짓도) 버리고, allowManagedHooksOnly(엄한 값 참)와 enableAllProjectMcpServers(엄한 값 거짓)는 틀리면 엄한 값이다.
- * permissions는 칸마다 고치고 defaultMode가 틀리면 default로 읽는다. allowedMcpServers가 틀리면 빈 허용 목록이다. enabledPlugins와 skillOverrides는 틀린 항목을 버리고, 다 틀리면 열쇠를 버린다.
+ * null은 그 열쇠를 지운다. disableAllHooks는 틀리면(글자 참거짓도) 버리고, allowManagedHooksOnly·allowManagedMcpServersOnly·disableClaudeAiConnectors(엄한 값 참)와 enableAllProjectMcpServers·skipDangerousModePermissionPrompt(엄한 값 거짓)는 틀리면 엄한 값이다.
+ * permissions는 칸마다 고치고 defaultMode가 틀리면 default로, disableBypassPermissionsMode가 틀리면 막는 것으로 읽는다. allowedMcpServers가 틀리면 빈 허용 목록이다. enabledPlugins와 skillOverrides는 틀린 항목을 버리고, 다 틀리면 열쇠를 버린다. claudeMdExcludes는 틀린 항목이 하나라도 있으면 열쇠를 버린다.
  * 파일마다 고친 뒤 합치는 차례는 이 스캐너가 고른 것이다(문서는 차례를 적지 않았다, 설계 27)
  */
 export function sanitizeManagedPart(value: Json): Json {
@@ -113,9 +124,9 @@ export function sanitizeManagedPart(value: Json): Json {
     if (v === null) continue;
     if (key === "disableAllHooks") {
       if (typeof v === "boolean") out[key] = v;
-    } else if (key === "allowManagedHooksOnly") {
+    } else if (STRICT_WHEN_TRUE.has(key)) {
       out[key] = failClosedBoolean(v, true);
-    } else if (key === "enableAllProjectMcpServers") {
+    } else if (STRICT_WHEN_FALSE.has(key)) {
       out[key] = failClosedBoolean(v, false);
     } else if (key === "permissions") {
       if (!isObject(v)) continue;
@@ -123,6 +134,7 @@ export function sanitizeManagedPart(value: Json): Json {
       for (const [field, fv] of Object.entries(v)) {
         if (fv === null) continue;
         if (field === "defaultMode") permissions[field] = typeof fv === "string" ? fv : "default";
+        else if (field === "disableBypassPermissionsMode") permissions[field] = BYPASS_OFF;
         else if (!PERMISSION_LISTS.has(field) || Array.isArray(fv)) permissions[field] = fv;
       }
       // deny나 ask를 전혀 읽지 못하면 allow와 additionalDirectories를 보류한다. 곁에 적힌 제한 없이 허용만 듣지 않게 하려는 도구의 규칙이다
@@ -132,6 +144,8 @@ export function sanitizeManagedPart(value: Json): Json {
       out[key] = Array.isArray(v) ? v : [];
     } else if (MANAGED_LISTS.has(key)) {
       if (Array.isArray(v)) out[key] = v;
+    } else if (key === "claudeMdExcludes") {
+      if (excludePatterns(v) !== null) out[key] = v;
     } else if (key === "enabledPlugins" || key === "skillOverrides") {
       if (!isObject(v)) continue;
       const kept = Object.entries(v).filter(([, entry]) => (key === "enabledPlugins" ? typeof entry === "boolean" : typeof entry === "string" && SKILL_OVERRIDE_MODES.has(entry)));
@@ -161,7 +175,7 @@ export async function readManagedLayer(dir: string): Promise<SettingsLayer> {
   if (dropIns.status === "ok") {
     for (const name of dropIns.names) if (!name.startsWith(".") && name.toLowerCase().endsWith(".json")) await take(join(dir, "managed-settings.d", name));
   } else if (dropIns.status === "unreadable") {
-    parts.push({ path: join(dir, "managed-settings.d"), status: "unreadable" });
+    parts.push({ path: join(dir, "managed-settings.d"), ...dropIns });
   }
   return { parts, value: merged, hookSources };
 }
@@ -180,20 +194,33 @@ export interface SettingsView {
   /** permissions.defaultMode. 문자열이 아니면 정하지 않은 것(null)으로 본다 */
   defaultMode: ModeFact;
   bypass: boolean;
+  /** permissions.defaultMode의 글. 프로젝트·로컬 층에서는 듣지 않는 값이 있어 층을 합칠 때 가른다(mcp.ts) */
+  mode: string | null;
+  /** 권한 우회를 못 쓰게 막는지(permissions.disableBypassPermissionsMode). 어느 층이든 듣는다(공식 문서 settings-reference) */
+  bypassDisabled: boolean;
+  /** 권한 우회로 들어갈 때의 확인창을 이미 받아들였는지(skipDangerousModePermissionPrompt). 받아들이면 도구가 사용자 설정에 적는다 */
+  skipBypassPrompt: boolean;
   allow: string[];
   deny: string[];
   skillOverrides: Record<string, string>;
   enabledPlugins: Record<string, boolean>;
   deniedMcpServers: McpMatcher[];
-  /** 관리 정책의 허용 목록. 없으면 null(제한 없음) */
+  /** 허용 목록. 이 층이 정하지 않았으면 null이다. 층마다의 목록은 합쳐서 듣는다(mcp.ts의 mcpContext) */
   allowedMcpServers: McpMatcher[] | null;
+  /** 관리 정책의 허용 목록만 쓰게 하는지. 관리 정책에 적은 것만 듣는다 */
+  allowManagedMcpServersOnly: boolean;
+  /** claude.ai 연결을 모두 끄는지. 어느 층이든 참이면 듣고 다른 층의 거짓이 되돌리지 못한다(공식 문서 settings-reference) */
+  disableClaudeAiConnectors: boolean;
   enabledMcpjsonServers: string[];
   disabledMcpjsonServers: string[];
   /** 프로젝트 .mcp.json의 서버를 모두 승인하는지. 이 층이 정하지 않았으면 null이다(층의 우선순위로 고르려고 정하지 않은 것과 거짓을 가른다) */
   enableAllProjectMcpServers: boolean | null;
   hooks: unknown;
-  disableAllHooks: boolean;
+  /** 훅을 모두 끄는지. 이 층이 참거짓으로 정하지 않았으면 null이다(뒤 층의 거짓이 앞 층의 참을 덮는다) */
+  disableAllHooks: boolean | null;
   allowManagedHooksOnly: boolean;
+  /** 싣지 않을 지침 파일의 무늬. 층마다의 것을 합쳐서 듣는다(glob.ts) */
+  claudeMdExcludes: string[];
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
@@ -224,18 +251,24 @@ export function viewOf(value: Record<string, unknown> | null): SettingsView {
   return {
     defaultMode,
     bypass: defaultMode === "bypass",
+    mode: typeof mode === "string" ? mode : null,
+    bypassDisabled: permissions.disableBypassPermissionsMode === BYPASS_OFF,
+    skipBypassPrompt: v.skipDangerousModePermissionPrompt === true,
     allow: strings(permissions.allow),
     deny: strings(permissions.deny),
     skillOverrides: overrides,
     enabledPlugins: plugins,
     deniedMcpServers: matchers(v.deniedMcpServers),
     allowedMcpServers: Array.isArray(v.allowedMcpServers) ? matchers(v.allowedMcpServers) : null,
+    allowManagedMcpServersOnly: v.allowManagedMcpServersOnly === true,
+    disableClaudeAiConnectors: v.disableClaudeAiConnectors === true,
     enabledMcpjsonServers: strings(v.enabledMcpjsonServers),
     disabledMcpjsonServers: strings(v.disabledMcpjsonServers),
     enableAllProjectMcpServers: typeof v.enableAllProjectMcpServers === "boolean" ? v.enableAllProjectMcpServers : null,
     hooks: v.hooks,
-    disableAllHooks: v.disableAllHooks === true,
+    disableAllHooks: typeof v.disableAllHooks === "boolean" ? v.disableAllHooks : null,
     allowManagedHooksOnly: v.allowManagedHooksOnly === true,
+    claudeMdExcludes: excludePatterns(v.claudeMdExcludes) ?? [],
   };
 }
 

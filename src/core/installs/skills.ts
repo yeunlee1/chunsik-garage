@@ -53,6 +53,19 @@ function skillsUnread(tool: ClaudeToolSetup): boolean {
   return setup.claudeJson !== "ok" || places.user || places.projects.length > 0 || unread(setup.pluginsFile) || enablementUnread(setup);
 }
 
+/** 실제 경로가 같은 위치끼리 묶는다. 스킬 묶음 하나의 위치들이다 */
+export function bundlePositions(skills: readonly SkillFact[]): SkillFact[][] {
+  const grouped = new Map<string, SkillFact[]>();
+  for (const skill of [...skills].sort(byPosition)) {
+    // 실제 경로를 알 수 없는 위치는 다른 위치와 묶지 않는다
+    const key = skill.realPath ?? `\u0000${skill.installKey}`;
+    const positions = grouped.get(key);
+    if (positions === undefined) grouped.set(key, [skill]);
+    else positions.push(skill);
+  }
+  return [...grouped.values()];
+}
+
 export function judgeSkills(tool: ToolSetup, context: VerdictContext): SkillJudgement {
   // Codex는 스킬 사용을 기록하지 않는다. 판정하지 않아 판정한 스킬 묶음에도 들지 않는다(설계 「5단계 3부 계획 전 결정」 10번)
   // 제미나이는 스킬 폴더를 이 버전에서 훑지 않는다(설계 「0.4.0에서 정한 것」)
@@ -62,16 +75,8 @@ export function judgeSkills(tool: ToolSetup, context: VerdictContext): SkillJudg
   if (skillsUnread(tool)) return { measurement: unmeasured("unreadable", blank(BLANK_INSTALL_EVIDENCE)), bundles: [] };
 
   const uncounted = new Set(setup.unreadableSkillPlaces.plugins);
-  const grouped = new Map<string, SkillFact[]>();
-  for (const skill of [...setup.skills].sort(byPosition)) {
-    // 실제 경로를 알 수 없는 위치는 다른 위치와 묶지 않는다
-    const key = skill.realPath ?? `\u0000${skill.installKey}`;
-    const positions = grouped.get(key);
-    if (positions === undefined) grouped.set(key, [skill]);
-    else positions.push(skill);
-  }
   const bundles: SkillBundle[] = [];
-  for (const positions of grouped.values()) {
+  for (const positions of bundlePositions(setup.skills)) {
     const fromUnreadPlugin = positions.some((skill) => skill.pluginId !== null && uncounted.has(skill.pluginId));
     const excluded = fromUnreadPlugin ? "plugin_unread" : positions.some((skill) => skill.hookProvided) ? "hook_provided" : null;
     const verdicts = positions.map((skill) => skillVerdict(skill, setup.claudeJson, context));

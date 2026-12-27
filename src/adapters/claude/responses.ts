@@ -12,6 +12,7 @@ const NONE = -1;
 const SYNTHETIC = 1;
 const HAS_USAGE = 2;
 const LENGTH_STOP = 4;
+const SKILL_PROVEN = 8;
 const FIRST_CAPACITY = 1024;
 
 export interface ResponseUsage {
@@ -30,6 +31,8 @@ export interface FoldedResponse {
   lengthStop: boolean;
   usage: ResponseUsage | null;
   skill: string | null;
+  /** 귀속이 스킬을 쓴 근거가 되는가. 그 스킬의 마지막 호출이 실패했거나 결과가 없으면 거짓이다 */
+  skillProven: boolean;
   mcpServer: string | null;
 }
 
@@ -85,9 +88,20 @@ export class ResponseTable {
     if (value !== null && this.nameCells[at] === NONE) this.nameCells[at] = this.nameId(value);
   }
 
-  /** 마지막 값으로 바꾼다(귀속). */
-  setLast(row: number, column: "skill" | "mcpServer", value: string | null): void {
-    if (value !== null) this.nameCells[row * NAME_WIDTH + (column === "skill" ? SKILL : SERVER)] = this.nameId(value);
+  /** 귀속된 스킬을 마지막 값으로 바꾼다. 같은 이름이 여러 줄에 있으면 근거인지는 첫 줄의 것을 쓴다. 뒷줄은 이 응답이 낸 새 호출 뒤에 올 수 있다 */
+  setSkill(row: number, value: string | null, proven: boolean): void {
+    if (value === null) return;
+    const at = row * NAME_WIDTH + SKILL;
+    const id = this.nameId(value);
+    if (this.nameCells[at] === id) return;
+    this.nameCells[at] = id;
+    const flags = this.flagCells[row]!;
+    this.flagCells[row] = proven ? flags | SKILL_PROVEN : flags & ~SKILL_PROVEN;
+  }
+
+  /** 귀속된 MCP 서버를 마지막 값으로 바꾼다. */
+  setServer(row: number, value: string | null): void {
+    if (value !== null) this.nameCells[row * NAME_WIDTH + SERVER] = this.nameId(value);
   }
 
   setUsage(row: number, usage: ResponseUsage): void {
@@ -129,6 +143,7 @@ export class ResponseTable {
                 thinking: this.usageCells[usage + 4]!,
               },
         skill: this.name(this.nameCells[names + SKILL]!),
+        skillProven: (flags & SKILL_PROVEN) !== 0,
         mcpServer: this.name(this.nameCells[names + SERVER]!),
       };
     }

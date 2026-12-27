@@ -7,7 +7,8 @@ const NAMES = ["AGENTS.override.md", "AGENTS.md"];
 
 /**
  * 전역 지침. 차례대로 일반 파일이고 앞뒤 공백을 뗀 내용이 있는 첫 파일 하나다. 비었거나 폴더인 것은 건너뛰고, 있는데 읽지 못한 파일은 읽지 못한 것으로 적고
- * 다음 후보를 본다(공개 소스 codex-home/src/instructions/mod.rs). 전역 지침에 목록의 프로젝트가 나온 횟수도 센다
+ * 다음 후보를 본다(공개 소스 codex-home/src/instructions/mod.rs). 지금만 읽지 못한 것이면 Codex는 그 파일을 싣고 다음 후보는 싣지 않으므로, 다음 후보가 실리는지는
+ * 모르는 것으로 둔다. 전역 지침에 목록의 프로젝트가 나온 횟수도 센다
  */
 export async function readCodexGlobalInstructions(codexHome: string, mentionTargets: readonly MentionTarget[]): Promise<{ set: InstructionSet; mentions: Record<string, number> }> {
   const unreadable: string[] = [];
@@ -19,6 +20,7 @@ export async function readCodexGlobalInstructions(codexHome: string, mentionTarg
     if (read.status !== "ok" || !/\S/u.test(read.text)) continue;
     const found = await readInstructionSet([path], mentionTargets);
     found.set.unreadable.unshift(...unreadable);
+    if (unreadable.length > 0) found.set.loading = "unknown";
     return found;
   }
   const set = emptyInstructionSet();

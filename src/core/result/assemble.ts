@@ -81,6 +81,8 @@ export interface CheckupResult {
   notices: ResultNotice[];
   /** 규칙의 근거 가운데 따로 둔 것과 결과 화면이 그리는 이름 목록 */
   details: {
+    /** S1에서 전역 지침이 없다고 확인된 도구(0.8.0) */
+    missingGlobal: ToolId[];
     safeguards: ToolSafeguard[];
     missingInstructions: MissingInstructions[];
     worstOverlap: WorstOverlap | null;
@@ -89,7 +91,7 @@ export interface CheckupResult {
     setupProblems: CountedProblem[];
     /** 설정에 그대로 적힌 비밀값의 자리(0.2.0). 결과 화면이 그 알림 아래에 보인다. 값은 없다 */
     credentialPlaces: SecretPlace[];
-    /** 점수 구간에 연결에 실패한 MCP 서버와 실패가 있었던 주 세션의 수(0.3.0). 결과 화면이 S5 항목에 보인다. 오류 글은 없다 */
+    /** 지금 켜 둔 MCP 서버 가운데 점수 구간에 연결에 실패한 것과 실패가 있었던 주 세션의 수(0.3.0). 결과 화면이 S5 항목에 보인다. 오류 글은 없다 */
     failedMcpServers: FailedServer[];
   };
   /** 다음 등급까지 할 일과 그 문장(0.2.0). AQ가 없거나 S등급이면 null이다. 그대로 두기로 한 규칙은 차례에 없다(0.3.0) */
@@ -140,15 +142,10 @@ export interface FailedServer {
   sessions: number;
 }
 
-/** 점수에 넣는 도구마다 연결에 실패한 서버를 모은다. 세션 수가 많은 차례, 같으면 도구와 이름의 차례다(0.3.0) */
+/** 도구마다 지금 켜 둔 서버 가운데 연결에 실패한 것(S5가 센 것)을 모은다. 세션 수가 많은 차례, 같으면 도구와 이름의 차례다(0.3.0, 짝 17차) */
 function failedMcpServers(evaluation: Evaluation): FailedServer[] {
   return evaluation.tools
-    .filter((tool) => tool.scored)
-    .flatMap((tool) => {
-      const sessions = new Map<string, number>();
-      for (const session of tool.totals.mainSessions) for (const name of session.mcpFailedServers) sessions.set(name, (sessions.get(name) ?? 0) + 1);
-      return [...sessions].map(([name, count]): FailedServer => ({ tool: tool.tool, name, sessions: count }));
-    })
+    .flatMap((tool) => tool.failedServers.map((server): FailedServer => ({ tool: tool.tool, ...server })))
     .sort((a, b) => b.sessions - a.sessions || byText(a.tool, b.tool) || byText(a.name, b.name));
 }
 
@@ -162,7 +159,7 @@ function credentialPlaces(input: EvaluationInput): SecretPlace[] {
 export function checkupResult(source: ResultInput): CheckupResult {
   const { input, evaluation, collected } = source;
   const coverageByTool = new Map(input.tools.map((tool) => [tool.tool, tool.coverage]));
-  const details = { safeguards: evaluation.safeguards, missingInstructions: evaluation.missingInstructions, worstOverlap: evaluation.worstOverlap, unjudgedServers: unjudgedServers(input, evaluation), setupProblems: evaluation.setupProblems, credentialPlaces: credentialPlaces(input), failedMcpServers: failedMcpServers(evaluation) };
+  const details = { missingGlobal: evaluation.missingGlobal, safeguards: evaluation.safeguards, missingInstructions: evaluation.missingInstructions, worstOverlap: evaluation.worstOverlap, unjudgedServers: unjudgedServers(input, evaluation), setupProblems: evaluation.setupProblems, credentialPlaces: credentialPlaces(input), failedMcpServers: failedMcpServers(evaluation) };
   // 합침 규칙에는 도구별 값이 없어, 그 규칙을 잰 도구와 관측 범위를 문장을 지을 때만 넘긴다. 결과의 details에는 싣지 않는다(설계 「5단계 4부 계획 전 결정」 7번)
   const scoredTools = evaluation.tools.filter((tool) => tool.scored).map((tool) => ({ tool: tool.tool, coverage: coverageByTool.get(tool.tool)! }));
   const textDetails = { ...details, mergedTools: Object.fromEntries(evaluation.findings.map((finding) => [finding.ruleId, mergedObserved(finding.ruleId, scoredTools)])) };

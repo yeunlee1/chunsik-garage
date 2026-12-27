@@ -1,5 +1,5 @@
 // aq badge를 임시 상태 폴더로 시험한다. 이력의 가장 최근 AQ로 배지 파일을 만들고, README에 붙일 줄을 주고, AQ가 없거나 쓰지 못하면 오류로 끝낸다(설계 「0.2.0에서 정한 것」)
-import { access, mkdir, readFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runBadge } from "../../src/commands/badge.ts";
@@ -59,6 +59,18 @@ describe("aq badge", () => {
     const out = await runBadge(options("ko"));
     expect(out.badge).toMatchObject({ aq: 70, grade: "B", at: "2026-11-10T01:00:00.000Z" });
     expect(await readFile(join(stateDir, "badge.svg"), "utf8")).toBe(badgeSvg({ aq: 70, grade: "B" }));
+  });
+
+  it("이력을 읽고 배지를 쓰는 사이에 모두 지워도 지운 이력의 배지가 남지 않는다", async () => {
+    await put(join(stateDir, "history.jsonl"), `${line("2026-11-12T01:00:00.000Z", 82)}\n`);
+    // 전체 정리가 차례를 쥐고 지우는 동안 부른다
+    await put(join(stateDir, "state.lock"), "");
+    const made = runBadge(options("ko")).then(() => "made", (error: { code: string }) => error.code);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await rm(join(stateDir, "history.jsonl"));
+    await rm(join(stateDir, "state.lock"));
+    expect(await made).toBe("no-score");
+    expect(await exists(join(stateDir, "badge.svg"))).toBe(false);
   });
 
   it("배지 파일을 쓰지 못하면 badge-unwritten으로 끝낸다", async () => {

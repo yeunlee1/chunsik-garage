@@ -67,6 +67,7 @@ describe("알림의 문장", () => {
     expect(noticeText(of("setup_unreadable"), "ko")).toBe("Claude Code에서 읽지 못한 셋팅이 있습니다(프로젝트 설정 2곳). 읽은 것만으로 계산했습니다.");
     expect(noticeText({ kind: "setup_unreadable", tool: "claude-code", what: "claude_json", targets: [] }, "ko")).toBe("Claude Code에서 읽지 못한 셋팅이 있습니다(.claude.json). 읽은 것만으로 계산했습니다.");
     expect(noticeText({ kind: "setup_unreadable", tool: "codex", what: "codex_config", targets: [] }, "ko")).toBe("Codex에서 읽지 못한 셋팅이 있습니다(config.toml). 읽은 것만으로 계산했습니다.");
+    expect(noticeText({ kind: "setup_unreadable", tool: "gemini", what: "gemini_mcp_enablement", targets: [] }, "ko")).toBe("Gemini CLI에서 읽지 못한 셋팅이 있습니다(mcp-server-enablement.json). 읽은 것만으로 계산했습니다.");
     expect(noticeText({ kind: "setup_unreadable", tool: "codex", what: "codex_project_config", targets: ["/secret/p"] }, "ko")).toBe("Codex에서 읽지 못한 셋팅이 있습니다(프로젝트의 config.toml 1곳). 읽은 것만으로 계산했습니다.");
     expect(noticeText({ kind: "setup_unreadable", tool: "codex", what: "codex_project_config", targets: ["/secret/p"] }, "en")).toBe("Codex: some setup could not be read (project config.toml, 1 place). Only what was read is counted.");
     expect(noticeText(of("version_unverified"), "ko")).toBe("Claude Code 기록에 확인한 범위(2.1.220~2.1.322) 밖의 버전이 1개 있습니다. 읽을 수 있는 필드만으로 계산했습니다.");

@@ -1,7 +1,7 @@
 // Codex 기록 모으기(정본과 다음 사본, 압축 기록과 건너뛴 압축, 끊긴 압축, 읽지 못한 파일, 이어받은 앞부분 빼기, 구간 밖의 부모와 같은 세션 기록, 같은 세션의 기록 합치기, 캐시와 그 무효화, 쓰는 중인 파일, 목록의 차례)를 시험한다(설계 9.1~9.4, 9.8, 20.1, 「5단계 계획 전 결정」 2·3·7번)
-import { appendFile, mkdir, mkdtemp, open, readdir, readFile, rm, stat, truncate, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import * as zlib from "node:zlib";
 import { createHash } from "node:crypto";
 import { appendFileSync, ReadStream, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
@@ -114,6 +114,24 @@ describe("기록 폴더와 읽은 양", () => {
     expect(codexUnreadableCount(result.read)).toBe(0);
   });
 
+  it("대화를 보관해 기록이 archived_sessions로 옮겨져도 같은 요약을 낸다. 보관한 부모에게서 이어받은 것도 다시 세지 않는다", async () => {
+    const paths = [
+      await rollout(1, [meta(ID(1)), record("r1", 10)]),
+      await rollout(2, [sub(ID(2), ID(1)), record("r1", 10), record("r2", 20)]),
+      await rollout(3, [meta(ID(3)), record("r3", 30)]),
+    ];
+    const before = await collectCodex(options({ cacheDir: null }));
+    expect(before.summaries.map(responses)).toEqual([1, 1, 1]);
+    const archive = join(root, ".codex", "archived_sessions");
+    await mkdir(archive);
+    for (const move of [paths.slice(0, 1), paths.slice(1)]) {
+      for (const path of move) await rename(path, join(archive, basename(path)));
+      const after = await collectCodex(options({ cacheDir: null }));
+      expect(new Map(after.summaries.map((summary) => [summary.sessionId, summary]))).toEqual(new Map(before.summaries.map((summary) => [summary.sessionId, summary])));
+      expect(after).toMatchObject({ detected: true, parentRecordMissing: 0, unverifiedInheritance: 0, read: { files: 3, bytes: before.read.bytes, unreadableDirs: [] } });
+    }
+  });
+
   it("수집 구간보다 오래된 기록은 열지 않고 센다", async () => {
     await rollout(1, [meta(ID(1)), record("r1", 10)], { mtimeMs: OLD_TIME });
     const result = await collectCodex(options());
@@ -156,6 +174,38 @@ describe("기록 폴더와 읽은 양", () => {
     expect(responses(bySession(result, ID(1)))).toBe(1);
     expect(result.read.unreadableFileBytes).toBe((await readFile(path)).length + (await readFile(second)).length);
     expect(codexUnreadableCount(result.read)).toBe(2);
+  });
+
+  it("기록에서 안 작업 폴더 모두와, 읽지 못해 작업 폴더를 모르는 기록과 폴더를 낸다. 한 세션으로 합친 기록도 파일마다 보고, 캐시를 써도 같다", async () => {
+    // 응답이 없거나 절반 넘게 깨졌어도 첫 줄의 작업 폴더는 안다. 되돌려 생긴 기록은 앞 기록과 합치지만 작업 폴더는 다를 수 있다
+    await rollout(1, [meta(ID(1), { cwd: "C:/work/a" })]);
+    await reverted(1, 3, [meta(ID(1), { ...HISTORY, cwd: "C:/work/b" }), "{x", "{y"]);
+    const lost = [await rollout(4, ["{broken", record("r1", 10), record("r2", 10)]), await rollout(5, [meta(ID(5))])];
+    // 끝까지 읽었는데 적혀 있지 않은 것은 모르는 기록이 아니다
+    await rollout(6, [record("r3", 10)]);
+    const list = { ...(await listCodexFiles(join(root, ".codex"), null, sameTimes)), unreadableDirs: [join(root, ".codex", "sessions", "2026", "10")] };
+    await rm(lost[1]!);
+    for (const cacheDir of [null, join(root, "state", "cache"), join(root, "state", "cache")]) {
+      const result = await collectCodexFromList(join(root, ".codex"), list, options({ cacheDir }));
+      expect(result.mergedSessions).toBe(1);
+      expect([...result.folders].sort()).toEqual(["C:/work/a", "C:/work/b"]);
+      expect([...result.unplaced].sort()).toEqual([...list.unreadableDirs, ...lost].sort());
+      // 관측을 막는 것은 절반 넘게 깨진 기록, 없어진 기록, 열지 못한 폴더다
+      expect(codexUnreadableCount(result.read)).toBe(3);
+    }
+  });
+
+  it("작업 폴더는 첫 줄에 있다. 읽는 동안 줄어도 첫 줄을 읽었으면 알고, 비워져 한 줄도 읽지 못했으면 모르는 기록이다", async () => {
+    const lines = [meta(ID(1), { cwd: "C:/work/a" }), record("r1", 10)];
+    const path = await rollout(1, lines);
+    for (const [keep, folders, unplaced] of [[Buffer.byteLength(lines[0]!) + 1, ["C:/work/a"], []], [0, [], [path]]] as const) {
+      await rollout(1, lines);
+      const { done } = shortenRead(path, keep);
+      const result = await collectCodex(options({ cacheDir: null }));
+      done();
+      expect(result.read.partialFiles).toEqual([path]);
+      expect([result.folders, result.unplaced]).toEqual([folders, unplaced]);
+    }
   });
 
   it("크기를 보지 못한 사본은 정본을 읽은 기록의 것이어도 크기를 모르는 사본으로 세고, 수정 시각을 보지 못한 사본이 있던 세션을 센다. 목록 바이트는 읽은 사본의 것이다", async () => {

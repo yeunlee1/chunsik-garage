@@ -52,6 +52,10 @@ describe("숫자의 서식", () => {
     expect(formatValue("share", 0.0143)).toBe("1.4");
     expect(formatValue("share", 1)).toBe("100");
     expect(formatValue("share", 0)).toBe("0");
+    // 하나라도 빠졌으면 100으로 올리지 않는다. 나눗셈의 끝자리 오차는 빠진 것이 아니다
+    expect(formatValue("share", 2400 / 2401)).toBe("99.9");
+    expect(formatValue("share", 0.9994)).toBe("99.9");
+    expect(formatValue("share", 0.999999999999999)).toBe("100");
     expect(formatValue("rate", 0.4)).toBe("0.4");
     expect(formatValue("rate", 40)).toBe("40");
     expect(formatValue("count", 3)).toBe("3");

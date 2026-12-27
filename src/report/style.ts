@@ -60,7 +60,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .ax .v.none{font-size:12px;font-family:var(--font);color:var(--ink2);line-height:1.2;overflow-wrap:normal}
 .ax .ct{display:block;font-size:12px;font-weight:400;color:var(--ink2);white-space:nowrap}
 .ax .ct b{color:var(--ink)}
-.verdict{grid-column:1/-1;display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:32px;align-items:start;border-top:1px dashed var(--mute);padding-top:20px}
+.verdict{grid-column:1/-1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:32px;align-items:start;border-top:1px dashed var(--mute);padding-top:20px}
 .verdict h2{margin:0 0 4px;font-size:12px;letter-spacing:.14em;color:var(--ink2);font-weight:700}
 .verdict p{margin:0;font-size:17px;line-height:1.5;font-weight:700;letter-spacing:-.01em}
 .verdict .pt{display:grid;grid-template-columns:20px 1fr;gap:8px;align-items:start;font-size:14px;line-height:1.45}
@@ -186,7 +186,7 @@ dialog.card h2{font-size:16px;text-transform:none;letter-spacing:0;margin:0 0 12
 .scene .pic{width:208px;height:208px}
 .score{height:146px}.score .n{font-size:150px}
 .stamp{width:104px;height:104px}.stamp b{font-size:48px}
-.verdict{gap:22px}
+.verdict{grid-auto-flow:row;grid-template-columns:1fr 1fr;gap:22px}
 .grid2{gap:32px}
 }
 @media (max-width:920px){

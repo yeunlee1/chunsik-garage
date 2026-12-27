@@ -4,7 +4,11 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { packPlugin, PLUGIN_PATHS } from "../../scripts/plugin-files.mjs";
+import { VERIFIED_VERSIONS } from "../../src/core/result/notices.ts";
+import { RULES_VERSION } from "../../src/core/rules.ts";
+import { VERIFIED_CODEX_VERSIONS } from "../../src/practice/codex.ts";
 import { ART_FILES } from "../../src/report/assets.ts";
+import { TUNE_VERIFIED } from "../../src/tune/plan.ts";
 import { makeTemp, put, removeTemp } from "../helpers/temp-fs.ts";
 
 let root: string;
@@ -103,6 +107,31 @@ describe("플러그인 산출물", () => {
       const relative = [...text.matchAll(/\]\(([^)\s]+)\)/g)].map((match) => match[1]!).filter((target) => !/^(https?:|mailto:|#)/.test(target));
       for (const target of relative) expect(EXPECTED, `${readme}: ${target}`).toContain(target.split("#")[0]);
     }
+  });
+
+  it("README 두 벌이 적은 버전, 규칙 버전, 확인한 도구 버전이 코드와 같다. 올리고 README를 두고 가지 않는다(0.8.0)", async () => {
+    const { version } = JSON.parse(await readFile("package.json", "utf8")) as { version: string };
+    const record = VERIFIED_VERSIONS;
+    const tune = TUNE_VERIFIED;
+    expect(record["claude-code"]).toEqual(tune["claude-code"]);
+    const english = await readFile("README.md", "utf8");
+    const korean = await readFile("README.ko.md", "utf8");
+    const claude = record["claude-code"]!;
+    const codex = tune.codex!;
+    expect(english).toContain(`version ${version} (scoring rules ${RULES_VERSION})`);
+    expect(english).toContain(`the record formats and the settings a tune-up changes were checked on ${claude.from} to ${claude.to}.`);
+    expect(english).toContain(`on records of 0.166.0 to ${record.codex!.to} `);
+    expect(english).toContain(`the setting a tune-up changes on ${codex.from} to ${codex.to}.`);
+    expect(korean).toContain(`${version}(채점 규칙 ${RULES_VERSION})`);
+    expect(korean).toContain(`기록 형식과 정비가 바꾸는 설정을 ${claude.from}부터 ${claude.to}까지 확인했습니다.`);
+    expect(korean).toContain(`기록 형식을 0.166.0부터 ${record.codex!.to}까지의 기록`);
+    expect(korean).toContain(`정비가 바꾸는 설정을 ${codex.from}부터 ${codex.to}까지 확인했습니다.`);
+    // 실전 시험을 볼 수 있는 Codex 버전은 두 곳(하는 일, 지원 범위)에 적는다
+    expect(VERIFIED_CODEX_VERSIONS).toHaveLength(1);
+    expect(english).toContain(`(only version ${VERIFIED_CODEX_VERSIONS[0]} for now)`);
+    expect(english).toContain(`Codex must be ${VERIFIED_CODEX_VERSIONS[0]}.`);
+    expect(korean).toContain(`(지금은 ${VERIFIED_CODEX_VERSIONS[0]}만)`);
+    expect(korean).toContain(`Codex는 ${VERIFIED_CODEX_VERSIONS[0]}이어야 합니다.`);
   });
 
   it("이 저장소에서 모으면 그 파일만 같은 자리에 같은 내용으로 담고, 담은 파일의 목록을 돌려준다", async () => {

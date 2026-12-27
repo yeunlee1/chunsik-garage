@@ -11,8 +11,8 @@ import type { CollectedCodex, CollectedTool } from "./tools.ts";
 
 /** 도구마다 기록의 해석 규약을 확인한 버전의 범위(설계 9.5). 새 버전의 기록을 확인하면 넓힌다. 이 밖의 버전은 읽을 수 있는 필드로 계산하고 알린다(설계 20.1). 웹 채팅의 내보내기 파일에는 버전이 없어 null이다 */
 export const VERIFIED_VERSIONS: Record<ToolId, { from: string; to: string } | null> = {
-  "claude-code": { from: "2.1.220", to: "2.1.322" },
-  codex: { from: "0.140.0", to: "0.169.0" },
+  "claude-code": { from: "2.1.220", to: "2.1.358" },
+  codex: { from: "0.140.0", to: "0.180.0" },
   // 제미나이 CLI는 세션 기록에 버전을 적지 않아 이 범위로 견줄 버전이 없다. 해석 규약은 공개 소스 v0.68.0으로 확인했다(설계 「0.4.0에서 정한 것」)
   gemini: { from: "0.68.0", to: "0.68.0" },
   "web-chatgpt": null,

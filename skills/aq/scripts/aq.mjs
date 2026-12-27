@@ -3599,8 +3599,8 @@ function deepFiles(input) {
 
 // src/core/result/notices.ts
 var VERIFIED_VERSIONS = {
-  "claude-code": { from: "2.1.220", to: "2.1.322" },
-  codex: { from: "0.140.0", to: "0.169.0" },
+  "claude-code": { from: "2.1.220", to: "2.1.358" },
+  codex: { from: "0.140.0", to: "0.180.0" },
   // 제미나이 CLI는 세션 기록에 버전을 적지 않아 이 범위로 견줄 버전이 없다. 해석 규약은 공개 소스 v0.68.0으로 확인했다(설계 「0.4.0에서 정한 것」)
   gemini: { from: "0.68.0", to: "0.68.0" },
   "web-chatgpt": null,
@@ -11594,8 +11594,8 @@ import { dirname as dirname5, join as join20 } from "node:path";
 import { mkdir as mkdir9 } from "node:fs/promises";
 import { join as join19 } from "node:path";
 var TUNE_VERIFIED = {
-  "claude-code": { from: "2.1.220", to: "2.1.325" },
-  codex: { from: "0.166.0", to: "0.166.0" },
+  "claude-code": { from: "2.1.220", to: "2.1.358" },
+  codex: { from: "0.166.0", to: "0.180.0" },
   // 제미나이는 정비하지 않는다. 기록에 버전이 없어 늘 범위 밖이다(설계 「0.4.0에서 정한 것」)
   gemini: { from: "0.68.0", to: "0.68.0" },
   // 웹 채팅은 셋팅이 없어 정비하지 않는다(설계 「0.5.0에서 정한 것」)

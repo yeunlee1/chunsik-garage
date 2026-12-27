@@ -104,11 +104,11 @@ describe("기록 쪽 알림", () => {
   });
 
   it("확인한 범위 밖 버전의 기록이 있으면 그 버전들을 버전 차례로 알린다. 버전을 모르는 세션은 넣지 않는다", () => {
-    expect(VERIFIED_VERSIONS["claude-code"]).toEqual({ from: "2.1.220", to: "2.1.322" });
-    // Codex는 0.166.0까지 기록으로, 0.169.0까지 기록 모양의 공개 소스 비교로 확인했다(0.3.0, 다른 PC 피드백 8번)
-    expect(VERIFIED_VERSIONS.codex).toEqual({ from: "0.140.0", to: "0.169.0" });
-    const notices = noticesOf({ sessions: [{ ...fine, version: "2.1.323" }, { ...fine, version: "2.1.100" }, { ...fine, version: "2.1.322" }, { ...fine, version: "2.1.220" }, { ...fine, version: null }, { ...fine, version: "2.1.323" }] });
-    expect(notices).toEqual([{ kind: "version_unverified", tool: "claude-code", versions: ["2.1.100", "2.1.323"], verified: { from: "2.1.220", to: "2.1.322" } }]);
+    expect(VERIFIED_VERSIONS["claude-code"]).toEqual({ from: "2.1.220", to: "2.1.358" });
+    // 위쪽 끝은 두 도구 모두 실제 기록을 따로 짠 셈법과 견줘 확인한 가장 높은 버전이다(0.8.0)
+    expect(VERIFIED_VERSIONS.codex).toEqual({ from: "0.140.0", to: "0.180.0" });
+    const notices = noticesOf({ sessions: [{ ...fine, version: "2.1.359" }, { ...fine, version: "2.1.100" }, { ...fine, version: "2.1.358" }, { ...fine, version: "2.1.220" }, { ...fine, version: null }, { ...fine, version: "2.1.359" }] });
+    expect(notices).toEqual([{ kind: "version_unverified", tool: "claude-code", versions: ["2.1.100", "2.1.359"], verified: { from: "2.1.220", to: "2.1.358" } }]);
   });
 
   it("처음 나온 응답이 다른 세션과 겹치는 세션이 있으면 그 수를 알린다", () => {
